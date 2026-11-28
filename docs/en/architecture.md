@@ -1186,7 +1186,10 @@ channel applies the input stage of the jack or source it reads. The plan keeps t
 - **Write.** A write carries the input stage of the jacks and sources some channel reads (`inputStageReadSet`),
   after the source selects, so a write that rewires a channel and sets a value lands the value on a jack the channel
   already reads. Each value is bounded to its own address's range — A.Gain -8..+70 dB (+40 while that jack's HI-Z is
-  on), D.Gain ±24 dB — and whichever of +48V / HI-Z the plan holds off goes out first. Clip Safe goes out after
+  on), D.Gain ±24 dB — and written through the control package (`device-write.ts`): A.Gain and D.Gain go out in
+  whole dB, a half-dB tie rounding down, and a source's D.Gain goes out once, at the instance the package names,
+  which the unit carries to the source's other instance. Whichever of +48V / HI-Z the plan holds off goes out
+  first. Clip Safe goes out after
   the jack's A.Gain, and a Clip Safe OFF waits until the unit has announced the value of the last A.Gain written to
   the same jack — an announcement of an earlier value does not end it — or for the settle bound counted from that
   A.Gain's send, which is the whole wait where nothing announces it (a write outside a live session). The A.Gain
@@ -1197,7 +1200,8 @@ channel applies the input stage of the jack or source it reads. The plan keeps t
   the A.Gain is put back whichever of the two goes first; with the A.Gain first and 50 ms apart it can still be put
   back; held for the announcement it stays. Compare with device asks every jack and
   source the plan holds instead (`everyInputHolder`).
-- **Read.** A device read reads every jack and every source onto its own node, whether a channel reads it or not.
+- **Read.** A device read reads every jack and every source onto its own node, whether a channel reads it or not,
+  through the control package (`device-read.ts`); a value outside the setting's range is a failed read of that node.
   A jack no channel reads is registered for follow (`planToFollowOnlyAddrs`, `scoped`), so a panel move there takes
   the MIC/LINE node's scoped read; a jack some channel reads follows A.Gain directly, by the instance the notify came
   from. A source's D.Gain is announced by nothing, so the silent park reads the sources the channels read, and a
