@@ -22,6 +22,13 @@ import { defaultPlan } from "../../models/initial-state";
 import { emptyPlan, ensureFixedConnections, setExclusiveConnection, supplyRequiredSources, type Plan } from "../plan";
 import { ref, type ModelId } from "../../models/types";
 
+// Every write and package read lands on the mocked platform (device-io.test-util.ts).
+vi.mock("./device-write", async (importOriginal) =>
+  (await import("./device-io.test-util")).writeThroughVdSet(await importOriginal()),
+);
+vi.mock("./device-read", async (importOriginal) =>
+  (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
+);
 vi.mock("../platform", () => ({ vdGet: vi.fn() }));
 
 import { vdGet } from "../platform";

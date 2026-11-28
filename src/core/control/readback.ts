@@ -45,6 +45,9 @@ import type { PlanPatch, PlanWriteWitness } from "../plan-history";
 import { carriedByOn, readRefusedSwitches, unsentRefusedSwitches } from "../input-lock";
 import type { SwitchSession } from "../input-lock";
 import { vdGet as vdGetLive, vdGetStr as vdGetStrLive } from "../platform";
+import { deviceRead } from "./device-read";
+import { sourceTokenOf } from "./input-targets";
+import { decodeInput, rawOf, type PackageSetting } from "./package-setting";
 import { silentKey } from "./params";
 import type { SilentFamily } from "./params";
 import {
@@ -125,7 +128,6 @@ import {
   vdToEqFreq,
   vdToEqGain,
   vdToFreq,
-  vdToGain,
   vdToHold,
   vdToLevel,
   vdToPan,
@@ -147,6 +149,32 @@ export interface ParamSource {
   /** True for an address the source does not carry and the unit keeps through a load of the
    *  source: a read of it keeps the plan's value. Absent on the live device. */
   keeps?(paramId: number, x: number, y: number): boolean;
+  /** A setting the control package owns (the input stage), at the address given: read from the
+   *  unit with the package's `readSetting` where the source reads the unit. Absent where the
+   *  source answers raws of its own (a settings file), which `readSettingFrom` then decodes with
+   *  the package's codec. */
+  setting?(setting: PackageSetting, paramId: number, x: number, y: number): Promise<number | boolean>;
+}
+
+/** A raw the unit holds that the package's codec refuses: what the package reads as an invalid
+ *  response, worded as the shell words one. */
+function undecodable(paramId: number, x: number, y: number): Error {
+  return new Error(`broker-bad-response: ${paramId}:${x}:${y}`);
+}
+
+/** `setting` at its address from `source`: through the source's own package read where it has
+ *  one, otherwise its raw decoded with the package's codec. */
+async function readSettingFrom(
+  source: ParamSource,
+  setting: PackageSetting,
+  paramId: number,
+  x: number,
+  y: number,
+): Promise<number | boolean> {
+  if (source.setting) return source.setting(setting, paramId, x, y);
+  const value = decodeInput(setting.id, await source.get(paramId, x, y));
+  if (value === undefined) throw undecodable(paramId, x, y);
+  return value;
 }
 
 // Delegating rather than referencing the imports directly: the binding is resolved
@@ -156,7 +184,27 @@ export interface ParamSource {
 const LIVE_SOURCE: ParamSource = {
   get: (paramId, x, y) => vdGetLive(paramId, x, y),
   getStr: (paramId, x, y) => vdGetStrLive(paramId, x, y),
+  setting: (setting, paramId, x, y) => deviceRead(setting, paramId, x, y),
 };
+
+/** A source answering `answer`'s raw where it has one and `source` otherwise, the package's
+ *  settings included: an answered raw decodes with the package's codec. */
+function answering(
+  source: ParamSource,
+  answer: (paramId: number, x: number, y: number) => number | undefined,
+): Pick<ParamSource, "setting"> {
+  if (!source.setting) return {};
+  const inner = source.setting.bind(source);
+  return {
+    setting: async (setting, paramId, x, y) => {
+      const raw = answer(paramId, x, y);
+      if (raw === undefined) return inner(setting, paramId, x, y);
+      const value = decodeInput(setting.id, raw);
+      if (value === undefined) throw undecodable(paramId, x, y);
+      return value;
+    },
+  };
+}
 
 // The source travels as a parameter, not module state: each pass and each reading
 // helper binds its own vdGet / vdGetStr from it, so overlapping passes (a device
@@ -216,6 +264,7 @@ function writeOverlay(source: ParamSource, announced?: ReadonlyMap<number, numbe
     // Numeric only: the flush's name writes go out through a separate string path
     // and are not in `written`.
     getStr: (paramId, x, y) => source.getStr(paramId, x, y),
+    ...answering(source, (paramId, x, y) => announced.get(addrKey(paramId, x, y))),
   };
 }
 
@@ -426,6 +475,7 @@ function sentOverlay(
   if (!sent && !heads?.size) return source;
   const mine = new Map<number, number>();
   if (sent) for (const c of planToCommands(model, plan)) mine.set(cmdAddr(c), c.vdValue);
+  const inner = source.setting?.bind(source);
   return {
     get: async (paramId, x, y) => {
       const addr = addrKey(paramId, x, y);
@@ -437,6 +487,20 @@ function sentOverlay(
       return ours === undefined ? raw : ours;
     },
     getStr: (paramId, x, y) => source.getStr(paramId, x, y),
+    // The package's settings the same way: the unit's value, or the plan's where the unit still
+    // holds what was last sent.
+    ...(inner && {
+      setting: async (setting: PackageSetting, paramId: number, x: number, y: number) => {
+        const addr = addrKey(paramId, x, y);
+        const head = heads?.get(addr);
+        const value = head !== undefined ? decodeInput(setting.id, head) : await inner(setting, paramId, x, y);
+        if (value === undefined) throw undecodable(paramId, x, y);
+        if (head !== undefined || !sent || !sent(paramId, x, y, rawOf(setting.id, value))) return value;
+        const ours = mine.get(addr);
+        const planned = ours === undefined ? undefined : decodeInput(setting.id, ours);
+        return planned === undefined ? value : planned;
+      },
+    }),
   };
 }
 
@@ -726,7 +790,7 @@ export async function applySilentState(
     try {
       plan.nodeParams[node.id] = {
         ...plan.nodeParams[node.id],
-        dGain: await readInputGain(source, address.id, address.instances[0]),
+        dGain: await readInputGain(source, model, node.id, address.id, address.instances[0]!),
       };
       applied++;
     } catch (e) {
@@ -873,20 +937,35 @@ async function readPass(
     attempted.add(node.id);
     // The address being read, so a failure names the unverified mapping it rests on.
     let at: [number, number] = [0, 0];
-    const get = (paramId: number, y: number): Promise<number> => ((at = [paramId, y]), vdGet(paramId, 0, y));
+    // The control package's settings, read through it from the unit (`readSettingFrom`).
+    const read = (setting: PackageSetting, paramId: number, y: number): Promise<number | boolean> => (
+      (at = [paramId, y]),
+      readSettingFrom(source, setting, paramId, 0, y)
+    );
     try {
       const update: Record<string, number | boolean> = {};
       if (base !== undefined) {
         for (const side of ["L", "R"] as const) {
           const j = base + (side === "R" ? 1 : 0);
-          update[jackKey("phantom", side)] = vdToBool(await get(PARAMS.PHANTOM.id, j));
-          update[jackKey("gain", side)] = vdToGain(await get(PARAMS.HA_GAIN.id, j));
-          update[jackKey("clipSafe", side)] = vdToBool(await get(PARAMS.CLIP_SAFE.id, j));
+          const jack = (id: PackageSetting["id"]): PackageSetting => ({
+            model: model.id,
+            id,
+            target: { input: j + 1 },
+          });
+          update[jackKey("phantom", side)] = await read(jack("input.phantom"), PARAMS.PHANTOM.id, j);
+          update[jackKey("gain", side)] = await read(jack("input.gain"), PARAMS.HA_GAIN.id, j);
+          update[jackKey("clipSafe", side)] = await read(jack("input.clip-safe"), PARAMS.CLIP_SAFE.id, j);
           if ((HI_Z_JACKS[model.id] ?? []).includes(j))
-            update[jackKey("hiZ", side)] = vdToBool(await get(PARAMS.HI_Z.id, j));
+            update[jackKey("hiZ", side)] = await read(jack("input.hi-z"), PARAMS.HI_Z.id, j);
         }
       }
-      if (address) update.dGain = vdToGain(await get(address.id, address.instances[0]));
+      const token = sourceTokenOf(node.id);
+      if (address && token)
+        update.dGain = await read(
+          { model: model.id, id: "source.gain", target: { source: token } },
+          address.id,
+          address.instances[0]!,
+        );
       plan.nodeParams[node.id] = { ...plan.nodeParams[node.id], ...update };
       applied++;
     } catch (e) {
@@ -1989,7 +2068,11 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
       // A jack's A.Gain, on the MIC/LINE node that owns the address: the instance names the jack.
       const base = MIC_LINE_JACK_BASE[node];
       if (base === undefined || (y !== base && y !== base + 1)) return false;
-      setNp({ [jackKey("gain", y === base ? "L" : "R")]: vdToGain(raw) });
+      // Decoded as the control package reads the address; a raw it refuses is left to the
+      // node's read.
+      const gain = decodeInput("input.gain", raw);
+      if (gain === undefined) return false;
+      setNp({ [jackKey("gain", y === base ? "L" : "R")]: gain });
       return true;
     }
     case "OUT_FADER":
@@ -2201,9 +2284,17 @@ async function readFxEffectInto(
  *  instances the first one answers for). Shared with the silent-address park, which reads the
  *  D.Gain half of it — a second copy there could decode the same address differently from
  *  the full read and neither would be wrong on its own. */
-async function readInputGain(source: ParamSource, param: number, y: number): Promise<number> {
-  const { vdGet } = readers(source);
-  return vdToGain(await vdGet(param, 0, y));
+async function readInputGain(
+  source: ParamSource,
+  model: DeviceModel,
+  node: string,
+  param: number,
+  y: number,
+): Promise<number> {
+  const token = sourceTokenOf(node);
+  if (!token) throw new Error(`no source token for ${node}`);
+  const setting: PackageSetting = { model: model.id, id: "source.gain", target: { source: token } };
+  return Number(await readSettingFrom(source, setting, param, 0, y));
 }
 
 /**

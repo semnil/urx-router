@@ -9,7 +9,8 @@
 
 import type { DeviceModel } from "../../models/types";
 import type { Plan } from "../plan";
-import { vdGet, vdSet, vdSetStr } from "../platform";
+import { vdGet, vdSetStr } from "../platform";
+import { deviceWrite } from "./device-write";
 import { silentKey, PARAMS } from "./params";
 import type { ParamName, ParamSpec, SilentFamily } from "./params";
 import {
@@ -1304,7 +1305,7 @@ export class LiveSync {
         this.clipSafeHold.sending(c, value, mark);
         this.inFlight.set(k, value);
         try {
-          await vdSet(c.paramId, c.x, c.y, value);
+          await deviceWrite(c, value);
         } catch (e) {
           throw withGuess(e, unverifiedGuessAt(model, c.paramId, c.y));
         } finally {

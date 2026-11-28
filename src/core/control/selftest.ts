@@ -54,7 +54,9 @@ import { parseRef, ref } from "../../models/types";
 import type { Plan } from "../plan";
 import { emptyPlan, PHANTOM_KEYS } from "../plan";
 import { canConnect, isStereoLinkedPair, mirrorLinkedPair, partnerChannel } from "../routing";
-import { stoppedByNotificationsLost, vdConnect, vdDisconnect, vdGet, vdGetStr, vdSet } from "../platform";
+import { stoppedByNotificationsLost, vdConnect, vdDisconnect, vdGet, vdGetStr } from "../platform";
+import { deviceRead } from "./device-read";
+import { deviceWrite } from "./device-write";
 import {
   BUS_TYPE_OPTIONS,
   COMP_EQ_COMP_FIRST,
@@ -1469,6 +1471,9 @@ async function unusedSideCommands(
       return value === COMP_EQ_SSMCS ? COMP_EQ_COMP_FIRST : COMP_EQ_SSMCS;
     },
     getStr: (paramId, x, y) => vdGetStr(paramId, x, y),
+    // The input stage is the unit's own value, read through the control package as every other
+    // read of the unit reads it.
+    setting: (setting, paramId, x, y) => deviceRead(setting, paramId, x, y),
   };
   const shadow = emptyPlan(model.id);
   const read = await applySourceState(model, shadow, otherSide, signal);
@@ -1627,7 +1632,7 @@ async function restoreUnsent(
         try {
           await hold.before(c, want, signal);
           hold.sending(c, want, writeSettle.mark());
-          await vdSet(c.paramId, c.x, c.y, want);
+          await deviceWrite(c, want);
         } catch (e) {
           report.errors.push(`restore ${formatAddrKey(addr)}: ${e instanceof Error ? e.message : String(e)}`);
         }

@@ -37,6 +37,7 @@ import {
   pressOscOn,
   turnOscOn,
   undoTo,
+  deviceReads,
 } from "./main.device.test-util";
 
 /**
@@ -59,7 +60,7 @@ describe("the model the device turns out to be", () => {
     // case that only looked at the text.
     expect(errors(shell)).toEqual([t().status.fetchError(t().error.unknownModel("URX88"))]);
     expect(confirms(shell)).toEqual([]);
-    expect(shell.count("vd_get")).toBe(0);
+    expect(deviceReads(shell)).toBe(0);
     expect($<HTMLSelectElement>("model-picker").value).toBe("URX44V");
   });
 
@@ -115,15 +116,18 @@ describe("the model the device turns out to be", () => {
         ...connectAs("URX44"),
         ...SAVES,
         "plugin:dialog|message": byMessage((m) => !m.includes(RETRY_ASK)),
+        // The unit's own refusal, as the shell words it; the control package writes A.Gain.
         vd_set: (a: Record<string, unknown>) => {
-          if (a.paramId === PARAMS.HA_GAIN.id) throw new Error("device-busy");
+          if (a.paramId === PARAMS.HA_GAIN.id) throw new Error("broker-rejected: 1:0:0 response_code 409");
         },
       }),
     }))!;
     $("btn-write").click();
     await vi.waitFor(() => expect(shell.count("write_text_file")).toBe(1), { timeout: 25_000 });
     const saved = shell.args[shell.invokes.indexOf("write_text_file")] as { contents: string };
-    expect(saved.contents).toContain("- HA_GAIN (unverified mapping jack-axis) — device-busy");
+    expect(saved.contents).toContain(
+      "- HA_GAIN (unverified mapping jack-axis) — broker-rejected: 1:0:0 response_code 409",
+    );
   });
 
   // Taken, the offer has to actually switch — otherwise the read that follows maps the

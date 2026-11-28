@@ -6,6 +6,9 @@
 import type { DeviceModel } from "../../models/types";
 import type { Plan } from "../plan";
 import { refusedBeforeSending, vdGet, vdGetStr, vdSet, vdSetStr } from "../platform";
+import { deviceRead } from "./device-read";
+import { deviceWrite } from "./device-write";
+import { rawOf } from "./package-setting";
 import { PARAMS } from "./params";
 import type { ParamSpec } from "./params";
 import {
@@ -219,9 +222,12 @@ export class RefusedReadingError extends RangeError {
  * One read of a command's address, for a pass that compares the unit with what a plan sends or
  * keeps the unit's value to put back. A reading the setting at that address refuses (an SSMCS
  * internal value outside its set) fails the read with a `RefusedReadingError`, as it does on the
- * way into the plan, so no difference, re-send or restore is built from it.
+ * way into the plan, so no difference, re-send or restore is built from it. A setting the control
+ * package owns (the input stage) is read through it and answered as the raw value it stands for.
  */
 export async function readAddressOf(command: VdCommand): Promise<number> {
+  if (command.setting)
+    return rawOf(command.setting.id, await deviceRead(command.setting, command.paramId, command.x, command.y));
   const value = await vdGet(command.paramId, command.x, command.y);
   const refusal = ssmcsInternalReadRefusal(command.name, value);
   if (refusal !== null) throw new RefusedReadingError(value, refusal);
@@ -372,7 +378,7 @@ export async function sendCommands(
     onSending?.(command);
     let outcome: SendOutcome;
     try {
-      await vdSet(command.paramId, command.x, command.y, command.vdValue);
+      await deviceWrite(command, command.vdValue);
       outcome = outcomeOf(command, "accepted");
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);

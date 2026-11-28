@@ -442,6 +442,16 @@ carries a one-line map of the same directories and points here.
       encode / decode (2 × the stereo position, plus 1 for R) and `LcdEchoes`, which tells the unit's answer
       to the app's own write from a selection made on the panel. `main.ts` reads the selection at a Live-sync
       start, takes its notifies through the follow `intercept`, and writes it from `switchSide`
+    - `device-write.ts` the one funnel every parameter write goes through (`sendCommands`, Live sync's
+      flush): a command the control package owns (`VdCommand.setting`, the input stage) is written with
+      the package's `writeSetting` over the shell's transport after the page's own holds, its failure
+      worded and marked as `vdSet`'s; every other goes out as `vdSet`. The self-test's write-back
+      goes through it too. `device-read.ts` is the read beside it: the readback, and the converge's
+      reading of a command's address (`readAddressOf`), read an input-stage setting from the unit with
+      the package's `readSetting`, its failure worded as `vdGet`'s, while the readback's overlays and a
+      settings file answer what they hold.
+      `package-setting.ts` is the setting a command carries and the package's codec for the raw value
+      kept beside it, which a settings file's raw reading is decoded with
     - `input-targets.ts` the control package's targets for the input stage: the numbered jack of a
       MIC/LINE input node's side, and the source token of a digital input source node. The plan keeps the
       values on those nodes; the package addresses them by jack and token

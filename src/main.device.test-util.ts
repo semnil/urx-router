@@ -193,6 +193,82 @@ export async function invoked(shell: TauriShell, cmd: string, n = 1, timeout = 2
   );
 }
 
+/** One parameter write the shell received, read the same whichever way it went: `vd_set`, or a
+ *  numeric write the control package sent (`vd_package_request`, whose address and value are text). */
+export interface DeviceWrite {
+  readonly paramId: number;
+  readonly x: number;
+  readonly y: number;
+  readonly value: number;
+}
+
+/** The write invocation `i` of the shell carried, or null for any other invocation. */
+export function deviceWriteAt(shell: TauriShell, i: number): DeviceWrite | null {
+  const cmd = shell.invokes[i];
+  const a = shell.args[i] as Record<string, unknown> | undefined;
+  if (cmd === "vd_set" || (cmd === "vd_package_request" && a?.method === "setNumeric")) {
+    return { paramId: Number(a?.paramId), x: Number(a?.x), y: Number(a?.y), value: Number(a?.value) };
+  }
+  return null;
+}
+
+/** The parameter read the shell received at invocation `i`, whichever way it went: `vd_get`, or a
+ *  read the control package sent (`vd_package_request` of `getNumeric`, the input stage). */
+export function deviceReadAt(shell: TauriShell, i: number): { paramId: number; x: number; y: number } | null {
+  const cmd = shell.invokes[i];
+  const a = shell.args[i] as Record<string, unknown> | undefined;
+  if (cmd === "vd_get" || (cmd === "vd_package_request" && a?.method === "getNumeric")) {
+    return { paramId: Number(a?.paramId), x: Number(a?.x), y: Number(a?.y) };
+  }
+  return null;
+}
+
+/** Whether the shell received a read of `paramId` (at `y`, when given) from invocation `from` on. */
+export function readFromDevice(shell: TauriShell, paramId: number, from = 0, y?: number): boolean {
+  return shell.invokes.some((_, i) => {
+    if (i < from) return false;
+    const r = deviceReadAt(shell, i);
+    return r !== null && r.paramId === paramId && (y === undefined || r.y === y);
+  });
+}
+
+/** The parameter reads the shell has received from invocation `from` on, whichever way they went
+ *  (`deviceReadAt`). */
+export function deviceReads(shell: TauriShell, from = 0): number {
+  return shell.invokes.filter((_, i) => i >= from && deviceReadAt(shell, i) !== null).length;
+}
+
+/** The invocation index of the last parameter read the shell received either way, or -1. */
+export function lastDeviceRead(shell: TauriShell): number {
+  for (let i = shell.invokes.length - 1; i >= 0; i--) if (deviceReadAt(shell, i) !== null) return i;
+  return -1;
+}
+
+/** Every parameter write the shell received, in order, whichever way it went (`deviceWriteAt`). */
+export function deviceWriteLog(shell: TauriShell): DeviceWrite[] {
+  return shell.invokes.flatMap((_, i) => deviceWriteAt(shell, i) ?? []);
+}
+
+/** The parameter writes the shell has received, whichever way they went: `vd_set`, or a write
+ *  the control package sent (`vd_package_request` of a set method, the input stage). */
+export function deviceWrites(shell: TauriShell): number {
+  return shell.invokes.filter(
+    (cmd, i) =>
+      cmd === "vd_set" ||
+      (cmd === "vd_package_request" && String((shell.args[i] as { method?: unknown })?.method).startsWith("set")),
+  ).length;
+}
+
+/** Wait until the shell has received `n` parameter writes either way (`deviceWrites`). */
+export async function wroteToDevice(shell: TauriShell, n = 1, timeout = 25_000): Promise<void> {
+  await vi.waitFor(
+    () => {
+      if (deviceWrites(shell) < n) throw new Error(`${deviceWrites(shell)} writes, want ${n}`);
+    },
+    { timeout, interval: 20 },
+  );
+}
+
 export const live = (): HTMLButtonElement => document.getElementById("btn-live") as HTMLButtonElement;
 /** A fetch's own finally has run: it puts the button's label back. */
 export const fetchEnded = (): Promise<void> =>

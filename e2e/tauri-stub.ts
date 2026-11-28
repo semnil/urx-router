@@ -11,6 +11,8 @@ declare global {
     __urxAnswerLater: AnswerLater;
     /** Every command whose answer the queue has handed the app on this page, in the order handed. */
     __urxAnswered: string[];
+    /** Answers one of the control package's calls (`installPackageCalls`). */
+    __urxPackageCall: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
   }
 }
 
@@ -58,6 +60,45 @@ export function installAnswerQueue(): void {
         (e: unknown) => queue(ticket, cmd, () => reject(e)),
       );
     });
+  };
+}
+
+/**
+ * The control package's calls (`src/core/package-transport.ts`), answered the same way by every
+ * Tauri stub: a request is the `vd_get` / `vd_set` it stands for, sent back through the page's
+ * own `__TAURI_INTERNALS__.invoke` so every hold, record, answer order and latency the stub
+ * applies to those applies to it, and answered as the shell's K34 record; the package's other
+ * calls succeed. Installed as an init script of its own beside each stub, like the answer
+ * queue, and looked up when a command is sent: a stub's invoke hands every `vd_package_*`
+ * command to `window.__urxPackageCall`.
+ */
+export function installPackageCalls(): void {
+  const w = window as unknown as {
+    __urxPackageCall?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+    __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> };
+  };
+  if (w.__urxPackageCall) return;
+  w.__urxPackageCall = (cmd, args) => {
+    if (cmd !== "vd_package_request")
+      return Promise.resolve(cmd === "vd_package_cancel" || cmd === "vd_package_finish" ? null : true);
+    const write = args?.method === "setNumeric";
+    const address = { paramId: Number(args?.paramId), x: Number(args?.x), y: Number(args?.y) };
+    return w.__TAURI_INTERNALS__
+      .invoke(write ? "vd_set" : "vd_get", write ? { ...address, value: Number(args?.value) } : address)
+      .then(
+        (value) => ({
+          record: write
+            ? { kind: "success", value: null, evidence: { state: "accepted" } }
+            : { kind: "success", value: String(value), evidence: { state: "read" } },
+        }),
+        () => ({
+          record: {
+            kind: "failure",
+            failure: { kind: "cause", code: write ? "device_rejected" : "response_timeout", phase: "response" },
+            evidence: write ? { state: "rejected", responseCode: "0" } : { state: "unconfirmed" },
+          },
+        }),
+      );
   };
 }
 
@@ -185,6 +226,7 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
   // instead of hardcoding a version that drifts and trips the mismatch dialog.
   const firmware = opts.firmware === undefined ? SUPPORTED_SYSTEM_FIRMWARE : opts.firmware;
   await page.addInitScript(installAnswerQueue);
+  await page.addInitScript(installPackageCalls);
   await page.addInitScript(
     (o: DeviceStubOptions) => {
       localStorage.setItem("urx-lang", "en");
@@ -326,6 +368,8 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
           onmessage: (data: unknown) => void = () => {};
         },
         invoke: (cmd: string, args?: Record<string, unknown>) => {
+          // The control package's calls, answered as every stub answers them (`installPackageCalls`).
+          if (cmd.startsWith("vd_package_")) return window.__urxPackageCall(cmd, args);
           if (w.__urxRefuseCommands.includes(cmd)) return Promise.reject(new Error(`stub: ${cmd} refused`));
           if (cmd === "plugin:dialog|message") {
             dialogs.push(String(args?.message ?? ""));

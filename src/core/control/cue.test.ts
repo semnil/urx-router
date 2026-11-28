@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Every write and package read lands on the mocked platform (device-io.test-util.ts).
+vi.mock("./device-write", async (importOriginal) =>
+  (await import("./device-io.test-util")).writeThroughVdSet(await importOriginal()),
+);
+vi.mock("./device-read", async (importOriginal) =>
+  (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
+);
 vi.mock("../platform", () => ({ vdGet: vi.fn(), vdSet: vi.fn() }));
 
 import { getModel } from "../../models";

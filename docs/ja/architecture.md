@@ -406,6 +406,13 @@ flowchart TD
       符号化・復号 (ステレオ位置 × 2、R なら +1) と、アプリ自身の書込への実機の応答をパネルでの選択と見分ける
       `LcdEchoes`。`main.ts` がライブ同期の開始時に選択を読み、その通知を follow の `intercept` で受け、
       `switchSide` から書く
+    - `device-write.ts` パラメータの書き込みが全て通る 1 本の口 (`sendCommands`・ライブ同期の flush)。
+      control パッケージが持つ命令 (`VdCommand.setting`、入力段) は、ページ自身の止めを通った後、パッケージの
+      `writeSetting` でシェルの経路の上に書き、失敗は `vdSet` と同じ文と印にする。それ以外は `vdSet` で送る。
+      self-test の書き戻しも、ここを通る。`device-read.ts` はその隣の読み取り。読み戻し (readback) と、
+      収束が命令のアドレスを読む口 (`readAddressOf`) は、入力段の設定を実機からパッケージの `readSetting` で
+      読み、失敗は `vdGet` と同じ文にする。読み戻しの重ね (overlay) と設定ファイルは、持っている値を答える。`package-setting.ts` は命令が持つ設定と、その横に持つ生の値のための
+      パッケージのコーデックで、設定ファイルの生の値もこれで復号する
     - `input-targets.ts` 入力段の control パッケージの対象。MIC/LINE の入力ノードの左右が何番のジャックか、
       デジタル入力源のノードがどの源のトークンか。プランは値をそのノードに持ち、パッケージはジャックとトークンで
       名指す

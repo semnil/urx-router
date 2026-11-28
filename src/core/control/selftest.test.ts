@@ -5,6 +5,13 @@ import { defaultPlan } from "../../models/initial-state";
 
 // runSelfTest drives the device through platform connect/get/set/disconnect, so
 // mock those with a faithful in-memory device: vdSet stores, vdGet reads back.
+// Every write and package read lands on the mocked platform (device-io.test-util.ts).
+vi.mock("./device-write", async (importOriginal) =>
+  (await import("./device-io.test-util")).writeThroughVdSet(await importOriginal()),
+);
+vi.mock("./device-read", async (importOriginal) =>
+  (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
+);
 vi.mock("../platform", async (importOriginal) => ({
   // How a stop the loss of the connection's notifications made is told apart, as the bridge says it.
   NOTIFICATIONS_LOST: (await importOriginal<typeof import("../platform")>()).NOTIFICATIONS_LOST,
@@ -39,6 +46,8 @@ import {
   vdSetStr,
 } from "../platform";
 import type { ParamUpdate } from "../platform";
+import { deviceRead } from "./device-read";
+import { deviceWrite } from "./device-write";
 import {
   auditUnverified,
   channelControl,
@@ -343,6 +352,37 @@ describe("runSelfTest writing back a jack no channel reads", () => {
     );
     expect(offs.length, "the premise: Clip Safe OFF was written").toBeGreaterThan(0);
     expect(offs.filter((o) => !o.gainAnnounced)).toEqual([]);
+  }, 60_000);
+});
+
+// A jack's settings are the control package's, so every read and write a run makes of them goes
+// through the device-I/O funnels and from there through the package: the capture, the side of
+// each strip the unit is not using, the converge's checks, and the write-back.
+describe("runSelfTest reaching a jack through the funnels", () => {
+  it("reads and writes each jack's A.Gain through the funnels, carrying its package setting", async () => {
+    const seed = defaultPlan("URX44V");
+    seed.connections = seed.connections.filter((c) => !c.from.startsWith("in.micline"));
+    installMockDevice(seed);
+    vi.mocked(deviceWrite).mockClear();
+    vi.mocked(deviceRead).mockClear();
+
+    const report = await runSelfTest(model, 0);
+
+    expect(report.diag.unrestorable, "the premise: the self-test writes the jack back itself").toEqual(
+      expect.arrayContaining(["HA_GAIN 1:0:0"]),
+    );
+    const sent = vi.mocked(vdSet).mock.calls.filter(([id, , y]) => id === PARAMS.HA_GAIN.id && y === 0).length;
+    const funneled = vi
+      .mocked(deviceWrite)
+      .mock.calls.filter(([c]) => c.paramId === PARAMS.HA_GAIN.id && c.y === 0 && c.setting?.id === "input.gain");
+    expect(sent, "the premise: the jack's A.Gain was written").toBeGreaterThan(0);
+    expect(funneled.length).toBe(sent);
+    const asked = vi.mocked(vdGet).mock.calls.filter(([id, , y]) => id === PARAMS.HA_GAIN.id && y === 0).length;
+    const read = vi
+      .mocked(deviceRead)
+      .mock.calls.filter(([setting, id, , y]) => id === PARAMS.HA_GAIN.id && y === 0 && setting.id === "input.gain");
+    expect(asked, "the premise: the jack's A.Gain was read").toBeGreaterThan(0);
+    expect(read.length).toBe(asked);
   }, 60_000);
 });
 

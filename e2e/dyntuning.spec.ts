@@ -3,7 +3,7 @@ import { drag, port, selectWire, wire } from "./graph-helpers";
 import { panelHeight, pickBand, pickPlot, screenBox, steadySliderTracks } from "./dyn-helpers";
 import { chooseOption } from "./choose-option";
 import { insertFxSection, openInsertFxSection } from "./insert-fx-section";
-import { answerTimingOf, installAnswerQueue } from "./tauri-stub";
+import { answerTimingOf, installAnswerQueue, installPackageCalls } from "./tauri-stub";
 
 // Channel tuning screens (GATE / COMP / EQ). The meter half needs a live session,
 // which is desktop-only, so this spec stubs the Tauri IPC bridge before boot — and
@@ -116,6 +116,7 @@ const openFromInspector = async (page: Page, id: string, kind: keyof typeof SECT
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(installAnswerQueue);
+  await page.addInitScript(installPackageCalls);
   await page.addInitScript(() => {
     localStorage.setItem("urx-lang", "en");
     localStorage.setItem("urx-theme", "dark");
@@ -185,6 +186,8 @@ test.beforeEach(async ({ page }) => {
     const internals = {
       Channel,
       invoke: (cmd: string, args: Record<string, unknown>): Promise<unknown> => {
+        // The control package's calls, answered as every stub answers them (`installPackageCalls`).
+        if (cmd.startsWith("vd_package_")) return window.__urxPackageCall(cmd, args);
         switch (cmd) {
           case "experimental_enabled":
           case "self_test_requested":

@@ -26,6 +26,7 @@ import {
   confirms,
   errors,
   connectAs,
+  deviceReads,
 } from "./main.device.test-util";
 
 describe("Compare with device", () => {
@@ -263,7 +264,7 @@ describe("the device self-test", () => {
       timeout: 25_000,
     });
     expect(shell.count("vd_set")).toBe(0);
-    expect(shell.count("vd_get")).toBe(0);
+    expect(deviceReads(shell)).toBe(0);
   });
 
   // A capture that missed CH 1's strip missed the heads on it, and putting one of those back

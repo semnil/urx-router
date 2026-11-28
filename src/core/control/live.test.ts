@@ -11,6 +11,13 @@ import { PlanWriteWitness, clonePlanState } from "../plan-history";
 // than a stand-in (the cadence pin below): a scoped pass reads names too.
 // vdParamsSubscribe is here for the cases that put the follow layer on top of the session,
 // where the notify stream is what a case delivers.
+// Every write and package read lands on the mocked platform (device-io.test-util.ts).
+vi.mock("./device-write", async (importOriginal) =>
+  (await import("./device-io.test-util")).writeThroughVdSet(await importOriginal()),
+);
+vi.mock("./device-read", async (importOriginal) =>
+  (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
+);
 vi.mock("../platform", async (importOriginal) => ({
   vdSet: vi.fn(),
   vdSetStr: vi.fn(),
@@ -460,7 +467,7 @@ describe("LiveSync sideEffect converge", () => {
       .mocked(vdSet)
       .mock.calls.filter(([id]) => id === 9)
       .map(([, , , v]) => v);
-    expect(sent, "AUX's D.Gain goes out as the unit holds it").toEqual([1000, 1000]);
+    expect(sent, "AUX's D.Gain goes out once, as the unit holds it").toEqual([1000]);
     expect(plan.nodeParams["in.aux"]?.dGain).toBe(10);
   });
 
@@ -489,7 +496,7 @@ describe("LiveSync sideEffect converge", () => {
         .mock.calls.filter(([id]) => id === 9)
         .map(([, , , v]) => v),
       "the positive control: the edit went out",
-    ).toEqual([600, 600]);
+    ).toEqual([600]);
   });
 
   // …and how MANY parks such a flush takes. The two calls are guarded independently — the

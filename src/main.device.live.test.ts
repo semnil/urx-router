@@ -48,6 +48,9 @@ import {
   oscFace,
   undoTo,
   flowInvokes,
+  wroteToDevice,
+  deviceReads,
+  lastDeviceRead,
 } from "./main.device.test-util";
 
 describe("the live session", () => {
@@ -75,9 +78,9 @@ describe("the live session", () => {
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 10_000 });
     await invoked(shell, "vd_disconnect");
     expect(errors(shell)).toEqual([t().status.liveError(t().error.shell.deviceLost)]);
-    const reads = shell.count("vd_get");
+    const reads = deviceReads(shell);
     await new Promise((r) => setTimeout(r, 2_000));
-    expect(shell.count("vd_get"), "the watch stopped with the session").toBe(reads);
+    expect(deviceReads(shell), "the watch stopped with the session").toBe(reads);
 
     lost.on = false;
     live().click();
@@ -378,17 +381,17 @@ describe("the live session", () => {
     const before = slider().getAttribute("aria-valuenow");
     slider().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
     expect(slider().getAttribute("aria-valuenow")).not.toBe(before);
-    await invoked(shell, "vd_set", 1); // the edit reached the unit
+    await wroteToDevice(shell, 1); // the edit reached the unit (an A.Gain: through the control package)
 
     // A scoped param's notify makes the settle re-read the owner node. The channel is
     // taken from the subscribe's own arguments rather than by position, so a second
     // channel opening beside it cannot silently redirect this.
     const at = shell.invokes.indexOf("vd_params_subscribe");
     const { channel } = shell.args[at] as { channel: { onmessage: (d: unknown) => void } };
-    const readsBefore = shell.count("vd_get");
+    const readsBefore = deviceReads(shell);
     channel.onmessage([{ param_id: 26, x: 0, y: 0, value: 40 }]); // CH1 HPF freq
     await shell.delivered();
-    await vi.waitFor(() => expect(shell.count("vd_get")).toBeGreaterThan(readsBefore), { timeout: 20_000 });
+    await vi.waitFor(() => expect(deviceReads(shell)).toBeGreaterThan(readsBefore), { timeout: 20_000 });
 
     // Let the read and its coalesced reflect finish, or the chord below meets the
     // busy refusal and the case would be measuring the gate instead.
@@ -726,7 +729,7 @@ describe("the live session", () => {
       // wait the read dies at its next one, on a link taken out from under it — the same
       // half-filled document abandoning it would have left, reported nowhere, since the
       // session is already down and stopLiveOnError returns on that.
-      expect(shell.invokes.lastIndexOf("vd_disconnect")).toBeGreaterThan(shell.invokes.lastIndexOf("vd_get"));
+      expect(shell.invokes.lastIndexOf("vd_disconnect")).toBeGreaterThan(lastDeviceRead(shell));
     } finally {
       warn.mockRestore();
     }
@@ -792,13 +795,13 @@ describe("the live session", () => {
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
     // The session's own starting read, which is what a WHOLE-device sweep costs. The
     // control for the count below, taken from this run rather than written down.
-    const sweep = shell.count("vd_get");
+    const sweep = deviceReads(shell);
 
     // A rate notify escalates to a whole-device reconcile. Hold its first channel's
     // HPF read until the plan is replaced, then let the abort reach the next boundary.
     const read = gate(PARAMS.HPF_ON.id, 0);
     read.arm();
-    const before = shell.count("vd_get");
+    const before = deviceReads(shell);
     notifyRate(shell, { hold: read.take });
     try {
       await vi.waitFor(() => expect(read.held()).toBe(true), { timeout: 25_000 });
@@ -810,7 +813,7 @@ describe("the live session", () => {
     // Not zero: the readback checks the signal at group boundaries, so reads already on
     // the wire still land. Against the sweep, though, an abandoned read is a fraction of
     // one left running — which is what the count says and an exact figure could not.
-    expect(shell.count("vd_get") - before).toBeLessThan(sweep / 2);
+    expect(deviceReads(shell) - before).toBeLessThan(sweep / 2);
     expect(statusText()).toBe(t().status.newPlan);
   });
 

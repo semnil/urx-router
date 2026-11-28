@@ -570,6 +570,16 @@ export function untilHandedOn(fetch: number | undefined, epoch: number): Promise
   return handedOn(fetch, epoch);
 }
 
+/**
+ * The page's own refusal of a write, as `vdSet` makes it, or null when the page lets writes through:
+ * what the control package's writes pass first, so a refusal reads the same whichever way a write goes.
+ */
+export function pageWriteRefusal(): Promise<never> | null {
+  if (writesLost()) return lostWrite();
+  if (writesHeld) return heldWrite();
+  return null;
+}
+
 /** Set one parameter instance to an absolute broker value. */
 export function vdSet(paramId: number, x: number, y: number, value: number): Promise<void> {
   if (writesLost()) return lostWrite();

@@ -37,13 +37,13 @@ import {
   RETRY_ASK,
   SAVES,
   WRITE_ASK,
+  deviceWriteLog,
+  deviceWrites,
 } from "./main.device.test-util";
 
 const LOCK = `${PARAMS.CONSOLE_LOCK.id}/0/0`;
 const writesTo = (shell: TauriShell, paramId: number): number[] =>
-  shell.invokes.flatMap((cmd, i) =>
-    cmd === "vd_set" && shell.args[i]?.paramId === paramId ? [shell.args[i]!.value as number] : [],
-  );
+  deviceWriteLog(shell).flatMap((w) => (w.paramId === paramId ? [w.value] : []));
 const announceLock = (shell: TauriShell, value: number): void =>
   notifyChannel(shell).onmessage([{ param_id: PARAMS.CONSOLE_LOCK.id, x: 0, y: 0, value }]);
 const up = async (): Promise<void> => {
@@ -569,7 +569,7 @@ describe("Console Lock and a write outside a session", () => {
     await invoked(shell, "vd_disconnect");
     expect(errors(shell)).toEqual([t().error.consoleLocked]);
     expect(confirms(shell).filter((m) => m.includes(WRITE_ASK))).toEqual([]);
-    expect(shell.count("vd_set") + shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
     // The registration it made to watch for the lock is let go with the connection.
     expect(shell.count("vd_params_unsubscribe")).toBe(1);
   });
@@ -659,7 +659,7 @@ describe("Console Lock and a write outside a session", () => {
       $("btn-write").click();
       await invoked(shell, "vd_disconnect");
       expect(statusText()).toBe(stop === "lock" ? t().status.writeLocked(0) : t().status.writeLost(0));
-      expect(shell.count("vd_set") + shell.count("vd_set_str")).toBe(0);
+      expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
     },
   );
 
@@ -680,7 +680,7 @@ describe("Console Lock and a write outside a session", () => {
     expect(names, "the premise: the names were being read").toBeGreaterThanOrEqual(3);
     expect(confirms(shell), "no write is offered").toEqual([]);
     expect(statusText()).toBe(t().status.writeLost(0));
-    expect(shell.count("vd_set") + shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
   });
 
   // The shell holds a write once the unit has announced Console Lock, before the page has taken
@@ -768,7 +768,7 @@ describe("Console Lock and a write outside a session", () => {
     await invoked(shell, "vd_disconnect");
     expect(confirms(shell), "not even the firmware question").toEqual([]);
     expect(statusText()).toBe(LOST_BEFORE_COUNT);
-    expect(shell.count("vd_set") + shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
     expect(errors(shell)).toEqual([]);
   });
 
@@ -820,7 +820,7 @@ describe("Console Lock and a write outside a session", () => {
     expect(statusText()).toBe(stop === "lock" ? t().status.consoleLockedStopped : LOST_BEFORE_COUNT);
     expect(errors(shell), "neither the failure nor a lock at the start in the stop's place").toEqual([]);
     expect(confirms(shell)).toEqual([]);
-    expect(shell.count("vd_set") + shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
   });
 
   // The other writes outside a session end the same way on a stop heard while their watch registers,
@@ -922,7 +922,7 @@ describe("Console Lock and a write outside a session", () => {
       // so the line says what it sent.
       if (question === "firmware") expect(statusText()).toBe(LOST_BEFORE_COUNT);
       else expect(statusText()).toBe(t().status.writeLost(0));
-      expect(shell.count("vd_set") + shell.count("vd_set_str")).toBe(0);
+      expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
       expect(errors(shell)).toEqual([]);
     },
   );
@@ -948,7 +948,7 @@ describe("Console Lock and a write outside a session", () => {
     expect(failed, "the premise: the question failed after the loss").toBe(true);
     expect(statusText()).toBe(t().status.writeLost(0));
     expect(errors(shell), "the failure is not raised in the stop's place").toEqual([]);
-    expect(shell.count("vd_set") + shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
   });
 
   it("leaves the plan's rate when the notifications are lost while Write to device asks which rate", SLOW, async () => {
@@ -963,7 +963,7 @@ describe("Console Lock and a write outside a session", () => {
     await invoked(shell, "vd_disconnect");
     expect($<HTMLSelectElement>("rate-picker").value, "the plan keeps its rate").toBe(rate);
     expect(statusText()).toBe(t().status.writeLost(0));
-    expect(shell.count("vd_set") + shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
     expect(errors(shell)).toEqual([]);
   });
 

@@ -196,8 +196,10 @@ Follow USB is on. The **URX44** reuses the URX44V control map verbatim (the only
 hardware difference is the HDMI input, which is not routed by default), so it is
 expected to match but has not been verified on hardware. On the URX44 the input
 stage is written per MIC/LINE jack and per digital source at the addresses the
-URX44V uses; which jack each address reaches and which source each D.Gain address
-feeds are registered as unverified mappings (`jack-axis`, `dgain-source`). A read or
+URX44V uses, each source's D.Gain at the one instance written there; which jack each
+address reaches, which source each D.Gain address feeds, and that the unit carries
+that write to the source's other instance are registered as unverified mappings
+(`jack-axis`, `dgain-source`). A read or
 write that fails at one of those addresses names the mapping, and the self-test says
 it cannot settle them and what would. The link between a stereo channel's displayed
 side and the unit's LCD selection uses the URX44V numbering there, registered as

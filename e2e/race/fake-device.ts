@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 import { FAKE_LAUNCH_FLAGS_OFF } from "./fake-flags";
 import type { Locator, Page } from "@playwright/test";
-import { installAnswerQueue } from "../tauri-stub";
+import { installAnswerQueue, installPackageCalls } from "../tauri-stub";
 import { getModel } from "../../src/models";
 import { defaultPlan } from "../../src/models/initial-state";
 import type { ModelId } from "../../src/models/types";
@@ -324,6 +324,7 @@ export async function installFake(page: Page, opts: InstallOptions = {}): Promis
   // On the CONTEXT, not the page: MIDI control is a second window, which is a second
   // page here, and it needs the same bridge before its bundle resolves.
   await page.context().addInitScript(installAnswerQueue);
+  await page.context().addInitScript(installPackageCalls);
   await page.context().addInitScript(
     ([config, storage, flagsOff]: [FakeConfig, Record<string, string>, string[]]) => {
       localStorage.setItem("urx-lang", "en");
@@ -1227,6 +1228,8 @@ export async function installFake(page: Page, opts: InstallOptions = {}): Promis
           return id;
         },
         invoke: (cmd: string, args?: Record<string, unknown>) => {
+          // The control package's calls, answered as every stub answers them (`installPackageCalls`).
+          if (cmd.startsWith("vd_package_")) return window.__urxPackageCall(cmd, args);
           // listenEvent wraps the handler so it receives `{ payload }`; store the
           // resolved callback per event name so pushMenu / a drop can fire it.
           if (cmd === "plugin:event|listen") {

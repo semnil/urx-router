@@ -41,6 +41,11 @@ export function holderOfJack(jack: number): { nodeId: string; side: "L" | "R" } 
   return undefined;
 }
 
+/** Every digital input source node with its source token. */
+export function sourceNodes(): readonly (readonly [string, SourceToken])[] {
+  return Object.entries(SOURCE_TOKEN);
+}
+
 /** The source token of a digital input source node, or undefined for any other node. */
 export function sourceTokenOf(nodeId: string): SourceToken | undefined {
   return SOURCE_TOKEN[nodeId];

@@ -17,6 +17,13 @@ const h = vi.hoisted(() => ({
   failNext: false,
 }));
 
+// Every write and package read lands on the mocked platform (device-io.test-util.ts).
+vi.mock("./device-write", async (importOriginal) =>
+  (await import("./device-io.test-util")).writeThroughVdSet(await importOriginal()),
+);
+vi.mock("./device-read", async (importOriginal) =>
+  (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
+);
 vi.mock("../platform", () => ({
   // Awaited by DeviceFollow, so a failed registration stops the session rather
   // than leaving it blind to device-side edits.

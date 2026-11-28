@@ -5,6 +5,13 @@ import { emptyPlan, ensureFixedConnections, setExclusiveConnection, type Plan } 
 // client.ts drives the device through platform.vdGet / vdSet (numbers) and
 // vdGetStr / vdSetStr (the CH SETTING names), so mock those four: the rest of
 // platform.ts (file IO, dialogs) is untouched here.
+// Every write and package read lands on the mocked platform (device-io.test-util.ts).
+vi.mock("./device-write", async (importOriginal) =>
+  (await import("./device-io.test-util")).writeThroughVdSet(await importOriginal()),
+);
+vi.mock("./device-read", async (importOriginal) =>
+  (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
+);
 vi.mock("../platform", async (importOriginal) => ({
   vdGet: vi.fn(),
   vdSet: vi.fn(),
