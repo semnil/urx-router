@@ -8,6 +8,7 @@ import * as platform from "../platform";
 import { readAddressOf } from "./client";
 import { deviceRead } from "./device-read";
 import { deviceWrite, writeErrorOf } from "./device-write";
+import shared from "../package-records.fixture.json";
 import type { PackageSetting } from "./package-setting";
 
 type Args = Record<string, unknown>;
@@ -118,6 +119,43 @@ describe("writeErrorOf", () => {
   it("passes on an error that is no operation failure as it is", () => {
     const error = new Error("other");
     expect(writeErrorOf(error, "1:0:0")).toBe(error);
+    expect(writeErrorOf("text", "1:0:0").message).toBe("text");
+  });
+
+  /** A record of the shared fixture the shell builds (package-records.fixture.json), by its case. */
+  const recorded = (name: string): unknown => shared.find((r) => r.case === name)!.record;
+
+  // Every failure the shell's package link answers a write with, worded and marked as vdSet's.
+  it.each([
+    ["a send past its deadline", "broker-timeout: sending 1:0:1", false],
+    ["a write held at admission", "broker-io: 1:0:1 refused locally", true],
+    ["an argument refused at validation", "broker-bad-response: 1:0:1 could not be framed", true],
+    ["a link lost while sending", "broker-closed", false],
+    ["an accepted write overflowing at delivery", "broker-io: notification_overflow", false],
+  ])("words %s as vdSet's", async (name, text, notSent) => {
+    installShell({ vd_package_request: () => ({ record: recorded(name) }), ...quiet });
+    const error = (await deviceWrite({ paramId: 1, x: 0, y: 1, setting: gain }, 1200).catch(
+      (e: unknown) => e,
+    )) as Error;
+    expect(error.message).toBe(text);
+    expect(platform.refusedBeforeSending(error)).toBe(notSent);
+  });
+
+  // A write the shell held for Console Lock lands after the page has handed the announcement on,
+  // so the page's own hold is set by the time the refusal is worded.
+  it("words a write the shell held for Console Lock as the page's own hold", async () => {
+    installShell({
+      vd_package_request: () => {
+        platform.holdDeviceWrites(true);
+        return { record: recorded("a write held at admission") };
+      },
+      ...quiet,
+    });
+    const error = (await deviceWrite({ paramId: 1, x: 0, y: 1, setting: gain }, 1200).catch(
+      (e: unknown) => e,
+    )) as Error;
+    expect(error.message).toMatch(new RegExp(`^${platform.WRITES_HELD}:`));
+    expect(platform.refusedBeforeSending(error)).toBe(true);
   });
 });
 
