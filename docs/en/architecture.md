@@ -442,6 +442,9 @@ carries a one-line map of the same directories and points here.
       encode / decode (2 × the stereo position, plus 1 for R) and `LcdEchoes`, which tells the unit's answer
       to the app's own write from a selection made on the panel. `main.ts` reads the selection at a Live-sync
       start, takes its notifies through the follow `intercept`, and writes it from `switchSide`
+    - `input-targets.ts` the control package's targets for the input stage: the numbered jack of a
+      MIC/LINE input node's side, and the source token of a digital input source node. The plan keeps the
+      values on those nodes; the package addresses them by jack and token
     - `sends-target.ts` HOME's [Sends] destination, the destination the unit's side menu shows: the
       packed encode / decode (STEREO, FX 1, FX 2, MIX 1, MIX 2) and its read and write.
       `encodeSendsTarget` answers nothing for FX 2 above 96 kHz, a value the unit takes over the link

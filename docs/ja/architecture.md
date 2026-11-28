@@ -406,6 +406,9 @@ flowchart TD
       符号化・復号 (ステレオ位置 × 2、R なら +1) と、アプリ自身の書込への実機の応答をパネルでの選択と見分ける
       `LcdEchoes`。`main.ts` がライブ同期の開始時に選択を読み、その通知を follow の `intercept` で受け、
       `switchSide` から書く
+    - `input-targets.ts` 入力段の control パッケージの対象。MIC/LINE の入力ノードの左右が何番のジャックか、
+      デジタル入力源のノードがどの源のトークンか。プランは値をそのノードに持ち、パッケージはジャックとトークンで
+      名指す
     - `sends-target.ts` HOME の [Sends] の Send 先。本体のサイドメニューが表示する Send 先: 詰めた値の
       符号化・復号 (STEREO・FX 1・FX 2・MIX 1・MIX 2) と、その読み書き。`encodeSendsTarget` は
       96 kHz を超えるレートの FX 2 には値を返さない (本体は接続越しの書込を受け付けるが、本体自身の一覧はその
