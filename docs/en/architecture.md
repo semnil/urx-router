@@ -836,7 +836,9 @@ carries a one-line map of the same directories and points here.
   so a resend Tauri makes after the page could not read a reply is answered from it and reaches the unit no second
   time; the page sends with every call — a request, an adoption, a report, a terminate, a cancel, a finish — the
   oldest ticket it may still name and the oldest owner it has not finished, and the shell keeps no record below
-  either: settled tickets and finished owners above them are kept as
+  either; an operation's calls go to the connection it was made on, so once a call settles the connection the page
+  follows is sent the floors alone (`vd_package_floors`) unless a call to it already carried them, again after a
+  while when the IPC loses that call: settled tickets and finished owners above them are kept as
   ranges of numbers, a request on a ticket or of an owner the page is done with is rejected and sends nothing, and a
   report or terminate that arrives ahead of its request leaves the ticket ended; a ticket below the floor the shell
   still holds unsettled is one the page gave up, which ends the connection with its slot, and so does a result that
