@@ -279,6 +279,52 @@ describe("the control package's transport", () => {
     }
   });
 
+  it("goes on telling the connection the page follows by now when the one it checked is gone", async () => {
+    let epoch = 7;
+    const shell = installShell({
+      vd_connect: () => ({ model: "URX44V", label: "URX44V", firmware: "", epoch: epoch++ }),
+      vd_params_subscribe: () => undefined,
+      vd_notifications: () => new Promise(() => {}),
+      vd_package_request: () => ({ record: read("7") }),
+      vd_package_adopt: () => true,
+      vd_package_finish: () => undefined,
+      // The shell no longer has connection 7 once the page checks it.
+      vd_package_floors: (args) => args.epoch !== 7,
+      vd_disconnect: () => undefined,
+    });
+    vi.resetModules();
+    const fresh = await import("./platform");
+    const { packageTransport: transportOf } = await import("./package-transport");
+    const floorsCalls = () => shell.calls.filter(([cmd]) => cmd === "vd_package_floors").map(([, args]) => args);
+    await fresh.vdConnect("URX44V");
+    vi.useFakeTimers();
+    try {
+      // An operation on connection 7 stays open; its adoption moves the floors, and the check
+      // finds 7 gone.
+      const old = new OperationContext(transportOf(), "URX44V");
+      await old.getNumeric(ADDRESS);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(floorsCalls().map((args) => args.epoch)).toEqual([7]);
+      // Before the next round the page follows connection 8, runs an operation there, and the old
+      // operation finishes on 7: the floors that finish moved reach 8.
+      await fresh.vdConnect("URX44V");
+      const here = new OperationContext(transportOf(), "URX44V");
+      await here.getNumeric(ADDRESS);
+      here.finish();
+      old.finish();
+      await vi.advanceTimersByTimeAsync(500);
+      const last = floorsCalls().at(-1);
+      expect(last?.epoch).toBe(8);
+      const finishes = shell.calls
+        .filter(([cmd]) => cmd === "vd_package_finish")
+        .map(([, args]) => Number(args.operation));
+      expect(Number(last?.operationFloor)).toBeGreaterThan(Math.max(...finishes));
+    } finally {
+      vi.useRealTimers();
+      await fresh.vdDisconnect(8).catch(() => {});
+    }
+  });
+
   it("passes a held write on at once once its connection is no longer the one followed", async () => {
     let answerHeld: (reply: unknown) => void = () => {};
     let epoch = 7;

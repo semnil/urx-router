@@ -67,7 +67,7 @@ const floors = (): { ticketFloor: number; operationFloor: number } => ({
 // the connection the page follows has heard them by then — a call to it carried them and was
 // answered — it is sent the floors alone (`vd_package_floors`), and the check comes round again,
 // answered or not, until that connection says it has them. A false answer names a connection the
-// shell no longer has, and ends the round.
+// shell no longer has, and ends the round unless the page follows another by then.
 const FLOORS_CHECK_MS = 500;
 let heard = { epoch: -1, ticketFloor: 0, operationFloor: 0 };
 let floorsCheck: ReturnType<typeof setTimeout> | undefined;
@@ -109,7 +109,8 @@ function checkFloors(): void {
   );
   floorsCheck = setTimeout(() => {
     floorsCheck = undefined;
-    if (!gone) checkFloors();
+    // A false answer ends the round for that connection only: one the page follows by now is checked.
+    if (!gone || connectedEpoch() !== epoch) checkFloors();
   }, FLOORS_CHECK_MS);
 }
 
