@@ -209,12 +209,12 @@ function dropExpired<V>(q: PendingQueue<V>, cutoff: number): void {
   if (i) q.splice(0, i);
 }
 
-/** The other switch on the jack a +48V or HI-Z command writes, as the control package names it:
- *  HI-Z for +48V and +48V for HI-Z; null where the jack has no HI-Z, which no ON then waits on. */
+/** For a +48V or HI-Z command (`onExcludedBy` names no other), the other switch on its jack as the
+ *  control package names it: HI-Z for +48V and +48V for HI-Z; null where the jack has no HI-Z,
+ *  which no ON then waits on. */
 function otherSwitchSetting(model: DeviceModel, c: VdCommand): PackageSetting | null {
-  if (!c.setting || (c.name !== "PHANTOM" && c.name !== "HI_Z")) return null;
   if (c.name === "PHANTOM" && !(HI_Z_JACKS[model.id] ?? []).includes(c.y)) return null;
-  return { ...c.setting, id: c.name === "PHANTOM" ? "input.hi-z" : "input.phantom" };
+  return c.setting ? { ...c.setting, id: c.name === "PHANTOM" ? "input.hi-z" : "input.phantom" } : null;
 }
 
 export class LiveSync {

@@ -47,6 +47,7 @@ import type { SwitchSession } from "../input-lock";
 import { vdGet as vdGetLive, vdGetStr as vdGetStrLive } from "../platform";
 import { deviceRead } from "./device-read";
 import { sourceTokenOf } from "./input-targets";
+import type { SourceToken } from "@urx/device-control/catalog";
 import { decodeInput, rawOf, type PackageSetting } from "./package-setting";
 import { silentKey } from "./params";
 import type { SilentFamily } from "./params";
@@ -156,10 +157,12 @@ export interface ParamSource {
   setting?(setting: PackageSetting, paramId: number, x: number, y: number): Promise<number | boolean>;
 }
 
-/** A raw the unit holds that the package's codec refuses: what the package reads as an invalid
- *  response, worded as the shell words one. */
-function undecodable(paramId: number, x: number, y: number): Error {
-  return new Error(`broker-bad-response: ${paramId}:${x}:${y}`);
+/** `raw` of `setting` at its address, decoded with the package's codec; a raw the codec refuses
+ *  fails as the package reads one, an invalid response worded as the shell words it. */
+function decodedInput(setting: PackageSetting, raw: number, paramId: number, x: number, y: number): number | boolean {
+  const value = decodeInput(setting.id, raw);
+  if (value === undefined) throw new Error(`broker-bad-response: ${paramId}:${x}:${y}`);
+  return value;
 }
 
 /** `setting` at its address from `source`: through the source's own package read where it has
@@ -172,9 +175,7 @@ async function readSettingFrom(
   y: number,
 ): Promise<number | boolean> {
   if (source.setting) return source.setting(setting, paramId, x, y);
-  const value = decodeInput(setting.id, await source.get(paramId, x, y));
-  if (value === undefined) throw undecodable(paramId, x, y);
-  return value;
+  return decodedInput(setting, await source.get(paramId, x, y), paramId, x, y);
 }
 
 // Delegating rather than referencing the imports directly: the binding is resolved
@@ -193,15 +194,11 @@ function answering(
   source: ParamSource,
   answer: (paramId: number, x: number, y: number) => number | undefined,
 ): Pick<ParamSource, "setting"> {
-  if (!source.setting) return {};
-  const inner = source.setting.bind(source);
   return {
     setting: async (setting, paramId, x, y) => {
       const raw = answer(paramId, x, y);
-      if (raw === undefined) return inner(setting, paramId, x, y);
-      const value = decodeInput(setting.id, raw);
-      if (value === undefined) throw undecodable(paramId, x, y);
-      return value;
+      if (raw === undefined) return readSettingFrom(source, setting, paramId, x, y);
+      return decodedInput(setting, raw, paramId, x, y);
     },
   };
 }
@@ -475,7 +472,6 @@ function sentOverlay(
   if (!sent && !heads?.size) return source;
   const mine = new Map<number, number>();
   if (sent) for (const c of planToCommands(model, plan)) mine.set(cmdAddr(c), c.vdValue);
-  const inner = source.setting?.bind(source);
   return {
     get: async (paramId, x, y) => {
       const addr = addrKey(paramId, x, y);
@@ -488,19 +484,12 @@ function sentOverlay(
     },
     getStr: (paramId, x, y) => source.getStr(paramId, x, y),
     // The package's settings the same way: the unit's value, or the plan's where the unit still
-    // holds what was last sent.
-    ...(inner && {
-      setting: async (setting: PackageSetting, paramId: number, x: number, y: number) => {
-        const addr = addrKey(paramId, x, y);
-        const head = heads?.get(addr);
-        const value = head !== undefined ? decodeInput(setting.id, head) : await inner(setting, paramId, x, y);
-        if (value === undefined) throw undecodable(paramId, x, y);
-        if (head !== undefined || !sent || !sent(paramId, x, y, rawOf(setting.id, value))) return value;
-        const ours = mine.get(addr);
-        const planned = ours === undefined ? undefined : decodeInput(setting.id, ours);
-        return planned === undefined ? value : planned;
-      },
-    }),
+    // holds what was last sent. No layout head is a package setting, so `heads` answers none.
+    setting: async (setting, paramId, x, y) => {
+      const value = await readSettingFrom(source, setting, paramId, x, y);
+      const ours = sent?.(paramId, x, y, rawOf(setting.id, value)) ? mine.get(addrKey(paramId, x, y)) : undefined;
+      return ours === undefined ? value : decodedInput(setting, ours, paramId, x, y);
+    },
   };
 }
 
@@ -785,12 +774,13 @@ export async function applySilentState(
   for (const node of model.nodes) {
     signal?.throwIfAborted();
     const address = D_GAIN_SOURCES[node.id];
-    if (!address || !read.has(node.id) || !covers("dGain", node.id)) continue;
+    const token = sourceTokenOf(node.id);
+    if (!address || !token || !read.has(node.id) || !covers("dGain", node.id)) continue;
     attempted.add(node.id);
     try {
       plan.nodeParams[node.id] = {
         ...plan.nodeParams[node.id],
-        dGain: await readInputGain(source, model, node.id, address.id, address.instances[0]!),
+        dGain: await readInputGain(source, model, token, address.id, address.instances[0]!),
       };
       applied++;
     } catch (e) {
@@ -2280,19 +2270,17 @@ async function readFxEffectInto(
   };
 }
 
-/** An input gain at one address: a jack's A.Gain, or a source's D.Gain (whose linked L/R
- *  instances the first one answers for). Shared with the silent-address park, which reads the
- *  D.Gain half of it — a second copy there could decode the same address differently from
- *  the full read and neither would be wrong on its own. */
+/** A source's D.Gain, at the instance that answers for its linked L/R pair, for the silent-address
+ *  park: read through `readSettingFrom` as the full read reads it, so the two decode the address
+ *  alike — a second decode there could differ from the full read's and neither would be wrong
+ *  on its own. */
 async function readInputGain(
   source: ParamSource,
   model: DeviceModel,
-  node: string,
+  token: SourceToken,
   param: number,
   y: number,
 ): Promise<number> {
-  const token = sourceTokenOf(node);
-  if (!token) throw new Error(`no source token for ${node}`);
   const setting: PackageSetting = { model: model.id, id: "source.gain", target: { source: token } };
   return Number(await readSettingFrom(source, setting, param, 0, y));
 }
