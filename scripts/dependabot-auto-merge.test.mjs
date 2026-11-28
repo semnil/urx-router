@@ -313,18 +313,34 @@ it("goes on to the deciding step after a failed metadata step, and hands it the 
   expect(TEXT).toContain("METADATA_OUTCOME: ${{ steps.metadata.outcome }}");
 });
 
-// The job's `concurrency:` keys, up to `steps:`.
-const CONCURRENCY_AT = TEXT.indexOf("    concurrency:\n");
-const CONCURRENCY = TEXT.slice(CONCURRENCY_AT, TEXT.indexOf("\n    steps:", CONCURRENCY_AT));
+// The lines directly under the mapping key on line `at` of `lines`, read by indentation up to the
+// first line that is not indented deeper than the key; `nested` marks a line more than one level
+// deeper. Blank lines and comment lines are left out.
+function linesUnder(lines, at) {
+  const depth = (line) => line.length - line.trimStart().length;
+  const under = [];
+  for (let n = at + 1; n < lines.length; n++) {
+    const line = lines[n];
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    if (depth(line) <= depth(lines[at])) break;
+    under.push({ n, nested: depth(line) > depth(lines[at]) + 2, text: line.trim() });
+  }
+  return under;
+}
 
-it("runs the jobs for one pull request one at a time, and cancels none that waits", () => {
-  expect(CONCURRENCY_AT).toBeGreaterThan(0);
-  expect(CONCURRENCY).toContain(
+it("runs the jobs for one pull request one at a time, in one group that queues the waiting ones", () => {
+  const lines = TEXT.split("\n");
+  const jobAt = lines.indexOf("  auto-merge:", lines.indexOf("jobs:"));
+  expect(jobAt).toBeGreaterThan(0);
+  const concurrencyAt = linesUnder(lines, jobAt).find((line) => !line.nested && line.text === "concurrency:")?.n;
+  expect(concurrencyAt).toBeGreaterThan(jobAt);
+  // Every line under the job's `concurrency:`, whole: one group for every run for the pull request,
+  // and the default queue keeps one waiting job and cancels it when another arrives.
+  const keys = linesUnder(lines, concurrencyAt).map((line) => line.text);
+  expect(keys.sort()).toEqual([
     "group: dependabot-auto-merge-${{ github.event.pull_request.number || github.run_id }}",
-  );
-  // The default queue keeps one waiting job and cancels it when another arrives.
-  expect(CONCURRENCY).toMatch(/^\s+queue: max$/m);
-  expect(CONCURRENCY).not.toContain("cancel-in-progress");
+    "queue: max",
+  ]);
 });
 
 describe.skipIf(!toolsAvailable)("a failed metadata step", () => {
