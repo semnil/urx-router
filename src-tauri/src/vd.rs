@@ -1278,7 +1278,7 @@ mod imp {
             Failure::Cancelled { phase } => {
                 format!("{CONTROL_WORKER_GONE}: cancelled in {phase:?}")
             }
-            Failure::Cause { code, phase } => match code {
+            Failure::Cause { code, phase, .. } => match code {
                 Cause::ConnectionFailed => format!("broker-unreachable: {phase:?}"),
                 Cause::DiscoveryTimeout | Cause::ConnectTimeout => {
                     format!("broker-timeout: {phase:?}")
@@ -4566,6 +4566,7 @@ mod imp {
                 failure: Failure::Cause {
                     code: Cause::ConnectionLost,
                     phase,
+                    request: None,
                 },
                 lost_link,
             };
