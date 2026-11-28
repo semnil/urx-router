@@ -44,6 +44,7 @@ fn main() {
             "vd_package_adopt",
             "vd_package_fail_delivery",
             "vd_package_terminate",
+            "vd_package_floors",
             "vd_watch_link",
             "vd_disconnect",
             "prepare_for_exit",

@@ -946,6 +946,23 @@ fn vd_package_cancel(
     }
 }
 
+// The page's floors alone, sent to the connection the page follows whenever they move: an
+// operation's own calls go to the connection it was made on, which may be gone, and the last of
+// them may be lost, so the connection that is current hears of the floors this way too. False for
+// a connection that is not the one installed: the page sends them again to the one it follows.
+#[tauri::command]
+fn vd_package_floors(
+    state: State<vd::VdState>,
+    epoch: u64,
+    ticket_floor: u64,
+    operation_floor: u64,
+) -> bool {
+    vd::package_link(&state, epoch).is_some_and(|link| {
+        link.note_floors(ticket_floor, operation_floor);
+        true
+    })
+}
+
 // Releases the operation owner once its requests are consumed; no device I/O.
 #[tauri::command]
 fn vd_package_finish(
@@ -1427,6 +1444,7 @@ pub fn run() {
             vd_package_adopt,
             vd_package_fail_delivery,
             vd_package_terminate,
+            vd_package_floors,
             vd_watch_link,
             vd_disconnect,
             prepare_for_exit,

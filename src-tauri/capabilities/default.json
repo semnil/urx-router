@@ -55,6 +55,7 @@
     "allow-vd-package-cancel",
     "allow-vd-package-fail-delivery",
     "allow-vd-package-finish",
+    "allow-vd-package-floors",
     "allow-vd-package-request",
     "allow-vd-package-terminate",
     "allow-vd-params-subscribe",

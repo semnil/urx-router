@@ -62,6 +62,59 @@ const floors = (): { ticketFloor: number; operationFloor: number } => ({
   operationFloor: operationFloor(),
 });
 
+// An operation's calls go to the connection it was made on, which may be gone, and the last of them
+// may be lost; the connection the page follows then hears of the floors alone (`vd_package_floors`)
+// once a call settles, unless a call to it already carried them. A floors call the IPC loses is sent
+// again after a while; one the shell answers with false names a connection it no longer has.
+const FLOORS_RETRY_MS = 500;
+let heard = { epoch: -1, ticketFloor: 0, operationFloor: 0 };
+let floorsRetry: ReturnType<typeof setTimeout> | undefined;
+
+/** The connection of generation `epoch` has heard `sent`, if it is the one the page follows. */
+function heardAt(epoch: number, sent: { ticketFloor: number; operationFloor: number }): void {
+  if (epoch !== connectedEpoch()) return;
+  heard =
+    heard.epoch === epoch
+      ? {
+          epoch,
+          ticketFloor: Math.max(heard.ticketFloor, sent.ticketFloor),
+          operationFloor: Math.max(heard.operationFloor, sent.operationFloor),
+        }
+      : { epoch, ...sent };
+}
+
+/** Tells the connection the page follows the floors it has not heard yet. */
+function announceFloors(): void {
+  const epoch = connectedEpoch();
+  if (epoch === null) return;
+  const sent = floors();
+  if (heard.epoch === epoch && heard.ticketFloor >= sent.ticketFloor && heard.operationFloor >= sent.operationFloor) {
+    return;
+  }
+  invoke<boolean>("vd_package_floors", { epoch, ...sent }).then(
+    (noted) => {
+      if (noted) heardAt(epoch, sent);
+    },
+    () => {
+      floorsRetry ??= setTimeout(() => {
+        floorsRetry = undefined;
+        announceFloors();
+      }, FLOORS_RETRY_MS);
+    },
+  );
+}
+
+/** Sends `cmd` to the connection of generation `epoch` with the page's floors, then lets the one it follows hear them. */
+function withFloors<T>(cmd: string, epoch: number, args: Record<string, unknown>): Promise<T> {
+  const sent = floors();
+  const call = invoke<T>(cmd, { epoch, ...args, ...sent });
+  void call.then(() => {
+    heardAt(epoch, sent);
+    announceFloors();
+  }, announceFloors);
+  return call;
+}
+
 /** The number of a ticket this module issued (`request-<n>`). */
 const ticketNumber = (ticket: RequestTicket): number => Number(ticket.slice("request-".length));
 
@@ -81,14 +134,14 @@ class ShellOperation implements TransportOperation {
   // page sent it, so a request issued after it meets the cancelled owner. A rejection is the shell
   // being gone, where nothing more can be sent anyway.
   cancel(): void {
-    invoke<void>("vd_package_cancel", { epoch: this.epoch, operation: this.id, ...floors() }).catch(() => {});
+    withFloors<void>("vd_package_cancel", this.epoch, { operation: this.id }).catch(() => {});
   }
 
   // The page is done with the owner whether or not the shell hears of it: the next request's
   // floor passes it.
   finish(): void {
     liveOperations.delete(this.id);
-    invoke<void>("vd_package_finish", { epoch: this.epoch, operation: this.id, ...floors() }).catch(() => {});
+    withFloors<void>("vd_package_finish", this.epoch, { operation: this.id }).catch(() => {});
   }
 }
 
@@ -162,22 +215,14 @@ class ShellTransport implements Transport {
 
   async adoptResult(requestTicket: RequestTicket): Promise<void> {
     if (this.#local.delete(requestTicket)) return settleTicket(requestTicket);
-    const adopted = await invoke<boolean>("vd_package_adopt", {
-      epoch: this.#epoch,
-      ticket: requestTicket,
-      ...floors(),
-    });
+    const adopted = await withFloors<boolean>("vd_package_adopt", this.#epoch, { ticket: requestTicket });
     if (!adopted) throw new Error("the result's slot could not be released");
     settleTicket(requestTicket);
   }
 
   async failDelivery(requestTicket: RequestTicket): Promise<void> {
     if (this.#local.delete(requestTicket)) return settleTicket(requestTicket);
-    const reported = await invoke<boolean>("vd_package_fail_delivery", {
-      epoch: this.#epoch,
-      ticket: requestTicket,
-      ...floors(),
-    });
+    const reported = await withFloors<boolean>("vd_package_fail_delivery", this.#epoch, { ticket: requestTicket });
     if (!reported) throw new Error("the undelivered result could not be reported");
     settleTicket(requestTicket);
   }
@@ -185,7 +230,7 @@ class ShellTransport implements Transport {
   async terminate(requestTicket: RequestTicket): Promise<void> {
     try {
       if (this.#local.delete(requestTicket)) return;
-      await invoke<boolean>("vd_package_terminate", { epoch: this.#epoch, ticket: requestTicket, ...floors() });
+      await withFloors<boolean>("vd_package_terminate", this.#epoch, { ticket: requestTicket });
     } finally {
       settleTicket(requestTicket);
     }
@@ -210,11 +255,9 @@ class ShellTransport implements Transport {
       this.#local.add(requestTicket);
       return refusedHere();
     }
-    const reply = await invoke<ShellReply>("vd_package_request", {
-      epoch: this.#epoch,
+    const reply = await withFloors<ShellReply>("vd_package_request", this.#epoch, {
       operation: operation.id,
       ticket: requestTicket,
-      ...floors(),
       method,
       paramId: address.paramId,
       x: address.x,
