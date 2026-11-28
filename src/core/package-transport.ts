@@ -63,12 +63,14 @@ const floors = (): { ticketFloor: number; operationFloor: number } => ({
 });
 
 // An operation's calls go to the connection it was made on, which may be gone, and the last of them
-// may be lost; the connection the page follows then hears of the floors alone (`vd_package_floors`)
-// once a call settles, unless a call to it already carried them. A floors call the IPC loses is sent
-// again after a while; one the shell answers with false names a connection it no longer has.
-const FLOORS_RETRY_MS = 500;
+// may be lost or never answered. So whenever the floors move, a check is due a while later: unless
+// the connection the page follows has heard them by then — a call to it carried them and was
+// answered — it is sent the floors alone (`vd_package_floors`), and the check comes round again,
+// answered or not, until that connection says it has them. A false answer names a connection the
+// shell no longer has, and ends the round.
+const FLOORS_CHECK_MS = 500;
 let heard = { epoch: -1, ticketFloor: 0, operationFloor: 0 };
-let floorsRetry: ReturnType<typeof setTimeout> | undefined;
+let floorsCheck: ReturnType<typeof setTimeout> | undefined;
 
 /** The connection of generation `epoch` has heard `sent`, if it is the one the page follows. */
 function heardAt(epoch: number, sent: { ticketFloor: number; operationFloor: number }): void {
@@ -83,35 +85,42 @@ function heardAt(epoch: number, sent: { ticketFloor: number; operationFloor: num
       : { epoch, ...sent };
 }
 
-/** Tells the connection the page follows the floors it has not heard yet. */
-function announceFloors(): void {
+/** The floors moved: a check is due, unless one already is. */
+function floorsMoved(): void {
+  floorsCheck ??= setTimeout(checkFloors, FLOORS_CHECK_MS);
+}
+
+/** Sends the connection the page follows the floors it has not heard, and comes round again until it has. */
+function checkFloors(): void {
+  floorsCheck = undefined;
   const epoch = connectedEpoch();
   if (epoch === null) return;
   const sent = floors();
   if (heard.epoch === epoch && heard.ticketFloor >= sent.ticketFloor && heard.operationFloor >= sent.operationFloor) {
     return;
   }
+  let gone = false;
   invoke<boolean>("vd_package_floors", { epoch, ...sent }).then(
     (noted) => {
       if (noted) heardAt(epoch, sent);
+      else gone = true;
     },
-    () => {
-      floorsRetry ??= setTimeout(() => {
-        floorsRetry = undefined;
-        announceFloors();
-      }, FLOORS_RETRY_MS);
-    },
+    () => {},
   );
+  floorsCheck = setTimeout(() => {
+    floorsCheck = undefined;
+    if (!gone) checkFloors();
+  }, FLOORS_CHECK_MS);
 }
 
-/** Sends `cmd` to the connection of generation `epoch` with the page's floors, then lets the one it follows hear them. */
+/** Sends `cmd` to the connection of generation `epoch` with the page's floors; an answer means it heard them. */
 function withFloors<T>(cmd: string, epoch: number, args: Record<string, unknown>): Promise<T> {
   const sent = floors();
   const call = invoke<T>(cmd, { epoch, ...args, ...sent });
-  void call.then(() => {
-    heardAt(epoch, sent);
-    announceFloors();
-  }, announceFloors);
+  void call.then(
+    () => heardAt(epoch, sent),
+    () => {},
+  );
   return call;
 }
 
@@ -121,6 +130,7 @@ const ticketNumber = (ticket: RequestTicket): number => Number(ticket.slice("req
 /** The page is done with `ticket`: no call names it again. */
 const settleTicket = (ticket: RequestTicket): void => {
   liveTickets.delete(ticketNumber(ticket));
+  floorsMoved();
 };
 
 /** One operation owner on the connection of generation `epoch`; the shell makes its own on first use. */
@@ -141,6 +151,7 @@ class ShellOperation implements TransportOperation {
   // floor passes it.
   finish(): void {
     liveOperations.delete(this.id);
+    floorsMoved();
     withFloors<void>("vd_package_finish", this.epoch, { operation: this.id }).catch(() => {});
   }
 }

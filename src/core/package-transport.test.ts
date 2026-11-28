@@ -200,10 +200,11 @@ describe("the control package's transport", () => {
     }
   });
 
-  it("tells the connection the page follows the floors an operation's calls carried elsewhere, or lost", async () => {
+  it("tells the connection the page follows the floors an operation's calls carried elsewhere, lost or left unanswered", async () => {
     let epoch = 7;
     let floorsAnswer: () => unknown = () => true;
     let finishAnswer: () => unknown = () => undefined;
+    const never = () => new Promise(() => {});
     const shell = installShell({
       vd_connect: () => ({ model: "URX44V", label: "URX44V", firmware: "", epoch: epoch++ }),
       vd_params_subscribe: () => undefined,
@@ -219,45 +220,59 @@ describe("the control package's transport", () => {
     const fresh = await import("./platform");
     const { packageTransport: transportOf } = await import("./package-transport");
     const floorsCalls = () => shell.calls.filter(([cmd]) => cmd === "vd_package_floors").map(([, args]) => args);
-    const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const lastFinish = () => shell.calls.filter(([cmd]) => cmd === "vd_package_finish").at(-1)?.[1];
+    const run = async (finishing: () => unknown) => {
+      finishAnswer = finishing;
+      const context = new OperationContext(transportOf(), "URX44V");
+      await context.getNumeric(ADDRESS);
+      context.finish();
+    };
     await fresh.vdConnect("URX44V");
+    vi.useFakeTimers();
     try {
-      // A finish that reached the connection followed tells it all there is: nothing more is sent.
-      const here = new OperationContext(transportOf(), "URX44V");
-      await here.getNumeric(ADDRESS);
-      here.finish();
-      await settled();
+      // A finish the connection followed answered tells it all there is: nothing more is sent.
+      await run(() => undefined);
+      await vi.advanceTimersByTimeAsync(2000);
       expect(floorsCalls(), "the finish carried the floors to the connection followed").toEqual([]);
 
       // An operation made on a connection the page no longer follows finishes there: the one
-      // followed hears the floors that finish moved.
+      // followed is sent the floors that finish moved.
       const old = new OperationContext(transportOf(), "URX44V");
       await old.getNumeric(ADDRESS);
       await fresh.vdConnect("URX44V");
       old.finish();
-      await settled();
-      const [moved] = floorsCalls();
-      const finish = shell.calls.filter(([cmd]) => cmd === "vd_package_finish").at(-1)?.[1];
-      expect(finish?.epoch, "the finish goes to the operation's own connection").toBe(7);
-      expect(moved).toEqual({ epoch: 8, ticketFloor: finish?.ticketFloor, operationFloor: finish?.operationFloor });
-      expect(Number(moved?.operationFloor)).toBeGreaterThan(Number(finish?.operation));
+      await vi.advanceTimersByTimeAsync(500);
+      const [moved, ...more] = floorsCalls();
+      expect(lastFinish()?.epoch, "the finish goes to the operation's own connection").toBe(7);
+      expect(moved).toEqual({
+        epoch: 8,
+        ticketFloor: lastFinish()?.ticketFloor,
+        operationFloor: lastFinish()?.operationFloor,
+      });
+      expect(Number(moved?.operationFloor)).toBeGreaterThan(Number(lastFinish()?.operation));
+      expect(more).toEqual([]);
 
-      // A finish the IPC loses, and a floors call it loses once: the floors are sent again until
-      // the connection followed has heard them, and no more after that.
-      vi.useFakeTimers();
-      finishAnswer = () => Promise.reject(new Error("lost"));
-      floorsAnswer = () => Promise.reject(new Error("lost"));
-      const lost = new OperationContext(transportOf(), "URX44V");
-      await lost.getNumeric(ADDRESS);
-      lost.finish();
-      await vi.advanceTimersByTimeAsync(0);
+      // A finish that is never answered, then a floors call that is never answered either: the
+      // floors are sent again each round, answered or not, until the connection followed says it
+      // has them, and no more after that.
+      const before = floorsCalls().length;
+      floorsAnswer = never;
+      await run(never);
+      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(500);
       floorsAnswer = () => true;
       await vi.advanceTimersByTimeAsync(500);
-      await vi.advanceTimersByTimeAsync(2000);
-      const [, first, again, ...after] = floorsCalls();
-      expect(first?.epoch).toBe(8);
-      expect(again, "sent again once its loss had passed").toEqual(first);
-      expect(after, "nothing more once heard").toEqual([]);
+      await vi.advanceTimersByTimeAsync(3000);
+      const rounds = floorsCalls().slice(before);
+      expect(rounds.length, JSON.stringify(rounds)).toBe(3);
+      expect(new Set(rounds.map((args) => JSON.stringify(args))).size, "the same floors each round").toBe(1);
+      expect(rounds[0]?.operationFloor).toBe(lastFinish()?.operationFloor);
+
+      // A finish the IPC rejects is covered the same way.
+      const after = floorsCalls().length;
+      await run(() => Promise.reject(new Error("lost")));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(floorsCalls().slice(after).length).toBe(1);
     } finally {
       vi.useRealTimers();
       await fresh.vdDisconnect(8).catch(() => {});
