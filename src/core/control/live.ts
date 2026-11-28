@@ -9,9 +9,9 @@
 
 import type { DeviceModel } from "../../models/types";
 import type { Plan } from "../plan";
-import { vdGet, vdSetStr } from "../platform";
+import { vdSetStr } from "../platform";
 import { deviceWrite } from "./device-write";
-import { silentKey, PARAMS } from "./params";
+import { HI_Z_JACKS, silentKey, PARAMS } from "./params";
 import type { ParamName, ParamSpec, SilentFamily } from "./params";
 import {
   addrKey,
@@ -31,6 +31,8 @@ import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
 import { consoleLockAbort, stoppedByConsoleLock } from "./console-lock";
 import { carrierOf, onExcludedBy, otherSwitchId } from "../input-lock";
+import { deviceRead } from "./device-read";
+import type { PackageSetting } from "./package-setting";
 import type { PlanWriteWatch } from "../plan-history";
 
 // Coalesce rapid edits (a slider drag fires per pixel) into one flush so the
@@ -205,6 +207,14 @@ function dropExpired<V>(q: PendingQueue<V>, cutoff: number): void {
   let i = 0;
   while (i < q.length && q[i].at < cutoff) i++;
   if (i) q.splice(0, i);
+}
+
+/** The other switch on the jack a +48V or HI-Z command writes, as the control package names it:
+ *  HI-Z for +48V and +48V for HI-Z; null where the jack has no HI-Z, which no ON then waits on. */
+function otherSwitchSetting(model: DeviceModel, c: VdCommand): PackageSetting | null {
+  if (!c.setting || (c.name !== "PHANTOM" && c.name !== "HI_Z")) return null;
+  if (c.name === "PHANTOM" && !(HI_Z_JACKS[model.id] ?? []).includes(c.y)) return null;
+  return { ...c.setting, id: c.name === "PHANTOM" ? "input.hi-z" : "input.phantom" };
 }
 
 export class LiveSync {
@@ -1265,12 +1275,15 @@ export class LiveSync {
         // The unit is asked for the other switch just before the ON goes: the broker answers
         // with a change the unit has made from the moment it announces it, which is ahead of
         // that announcement reaching this session. An ON it answers is kept as the unit's last
-        // word (`announced`), so the A.Gain the same press lowered waits with the switch.
-        if (excludedBy !== null) {
-          const other = await vdGet(otherSwitchId(c)!, c.x, c.y);
+        // word (`announced`), so the A.Gain the same press lowered waits with the switch. Read
+        // through the control package, as every read of the input stage is, so a value no switch
+        // holds fails the read; a jack with no HI-Z has nothing to ask.
+        const other = excludedBy === null ? null : otherSwitchSetting(model, c);
+        if (other !== null) {
+          const on = await deviceRead(other, otherSwitchId(c)!, c.x, c.y);
           if (this.sessionGen !== gen) return;
-          if (other) {
-            this.announced.set(excludedBy, { value: other, at: ++this.directSeq });
+          if (on) {
+            this.announced.set(excludedBy!, { value: 1, at: ++this.directSeq });
             this.onHeld = true;
             continue;
           }

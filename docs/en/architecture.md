@@ -236,8 +236,9 @@ carries a one-line map of the same directories and points here.
   the same edit carried go back to the unit's values, and `PlanHistory.retract` takes the edit out of the
   undo stack), and per command where a live flush or a converge round sends (`onExcludedBy`, against the
   snapshot and the unit's announcements in `live.ts` — and, just before an ON goes out, against a read of the
-  other switch, which the broker answers with a change from the moment the unit announces it, ahead of the
-  announcement reaching the app — and against the round's own read in `client.ts`). A
+  other switch through the control package, which the broker answers with a change from the moment the unit
+  announces it, ahead of the announcement reaching the app; a value no switch holds fails that read and ends the
+  session, and a +48V ON on a jack with no HI-Z asks nothing — and against the round's own read in `client.ts`). A
   live session's read also asks what the session knows (`SwitchSession`): an ON its flush already sent is
   on the unit and is not refused, and an ON the flush held back that the read's own value replaced is
   refused all the same (`unsentRefusedSwitches`). The flush holds the +40 dB A.Gain a held HI-Z ON lowered
