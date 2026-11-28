@@ -178,7 +178,7 @@ or inside a group — is written `true` / `false`: a number there loads converte
   side), a stereo channel on MIC/LINE the pair's `L` jack, a channel on a digital
   source that source's `dGain`; a channel on no source has no input stage. Channels
   reading one jack or source share its value. A gain past its range opens at the
-  nearer end. `phantom*` and `hiZ*` are never on together: on a jack with its HI-Z
+  nearer end, and the app sends a gain in whole dB, a half-dB tie rounding down. `phantom*` and `hiZ*` are never on together: on a jack with its HI-Z
   on, the app opens the plan with that jack's +48V off and its gain bounded to +40,
   and `plan_tool.py` warns about both. A key on the wrong node — a jack key off a
   MIC/LINE node, HI-Z on a jack without it, `dGain` off a source — is dropped on load.
