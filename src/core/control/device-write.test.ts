@@ -9,6 +9,7 @@ import { readAddressOf } from "./client";
 import { deviceRead } from "./device-read";
 import { deviceWrite, writeErrorOf } from "./device-write";
 import shared from "../package-records.fixture.json";
+import { errorText, t } from "../../i18n";
 import type { PackageSetting } from "./package-setting";
 
 type Args = Record<string, unknown>;
@@ -34,6 +35,9 @@ const accepted = { kind: "success", value: null, evidence: { state: "accepted" }
 const gain: PackageSetting = { model: "URX44V", id: "input.gain", target: { input: 2 } };
 const source: PackageSetting = { model: "URX44V", id: "source.gain", target: { source: "usb-main-b" } };
 const quiet = { vd_package_adopt: () => true, vd_package_finish: () => undefined, vd_package_floors: () => true };
+
+/** A record of the shared fixture the shell builds (package-records.fixture.json), by its case. */
+const recorded = (name: string): unknown => shared.find((r) => r.case === name)!.record;
 
 describe("deviceWrite", () => {
   it("writes a command the package owns through the package, at the package's address and value", async () => {
@@ -122,15 +126,12 @@ describe("writeErrorOf", () => {
     expect(writeErrorOf("text", "1:0:0").message).toBe("text");
   });
 
-  /** A record of the shared fixture the shell builds (package-records.fixture.json), by its case. */
-  const recorded = (name: string): unknown => shared.find((r) => r.case === name)!.record;
-
   // Every failure the shell's package link answers a write with, worded and marked as vdSet's.
   it.each([
     ["a send past its deadline", "broker-timeout: sending 1:0:1", false],
     ["a write held at admission", "broker-io: 1:0:1 refused locally", true],
     ["an argument refused at validation", "broker-bad-response: 1:0:1 could not be framed", true],
-    ["a link lost while sending", "broker-closed", false],
+    ["a link lost while sending", "device-lost", false],
     ["an accepted write overflowing at delivery", "broker-io: notification_overflow", false],
   ])("words %s as vdSet's", async (name, text, notSent) => {
     installShell({ vd_package_request: () => ({ record: recorded(name) }), ...quiet });
@@ -181,6 +182,14 @@ describe("deviceRead", () => {
     installShell({ vd_package_request: () => reading("7100"), ...quiet });
     const error = (await deviceRead(gain, 1, 0, 1).catch((e: unknown) => e)) as Error;
     expect(error.message).toBe("broker-bad-response: 1:0:1");
+  });
+
+  // The record does not say what ended the link, so the words name both ends it could be.
+  it("words a link lost at delivery as a dropped link", async () => {
+    installShell({ vd_package_request: () => ({ record: recorded("a read lost at delivery") }), ...quiet });
+    const error = (await deviceRead(gain, 1, 0, 1).catch((e: unknown) => e)) as Error;
+    expect(error.message).toBe("device-lost");
+    expect(errorText(error)).toBe(t().error.shell.deviceLost);
   });
 
   it("words the unit's failure as vdGet's", async () => {

@@ -59,7 +59,9 @@ export function writeErrorOf(error: unknown, where: string): Error {
       text = `broker-bad-response: ${where} could not be framed`;
       break;
     case "connection_lost":
-      text = "broker-closed";
+      // The record does not say what ended the link — the unit going offline or Device Center
+      // closing it — so the words say the link dropped and name both.
+      text = "device-lost";
       break;
     default:
       text = `broker-io: ${failure.code}`;
