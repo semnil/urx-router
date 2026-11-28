@@ -32,8 +32,11 @@ name: Dependabot auto-merge
 # decided. The Dependabot condition therefore sits on the steps and not on the job: the job
 # runs, and reports, on every pull request. No trigger filter, for the reason format.yml
 # carries. The runs for one pull request share a concurrency group, keyed the way
-# scripts/check-merge-gates.mjs accepts for a required context, so they run one at a time; a
-# run still waiting when a newer one arrives is cancelled, and the newer one reports for the head.
+# scripts/check-merge-gates.mjs accepts for a required context, so they run one at a time, in
+# the order they started waiting, and the run for the head comes after every run for an older
+# head. The group keeps every waiting run (`queue: max`): by default it keeps one and cancels it
+# when another arrives, so a run for an older head that someone re-runs would cancel the waiting
+# run for the head and leave its required context cancelled.
 #
 # A merge made by auto-merge is attributed to GITHUB_TOKEN, so the push it makes to main
 # starts no workflow; docs/{en,ja}/architecture.md says what that leaves unrun.
@@ -52,10 +55,11 @@ jobs:
       pull-requests: write
     concurrency:
       group: dependabot-auto-merge-${{ github.event.pull_request.number || github.run_id }}
+      queue: max
     steps:
       - id: metadata
         if: github.event.pull_request.user.login == 'dependabot[bot]'
-        continue-on-error: true # the deciding step keeps auto-merge off and the check passes (dependabot-auto-merge.test.mjs:315)
+        continue-on-error: true # the deciding step keeps auto-merge off and the check passes (dependabot-auto-merge.test.mjs:330)
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
       - name: Enable auto-merge for a patch, minor or submodule update Dependabot alone wrote, disable it otherwise
         if: github.event.pull_request.user.login == 'dependabot[bot]'

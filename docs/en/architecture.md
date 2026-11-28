@@ -5569,7 +5569,7 @@ with no version outside a submodule (a commit SHA, such as the `dtolnay/rust-too
 which fetch-metadata fails (its check still passes, so a person can merge the pull request), or any other
 commit history — it turns off an auto-merge an earlier head enabled, since a push leaves auto-merge
 on and a rebase or an added commit can change what the update is. A run whose head is no longer the head
-of the pull request changes nothing, and the runs for one pull request run one at a time. Each call
+of the pull request changes nothing, and the runs for one pull request run one at a time, none that waits cancelled (`queue: max`). Each call
 the step makes through the GitHub CLI is made up to three times, ten seconds apart, and the step fails
 when the third attempt fails: a failed run leaves a required check red, and the pull request then waits
 for a person to re-run the job. Before each attempt to turn auto-merge off the step reads the head and

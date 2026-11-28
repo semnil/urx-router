@@ -45,7 +45,8 @@ const DEPENDABOT_AT_HEAD = [commit(HEAD_SHA, "dependabot[bot]")];
 const has = (command) => !spawnSync(command, ["--version"], { encoding: "utf8" }).error;
 const toolsAvailable = has("bash") && has("jq");
 
-const TEXT = readFileSync(join(ROOT, WORKFLOW), "utf8");
+// A workflow checked out with `core.autocrlf` ends its lines with CRLF; the reads below expect LF.
+const TEXT = readFileSync(join(ROOT, WORKFLOW), "utf8").replace(/\r\n/g, "\n");
 const BLOCK = runBlock(TEXT, "UPDATED:");
 // The metadata step's own keys, up to the step after it.
 const METADATA_AT = TEXT.indexOf("- id: metadata");
@@ -306,14 +307,24 @@ describe.skipIf(!toolsAvailable)("the disable half", () => {
   });
 });
 
-// The deciding step runs after a failed metadata step only when that failure does not fail the job (dependabot-auto-merge.yml:57).
+// The deciding step runs after a failed metadata step only when that failure does not fail the job (dependabot-auto-merge.yml:62).
 it("goes on to the deciding step after a failed metadata step, and hands it the outcome", () => {
   expect(METADATA_STEP).toMatch(/^\s+continue-on-error: true\b/m);
   expect(TEXT).toContain("METADATA_OUTCOME: ${{ steps.metadata.outcome }}");
 });
 
-it("runs the jobs for one pull request one at a time", () => {
-  expect(TEXT).toContain("group: dependabot-auto-merge-${{ github.event.pull_request.number || github.run_id }}");
+// The job's `concurrency:` keys, up to `steps:`.
+const CONCURRENCY_AT = TEXT.indexOf("    concurrency:\n");
+const CONCURRENCY = TEXT.slice(CONCURRENCY_AT, TEXT.indexOf("\n    steps:", CONCURRENCY_AT));
+
+it("runs the jobs for one pull request one at a time, and cancels none that waits", () => {
+  expect(CONCURRENCY_AT).toBeGreaterThan(0);
+  expect(CONCURRENCY).toContain(
+    "group: dependabot-auto-merge-${{ github.event.pull_request.number || github.run_id }}",
+  );
+  // The default queue keeps one waiting job and cancels it when another arrives.
+  expect(CONCURRENCY).toMatch(/^\s+queue: max$/m);
+  expect(CONCURRENCY).not.toContain("cancel-in-progress");
 });
 
 describe.skipIf(!toolsAvailable)("a failed metadata step", () => {
