@@ -5,6 +5,7 @@
 
 import { decodeCentiDb, decodeSwitch, INPUT_GAIN_DB, SOURCE_GAIN_DB } from "@urx/device-control/catalog";
 import type { InputTarget, SourceTarget } from "@urx/device-control/catalog";
+import { previewSetting } from "@urx/device-control/operations";
 
 /** The input stage's settings the package writes. */
 export type InputSettingId = "input.phantom" | "input.hi-z" | "input.gain" | "input.clip-safe" | "source.gain";
@@ -40,4 +41,28 @@ export function decodeInput(id: InputSettingId, raw: number): number | boolean |
   if (id === "input.gain") return decodeCentiDb(text, INPUT_GAIN_DB.min, INPUT_GAIN_DB.max);
   if (id === "source.gain") return decodeCentiDb(text, SOURCE_GAIN_DB.min, SOURCE_GAIN_DB.max);
   return decodeSwitch(text);
+}
+
+/** `previewSetting` for an input-stage setting held as data rather than spelled at the call. */
+const previewInputSetting = previewSetting as unknown as (
+  model: string,
+  id: InputSettingId,
+  target: PackageSetting["target"],
+  value: number | boolean,
+) => { planned: number | boolean };
+
+/** The value the control package writes for `value` of `setting`: a gain on its whole-dB grid (a
+ *  half-dB tie rounding down), a switch as it is. Throws where the package refuses the value. */
+export function plannedValue(setting: PackageSetting, value: number | boolean): number | boolean {
+  return previewInputSetting(setting.model, setting.id, setting.target, value).planned;
+}
+
+/** Whether the unit's raw value of `setting` is one the control package writes back as it is,
+ *  rather than the nearest value on its grid. */
+export function writesBackAsIs(setting: PackageSetting, raw: number): boolean {
+  try {
+    return rawOf(setting.id, plannedValue(setting, plannedOf(setting.id, raw))) === raw;
+  } catch {
+    return false;
+  }
 }

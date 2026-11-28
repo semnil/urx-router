@@ -1080,6 +1080,9 @@ export const en = {
     selfTestRefusedHpfFreq: tr(
       "Self-test did not start — a channel's HPF Freq is outside 40 to 120 Hz, which the control connection cannot write, so the run could not restore it. Set it inside that range on the unit first. The device was not touched.",
     ),
+    selfTestRefusedInputGain: tr(
+      "Self-test did not start — an input gain on the unit is between whole dB, and the app writes a gain in whole dB, so the run could not restore it. Set it to a whole dB first. The device was not touched.",
+    ),
     selfTestModelMismatch: (device: string, model: string): string =>
       `Self-test did not start — the connected device is ${device}, not ${model}. The device was not touched.`,
     selfTestCancelled: tr("Self-test canceled — device left silent; fetch again to restore your state"),

@@ -992,6 +992,53 @@ describe("runSelfTest", () => {
     expect(table).toEqual(before);
   });
 
+  // A unit holding an input gain between whole dB — one another writer left there. The control
+  // package writes a gain in whole dB, so the restore would round it and leave the unit changed:
+  // the run declines before its first write, whether the captured plan writes the gain back (a
+  // jack or a source a channel reads) or the write-back does (a source only a pass routes onto).
+  const dGainAt = (node: string): string => `${D_GAIN_SOURCES[node]!.id}:0:${D_GAIN_SOURCES[node]!.instances[0]}`;
+  it.each([
+    ["a jack's A.Gain the restore writes", `${PARAMS.HA_GAIN.id}:0:0`, 1250, "HA_GAIN", "12.5"],
+    ["a source's D.Gain the restore writes", dGainAt("in.aux"), 250, "D_GAIN", "2.5"],
+    ["a source's D.Gain the write-back writes", dGainAt("in.usbsub"), -250, "D_GAIN", "-2.5"],
+  ])("does not start on a unit holding %s between whole dB", async (_, addr, raw, name, db) => {
+    const table = installMockDevice(defaultPlan("URX44V"));
+    table.set(addr, raw);
+    const before = new Map(table);
+    vi.mocked(deviceWrite).mockClear();
+
+    const report = await runSelfTest(model, 0);
+
+    expect(report.phase).toBe("refused");
+    expect(report.refusal).toBe("inputGainUnwritable");
+    expect(report.errors.join("\n")).toContain(`${name} ${addr} (${db} dB)`);
+    expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
+    expect(vi.mocked(deviceWrite)).not.toHaveBeenCalled();
+    expect(table).toEqual(before);
+  });
+
+  // The control: a gain between whole dB on a source the capture could not read is written by no
+  // pass and not by the restore, so nothing would round it, and the run goes ahead and leaves it.
+  it("starts on a unit holding a gain between whole dB that the capture could not read, and leaves it", async () => {
+    const addr = dGainAt("in.usbsub");
+    const table = installMockDevice(defaultPlan("URX44V"));
+    table.set(addr, -250);
+    const answer = vi.mocked(vdGet).getMockImplementation()!;
+    let failed = false;
+    vi.mocked(vdGet).mockImplementation((id, x, y) => {
+      if (failed || `${id}:${x}:${y}` !== addr) return answer(id, x, y);
+      failed = true;
+      return Promise.reject(new Error("read timeout"));
+    });
+
+    const report = await runSelfTest(model, 0);
+
+    expect(failed, "the premise: the capture's read of it failed").toBe(true);
+    expect(report.refusal).toBeUndefined();
+    expect(report.diag.unrestorable).not.toContain(`D_GAIN ${addr}`);
+    expect(table.get(addr)).toBe(-250);
+  });
+
   // A run whose every pass converged and whose restore did not: the verdict line says
   // "N param(s) differ", and without the entries themselves the report names nothing the
   // operator could put back by hand.

@@ -27,6 +27,7 @@ import {
   errors,
   connectAs,
   deviceReads,
+  deviceWrites,
 } from "./main.device.test-util";
 
 describe("Compare with device", () => {
@@ -321,6 +322,21 @@ describe("the device self-test", () => {
     btn.click();
     await vi.waitFor(() => expect(statusText()).toBe(t().status.selfTestRefusedHpfFreq), { timeout: 25_000 });
     expect(shell.count("vd_set")).toBe(0);
+  });
+
+  // A unit holding an input gain between whole dB, which the app writes in whole dB: the run could
+  // not put it back as it was, so it does not start, and the status says what to do first.
+  it("says a run on a unit holding an input gain between whole dB did not start", SLOW, async () => {
+    const shell = (await bootApp({
+      tauri: deviceCommands(
+        { "plugin:dialog|message": "Ok", experimental_enabled: true },
+        { [`${PARAMS.HA_GAIN.id}/0/0`]: 1250 },
+      ),
+    }))!;
+    const btn = await selfTestBtn();
+    btn.click();
+    await vi.waitFor(() => expect(statusText()).toBe(t().status.selfTestRefusedInputGain), { timeout: 25_000 });
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // A run that cannot open its own link surfaces as a dialog and lets the latch go.

@@ -48,9 +48,8 @@ import {
 import { isFixedConnection, monoPairOf, requiresSource, sendTapWritable } from "../routing";
 import { jackGainRange } from "../input-lock";
 import { SOURCE_GAIN } from "@urx/device-control/catalog";
-import { previewSetting } from "@urx/device-control/operations";
 import { sourceTokenOf } from "./input-targets";
-import { rawOf, type InputSettingId, type PackageSetting } from "./package-setting";
+import { plannedValue, rawOf, type InputSettingId, type PackageSetting } from "./package-setting";
 import {
   EQ_TYPE_GEQ,
   EQ_TYPE_OPTIONS,
@@ -366,14 +365,6 @@ function command(name: ParamName, y: number, planValue: number): VdCommand {
   return rawCommand(name, spec.id, spec.encoding, y, planValue);
 }
 
-/** `previewSetting` for an input-stage setting held as data rather than spelled at the call. */
-const previewInputSetting = previewSetting as unknown as (
-  model: string,
-  id: InputSettingId,
-  target: PackageSetting["target"],
-  value: number | boolean,
-) => { planned: number | boolean };
-
 /**
  * `cmd` written through the control package as `id` at `target`: its plan and raw values become the
  * package's planned value for `value` and the package's encoding of it (whole dB for a gain).
@@ -385,7 +376,7 @@ function viaPackage(
   target: PackageSetting["target"],
   value: number | boolean,
 ): VdCommand {
-  const planned = previewInputSetting(model.id, id, target, value).planned;
+  const planned = plannedValue({ model: model.id, id, target }, value);
   const planValue = typeof planned === "boolean" ? (planned ? 1 : 0) : planned;
   return { ...cmd, planValue, vdValue: rawOf(id, planned), setting: { model: model.id, id, target } };
 }

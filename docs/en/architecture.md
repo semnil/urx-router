@@ -3665,7 +3665,11 @@ listed here so they are not proposed as gaps:
    lists them). **A head is not put back that way: the run refuses instead** (`refusal: "sideEffectUnheld"`).
    **So does a unit holding an HPF frequency outside 40 … 120 Hz** (`refusal: "hpfFreqUnwritable"`): the
    write carries no command for a stop the control link refuses, and the linked block has the unit copy a
-   pair's primary onto its secondary, so a pass could move it and nothing could write it back.
+   pair's primary onto its secondary, so a pass could move it and nothing could write it back. **So does a
+   unit holding an input gain between whole dB that the run writes** (`refusal: "inputGainUnwritable"`): the
+   control package writes a gain in whole dB, so the restore would round it. A gain the captured plan writes
+   back carries that whole-dB value, which the pre-sweep diff finds different from the unit's, so every such
+   gain is bound for the write-back and checked there at the value read before the sweep.
    When an address bound for that write-back is a `sideEffect` param — an insert-FX selector, Signal Type, a
    COMP/EQ order, an EQ 1-knob switch — on a node the capture could not read, writing it after the restore
    would refill or reset values that nothing then compares, so the run declines before the sweep, writes
