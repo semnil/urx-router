@@ -307,7 +307,7 @@ describe.skipIf(!toolsAvailable)("the disable half", () => {
   });
 });
 
-// The deciding step runs after a failed metadata step only when that failure does not fail the job (dependabot-auto-merge.yml:62).
+// The deciding step runs after a failed metadata step only when that failure does not fail the job (dependabot-auto-merge.yml:65).
 it("goes on to the deciding step after a failed metadata step, and hands it the outcome", () => {
   expect(METADATA_STEP).toMatch(/^\s+continue-on-error: true\b/m);
   expect(TEXT).toContain("METADATA_OUTCOME: ${{ steps.metadata.outcome }}");

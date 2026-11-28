@@ -33,10 +33,13 @@ name: Dependabot auto-merge
 # runs, and reports, on every pull request. No trigger filter, for the reason format.yml
 # carries. The runs for one pull request share a concurrency group, keyed the way
 # scripts/check-merge-gates.mjs accepts for a required context, so they run one at a time, in
-# the order they started waiting, and the run for the head comes after every run for an older
-# head. The group keeps every waiting run (`queue: max`): by default it keeps one and cancels it
-# when another arrives, so a run for an older head that someone re-runs would cancel the waiting
-# run for the head and leave its required context cancelled.
+# the order they started waiting; a run for an older head changes nothing, so the order does not
+# change what is decided. The group keeps up to 100 waiting runs (`queue: max`) and cancels a run
+# that arrives while 100 wait. By default it keeps one and cancels it when another arrives, so a
+# run for an older head that someone re-runs would cancel the waiting run for the head and leave
+# its required context cancelled. A re-run uses the workflow of its own commit, so a re-run of a
+# run whose workflow has no `queue: max` may still do that. A cancelled context reports again
+# when the run for the head is re-run.
 #
 # A merge made by auto-merge is attributed to GITHUB_TOKEN, so the push it makes to main
 # starts no workflow; docs/{en,ja}/architecture.md says what that leaves unrun.
