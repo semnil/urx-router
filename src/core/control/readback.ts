@@ -103,7 +103,9 @@ import {
   nameControl,
   planToCommands,
   processingSettingAt,
+  nameSettingAt,
   busSetting,
+  packageBus,
   sendSetting,
   DUCKER_FIELDS,
   duckerControl,
@@ -1268,12 +1270,12 @@ async function readPass(
         // device right-aligns numbers in the stereo pair labels, so the factory name
         // really is " 5/ 6" and a leading-space strip would write the shortened form
         // back on the next sync. An all-blank name reads as empty and clears the key.
-        // A mixer channel's name is read through the control package where the source reads the unit.
-        const channel = channelOf(node.id);
-        const readAt = (y: number): Promise<HeldNameValue> =>
-          channel !== undefined && source.name
-            ? source.name({ model: model.id, id: "channel.name", target: { channel } }, nc.param, y)
-            : vdGetStr(nc.param, 0, y);
+        // A mixer channel's name, and a bus's at its first address, is read through the control
+        // package where the source reads the unit (`nameSettingAt`).
+        const readAt = (y: number): Promise<HeldNameValue> => {
+          const at = nameSettingAt(model, node.id, y);
+          return at && source.name ? source.name(at.read, nc.param, y) : vdGetStr(nc.param, 0, y);
+        };
         // The plan's name is the first address's. A source that reads the unit (one with `name`)
         // reads every address and keeps each as the unit held it; a settings file names a node once.
         const addresses = source.name ? nc.instances : nc.instances.slice(0, 1);
@@ -2194,6 +2196,11 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
   const channel = channelOf(node);
   const channelValue = (id: ChannelSettingId): PackageValue | undefined =>
     decodeSetting({ model: plan.modelId, id, target: { channel: channel! } }, raw);
+  // A bus's value, by the package's codec: undefined for a raw it reads as an invalid response, and
+  // for a node it addresses no bus for, either of which leaves the value to the node's read.
+  const busValue = (id: BusSettingId): PackageValue | undefined =>
+    packageBus(node) ? decodeSetting(busSetting({ id: plan.modelId }, node, id), raw) : undefined;
+  const level = (fader: PackageValue): number => (fader === "-inf" ? LEVEL_OFF_DB : Number(fader));
   switch (name) {
     case "CH_FADER": {
       if (channel === undefined) return false;
@@ -2210,14 +2217,20 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
       alignLinkedSendPans(plan, new Set([node]));
       return true;
     }
-    case "FX_CHANNEL_FADER":
-      setMain({ level: vdToLevel(raw) });
+    case "FX_CHANNEL_FADER": {
+      const fader = busValue("bus.fader");
+      if (fader === undefined) return false;
+      setMain({ level: level(fader) });
       return true;
-    case "FX_CHANNEL_BAL":
+    }
+    case "FX_CHANNEL_BAL": {
+      const bal = busValue("bus.balance");
+      if (bal === undefined) return false;
       // A linked MIX's send pans from this source move with it on the unit, unannounced.
-      setMain({ pan: vdToPan(raw) });
+      setMain({ pan: Number(bal) });
       alignLinkedSendPans(plan, new Set([node]));
       return true;
+    }
     case "CH_ON": {
       if (channel === undefined) return false;
       const on = channelValue("channel.on");
@@ -2228,9 +2241,12 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
     case "OUT_MASTER_ON":
     case "STEREO_MASTER_ON":
     case "FX_CHANNEL_ON":
-    case "MONITOR_ON":
-      setNp({ on: vdToBool(raw) });
+    case "MONITOR_ON": {
+      const on = busValue("bus.on");
+      if (on === undefined) return false;
+      setNp({ on: on === true });
       return true;
+    }
     case "HA_GAIN": {
       // A jack's A.Gain, on the MIC/LINE node that owns the address: the instance names the jack.
       const base = MIC_LINE_JACK_BASE[node];
@@ -2244,18 +2260,26 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
     }
     case "OUT_FADER":
     case "STEREO_MASTER_FADER":
-    case "MONITOR_LEVEL":
-      setNp({ level: vdToLevel(raw) });
+    case "MONITOR_LEVEL": {
+      const fader = busValue("bus.fader");
+      if (fader === undefined) return false;
+      setNp({ level: level(fader) });
       return true;
+    }
     case "OUT_MASTER_BAL":
-    case "STEREO_MASTER_BAL":
-      setNp({ pan: vdToPan(raw) });
+    case "STEREO_MASTER_BAL": {
+      const bal = busValue("bus.balance");
+      if (bal === undefined) return false;
+      setNp({ pan: Number(bal) });
       return true;
+    }
     case "PAN_LINK": {
       // Turned on on the unit, it sets the send pans to the sources' pans; turned off, it leaves
       // them there (sendPansToSources).
+      const value = busValue("bus.pan-link");
+      if (value === undefined) return false;
       const was = plan.nodeParams[node]?.panLink === true;
-      const panLink = vdToBool(raw);
+      const panLink = value === true;
       setNp({ panLink });
       if (was !== panLink) sendPansToSources(plan, node);
       return true;
@@ -2263,7 +2287,9 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
     case "STEREO_ASSIGN_ON": {
       // CH/FX → STEREO assign ON → that node's main-path connection's on.
       if (channel === undefined) {
-        setMain({ on: vdToBool(raw) });
+        const assign = busValue("bus.stereo-assign");
+        if (assign === undefined) return false;
+        setMain({ on: assign === true });
         return true;
       }
       const assign = channelValue("channel.stereo-assign");
@@ -2271,9 +2297,13 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
       setMain({ on: assign === true });
       return true;
     }
-    case "TO_ST": // MIX → STEREO "TO ST" switch → the MIX → STEREO connection's on
-      setMain({ on: vdToBool(raw) });
+    case "TO_ST": {
+      // MIX → STEREO "TO ST" switch → the MIX → STEREO connection's on
+      const toSt = busValue("bus.stereo-assign");
+      if (toSt === undefined) return false;
+      setMain({ on: toSt === true });
       return true;
+    }
     case "PHONES_LEVEL":
       setNp({ phonesLevel: vdToPhonesLevel(raw) });
       return true;

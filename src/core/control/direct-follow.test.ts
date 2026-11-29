@@ -58,12 +58,28 @@ function seeded(): Plan {
 
 describe("device-follow direct path is complete over the catalog", () => {
   it('every follow: "direct" param is handled by applyDirect (no silent scoped fallback)', () => {
-    // applyDirect returns true by ParamName for any channel-shaped owner, so ch1 exercises the
-    // switch coverage — except A.Gain, whose owner is the MIC/LINE node that holds the jack. A
+    // Each param on a node that owns it: ch1 for a channel's, the MIC/LINE node that holds the jack
+    // for A.Gain, and the bus for a bus's, whose value the control package decodes as that bus's. A
     // param missing from the switch returns false and would be caught here (it would silently
     // degrade to a scoped read at runtime).
+    const OWNER: Partial<Record<string, string>> = {
+      HA_GAIN: "in.micline_1_2",
+      OUT_FADER: "bus.mix1",
+      OUT_MASTER_BAL: "bus.mix1",
+      OUT_MASTER_ON: "bus.mix1",
+      TO_ST: "bus.mix1",
+      PAN_LINK: "bus.mix1",
+      MONITOR_ON: "bus.mon1",
+      MONITOR_LEVEL: "bus.mon1",
+      STEREO_MASTER_FADER: "bus.stereo",
+      STEREO_MASTER_ON: "bus.stereo",
+      STEREO_MASTER_BAL: "bus.stereo",
+      FX_CHANNEL_FADER: "bus.fx1",
+      FX_CHANNEL_BAL: "bus.fx1",
+      FX_CHANNEL_ON: "bus.fx1",
+    };
     for (const name of DIRECT_NAMES) {
-      const owner = name === "HA_GAIN" ? "in.micline_1_2" : "ch1";
+      const owner = OWNER[name] ?? "ch1";
       expect.soft(applyDirect(base(), owner, name, 0), name).toBe(true);
     }
   });

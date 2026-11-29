@@ -4,12 +4,11 @@
 // (Rust vd commands); this module sequences and reports the writes.
 
 import type { DeviceModel } from "../../models/types";
-import { channelNameForUnit, normalizeNodeName, type Plan } from "../plan";
+import { channelNameForUnit, type Plan } from "../plan";
 import { refusedBeforeSending, vdGet, vdGetStr, vdSet } from "../platform";
 import { deviceRead, deviceReadHeldName, deviceReadText, sameHeldName, type HeldNameValue } from "./device-read";
 import { deviceWrite, deviceWriteName } from "./device-write";
-import { channelOf } from "./input-targets";
-import { encodeSetting, type PackageSetting } from "./package-setting";
+import { encodeSetting } from "./package-setting";
 import { PARAMS } from "./params";
 import type { ParamSpec } from "./params";
 import {
@@ -22,6 +21,7 @@ import {
   ssmcsInternalReadRefusal,
   unverifiedGuessNote,
   heldAsAsked,
+  nameSettingAt,
 } from "./translate";
 import type { EmitOptions, NameWrite, VdCommand, WriteScope } from "./translate";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
@@ -540,14 +540,11 @@ export async function readHeldNames(
   for (const node of model.nodes) {
     const nc = nameControl(model, node.id);
     if (!nc) continue;
-    const channel = channelOf(node.id);
     for (const y of nc.instances) {
       signal?.throwIfAborted();
       try {
-        const name =
-          channel === undefined
-            ? await vdGetStr(nc.param, 0, y)
-            : await deviceReadHeldName({ model: model.id, id: "channel.name", target: { channel } }, nc.param, y);
+        const at = nameSettingAt(model, node.id, y);
+        const name = at ? await deviceReadHeldName(at.read, nc.param, y) : await vdGetStr(nc.param, 0, y);
         held.push({ node: node.id, y, held: name });
       } catch (e) {
         errors.push(`name ${nc.param}:${y}: ${e instanceof Error ? e.message : String(e)}`);
@@ -586,14 +583,14 @@ export async function diffHeldNames(
     const nc = nameControl(model, node);
     if (!nc) continue;
     signal?.throwIfAborted();
-    const channel = channelOf(node);
-    const setting: PackageSetting | undefined =
-      channel === undefined ? undefined : { model: model.id, id: "channel.name", target: { channel } };
+    const at = nameSettingAt(model, node, y);
+    const setting = at?.write;
     const text = typeof was === "string" ? was : "";
-    const value = setting ? channelNameForUnit(text) : normalizeNodeName(text);
+    // Every name is sent without the control characters the package refuses (`planToNameWrites`).
+    const value = channelNameForUnit(text);
     const write: NameWrite = { param: nc.param, y, value, node, ...(setting ? { setting } : {}) };
     try {
-      const current = setting ? await deviceReadHeldName(setting, nc.param, y) : await vdGetStr(nc.param, 0, y);
+      const current = at ? await deviceReadHeldName(at.read, nc.param, y) : await vdGetStr(nc.param, 0, y);
       if (sameHeldName(current, was)) continue;
       // A preset is no string this app writes, and another preset is not the one that was there.
       if (typeof was === "string" && value === was) writes.push(write);

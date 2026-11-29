@@ -22,12 +22,7 @@ import type {
   SsmcsBand,
   SsmcsParams,
 } from "../plan";
-import {
-  channelNameForUnit,
-  incomingConnection,
-  SEND_LEVEL_UNNAMED_DB,
-  SSMCS_INITIAL,
-} from "../plan";
+import { channelNameForUnit, incomingConnection, SEND_LEVEL_UNNAMED_DB, SSMCS_INITIAL } from "../plan";
 import type { JackSide, NodeParams } from "../plan";
 import { connParamContestKey, nodeColorContestKey, nodeParamContestPath } from "../plan-history";
 import type { ParamRangeProblem } from "../plan-validate";
@@ -564,12 +559,36 @@ const BUS_TOKEN: Partial<Record<string, BusTarget["bus"]>> = {
  *  move the other (measured on the URX22 and the URX44V), so the control package writes neither. */
 const PAIRED_IDENTITY = new Set(["bus.mix1", "bus.mix2"]);
 
+/** Whether the control package addresses the bus node `busId`. */
+export const packageBus = (busId: string): boolean => BUS_TOKEN[busId] !== undefined;
+
 /** The package setting `id` of the bus node `busId`; throws for a node the package addresses no bus
  *  for. */
-export function busSetting(model: DeviceModel, busId: string, id: BusSettingId): PackageSetting {
+export function busSetting(model: Pick<DeviceModel, "id">, busId: string, id: BusSettingId): PackageSetting {
   const bus = BUS_TOKEN[busId];
   if (!bus) throw new Error(`${busId} is no bus the control package addresses`);
   return { model: model.id, id, target: { bus } };
+}
+
+/**
+ * The control package's name setting at name address `y` of `nodeId`: a mixer channel's at each of
+ * its addresses, read and written; a bus's the package addresses at its first address, read there,
+ * and written there except a MIX's, which the router writes at both addresses itself. Undefined for
+ * any other address — a bus's second, which follows the first on the unit or is the router's own.
+ */
+export function nameSettingAt(
+  model: DeviceModel,
+  nodeId: string,
+  y: number,
+): { read: PackageSetting; write?: PackageSetting } | undefined {
+  const channel = channelOf(nodeId);
+  if (channel !== undefined) {
+    const setting: PackageSetting = { model: model.id, id: "channel.name", target: { channel } };
+    return { read: setting, write: setting };
+  }
+  if (!BUS_TOKEN[nodeId] || y !== nameControl(model, nodeId)?.instances[0]) return undefined;
+  const setting = busSetting(model, nodeId, "bus.name");
+  return PAIRED_IDENTITY.has(nodeId) ? { read: setting } : { read: setting, write: setting };
 }
 
 /** The package setting `id` of the send from `sourceId` — a mixer channel, by its number, or an FX
