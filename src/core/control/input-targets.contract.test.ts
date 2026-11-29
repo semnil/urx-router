@@ -6,8 +6,9 @@ import {
   INPUT_PARAMS,
   SOURCE_GAIN,
   SOURCE_TOKENS,
+  type SourceToken,
 } from "@urx/device-control/catalog";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MODELS } from "../../models";
 import { holderOfJack, jackOf, sourceNodeOf, sourceTokenOf } from "./input-targets";
 import { D_GAIN_SOURCES, HI_Z_JACKS, MIC_LINE_JACK_BASE } from "./params";
@@ -67,6 +68,28 @@ describe("input-stage targets", () => {
       const nodes = model.nodes.filter((n) => n.id in D_GAIN_SOURCES).map((n) => sourceTokenOf(n.id)!);
       const pkg = SOURCE_TOKENS.filter((t) => (SOURCE_GAIN[t].models as readonly string[]).includes(model.id));
       expect(nodes.sort(), model.id).toEqual([...pkg].sort());
+    }
+  });
+
+  it("name no source node for a token no node stands for", () => {
+    expect(() => sourceNodeOf("no-such-source" as SourceToken)).toThrow("no source node for no-such-source");
+  });
+
+  // A source whose write sequence the package has not evidenced (`writes` null) is addressed at the
+  // one instance the package reads, not at every instance it knows.
+  it("address a source with no evidenced write at the instance the package reads", async () => {
+    vi.resetModules();
+    vi.doMock("@urx/device-control/catalog", async (importOriginal) => {
+      const real = await importOriginal<typeof import("@urx/device-control/catalog")>();
+      return { ...real, SOURCE_GAIN: { ...real.SOURCE_GAIN, aux: { ...real.SOURCE_GAIN.aux, writes: null } } };
+    });
+    try {
+      const { D_GAIN_SOURCES: unevidenced } = await import("./params");
+      expect(SOURCE_GAIN.aux.instances.length, "the premise: AUX has more than one instance").toBeGreaterThan(1);
+      expect(unevidenced[sourceNodeOf("aux")]?.instances).toEqual([SOURCE_GAIN.aux.instances[0]]);
+    } finally {
+      vi.doUnmock("@urx/device-control/catalog");
+      vi.resetModules();
     }
   });
 });
