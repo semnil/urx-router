@@ -45,7 +45,8 @@ const DEPENDABOT_AT_HEAD = [commit(HEAD_SHA, "dependabot[bot]")];
 const has = (command) => !spawnSync(command, ["--version"], { encoding: "utf8" }).error;
 const toolsAvailable = has("bash") && has("jq");
 
-const TEXT = readFileSync(join(ROOT, WORKFLOW), "utf8");
+// A workflow checked out with `core.autocrlf` ends its lines with CRLF; the reads below expect LF.
+const TEXT = readFileSync(join(ROOT, WORKFLOW), "utf8").replace(/\r\n/g, "\n");
 const BLOCK = runBlock(TEXT, "UPDATED:");
 // The metadata step's own keys, up to the step after it.
 const METADATA_AT = TEXT.indexOf("- id: metadata");
@@ -306,14 +307,40 @@ describe.skipIf(!toolsAvailable)("the disable half", () => {
   });
 });
 
-// The deciding step runs after a failed metadata step only when that failure does not fail the job (dependabot-auto-merge.yml:57).
+// The deciding step runs after a failed metadata step only when that failure does not fail the job (dependabot-auto-merge.yml:65).
 it("goes on to the deciding step after a failed metadata step, and hands it the outcome", () => {
   expect(METADATA_STEP).toMatch(/^\s+continue-on-error: true\b/m);
   expect(TEXT).toContain("METADATA_OUTCOME: ${{ steps.metadata.outcome }}");
 });
 
-it("runs the jobs for one pull request one at a time", () => {
-  expect(TEXT).toContain("group: dependabot-auto-merge-${{ github.event.pull_request.number || github.run_id }}");
+// The lines directly under the mapping key on line `at` of `lines`, read by indentation up to the
+// first line that is not indented deeper than the key; `nested` marks a line more than one level
+// deeper. Blank lines and comment lines are left out.
+function linesUnder(lines, at) {
+  const depth = (line) => line.length - line.trimStart().length;
+  const under = [];
+  for (let n = at + 1; n < lines.length; n++) {
+    const line = lines[n];
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    if (depth(line) <= depth(lines[at])) break;
+    under.push({ n, nested: depth(line) > depth(lines[at]) + 2, text: line.trim() });
+  }
+  return under;
+}
+
+it("runs the jobs for one pull request one at a time, in one group that queues the waiting ones", () => {
+  const lines = TEXT.split("\n");
+  const jobAt = lines.indexOf("  auto-merge:", lines.indexOf("jobs:"));
+  expect(jobAt).toBeGreaterThan(0);
+  const concurrencyAt = linesUnder(lines, jobAt).find((line) => !line.nested && line.text === "concurrency:")?.n;
+  expect(concurrencyAt).toBeGreaterThan(jobAt);
+  // Every line under the job's `concurrency:`, whole: one group for every run for the pull request,
+  // and the default queue keeps one waiting job and cancels it when another arrives.
+  const keys = linesUnder(lines, concurrencyAt).map((line) => line.text);
+  expect(keys.sort()).toEqual([
+    "group: dependabot-auto-merge-${{ github.event.pull_request.number || github.run_id }}",
+    "queue: max",
+  ]);
 });
 
 describe.skipIf(!toolsAvailable)("a failed metadata step", () => {
