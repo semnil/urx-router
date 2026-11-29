@@ -1742,6 +1742,90 @@ describe("LiveSync late echo of a write the snapshot has moved past", () => {
     expect(await flushNames(live), "nothing goes again").toEqual([`${nameKeyOf("bus.mix1", 1)}=Main`]);
   });
 
+  // The edit is the node's: an address that already holds the new name has taken it as much as one
+  // written, so an edit back to the earlier name goes to both.
+  it("returns a bus to its first name after a rename one side already held", async () => {
+    const plan = basePlan();
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Left" };
+    const live = liveFor(plan);
+    const [l, r] = [nameKeyOf("bus.mix1"), nameKeyOf("bus.mix1", 1)];
+    live.begin(clonePlanState(plan), {
+      heldNames: new Map([
+        [l, "Left"],
+        [r, "Right"],
+      ]),
+    });
+
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Right" };
+    expect(await flushNames(live)).toEqual([`${l}=Right`]);
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Left" };
+    expect(await flushNames(live)).toEqual([`${l}=Right`, `${l}=Left`, `${r}=Left`]);
+  });
+
+  // The converge reads no name and sends none: an address it did not write keeps the unit's value in
+  // the record, so a later rename goes only where the unit holds another name.
+  it("keeps the unit's names in the record across a converge that sent none", async () => {
+    const plan = basePlan();
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Left" };
+    const live = liveFor(plan);
+    const [l, r] = [nameKeyOf("bus.mix1"), nameKeyOf("bus.mix1", 1)];
+    live.begin(clonePlanState(plan), {
+      heldNames: new Map([
+        [l, "Left"],
+        [r, "Right"],
+      ]),
+    });
+
+    plan.nodeParams["bus.mix1"] = { ...plan.nodeParams["bus.mix1"], busType: 1 };
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(120);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(vi.mocked(vdGet).mock.calls.length, "the premise: the flush converged").toBeGreaterThan(0);
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Right" };
+    expect(await flushNames(live)).toEqual([`${l}=Right`]);
+  });
+
+  // Announcements from a bus's two sides, in either order and repeated, leave each side its newest
+  // and the bus's shown name the newest of all: no address reads as edited, so nothing is written.
+  it("takes the newest of a bus's announcements during a read as its shown name", async () => {
+    for (const order of [
+      ["L", "R", "L"],
+      ["R", "L", "R"],
+    ]) {
+      vi.mocked(vdSetStr).mockClear();
+      const plan = basePlan();
+      plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "L0" };
+      const live = liveFor(plan);
+      const keys = { L: nameKeyOf("bus.mix1"), R: nameKeyOf("bus.mix1", 1) };
+      live.begin(clonePlanState(plan), {
+        heldNames: new Map([
+          [keys.L, "L0"],
+          [keys.R, "R0"],
+        ]),
+      });
+      const since = live.directMark();
+      const asked = nameTick();
+      order.forEach((side, i) => {
+        const [param, y] = keys[side as "L" | "R"].split(":").map(Number);
+        const name = `${side}${i + 1}`;
+        plan.nodeNames = { ...plan.nodeNames, "bus.mix1": name };
+        live.noteDirectName(param!, y!, name);
+      });
+      live.resync(clonePlanState({ ...plan, nodeNames: { ...plan.nodeNames, "bus.mix1": "L0" } }), since, undefined, {
+        heldNames: new Map([
+          [keys.L, "L0"],
+          [keys.R, "R0"],
+        ]),
+        heldNameTicks: new Map([
+          [keys.L, asked],
+          [keys.R, asked],
+        ]),
+      });
+      setCh1Fader(plan, -6);
+      expect(await flushNames(live), order.join("")).toEqual([]);
+    }
+  });
+
   // A rename the unit announced is the plan's name too (main.ts `applyName`): no address of the node
   // reads as edited, so the other side of a bus keeps its own name.
   it("takes a rename the unit announced as no edit at the node's other address", async () => {
