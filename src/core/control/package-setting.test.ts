@@ -1,8 +1,17 @@
-// The control package's codec for the input stage, as the router keeps the raw value beside a
-// command: what a raw decodes to, what the package writes for a value, and whether a raw the unit
-// holds is one the package writes back as it is.
+// The control package's codec for the input stage and the basic channel controls, as the router
+// keeps the raw value beside a command: what a raw decodes to, what the package writes for a value,
+// and whether a raw the unit holds is one the package writes back as it is.
 import { describe, expect, it } from "vitest";
-import { decodeInput, plannedOf, plannedValue, rawOf, writesBackAsIs } from "./package-setting";
+import {
+  decodeInput,
+  decodeSetting,
+  encodeSetting,
+  plannedOf,
+  plannedValue,
+  rawOf,
+  valueOfRaw,
+  writesBackAsIs,
+} from "./package-setting";
 import type { PackageSetting } from "./package-setting";
 
 const gain: PackageSetting = { model: "URX44V", id: "input.gain", target: { input: 3 } };
@@ -55,5 +64,60 @@ describe("writesBackAsIs", () => {
   it("round-trips a raw through the plan value it stands for", () => {
     expect(rawOf("input.gain", plannedOf("input.gain", -750))).toBe(-750);
     expect(rawOf("input.phantom", plannedOf("input.phantom", 1))).toBe(1);
+  });
+});
+
+describe("the basic channel controls", () => {
+  const at = (id: PackageSetting["id"], channel: number, side?: "left" | "right"): PackageSetting => ({
+    model: "URX44V",
+    id,
+    target: side ? { channel, side } : { channel },
+  });
+
+  it("encode each value the way the package decodes it, and back", () => {
+    for (const [setting, value] of [
+      [at("channel.on", 1), true],
+      [at("channel.on", 5), false],
+      [at("channel.fader", 1), -12.5],
+      [at("channel.fader", 1), "-inf"],
+      [at("channel.fader", 7), 10],
+      [at("channel.pan", 3), -63],
+      [at("channel.polarity", 1), "inverted"],
+      [at("channel.polarity", 5, "right"), "normal"],
+      [at("channel.pan-mode", 3), "balance"],
+      [at("channel.color", 2), "off"],
+      [at("channel.rec-point", 1), "pre-gate"],
+      [at("channel.rec-point", 9), "pre-eq"],
+      [at("channel.stereo-assign", 11), true],
+      [at("channel.stereo-link", 1), true],
+    ] as const) {
+      const raw = encodeSetting(setting, value);
+      expect(decodeSetting(setting, raw), `${setting.id} ${String(value)}`).toBe(value);
+      expect(valueOfRaw(setting, raw)).toBe(value);
+    }
+  });
+
+  it("refuse a raw outside what the channel takes", () => {
+    // A stereo channel has only PRE EQ and PRE FADER; a mono one all five stages.
+    expect(decodeSetting(at("channel.rec-point", 5), 0)).toBeUndefined();
+    expect(decodeSetting(at("channel.rec-point", 1), 0)).toBe("pre-gate");
+    expect(decodeSetting(at("channel.on", 1), 2)).toBeUndefined();
+    expect(decodeSetting(at("channel.pan", 1), 64)).toBeUndefined();
+    expect(decodeSetting(at("channel.fader", 1), 1001)).toBeUndefined();
+    expect(decodeSetting(at("channel.color", 1), 11)).toBeUndefined();
+    expect(() => valueOfRaw(at("channel.rec-point", 5), 0)).toThrow(/no value for raw 0/);
+  });
+
+  it("refuse to encode a value the setting has no raw for", () => {
+    expect(() => encodeSetting(at("channel.rec-point", 5), "pre-gate")).toThrow(/no raw value/);
+    expect(() => encodeSetting(at("channel.pan-mode", 1), "bal")).toThrow(/no raw value/);
+  });
+
+  it("plan a fader on its 0.01 dB grid and a pan on whole steps, a tie rounding down", () => {
+    expect(plannedValue(at("channel.fader", 1), 0.005)).toBe(0);
+    expect(plannedValue(at("channel.fader", 1), -0.005)).toBe(-0.01);
+    expect(plannedValue(at("channel.pan", 1), 0.5)).toBe(0);
+    expect(plannedValue(at("channel.pan", 1), -0.5)).toBe(-1);
+    expect(() => plannedValue(at("channel.fader", 1), 10.5)).toThrow();
   });
 });

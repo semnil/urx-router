@@ -2532,3 +2532,69 @@ describe("Flex12GEQ (V1.5)", () => {
     ).toBe(true);
   });
 });
+
+// The basic channel controls go out through the control package: each command carries the setting
+// it is written as, addressed by the package's channel number, and its raw value is the package's
+// encoding of the value the package plans — inside the router's own bound.
+describe("the basic channel controls through the control package", () => {
+  const m = getModel("URX44V");
+  const commandOf = (plan: Plan, name: string, y: number): VdCommand =>
+    planToCommands(m, plan).find((c) => c.name === name && c.y === y)!;
+  const mainOf = (plan: Plan, from: string) =>
+    plan.connections.find((c) => c.from === `${from}:out` && c.to === "bus.stereo:in")!;
+
+  it("carries each control's setting, mono and stereo, with a stereo channel's polarity by side", () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(m, plan);
+    plan.nodeParams.ch2 = { on: true, phase: true, recPoint: 2 };
+    plan.nodeParams.ch_5_6 = { on: false, phaseL: true, phaseR: false, recPoint: 2 };
+    plan.nodeColors.ch2 = COLOR_PALETTE[3]!.hex;
+    const at = (channel: number, side?: "left" | "right") => (side ? { channel, side } : { channel });
+    const settingOf = (name: string, y: number) => commandOf(plan, name, y).setting;
+    expect(settingOf("CH_ON", 1)).toEqual({ model: "URX44V", id: "channel.on", target: at(2) });
+    expect(settingOf("PHASE", 1)).toEqual({ model: "URX44V", id: "channel.polarity", target: at(2) });
+    expect(settingOf("PHASE_L", 0)).toEqual({ model: "URX44V", id: "channel.polarity", target: at(5, "left") });
+    expect(settingOf("PHASE_R", 0)).toEqual({ model: "URX44V", id: "channel.polarity", target: at(5, "right") });
+    expect(settingOf("REC_POINT", 1)).toEqual({ model: "URX44V", id: "channel.rec-point", target: at(2) });
+    expect(settingOf("CH_COLOR", 1)).toEqual({ model: "URX44V", id: "channel.color", target: at(2) });
+    expect(settingOf("CH_FADER", 1)).toEqual({ model: "URX44V", id: "channel.fader", target: at(2) });
+    expect(settingOf("CH_PAN", 1)).toEqual({ model: "URX44V", id: "channel.pan", target: at(2) });
+    expect(settingOf("STEREO_ASSIGN_ON", 1)).toEqual({ model: "URX44V", id: "channel.stereo-assign", target: at(2) });
+    expect(commandOf(plan, "PHASE_L", 0).vdValue).toBe(1);
+  });
+
+  it("sends a fader below its lowest level as -inf and one above +10 dB at +10 dB", () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(m, plan);
+    mainOf(plan, "ch1").params = { level: -200 };
+    mainOf(plan, "ch2").params = { level: 12 };
+    expect(commandOf(plan, "CH_FADER", 0).vdValue).toBe(VD_LEVEL_OFF);
+    expect(commandOf(plan, "CH_FADER", 1).vdValue).toBe(1000);
+    expect(commandOf(plan, "CH_FADER", 1).planValue).toBe(10);
+  });
+
+  it("plans a fader on its 0.01 dB grid and a pan on whole steps, a tie rounding down", () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(m, plan);
+    mainOf(plan, "ch1").params = { level: -0.005, pan: 0.5 };
+    mainOf(plan, "ch2").params = { level: 0.005, pan: -0.5 };
+    expect(commandOf(plan, "CH_FADER", 0).vdValue).toBe(-1);
+    expect(commandOf(plan, "CH_FADER", 1).vdValue).toBe(0);
+    expect(commandOf(plan, "CH_PAN", 0).vdValue).toBe(0);
+    expect(commandOf(plan, "CH_PAN", 1).vdValue).toBe(-1);
+  });
+
+  it("holds a pan to ±63 before the package sees it", () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(m, plan);
+    mainOf(plan, "ch1").params = { pan: 80 };
+    expect(commandOf(plan, "CH_PAN", 0).vdValue).toBe(63);
+  });
+
+  it("leaves a bus's colour off the package", () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(m, plan);
+    plan.nodeColors["bus.mix1"] = COLOR_PALETTE[1]!.hex;
+    expect(planToCommands(m, plan).find((c) => c.name === "MIX_COLOR")?.setting).toBeUndefined();
+  });
+});

@@ -293,7 +293,11 @@ test.beforeEach(async ({ page }) => {
           // undo every edit these cases make — the converge would report the value it
           // just wrote as refused and put the old one back.
           case "vd_get":
-            return Promise.resolve(written.get(`${args.paramId}/${args.x}/${args.y}`) ?? 0);
+            // A stereo channel's Rec Point is PRE EQ or PRE FADER on the unit, and the control
+            // package reads 0 there as an invalid response: unwritten, it answers PRE FADER.
+            return Promise.resolve(
+              written.get(`${args.paramId}/${args.x}/${args.y}`) ?? (Number(args.paramId) === 264 ? 4 : 0),
+            );
           case "vd_set":
             written.set(`${args.paramId}/${args.x}/${args.y}`, args.value as number);
             return Promise.resolve();

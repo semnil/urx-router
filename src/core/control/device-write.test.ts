@@ -6,8 +6,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as platform from "../platform";
 import { readAddressOf } from "./client";
-import { deviceRead } from "./device-read";
-import { deviceWrite, writeErrorOf } from "./device-write";
+import { deviceRead, deviceReadName } from "./device-read";
+import { deviceWrite, deviceWriteName, writeErrorOf } from "./device-write";
 import shared from "../package-records.fixture.json";
 import { errorText, t } from "../../i18n";
 import type { PackageSetting } from "./package-setting";
@@ -221,5 +221,39 @@ describe("readAddressOf", () => {
     const command = { name: "OUT_FADER", paramId: 23, x: 0, y: 2 } as Parameters<typeof readAddressOf>[0];
     expect(await readAddressOf(command)).toBe(7);
     expect(shell.calls).toEqual([["vd_get", { paramId: 23, x: 0, y: 2 }]]);
+  });
+});
+
+// A channel's name goes through the control package too, as text; a bus's name, which it does not
+// take, on the string path.
+describe("a channel's name", () => {
+  const name: PackageSetting = { model: "URX44V", id: "channel.name", target: { channel: 5 } };
+  const read = (value: unknown) => ({ kind: "success", value, evidence: { state: "read" } });
+
+  it("is written through the package as text, and a bus's name as a string write", async () => {
+    const shell = installShell({ vd_package_request: () => ({ record: accepted }), vd_set_str: () => null, ...quiet });
+    await deviceWriteName({ param: 206, y: 0, setting: name }, "Vox");
+    await deviceWriteName({ param: 584, y: 0 }, "Mix A");
+    expect(
+      shell.calls.filter(([cmd]) => cmd === "vd_package_request").map(([, a]) => [a.method, a.paramId, a.y, a.value]),
+    ).toEqual([["setText", 206, "0", "Vox"]]);
+    expect(shell.calls.filter(([cmd]) => cmd === "vd_set_str").map(([, a]) => a.value)).toEqual(["Mix A"]);
+  });
+
+  it("is refused by the package before any request when it is longer than the unit takes", async () => {
+    const shell = installShell({ vd_package_request: () => ({ record: accepted }), ...quiet });
+    await expect(deviceWriteName({ param: 206, y: 0, setting: name }, "ninechars")).rejects.toThrow(
+      "broker-bad-response: 206:0:0 could not be framed",
+    );
+    expect(shell.calls.some(([cmd]) => cmd === "vd_package_request")).toBe(false);
+  });
+
+  it("reads as its text, and as no name where the unit names the channel with a preset", async () => {
+    let answer: unknown = read({ kind: "text", value: "Vox" });
+    installShell({ vd_package_request: () => ({ record: answer }), ...quiet });
+    expect(await deviceReadName(name, 206, 0)).toBe("Vox");
+    // The shell answers a preset name with its index, as an integer.
+    answer = read({ kind: "integer", value: "3" });
+    expect(await deviceReadName(name, 206, 0)).toBe("");
   });
 });

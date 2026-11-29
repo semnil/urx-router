@@ -25,6 +25,7 @@ import type { PendingWrites } from "./settle";
 import { addrKey, insertFxControl, planToCommands } from "./translate";
 import { insertFxReadableSlots } from "./insert-fx-effect";
 import { unwrittenRaw } from "./device-io.test-util";
+import { LEVEL_OFF_DB, VD_LEVEL_OFF } from "./vd";
 
 const model = getModel("URX44V");
 
@@ -2406,5 +2407,49 @@ describe("applySourceState and the input stage", () => {
 
     expect(result.unreadNodes.has("in.micline_1_2")).toBe(true);
     expect(result.errors.join("\n")).toContain(`broker-bad-response: ${PARAMS.HA_GAIN.id}:0:0`);
+  });
+});
+
+// The basic channel controls are read through the control package, whose codec is strict: a raw it
+// reads as an invalid response fails that channel's read, where the router clamped, defaulted or
+// cleared it.
+describe("applyDeviceState and the basic channel controls", () => {
+  const read = async (edit: (table: Map<string, number>) => void) => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    const table = deviceTableFor(plan);
+    edit(table);
+    mockVdGetFrom(table);
+    const target = emptyPlan("URX44V");
+    return { target, result: await applyDeviceState(model, target) };
+  };
+
+  it.each([
+    ["a stereo channel's Rec Point at a stage it has no such", PARAMS.REC_POINT_STEREO.id, 0, 0, "ch_5_6"],
+    ["a channel's ON at a value no switch holds", PARAMS.CH_ON.id, 1, 2, "ch2"],
+    ["a fader above +10 dB", PARAMS.CH_FADER.id, 0, 1001, "ch1"],
+    ["a pan past ±63", PARAMS.CH_PAN.id, 2, 64, "ch3"],
+    ["a polarity at a value no switch holds", PARAMS.PHASE.id, 3, 2, "ch4"],
+  ])("fails the channel's read on %s", async (_, paramId, y, raw, node) => {
+    const { result } = await read((t) => t.set(`${paramId}:0:${y}`, raw));
+    expect(result.errors).toEqual([expect.stringContaining(`broker-bad-response: ${paramId}:0:${y}`)]);
+    expect([...result.unreadNodes]).toEqual([node]);
+  });
+
+  it("reads a fader at -inf as the -inf notch", async () => {
+    const { target, result } = await read((t) => t.set(`${PARAMS.CH_FADER.id}:0:0`, VD_LEVEL_OFF));
+    expect(result.errors).toEqual([]);
+    const main = target.connections.find((c) => c.from === "ch1:out" && c.to === "bus.stereo:in");
+    expect(main?.params?.level).toBe(LEVEL_OFF_DB);
+  });
+
+  it("fails a channel's colour read on an index outside the palette, and clears a bus's", async () => {
+    const { result } = await read((t) => {
+      t.set(`${PARAMS.CH_COLOR.id}:0:1`, 11);
+      t.set(`${PARAMS.MIX_COLOR.id}:0:0`, 11);
+    });
+    expect(result.errors).toEqual([expect.stringContaining(`broker-bad-response: ${PARAMS.CH_COLOR.id}:0:1`)]);
+    // A colour is an annotation: its failure does not mark the channel's body unread.
+    expect([...result.unreadNodes]).toEqual([]);
   });
 });
