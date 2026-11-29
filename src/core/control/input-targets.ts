@@ -67,3 +67,10 @@ export function channelOf(nodeId: string): number | undefined {
   const stereo = /^ch_(\d+)_\d+$/.exec(nodeId);
   return stereo ? Number(stereo[1]) : undefined;
 }
+
+/** `channelOf` for a node the caller holds to be a mixer channel: throws for any other node. */
+export function mixerChannelOf(nodeId: string): number {
+  const channel = channelOf(nodeId);
+  if (channel === undefined) throw new Error(`${nodeId} is no mixer channel`);
+  return channel;
+}

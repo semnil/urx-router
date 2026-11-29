@@ -13,6 +13,7 @@ import {
   writesBackAsIs,
 } from "./package-setting";
 import type { PackageSetting } from "./package-setting";
+import { mixerChannelOf } from "./input-targets";
 
 const gain: PackageSetting = { model: "URX44V", id: "input.gain", target: { input: 3 } };
 const source: PackageSetting = { model: "URX44V", id: "source.gain", target: { source: "aux" } };
@@ -135,5 +136,15 @@ describe("the basic channel controls", () => {
     expect(plannedValue(at("channel.pan", 1), 0.5)).toBe(0);
     expect(plannedValue(at("channel.pan", 1), -0.5)).toBe(-1);
     expect(() => plannedValue(at("channel.fader", 1), 10.5)).toThrow();
+  });
+});
+
+// A command for a mixer channel goes through the package with that channel's number; any other node
+// is a caller's fault, named rather than written around the package.
+describe("mixerChannelOf", () => {
+  it("gives a mixer channel's number and refuses any other node", () => {
+    expect(mixerChannelOf("ch3")).toBe(3);
+    expect(mixerChannelOf("ch_5_6")).toBe(5);
+    expect(() => mixerChannelOf("bus.mix1")).toThrow("bus.mix1 is no mixer channel");
   });
 });

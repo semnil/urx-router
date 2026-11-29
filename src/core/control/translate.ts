@@ -54,12 +54,12 @@ import {
 import { isFixedConnection, monoPairOf, requiresSource, sendTapWritable } from "../routing";
 import { jackGainRange } from "../input-lock";
 import { SOURCE_GAIN } from "@urx/device-control/catalog";
-import { channelOf, sourceTokenOf } from "./input-targets";
+import { channelOf, mixerChannelOf, sourceTokenOf } from "./input-targets";
 import {
-  decodeSetting,
   encodeSetting,
   plannedValue,
   rawOf,
+  valueOfRaw,
   type ChannelSettingId,
   type InputSettingId,
   type PackageSetting,
@@ -415,8 +415,7 @@ function viaChannel(
   value: PackageValue,
   side?: "left" | "right",
 ): VdCommand {
-  const channel = channelOf(nodeId);
-  if (channel === undefined) return cmd;
+  const channel = mixerChannelOf(nodeId);
   const setting: PackageSetting = { model: model.id, id, target: side ? { channel, side } : { channel } };
   const planned = plannedValue(setting, value);
   const planValue = typeof planned === "number" ? planned : cmd.planValue;
@@ -425,18 +424,9 @@ function viaChannel(
 
 /** `viaChannel` for a command whose raw value the router has already chosen from the setting's own
  *  menu (an ON, a choice, a Rec Point stage): the value is that raw's, by the package's codec. */
-function viaChannelRaw(
-  cmd: VdCommand,
-  model: DeviceModel,
-  id: ChannelSettingId,
-  nodeId: string,
-  side?: "left" | "right",
-): VdCommand {
-  const channel = channelOf(nodeId);
-  if (channel === undefined) return cmd;
-  const value = decodeSetting({ model: model.id, id, target: side ? { channel, side } : { channel } }, cmd.vdValue);
-  if (value === undefined) throw new Error(`${id} has no value for raw ${cmd.vdValue} on ${nodeId}`);
-  return viaChannel(cmd, model, id, nodeId, value, side);
+function viaChannelRaw(cmd: VdCommand, model: DeviceModel, id: ChannelSettingId, nodeId: string): VdCommand {
+  const value = valueOfRaw({ model: model.id, id, target: { channel: mixerChannelOf(nodeId) } }, cmd.vdValue);
+  return viaChannel(cmd, model, id, nodeId, value);
 }
 
 /** A channel fader level in the package's terms, inside the router's bound: below the lowest real
