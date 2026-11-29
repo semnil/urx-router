@@ -57,7 +57,7 @@ import { canConnect, isStereoLinkedPair, mirrorLinkedPair, partnerChannel } from
 import { stoppedByNotificationsLost, vdConnect, vdDisconnect, vdGet, vdGetStr } from "../platform";
 import { deviceRead, deviceReadHeldName, type HeldNameValue } from "./device-read";
 import { deviceWrite } from "./device-write";
-import { encodeSetting, isProcessingSetting, valueOfRaw, writesBackAsIs } from "./package-setting";
+import { encodeSetting, isProcessingSetting, valueOfRaw, writesBackAsIs, type PackageSetting } from "./package-setting";
 import {
   BUS_TYPE_OPTIONS,
   COMP_EQ_COMP_FIRST,
@@ -1070,7 +1070,8 @@ export async function runSelfTest(
     // An input gain the unit holds between whole dB: the control package writes a gain in whole
     // dB, so the restore — the captured plan's write, or the write-back — would put back a rounded
     // value and leave the unit changed. Nothing has been written yet, so the run does not start.
-    const rounded = gainsLeftRounded(writeBack, preSweep);
+    const restoreCommands = planToCommands(model, original, "all", RESTORE_EMIT);
+    const rounded = leftRounded(restoreCommands, writeBack, preSweep, isGain, (_, raw) => `${raw / 100} dB`);
     if (rounded.length) {
       report.errors.push(
         `refusing to sweep: the unit holds ${rounded.join(", ")} between whole dB, and the control package writes a gain in whole dB, so the restore could not put it back`,
@@ -1082,7 +1083,13 @@ export async function runSelfTest(
     // A channel processing value the unit holds between the steps the control package writes it on
     // (a threshold an older release wrote at a hundredth of a dB, say): the restore would put back
     // the package's step and leave the unit changed, so the run does not start either.
-    const offStep = processingLeftRounded(writeBack, preSweep);
+    const offStep = leftRounded(
+      restoreCommands,
+      writeBack,
+      preSweep,
+      (setting) => isProcessingSetting(setting.id),
+      (setting, raw) => String(valueOfRaw(setting, raw)),
+    );
     if (offStep.length) {
       report.errors.push(
         `refusing to sweep: the unit holds ${offStep.join(", ")} between the steps the control package writes, so the restore could not put it back`,
@@ -1603,42 +1610,38 @@ async function readPreSweep(
 }
 
 /**
- * The input gains bound for the write-back that the unit holds between whole dB, as
- * `<name> <address> (<dB> dB)`, at the value read before the sweep. The control package writes a
- * gain in whole dB, so none of them could be put back as it was. That covers every gain the run
- * writes: one the captured plan writes back carries the package's whole-dB value, which the
- * pre-sweep diff finds different from the unit's, so it is bound for the write-back too.
+ * The values of `family` the unit holds between the steps the control package writes them on, as
+ * `<name> <address> (<value>)`, at the value read before the run starts: the package writes each on
+ * its own steps, so none of them could be put back as it was. Two places hold them. The captured
+ * plan is a read of the unit, so a command of it the package sends on another step than the plan
+ * holds (`VdCommand.exact`) is a value the unit holds off those steps — the diff before the sweep
+ * finds no difference there (`heldAsAsked`), and the restore would leave the package's step. And
+ * the write-back holds the rest, at what the pre-sweep read found.
  */
-function gainsLeftRounded(writeBack: ReadonlyMap<number, VdCommand>, preSweep: ReadonlyMap<number, number>): string[] {
-  const out: string[] = [];
-  for (const [addr, c] of writeBack) {
-    const raw = preSweep.get(addr);
-    if (raw === undefined || (c.setting?.id !== "input.gain" && c.setting?.id !== "source.gain")) continue;
-    if (!writesBackAsIs(c.setting, raw)) out.push(`${c.name} ${formatAddrKey(addr)} (${raw / 100} dB)`);
-  }
-  return out;
-}
-
-/**
- * The channel processing values bound for the write-back that the unit holds between the control
- * package's steps, as `<name> <address> (<value>)`, at the value read before the sweep: the package
- * writes each on its own steps, so none of them could be put back as it was. As with the gains, one
- * the captured plan writes back carries the package's step, which the pre-sweep diff finds different
- * from the unit's, so every such value is bound for the write-back.
- */
-function processingLeftRounded(
+function leftRounded(
+  restore: readonly VdCommand[],
   writeBack: ReadonlyMap<number, VdCommand>,
   preSweep: ReadonlyMap<number, number>,
+  family: (setting: PackageSetting) => boolean,
+  show: (setting: PackageSetting, raw: number) => string,
 ): string[] {
-  const out: string[] = [];
+  const out = new Map<number, string>();
+  const line = (c: VdCommand & { setting: PackageSetting }, addr: number, raw: number): string =>
+    `${c.name} ${formatAddrKey(addr)} (${show(c.setting, raw)})`;
+  for (const c of restore) {
+    if (c.exact === undefined || !c.setting || !family(c.setting)) continue;
+    out.set(cmdAddr(c), line({ ...c, setting: c.setting }, cmdAddr(c), c.exact));
+  }
   for (const [addr, c] of writeBack) {
     const raw = preSweep.get(addr);
-    if (raw === undefined || !c.setting || !isProcessingSetting(c.setting.id)) continue;
-    if (!writesBackAsIs(c.setting, raw))
-      out.push(`${c.name} ${formatAddrKey(addr)} (${String(valueOfRaw(c.setting, raw))})`);
+    if (out.has(addr) || raw === undefined || !c.setting || !family(c.setting)) continue;
+    if (!writesBackAsIs(c.setting, raw)) out.set(addr, line({ ...c, setting: c.setting }, addr, raw));
   }
-  return out;
+  return [...out.values()];
 }
+
+/** An input gain, A.Gain or D.Gain, which the control package writes in whole dB. */
+const isGain = (setting: PackageSetting): boolean => setting.id === "input.gain" || setting.id === "source.gain";
 
 /**
  * Read the band gains the restore just wrote, before anything else can touch the unit,

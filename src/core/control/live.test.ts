@@ -96,6 +96,86 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// A unit can hold a value between the steps the control package writes it on — a ducker level an
+// older release wrote in hundredths of a dB, an A.Gain between whole dB. A plan read off it holds
+// that value, which the package would send on its step: left as it is, nothing goes out; edited,
+// the step the operator chose goes out once, also when it is the step the package rounds the unit's
+// value to. Whichever read last captured the unit — the session's start, a whole resync, or one of
+// the node.
+describe("LiveSync on a unit holding a value between the package's steps", () => {
+  const ducker = model.nodes.find((n) => n.kind === "ducker")!;
+  const captures = ["the start", "a whole resync", "a resync of the node"] as const;
+  type Capture = (typeof captures)[number];
+  const capture = (live: LiveSync, view: Plan, how: Capture, node: string): void => {
+    if (how === "the start") return live.begin(view);
+    live.begin();
+    live.resync(view, undefined, how === "a resync of the node" ? new Set([node]) : undefined);
+  };
+  const writesTo = (name: string, node: string, plan: Plan): number[] => {
+    const c = planToCommands(model, plan).find((x) => x.name === name && x.node === node)!;
+    return vi
+      .mocked(vdSet)
+      .mock.calls.filter(([id, x, y]) => id === c.paramId && x === c.x && y === c.y)
+      .map((w) => w[3]);
+  };
+
+  for (const [key, name] of [
+    ["threshold", "DUCKER_THRESHOLD"],
+    ["range", "DUCKER_RANGE"],
+  ] as const) {
+    for (const how of captures) {
+      it.each([
+        [-40.5, -41, [-4100]],
+        [-40.49, -40, [-4000]],
+        [-40.5, -39, [-3900]],
+        [-41, -41, []],
+        [-40.5, -40.5, []],
+      ])(`${key} read at %d and set to %d from ${how} sends %j`, async (held, set, sent) => {
+        const plan = basePlan();
+        const at = (v: number): void => {
+          plan.nodeParams[ducker.id] = {
+            ...plan.nodeParams[ducker.id],
+            ducker: { ...plan.nodeParams[ducker.id]?.ducker, [key]: v },
+          };
+        };
+        at(held);
+        const live = liveFor(plan);
+        capture(live, structuredClone(plan), how, ducker.id);
+        at(set);
+        // And an edit elsewhere, so the flush runs whether or not the ducker's own value moved.
+        setCh1Fader(plan, -12);
+        live.schedule();
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+        expect(writesTo(name, ducker.id, plan)).toEqual(sent);
+        expect(writesTo("CH_FADER", "ch1", plan), "the premise: the flush ran").toHaveLength(1);
+        live.end();
+      });
+    }
+  }
+
+  it("sends an A.Gain the unit holds between whole dB only once it is edited", async () => {
+    const plan = basePlan();
+    setExclusiveConnection(plan, "in.micline_1_2:out", "ch1:in", "source");
+    plan.nodeParams["in.micline_1_2"] = { gainL: 12.5 };
+    const live = liveFor(plan);
+    live.begin(structuredClone(plan));
+    setCh1Fader(plan, -12);
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    const gains = (): number[] =>
+      vi
+        .mocked(vdSet)
+        .mock.calls.filter(([id]) => id === PARAMS.HA_GAIN.id)
+        .map((w) => w[3]);
+    expect(gains(), "left as the unit holds it").toEqual([]);
+    plan.nodeParams["in.micline_1_2"] = { gainL: 12 };
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(gains(), "the step it was set to").toEqual([1200]);
+    live.end();
+  });
+});
+
 // Clip Safe OFF landing together with an A.Gain write puts that A.Gain back, so a flush
 // carrying both sends the A.Gain and holds the OFF until the unit has announced it.
 describe("LiveSync: Clip Safe OFF behind an A.Gain", () => {

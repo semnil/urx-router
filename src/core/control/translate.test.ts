@@ -49,6 +49,7 @@ import {
   planToFollowOnlyAddrs,
   planToNameWrites,
   processingSettingAt,
+  heldAsAsked,
   sendControl,
   SSMCS_INTERNAL_SETTINGS,
   ssmcsInternalCommand,
@@ -2677,6 +2678,24 @@ describe("channel processing through the control package", () => {
     expect(checked, "the premise: both banks and the ducker went out").toBeGreaterThan(100);
     expect(processingSettingAt(model, "ch1", PARAMS.CH_FADER.id)).toBeUndefined();
     expect(processingSettingAt(model, "bus.mix1", PARAMS.EQ_BAND_FREQ.id)).toBeUndefined();
+  });
+
+  // Only a value the package sends on a coarser step than the plan holds carries its exact raw:
+  // nothing a model's own new plan holds does.
+  it("carries the exact raw only where the package's step moves the value", () => {
+    for (const id of MODEL_IDS) {
+      const exact = planToCommands(getModel(id), defaultPlan(id)).filter((c) => c.exact !== undefined);
+      expect(
+        exact.map((c) => c.name),
+        id,
+      ).toEqual([]);
+    }
+    const off = structuredClone(plan);
+    const np = off.nodeParams[ducker.id]!;
+    off.nodeParams[ducker.id] = { ...np, ducker: { ...np.ducker, range: -40.5 } };
+    const sent = planToCommands(model, off).find((c) => c.name === "DUCKER_RANGE" && c.node === ducker.id)!;
+    expect([sent.vdValue, sent.exact]).toEqual([-4100, -4050]);
+    expect([heldAsAsked(sent, -4050), heldAsAsked(sent, -4100), heldAsAsked(sent, -4000)]).toEqual([true, true, false]);
   });
 
   it("sends a value off the package's steps on the package's step, a tie going down", () => {

@@ -204,6 +204,35 @@ describe("diffPlan", () => {
     expect(diffs).toEqual([]);
   });
 
+  // A unit holding a ducker level between whole dB holds what a plan read off it says, though the
+  // package would send that value on its whole-dB step: no difference, until the plan is edited.
+  it("takes a value the unit holds between the package's steps as the plan's own", async () => {
+    const ducker = model.nodes.find((n) => n.kind === "ducker")!;
+    const plan = basePlan();
+    const withThreshold = (db: number): Plan => {
+      const p = structuredClone(plan);
+      p.nodeParams[ducker.id] = {
+        ...p.nodeParams[ducker.id],
+        ducker: { ...p.nodeParams[ducker.id]?.ducker, threshold: db },
+      };
+      return p;
+    };
+    const read = withThreshold(-40.5);
+    const cmd = planToCommands(model, read).find((c) => c.name === "DUCKER_THRESHOLD" && c.node === ducker.id)!;
+    expect([cmd.vdValue, cmd.exact], "the premise: the package sends it on its step").toEqual([-4100, -4050]);
+    const table = deviceTableFor(read);
+    table.set(`${cmd.paramId}:${cmd.x}:${cmd.y}`, -4050);
+    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(`${id}:${x}:${y}`) ?? 0));
+    expect((await diffPlan(model, read)).diffs).toEqual([]);
+    expect((await comparePlan(planToCommands(model, read))).entries.every((e) => e.match)).toBe(true);
+    const edited = (await diffPlan(model, withThreshold(-41))).diffs.map((d) => [
+      d.command.name,
+      d.command.vdValue,
+      d.current,
+    ]);
+    expect(edited).toEqual([["DUCKER_THRESHOLD", -4100, -4050]]);
+  });
+
   it("reports only the commands whose device value differs", async () => {
     const plan = basePlan();
     const target = planToCommands(model, plan)[0];

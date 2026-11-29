@@ -21,6 +21,7 @@ import {
   SSMCS_INTERNAL_SETTINGS,
   ssmcsInternalReadRefusal,
   unverifiedGuessNote,
+  heldAsAsked,
 } from "./translate";
 import type { EmitOptions, NameWrite, VdCommand, WriteScope } from "./translate";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
@@ -255,7 +256,7 @@ export async function diffPlan(model: DeviceModel, plan: Plan, opts: DiffOptions
     signal?.throwIfAborted();
     try {
       const current = await readAddressOf(command);
-      if (current !== command.vdValue) {
+      if (!heldAsAsked(command, current)) {
         diffs.push({ command, current });
         matched?.delete(cmdAddr(command));
       } else matched?.add(cmdAddr(command));
@@ -1154,7 +1155,7 @@ export async function comparePlan(
     signal?.throwIfAborted();
     try {
       const device = await readAddressOf(command);
-      entries.push({ command, device, match: device === command.vdValue });
+      entries.push({ command, device, match: heldAsAsked(command, device) });
     } catch (e) {
       const note = model ? unverifiedGuessNote(model, command.paramId, command.y) : "";
       errors.push(`${command.name}${note}: ${e instanceof Error ? e.message : String(e)}`);

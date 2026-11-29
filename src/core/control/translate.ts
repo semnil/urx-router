@@ -237,6 +237,13 @@ export interface VdCommand {
   /** Encoded broker value. */
   vdValue: number;
   /**
+   * The raw the plan's value stands for exactly, where the control package sends that value on a
+   * coarser step than the plan holds it (`vdValue`): an input gain or a ducker level the unit holds
+   * between whole dB. A unit holding it holds what the plan says, though no write could put it
+   * there (`heldAsAsked`). Absent where the package sends the plan's own raw.
+   */
+  exact?: number;
+  /**
    * Owner node id this command's address belongs to (the node a scoped readback
    * would re-read, or whose plan slot a direct-apply writes). Stamped by
    * planToCommands; used to build the device-follow address→node index. Undefined
@@ -398,8 +405,26 @@ function viaPackage(
 ): VdCommand {
   const planned = plannedValue({ model: model.id, id, target }, value) as number | boolean;
   const planValue = typeof planned === "boolean" ? (planned ? 1 : 0) : planned;
-  return { ...cmd, planValue, vdValue: rawOf(id, planned), setting: { model: model.id, id, target } };
+  return withExact(cmd, { ...cmd, planValue, vdValue: rawOf(id, planned), setting: { model: model.id, id, target } });
 }
+
+/** `sent`, carrying the raw `cmd` held before the package planned it where the two differ. */
+function withExact(cmd: VdCommand, sent: VdCommand): VdCommand {
+  return sent.vdValue === cmd.vdValue ? sent : { ...sent, exact: cmd.vdValue };
+}
+
+/**
+ * Whether a unit holding `held` at `c`'s address holds what the plan asks there: the raw `c` sends,
+ * or — where the control package sends the plan's value on a coarser step — the plan's value
+ * exactly, which the unit can hold and no write can put there. A plan read off such a unit asks
+ * for nothing, and an edit away from that value is a difference again.
+ */
+export function heldAsAsked(c: Pick<VdCommand, "vdValue" | "exact">, held: number | undefined): boolean {
+  return held === c.vdValue || (c.exact !== undefined && held === c.exact);
+}
+
+/** The raw a command of a plan read off the unit stands for: what the unit held at its address. */
+export const heldRawOf = (c: Pick<VdCommand, "vdValue" | "exact">): number => c.exact ?? c.vdValue;
 
 /**
  * `cmd` written through the control package as the channel setting `id` of the channel node
@@ -420,7 +445,7 @@ function viaChannel(
   const setting: PackageSetting = { model: model.id, id, target: side ? { channel, side } : { channel } };
   const planned = plannedValue(setting, value);
   const planValue = typeof planned === "number" ? planned : cmd.planValue;
-  return { ...cmd, planValue, vdValue: encodeSetting(setting, planned), setting };
+  return withExact(cmd, { ...cmd, planValue, vdValue: encodeSetting(setting, planned), setting });
 }
 
 /** `viaChannel` for a command whose raw value the router has already chosen from the setting's own
@@ -589,7 +614,7 @@ function wrapProcessing(
  *  package does not read as a value of the setting. */
 function viaPackageRaw(cmd: VdCommand, setting: PackageSetting): VdCommand {
   const value = valueOfRaw(setting, cmd.vdValue);
-  return { ...cmd, vdValue: encodeSetting(setting, plannedValue(setting, value)), setting };
+  return withExact(cmd, { ...cmd, vdValue: encodeSetting(setting, plannedValue(setting, value)), setting });
 }
 
 /** A channel fader level in the package's terms, inside the router's bound: below the lowest real

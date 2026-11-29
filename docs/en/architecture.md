@@ -1317,9 +1317,16 @@ Spot preset, and a stereo channel's ducker — is written and read through the c
   and Makeup keep their own read (`readSsmcsInternal`), which refuses a value outside their range the same way. The
   self-test's read of the side of a strip the unit is not using answers the other COMP/EQ type on the package's
   read as well.
-- **Self-test.** A unit holding a processing value between the package's steps — one an older release wrote in
-  hundredths of a dB, say — makes the run decline before its first write (`refusal: "processingUnwritable"`), as
-  an input gain between whole dB does: the restore would put back the package's step and leave the unit changed.
+- **A value the unit holds between the package's steps** — a ducker level an older release wrote in hundredths of
+  a dB, an input gain between whole dB — is the plan's own value in a plan read off that unit, which the package
+  would send on its step. The command carries the value exactly beside the one it sends (`VdCommand.exact`), and
+  Live sync, Write to device and Compare with device take the unit as holding what the plan asks when it holds
+  either (`heldAsAsked` in `translate.ts`; Live sync records the unit's value exactly, `heldRawOf`): left as it
+  is, nothing goes out there; edited, the step the operator chose goes out, the step the package rounds the
+  unit's value to included.
+- **Self-test.** A unit holding a processing value between the package's steps makes the run decline before its
+  first write (`refusal: "processingUnwritable"`), as an input gain between whole dB does: the restore would put
+  back the package's step and leave the unit changed.
 
 ## Localization (i18n)
 
@@ -3742,11 +3749,13 @@ listed here so they are not proposed as gaps:
    write carries no command for a stop the control link refuses, and the linked block has the unit copy a
    pair's primary onto its secondary, so a pass could move it and nothing could write it back. **So does a
    unit holding an input gain between whole dB that the run writes** (`refusal: "inputGainUnwritable"`): the
-   control package writes a gain in whole dB, so the restore would round it. A gain the captured plan writes
-   back carries that whole-dB value, which the pre-sweep diff finds different from the unit's, so every such
-   gain is bound for the write-back and checked there at the value read before the sweep. **So does a unit
-   holding a channel processing value between the steps the control package writes it on**
-   (`refusal: "processingUnwritable"`), checked the same way.
+   control package writes a gain in whole dB, so the restore would round it. The captured plan is a read of
+   the unit, so a gain it would send on another step than it holds (`VdCommand.exact`) is one the unit holds
+   between whole dB — the diff before the sweep takes the unit as holding it ("A channel's processing: through the
+   control package") — and a gain only the
+   write-back writes is checked at the value read before the sweep. **So does a unit holding a channel
+   processing value between the steps the control package writes it on** (`refusal: "processingUnwritable"`),
+   checked the same way.
    When an address bound for that write-back is a `sideEffect` param — an insert-FX selector, Signal Type, a
    COMP/EQ order, an EQ 1-knob switch — on a node the capture could not read, writing it after the restore
    would refill or reset values that nothing then compares, so the run declines before the sweep, writes
