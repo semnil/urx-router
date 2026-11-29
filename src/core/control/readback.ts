@@ -556,22 +556,12 @@ function sentOverlay(
   const mine = new Map<number, number>();
   if (sent) for (const c of planToCommands(model, plan)) mine.set(cmdAddr(c), c.vdValue);
   return {
-    // What the overlay does not answer is the source's own, the names included.
+    // What the overlay does not answer — a raw value, a name — is the source's own: every value the park reads
+    // (`applySilentState`) is one of the package's settings.
     ...source,
     held: source.held ?? source,
-    get: async (paramId, x, y) => {
-      const addr = addrKey(paramId, x, y);
-      const head = heads?.get(addr);
-      if (head !== undefined) return head;
-      const raw = await source.get(paramId, x, y);
-      if (!sent || !sent(paramId, x, y, raw)) return raw;
-      const ours = mine.get(addr);
-      return ours === undefined ? raw : ours;
-    },
-    getStr: (paramId, x, y) => source.getStr(paramId, x, y),
-    // The package's settings the same way: the unit's value, or the plan's where the unit still
-    // holds what was last sent. A layout head (an Insert-FX selector, an FX type) answers from
-    // `heads`, as it does on the raw path above.
+    // The unit's value, or the plan's where the unit still holds what was last sent. A layout head (an Insert-FX
+    // selector, an FX type) answers from `heads`.
     setting: async (setting, paramId, x, y) => {
       const head = heads?.get(addrKey(paramId, x, y));
       if (head !== undefined) return decodedRaw(setting, head, paramId, x, y);
