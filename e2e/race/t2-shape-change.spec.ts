@@ -870,11 +870,15 @@ test.describe("T2 shape-change", () => {
     await setLatency(page, { get: 2, set: 25 });
 
     const reg = regKeys(await paramAddrsOf(page));
-    // ch1 → MIX 1 (VARI): level / pan / on on both linked L/R instances, plus one tap.
-    const mix1 = ["146:0:0", "152:0:0", "147:0:0", "153:0:0", "148:0:0", "154:0:0", "151:0:0"];
+    // ch1 → MIX 1 (VARI): level / pan / on at the L slot, plus one tap. The R slot is neither
+    // written nor read: the control package writes the send once, at its L slot, and the unit
+    // moves the R slot with it.
+    const mix1 = ["146:0:0", "147:0:0", "148:0:0", "151:0:0"];
+    const mix1R = ["152:0:0", "153:0:0", "154:0:0"];
     const missingMix = mix1.filter((a) => !reg.has(a));
     console.log(`MIX 1 send addresses missing from the registration: ${missingMix.join(", ") || "(none)"}`);
     expect(missingMix).toEqual([]);
+    expect(mix1R.filter((a) => reg.has(a))).toEqual([]);
 
     // ch1 → FX 1: one level, one on, NO pan (a mono send). The tap is registered but
     // never emitted — the broker reports max_value=0 for a CH → FX tap, so translate
@@ -884,9 +888,9 @@ test.describe("T2 shape-change", () => {
     expect(reg.has("195:0:0")).toBe(false); // the slot a MIX send's pan would occupy
     expect(reg.has(CH1_FX1_TAP)).toBe(true);
 
-    // Toggling the send's enable chip changes a VALUE, not the shape: only the two
-    // SEND_ON instances move, and level / pan / tap stay in the set both times because
-    // the WIRE is still there. Driven twice so the assertion is about the pair of
+    // Toggling the send's enable chip changes a VALUE, not the shape: only SEND_ON moves,
+    // once, at its L slot, and level / pan / tap stay in the set both times because the
+    // WIRE is still there. Driven twice so the assertion is about the pair of
     // addresses and the flip, not about which state the seeded plan happened to start in.
     const chip = strip(page, "CH 1")
       .locator(".con-scol", { has: page.getByRole("button", { name: "M1", exact: true }) })
@@ -905,11 +909,9 @@ test.describe("T2 shape-change", () => {
     const second = setsOf(trace).filter((s) => s.start > t2);
     console.log(`send toggle 1 emitted: ${first.map((s) => `${s.addr}=${s.value}`).join(", ")}`);
     console.log(`send toggle 2 emitted: ${second.map((s) => `${s.addr}=${s.value}`).join(", ")}`);
-    expect(first.map((s) => s.addr).sort()).toEqual(["148:0:0", "154:0:0"]);
-    expect(second.map((s) => s.addr).sort()).toEqual(["148:0:0", "154:0:0"]);
-    // Both linked instances always carry the same value, and the second press is the
-    // inverse of the first.
-    expect(new Set(first.map((s) => s.value)).size).toBe(1);
+    expect(first.map((s) => s.addr)).toEqual(["148:0:0"]);
+    expect(second.map((s) => s.addr)).toEqual(["148:0:0"]);
+    // The second press is the inverse of the first.
     expect(first[0].value).not.toBe(second[0].value);
     const regAfterOff = regKeys(await paramAddrsOf(page));
     expect(mix1.every((a) => regAfterOff.has(a))).toBe(true);

@@ -69,22 +69,14 @@ const DELAY_ONLY = DELAY_SLOTS.filter((s) => !REVX_SLOTS.includes(s)).sort((a, b
 const PAN_BAL = "891:0:0";
 const CH1_PAN = "141:0:0";
 const CH2_PAN = "141:0:1";
-/** A MONO IN channel's send pan into a MIX: base + 1 and base + 7, with the mono send
- *  base 146 and a 12-param stride per MIX (translate.ts sendControl). MIX 1 = 147/153,
- *  MIX 2 = 159/165; y is the channel index. The channel's own CH_PAN (141) is the pan
- *  of its fixed send into STEREO, so the pair owns ten pan addresses in all. */
-const PAIR_PAN_ADDRS = [
-  CH1_PAN,
-  CH2_PAN,
-  "147:0:0",
-  "153:0:0",
-  "159:0:0",
-  "165:0:0",
-  "147:0:1",
-  "153:0:1",
-  "159:0:1",
-  "165:0:1",
-];
+/** A MONO IN channel's send pan into a MIX, written once at its L slot (base + 1, with the
+ *  mono send base 146 and a 12-param stride per MIX; translate.ts sendControl): MIX 1 = 147,
+ *  MIX 2 = 159; y is the channel index. The unit moves the R slot (base + 7) with it, so the
+ *  app writes nothing there. The channel's own CH_PAN (141) is the pan of its fixed send into
+ *  STEREO, so the pair owns six pan addresses the app writes. */
+const PAIR_PAN_ADDRS = [CH1_PAN, CH2_PAN, "147:0:0", "159:0:0", "147:0:1", "159:0:1"];
+/** The R slots of those sends, which the app never writes. */
+const PAIR_PAN_R_SLOTS = ["153:0:0", "165:0:0", "153:0:1", "165:0:1"];
 /** The device's hard-pan positions for an unlinked / PAN-mode pair (STEREO_PAN_DEFAULT
  *  = 63, odd channel left, even right — core/routing.ts applyPairTransition). */
 const PAN_LEFT = -63;
@@ -535,7 +527,7 @@ test.describe("T2d shape-change", () => {
 
     // From here the unit holds its own positions for the pair's two CH_PAN addresses
     // whatever is written to them — the device-side recomputation this case is about,
-    // in the one form the fake can express. The eight send pans are left alone, so the
+    // in the one form the fake can express. The four send pans are left alone, so the
     // run carries its own control for "the app only re-sends what differs".
     await divergeAt(page, CH1_PAN, 20);
     await divergeAt(page, CH2_PAN, -20);
@@ -552,7 +544,7 @@ test.describe("T2d shape-change", () => {
     const modeWrite = switchSets.find((s) => s.addr === PAN_BAL);
     const panWrites = switchSets.filter((s) => PAIR_PAN_ADDRS.includes(s.addr!));
     // The flush itself ends where the converge behind it starts reading. The converge
-    // re-sends two of the ten pans on every round, so an ordering claim about ONE flush
+    // re-sends two of the six pans on every round, so an ordering claim about ONE flush
     // has to stop where the flush does — the same windowing `from` does for the
     // analyzer, applied to the spans this case counts by hand.
     const convergeSeq = getsOf(trace).find((g) => inWindow(g, switchAt))!.seq;
@@ -568,10 +560,10 @@ test.describe("T2d shape-change", () => {
           .join(", "),
     );
 
-    // ORDERING — the fix. Every one of the pair's ten pan addresses is written AFTER
-    // the selector that, on the unit, recomputes all ten. translate.ts emits the
+    // ORDERING — the fix. Every one of the pair's six pan addresses is written AFTER
+    // the selector that, on the unit, recomputes them all. translate.ts emits the
     // pair-level CH SETTING block before the connection loop (CH_PAN 141, SEND_PAN
-    // 147/153/159/165), and the flush sends in translate order. So the values land on
+    // 147/159), and the flush sends in translate order. So the values land on
     // top of the ones the selector slammed, instead of being superseded by a command
     // ten lines further down the same burst.
     expect(modeWrite).toBeDefined();
@@ -581,6 +573,8 @@ test.describe("T2d shape-change", () => {
     // Asked of the whole window, not just the flush: no pan of the pair reaches the
     // device ahead of the selector at any point after the gesture.
     expect(panWrites.filter((s) => s.seq < modeWrite!.seq)).toHaveLength(0);
+    // …and nothing at a send's R slot, which the unit moves with the L slot.
+    expect(switchSets.filter((s) => PAIR_PAN_R_SLOTS.includes(s.addr!))).toEqual([]);
     // …and they carry the hard-pan positions the app computed for PAN mode: the odd
     // channel left, the even one right, on the channel fader's pan and on both MIX
     // sends of both channels.
@@ -588,7 +582,7 @@ test.describe("T2d shape-change", () => {
     expect(val(CH1_PAN)).toBe(PAN_LEFT);
     expect(val(CH2_PAN)).toBe(PAN_RIGHT);
     expect(val("147:0:0")).toBe(PAN_LEFT);
-    expect(val("165:0:1")).toBe(PAN_RIGHT);
+    expect(val("159:0:1")).toBe(PAN_RIGHT);
 
     // …and the analyzer says the same in its own terms, over this flush alone (see
     // `from`): no invariant-8 finding between the selector and the pan it types.
@@ -632,14 +626,14 @@ test.describe("T2d shape-change", () => {
     // only then markChanged(). The entry covers both because the diff is taken at the
     // commit, which is after all three.
     //
-    // PAIR_SEND_WIRES and PAIR_PAN_ADDRS are both ten and are NOT the same ten, which
+    // PAIR_SEND_WIRES is ten and PAIR_PAN_ADDRS six, and they are NOT the same set, which
     // is why the count is asserted against its own constant rather than against the
     // address list. applyPairTransition re-pans every `send` of both channels — the
     // fixed STEREO path plus MIX 1 / MIX 2 / FX 1 / FX 2, five each. A CH → FX send
     // has no pan on the device at all (sendControl returns `pan: []`), so four of the
-    // ten plan writes can never become a command; the ten addresses come from the
-    // other six, CH_PAN once per channel and each MIX send twice (the block's L and R
-    // slots at base + 1 / base + 7).
+    // ten plan writes can never become a command; the six addresses come from the
+    // other six, CH_PAN once per channel and each MIX send once (the block's L slot at
+    // base + 1, the unit moving the R slot at base + 7).
     const PAIR_SEND_WIRES = 10;
     const uiNode = ledger.filter((l) => l.source === "ui" && l.field === "nodeParams" && l.key === "ch1");
     const uiConn = ledger.filter((l) => l.source === "ui" && l.field === "connParams");
@@ -659,8 +653,8 @@ test.describe("T2d shape-change", () => {
     expect(fxWires).toHaveLength(4);
     expect(depthAfterSwitch.undo - depthBefore.undo).toBe(1);
 
-    // Phase 2 — the undo. It restores BAL and re-centres all ten pans, and it goes out
-    // in exactly the same order the switch did: the selector first, the ten values it
+    // Phase 2 — the undo. It restores BAL and re-centres all six pans, and it goes out
+    // in exactly the same order the switch did: the selector first, the six values it
     // re-authors behind it. The undo's pans are still stale about a value the app had
     // already been shown — the converge above read the pair's CH_PAN on every round and
     // carried none of it into the plan — but they are no longer discarded on arrival.
