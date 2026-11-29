@@ -1086,6 +1086,9 @@ export const en = {
     selfTestRefusedProcessing: tr(
       "Self-test did not start — a channel's processing setting on the unit is between the steps the app writes it on, so the run could not restore it. Set it to one of those steps on the unit first. The device was not touched.",
     ),
+    selfTestRefusedEffect: tr(
+      "Self-test did not start — an Insert FX or FX value on the unit (a Compander setting, or a Ping Pong delay time) is between the steps the app writes it on, so the run could not restore it. Set it to one of those steps on the unit first. The device was not touched.",
+    ),
     selfTestModelMismatch: (device: string, model: string): string =>
       `Self-test did not start — the connected device is ${device}, not ${model}. The device was not touched.`,
     selfTestCancelled: tr("Self-test canceled — device left silent; fetch again to restore your state"),
@@ -1512,6 +1515,8 @@ export const en = {
       brokerRejected: (detail: string): string => `the device refused the write (${detail})`,
       brokerBadResponse: (detail: string): string => `Device Center sent an unexpected response (${detail})`,
       brokerIo: (detail: string): string => `the connection to Device Center failed (${detail})`,
+      effectMismatch: (detail: string): string =>
+        `the unit holds another effect on that insert, or on another insert sharing its engine, so the value was not sent (${detail})`,
       notificationsLost: tr(
         "the changes the device announced could not be fetched, so the app sends nothing more on this connection. Start it again.",
       ),

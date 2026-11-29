@@ -28,6 +28,7 @@ import {
   errors,
   connectAs,
   deviceWriteLog,
+  deviceWriteAt,
 } from "./main.device.test-util";
 
 // The side a stereo channel shows is linked to the unit's LCD selection while live: the
@@ -398,6 +399,13 @@ describe("the SIM view over a live session", () => {
       setsOf(shell, 681).some(([y]) => y === 4),
       "Sync is left as it is",
     ).toBe(false);
+    const sent = shell.invokes.findIndex((_, i) => {
+      const w = deviceWriteAt(shell, i);
+      return w !== null && w.paramId === 681 && w.y === 6;
+    });
+    expect(shell.invokes[sent], "through the control package, as the flush writes the array").toBe(
+      "vd_package_request",
+    );
   });
 
   // Undo and redo move the hand-turned delay time back and forth on the unit too, while an undo of
@@ -2777,17 +2785,31 @@ describe("the SIM view over a live session", () => {
   });
 
   it("ends the session when a delay time turned under tempo Sync is refused", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, {
-      [`${PARAMS.FX_EFFECT_TYPE.id}/0/0`]: 1024,
-      [`681/0/4`]: 1,
-      [`681/0/6`]: 5000,
-    });
+    const table = deviceCommands(
+      { "plugin:dialog|message": "Ok", experimental_enabled: true },
+      { [`${PARAMS.FX_EFFECT_TYPE.id}/0/0`]: 1024, [`681/0/4`]: 1, [`681/0/6`]: 5000 },
+    );
+    const set = table.vd_set as (a: Record<string, unknown>) => unknown;
+    let refuse = false;
+    const shell = (await bootApp({
+      tauri: {
+        ...table,
+        // Refused as the unit refuses one: the delay time goes through the control package,
+        // which words a refusal as the shell does.
+        vd_set: (a: Record<string, unknown>) => {
+          if (refuse && a.paramId === 681 && a.y === 6) throw new Error("broker-rejected: 681:0:6 response_code 409");
+          return set(a);
+        },
+      },
+    }))!;
     await openSim();
     await goLive();
-    shell.failOnce("vd_set", new Error("delay write refused"));
+    refuse = true;
     await transport().write("ch.fx1.effect.delay", 250);
     await invoked(shell, "vd_disconnect");
-    expect(errors(shell).join(" "), "the refused write is what ended it").toContain("delay write refused");
+    expect(errors(shell), "the refused write is what ended it").toEqual([
+      t().status.liveError(t().error.shell.brokerRejected("681:0:6 response_code 409")),
+    ]);
   });
 
   it("takes a Follow USB press on the glass as a press of the toolbar's FOLLOW USB", SLOW, async () => {

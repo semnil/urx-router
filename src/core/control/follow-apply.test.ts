@@ -23,7 +23,7 @@ import { planToCommands } from "./translate";
 import { PORT_REF_PARAM_IDS as PORT_REF_PARAMS } from "./params";
 import { PORT_REF_NONE, vdToLevel } from "./vd";
 import { unwrittenText } from "./device-io.test-util";
-import { PROCESSING_FACTORY_RAW } from "./processing-factory.test-util";
+import { factoryRawAt } from "./processing-factory.test-util";
 
 const model = getModel("URX44V");
 
@@ -45,7 +45,7 @@ function deviceFrom(plan: Plan): void {
   vi.mocked(vdGet).mockImplementation((id, x, y) => {
     const k = `${id}:${x}:${y}`;
     return Promise.resolve(
-      table.has(k) ? table.get(k)! : PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : (PROCESSING_FACTORY_RAW[id] ?? 0),
+      table.has(k) ? table.get(k)! : PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : (factoryRawAt(id, x, y) ?? 0),
     );
   });
   vi.mocked(vdGetStr).mockImplementation((id) => Promise.resolve(unwrittenText(id)));

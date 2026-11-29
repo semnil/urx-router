@@ -58,6 +58,7 @@ import { stoppedByNotificationsLost, vdConnect, vdDisconnect, vdGet, vdGetStr } 
 import { deviceRead, deviceReadHeldName, type HeldNameValue } from "./device-read";
 import { deviceWrite } from "./device-write";
 import { encodeSetting, isProcessingSetting, valueOfRaw, writesBackAsIs, type PackageSetting } from "./package-setting";
+import { isEffectParameterSetting } from "./effect-setting";
 import {
   BUS_TYPE_OPTIONS,
   COMP_EQ_COMP_FIRST,
@@ -285,6 +286,7 @@ export interface SelfTestReport {
     | "hpfFreqUnwritable"
     | "inputGainUnwritable"
     | "processingUnwritable"
+    | "effectUnwritable"
     | "consoleLock";
   /** True when the unit went into Console Lock while the run was going: it stopped at the next
    *  command, as a cancel stops it (`aborted` is true with it). */
@@ -1116,6 +1118,26 @@ export async function runSelfTest(
       );
       report.phase = "refused";
       report.refusal = "processingUnwritable";
+      return report;
+    }
+    // An Insert-FX or FX value the unit holds between the steps the control package writes it on — a
+    // Compander value, or a Ping Pong delay time, whose write step is coarser than the unit's — likewise
+    // (R2-5 decision 6). A Rev.R3 or delay HPF raw 1…5 does not stop the run: the package reads it as THRU,
+    // which the capture holds as the plan's own THRU, so it is neither a difference the restore writes back
+    // nor a value held off its step, and never reaches this check.
+    const effectOffStep = leftRounded(
+      restoreCommands,
+      writeBack,
+      preSweep,
+      (setting) => isEffectParameterSetting(setting.id),
+      (setting, raw) => String(valueOfRaw(setting, raw)),
+    );
+    if (effectOffStep.length) {
+      report.errors.push(
+        `refusing to sweep: the unit holds ${effectOffStep.join(", ")} between the steps the control package writes, so the restore could not put it back`,
+      );
+      report.phase = "refused";
+      report.refusal = "effectUnwritable";
       return report;
     }
     pending = { model: model.id, original, captured, unrestorable, writeBack, preSweep, heldNames: startNames.held };

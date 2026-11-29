@@ -174,6 +174,9 @@ describe("errorText", () => {
       "broker-rejected: 140:0:0 (response_code 500)",
       "broker-bad-response: no sync_status",
       "broker-io: connection reset",
+      // Raised by the control package's write of an effect parameter, before anything is sent: the unit holds
+      // another effect where the plan writes this one's values (device-write.ts).
+      "effect-mismatch: 701:0:6",
       // Raised by the platform bridge, not the shell: the notifications could not be fetched.
       "notifications-lost",
       "file-not-found",

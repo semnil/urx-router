@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodePlanParam, deserialize, deserializeDocument, PLAN_VERSION } from "../src/core/plan";
-import { insertFxPairProblems, paramRangeProblems } from "../src/core/plan-validate";
+import { insertFxLayoutProblems, insertFxPairProblems, paramRangeProblems } from "../src/core/plan-validate";
 import { getModel, MODEL_IDS } from "../src/models";
 import {
   BUS_TYPE_FIXED,
@@ -2888,5 +2888,64 @@ describe.skipIf(!python)("plan_tool.py (CPython) agrees with the app's loader", 
     }
     // The positive control: a corpus the repair changed nothing in matches two empty lists.
     expect(changed, "the corpus reaches documents the app repairs").toBeGreaterThan(0);
+  });
+});
+
+// Two holders of one insert-FX engine with different layouts are refused by the app's load (R2-5); the
+// tool reads the same refusal off the bundled model data, so the two have to answer every document alike.
+describe.skipIf(!python)("plan_tool.py agrees with the app about insert-FX layouts on one engine", () => {
+  const dir = mkdtempSync(join(tmpdir(), "urx-plan-tool-layout-"));
+  it.each([
+    ["two guitar amp variants on two inputs", "URX22", { ch1: { insertFx: 256 }, ch2: { insertFx: 257 } }, false],
+    ["one guitar amp variant on two inputs", "URX22", { ch1: { insertFx: 258 }, ch2: { insertFx: 258 } }, true],
+    ["the two Companders on two inputs", "URX44V", { ch1: { insertFx: 1793 }, ch3: { insertFx: 1794 } }, true],
+    ["Pitch Fix beside a guitar amp", "URX44V", { ch2: { insertFx: 512 }, ch4: { insertFx: 259 } }, true],
+    [
+      "an output Compander beside the Multi-band compressor",
+      "URX44",
+      {
+        "bus.stereo": { insertFx: 1794 },
+        "bus.mix1": { insertFx: 1792 },
+      },
+      false,
+    ],
+    [
+      "an effect off a holder's menu, which the write sends as No Effect",
+      "URX44V",
+      {
+        ch1: { insertFx: 256 },
+        ch2: { insertFx: 1792 },
+      },
+      true,
+    ],
+    [
+      "a linked pair holding one guitar amp, as one holder",
+      "URX44V",
+      {
+        ch1: { stereoLink: true, insertFx: 256 },
+        ch2: { insertFx: 256 },
+        ch3: { insertFx: 256 },
+      },
+      true,
+    ],
+    [
+      "a linked pair beside another variant on the same engine",
+      "URX44V",
+      {
+        ch1: { stereoLink: true, insertFx: 256 },
+        ch2: { insertFx: 256 },
+        ch3: { insertFx: 257 },
+      },
+      false,
+    ],
+  ])("agrees about %s", (_name, modelId, nodeParams, ok) => {
+    const plan = { format: "urx-router-plan", version: PLAN_VERSION, modelId, connections: [], nodeParams };
+    const file = join(dir, "plan.json");
+    writeFileSync(file, JSON.stringify(plan));
+    const r = runTool("validate", file);
+    const loaded = deserialize(JSON.stringify(plan));
+    expect(loaded).not.toBeNull();
+    expect(insertFxLayoutProblems(getModel(modelId), loaded).length === 0, `the app: ${_name}`).toBe(ok);
+    expect(r.status === 0, `the tool: ${_name}\n${r.stdout}`).toBe(ok);
   });
 });

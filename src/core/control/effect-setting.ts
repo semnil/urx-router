@@ -103,7 +103,7 @@ export interface EffectParameterTarget {
 }
 
 /** The value rule of `target`'s parameter, or undefined where the effect has no such parameter. */
-function ruleOf(target: EffectParameterTarget): ParameterRule | undefined {
+export function ruleOf(target: EffectParameterTarget): ParameterRule | undefined {
   if (target.id === "bus.fx.parameter") {
     const effect = FX_PARAMETERS.effects[target.effect as keyof typeof FX_PARAMETERS.effects];
     const field = (effect?.parameters as Record<string, { value: ParameterRule } | undefined> | undefined)?.[
@@ -273,4 +273,22 @@ export function parameterWritesBackAsIs(target: EffectParameterTarget, raw: numb
   } catch {
     return false;
   }
+}
+
+/** The array slot whose raw the value of FX effect `effect`'s `parameter` is read in (REV-X Reverb Time: its Room
+ *  Size), or undefined for a parameter read on its own. */
+export function fxContextSlot(effect: string, parameter: string): number | undefined {
+  const rule = ruleOf({ id: "bus.fx.parameter", effect, parameter });
+  return rule?.kind === "context-stops" ? rule.contextSlot : undefined;
+}
+
+/** The engine an Insert-FX effect runs on and its layout there: two holders of one engine are compatible when their
+ *  layouts are equal (the package's F06-P-A). Undefined for No Effect and a token the domain does not offer. */
+export function insertEffectLayout(
+  domain: InsertDomain,
+  effect: string,
+): { engine: number; layout: string } | undefined {
+  const rule = PARAMETER_RULES[domain].effects[effect as keyof (typeof PARAMETER_RULES)[typeof domain]["effects"]] as
+    { engine: number; layout: string } | undefined;
+  return rule === undefined ? undefined : { engine: rule.engine, layout: rule.layout };
 }

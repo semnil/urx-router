@@ -5,7 +5,7 @@
 // itself is device-write.test.ts's.
 
 import { PARAMS, PORT_REF_PARAM_IDS, REC_POINT_DEFAULT } from "./params";
-import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "./processing-factory.test-util";
+import { factoryRawAt, PROCESSING_FACTORY_TEXT } from "./processing-factory.test-util";
 import { PORT_REF_NONE } from "./vd";
 
 /** `./device-write` with `deviceWrite` sending every write to the mocked `vdSet`. It is a spy, so a
@@ -40,7 +40,23 @@ export async function readThroughVdGet(
   // As the package's read fails on an invalid response: a reading the setting refuses.
   const bad = (paramId: number, x: number, y: number): Error =>
     new actual.RefusedReadingError(undefined, `broker-bad-response: ${paramId}:${x}:${y}`);
+  const { fxEffectOf, insertEffectOf, isEffectParameterSetting } = await import("./effect-setting");
+  // The control package reads an effect parameter only under its holder's selector naming the effect: a read under
+  // another effect is refused before the value is read (`EffectNotHeldError`), as the package's check refuses it.
+  const effectHeld = async (setting: Setting): Promise<boolean> => {
+    const target = setting.target as { channel?: number; bus?: string; effect: string };
+    if (setting.id === "channel.insert-fx.parameter")
+      return insertEffectOf("input", await platform.vdGet(135, 0, target.channel! - 1)) === target.effect;
+    if (setting.id === "bus.insert-fx.parameter") {
+      const at = target.bus === "stereo" ? [578, 0] : [671, target.bus === "mix-1" ? 0 : 2];
+      return insertEffectOf("output", await platform.vdGet(at[0]!, 0, at[1]!)) === target.effect;
+    }
+    const bus = target.bus as "fx-1" | "fx-2";
+    return fxEffectOf(bus, await platform.vdGet(bus === "fx-1" ? 679 : 683, 0, 0)) === target.effect;
+  };
   const read = async (setting: Setting, paramId: number, x: number, y: number) => {
+    if (isEffectParameterSetting(setting.id) && !(await effectHeld(setting)))
+      throw new actual.EffectNotHeldError(`effect-mismatch: ${paramId}:${x}:${y}`);
     if (isText(setting)) {
       try {
         return valueOfText(setting, await platform.vdGetStr(paramId, x, y));
@@ -88,8 +104,8 @@ export function unwrittenText(paramId: number): string {
  *  channel's Rec Point answers PRE FADER, since a stereo channel has only PRE EQ and PRE FADER and
  *  the control package reads any other raw as an invalid response; a channel processing address
  *  whose raw 0 the package refuses answers its factory value (`PROCESSING_FACTORY_RAW`); 0 elsewhere. */
-export function unwrittenRaw(paramId: number): number {
+export function unwrittenRaw(paramId: number, x = 0, y = 0): number {
   if (PORT_REF_PARAM_IDS.has(paramId)) return PORT_REF_NONE;
   if (paramId === PARAMS.REC_POINT_STEREO.id) return REC_POINT_DEFAULT;
-  return PROCESSING_FACTORY_RAW[paramId] ?? 0;
+  return factoryRawAt(paramId, x, y) ?? 0;
 }

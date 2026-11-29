@@ -40,11 +40,13 @@ import {
   channelControl,
   channelDynamics,
   colorControl,
+  insertFxControl,
   nameControl,
   nodeLeafRules,
   type LeafRule,
 } from "../core/control/translate";
 import { HI_Z_A_GAIN_MAX_DB } from "../core/control/vd";
+import { insertEffectLayout, insertEffectOf } from "../core/control/effect-setting";
 import { GEQ_BUSES, GEQ_MAX_ACTIVE, hasGeq } from "../core/geq";
 import {
   FX_CHANNEL_NODE_INDEX,
@@ -112,6 +114,13 @@ export interface SkillModel {
       driven?: { gate: number; slots: number[]; fixed?: number[] };
     }
   >;
+  /** Each node that holds an Insert FX, with the domain whose menu it takes: the MONO IN channels the input
+   *  effects, STEREO and the MIX buses the output effects. */
+  insertFxHolders: Record<string, "input" | "output">;
+  /** Per domain, per selector raw its menu offers: the engine the effect runs on and its layout there, from the
+   *  control package's rules. Two holders of one engine with different layouts are a document the load refuses
+   *  (`insertFxLayoutProblems`), so the validator groups holders by `engine` and compares `layout`. */
+  insertFxLayouts: Record<"input" | "output", Record<string, { engine: number; layout: string; effect: string }>>;
   /** Per FX-channel node id: the effect types its menu offers, and what each parameter key
    *  ADMITS. Both are what `plan_tool.py` needs to answer the two questions it could not:
    *  a `type` the menu does not offer (dropped on load, since a menu has no nearest member)
@@ -223,6 +232,13 @@ function skillModel(model: DeviceModel): SkillModel {
     requiredSources: { ...model.requiredSources },
     rackSends: model.rules.filter((r) => isRackSend(model, r.from, r.to)).map((r) => `${r.from} -> ${r.to}`),
     insertFxParamSpace: insertFxParamSpaceBySelector(),
+    insertFxHolders: Object.fromEntries(
+      model.nodes.flatMap((n) => {
+        const ifx = insertFxControl(model, n.id);
+        return ifx ? [[n.id, ifx.isOutput ? ("output" as const) : ("input" as const)]] : [];
+      }),
+    ),
+    insertFxLayouts: insertFxLayoutsByDomain(),
     fxChannels: fxChannelCatalogue(),
     rates: {
       rates: [...SAMPLE_RATES],
@@ -397,6 +413,18 @@ function fxChannelCatalogue(): SkillModel["fxChannels"] {
  * Both are derived from the app's own catalogue, so a family renamed or a slot added arrives
  * here with it. Keyed by SELECTOR because that is what a document carries.
  */
+function insertFxLayoutsByDomain(): SkillModel["insertFxLayouts"] {
+  const of = (domain: "input" | "output", options: readonly { value: number }[]) =>
+    Object.fromEntries(
+      options.flatMap((option) => {
+        const effect = insertEffectOf(domain, option.value);
+        const at = effect === undefined ? undefined : insertEffectLayout(domain, effect);
+        return effect === undefined || at === undefined ? [] : [[String(option.value), { ...at, effect }]];
+      }),
+    );
+  return { input: of("input", INSERT_FX_OPTIONS), output: of("output", OUTPUT_INSERT_FX_OPTIONS) };
+}
+
 function insertFxParamSpaceBySelector(): SkillModel["insertFxParamSpace"] {
   const out: SkillModel["insertFxParamSpace"] = {};
   for (const option of [...INSERT_FX_OPTIONS, ...OUTPUT_INSERT_FX_OPTIONS]) {

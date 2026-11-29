@@ -128,7 +128,9 @@ carries a one-line map of the same directories and points here.
   engine for the pair and no state of it satisfies such a document (`insertFxPairProblems`, compared over the
   state a WRITE would leave rather than over what the document stores — `insertFxWireState` in `translate.ts`
   is that projection, and it sits in the emit path so the comparison and the write cannot drift apart);
-  an insert-FX slot collision only warns and
+  two holders of one Insert-FX engine whose effects lay it out differently are refused as well, since the unit
+  runs the engine for the one written last (`insertFxLayoutProblems`; "Insert FX and the FX returns: through the
+  control package"); an insert-FX slot collision with one layout only warns and
   offers to open it anyway (the offer is about the plan on screen when it was made: a plan replaced since
   takes the report down, and one edited since asks the discard confirm again); a stored value outside what the app can write is repaired before the document
   opens and reported on the status line, since nothing failed and nothing is being asked — bounded to the
@@ -460,6 +462,12 @@ carries a one-line map of the same directories and points here.
       `package-setting.ts` is the setting a command carries and the package's codec for the raw value
       kept beside it, which a settings file's raw reading is decoded with: the package's own decoder, and
       an encoder from the setting's rule checked against it
+    - `effect-setting.ts` the control package's Insert-FX and FX-return rules as the router reads them: which
+      effect a selector raw is, which parameter (and band) an engine or array slot holds for an effect, and
+      the codec of the three effect parameter settings, which the package keeps inside its handlers — a
+      parameter is planned only after the unit's selector is read, so they have no connection-free decoder.
+      The rules are the package's; `effect-setting.test.ts` holds this reading of them to the package's own
+      `readSetting` and `dryRunSetting`
     - `input-targets.ts` the control package's targets for the router's nodes: the numbered jack of a
       MIC/LINE input node's side and the source token of a digital input source node, for the input stage,
       and the channel number of a mixer channel node, for the channel controls. The plan keeps the values on
@@ -1364,6 +1372,38 @@ buses"), and so are a MONITOR's ON and level, from K35's "Outputs and monitoring
   self-test make alike. A
   follow decodes an announced bus value with the package's codec and leaves one it cannot decode to the bus's read
   (`applyDirect`).
+
+### Insert FX and the FX returns: through the control package
+
+The Insert-FX selectors and their ON (the MONO IN channels', STEREO's and the MIX buses'), the engine values behind
+them, and each FX return's type and parameter array are written and read through the control package (K35 "Shared
+Insert-FX and FX returns"):
+
+- **Write.** The package writes a parameter only after it has read, from the unit, that the holder's selector names
+  the parameter's effect — and, for an Insert FX, that no other holder of the engine holds another layout — and it
+  writes REV-X Reverb Time in the stops of the Room Size it reads there. So the emit sends every holder's selector
+  first, then every engine's values, then every ON, and an FX return's type, then its Room Size, then the rest of its
+  array (`translate.ts`); and the sender waits, before a parameter, for the unit to announce each selector, type or
+  Room Size it sent before it (`EffectHold` in `client.ts`, in `sendCommands` and in Live sync's flush), since a read
+  straight after a write answers the value it replaced until that announcement. A MIX's selector and ON go out once,
+  at its first instance, and a STEREO-linked MONO IN pair's once, at its primary: the unit moves the other with it,
+  both ways. Pitch Fix's Coarse, Fine and Formant go out at their own slots only; the unit moves the second slot it
+  keeps for each. A write the package's check stops is refused before anything is sent (`effect-mismatch`).
+- **Read.** The selectors, the ONs, each engine slot, the FX types and each array slot are read with the package's
+  `readSetting` and handed on as the raw the package sends for the value (`readRawFrom` in `readback.ts`). A raw the
+  package reads as an invalid response fails the node's read, and so does an engine or array value read while the
+  unit's selector names another effect, or while another holder of the engine holds another layout. A value refused
+  that way after the selector moved during the read is retried under the selector the unit holds now, as a reading the
+  selector moved under is (`readWithStableHead`). The reads that compare the unit with a plan's commands
+  (`readAddressOf`) take a parameter whose effect the unit does not hold as a difference, which the write then sends
+  after the selector.
+- **Load.** A plan whose two holders of one engine have effects of different layouts — two Guitar Amp variants on two
+  inputs, or an output Compander beside the Multi-band compressor — is refused (`insertFxLayoutProblems` in
+  `plan-validate.ts`): the unit keeps both selections and runs the one written last, and the package writes none of
+  that engine's values while both stand. Two holders with one layout stay the slot collision's warning.
+- **Self-test.** A unit holding a Compander value or a Ping Pong delay time between the steps the package writes it on
+  makes the run decline before its first write (`refusal: "effectUnwritable"`); a Rev.R3 or delay HPF raw the unit
+  reads as THRU does not.
 
 ## Localization (i18n)
 
@@ -5363,9 +5403,12 @@ takes, rather than pushed as an edit: it is the write path's value rather than t
 that put the unwritable raw back would only have it normalised again on the next write.
 
 **SCOPE: an FX `params` entry, and every node-param leaf the write bounds** — the leaves the load
-bounds too (`paramRangeProblems`). The node-param case a plan reaches here with is an insert-FX engine slot:
-`readback.ts` stores the unit's raw verbatim, the emit bounds it, and the write's confirmation is what brings
-the plan onto the bound. A node-param leaf has no `paramRangeAddrs` entry; its addresses are the commands
+bounds too (`paramRangeProblems`). A device read no longer brings an FX value or an Insert-FX engine value
+outside what the app writes into the plan: both are read through the control package, which refuses such a
+value and leaves the node unread ("Insert FX and the FX returns: through the control package"). The leaves a
+plan reaches here with are the ones `readback.ts` still stores as the unit's raw — an output bus's EQ, the
+oscillator's Level, Mode and Interval, and STREAMING's DELAY Frame rate: the emit bounds such a value, and
+the write's confirmation is what brings the plan onto the bound. A node-param leaf has no `paramRangeAddrs` entry; its addresses are the commands
 whose value came from it (`planToCommandOrigins`), so a value the emit sends to every linked instance — a
 MIX bus's 1-knob level, a stereo channel's gain — is taken back only once each of them is confirmed. It is
 taken back only where holding the bound sends what was sent at those addresses, which a leaf the load bounds

@@ -83,7 +83,7 @@ export function t(): Messages {
  * entry. The Rust shell (file IO, the vd broker link, the MIDI bridge) and core's
  * export path return these instead of prose, so a failure never reaches a
  * localized dialog in English. Keep in step with the code lists in
- * `src-tauri/src/{lib,vd,midi,keepawake}.rs`, `core/storage.ts`, `core/control/live.ts` and `core/platform.ts`.
+ * `src-tauri/src/{lib,vd,midi,keepawake}.rs`, `core/storage.ts`, `core/control/live.ts`, `core/control/device-write.ts` and `core/platform.ts`.
  */
 export const SHELL_CODES: Record<string, keyof Messages["error"]["shell"]> = {
   "broker-unreachable": "brokerUnreachable",
@@ -98,6 +98,7 @@ export const SHELL_CODES: Record<string, keyof Messages["error"]["shell"]> = {
   "broker-rejected": "brokerRejected",
   "broker-bad-response": "brokerBadResponse",
   "broker-io": "brokerIo",
+  "effect-mismatch": "effectMismatch",
   "notifications-lost": "notificationsLost",
   "file-not-found": "fileNotFound",
   "file-denied": "fileDenied",

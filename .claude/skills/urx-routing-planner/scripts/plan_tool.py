@@ -296,6 +296,7 @@ def validate(plan, models):
     )
     warnings.extend(rate_warnings(view, model.get("rates")))
     problems.extend(insert_fx_pair_problems(view, model.get("channelPairs"), model.get("insertFxParamSpace") or {}))
+    problems.extend(insert_fx_layout_problems(view, model))
 
     return problems, warnings
 
@@ -1102,6 +1103,49 @@ def insert_fx_seeded(params, param_space):
         for spec in space.get("slots") or []
         if insert_fx_slot_value(held, family, spec["slot"]) is None
     ]
+
+
+def insert_fx_layout_problems(plan, model):
+    """Two holders of one insert-FX engine given effects of different layouts — two guitar amp
+    variants on two channels, or an output Compander beside the Multi-band compressor.
+
+    The unit keeps both selectors as written and runs the engine for the one written last, and
+    the app's write refuses every value of that engine while it stands, so the app refuses such a
+    document at load (core/plan-validate.ts `insertFxLayoutProblems`). Two holders of one engine
+    with the same layout stay the slot collision the app only warns about. A linked pair is one
+    holder, its primary. The holders, their menus' engines and layouts come from the bundled
+    model data (`insertFxHolders`, `insertFxLayouts`); a selector off the holder's menu is No
+    Effect, as the app writes it.
+    """
+    out = []
+    node_params = plan.get("nodeParams")
+    if not isinstance(node_params, dict):
+        return out
+    holders = model.get("insertFxHolders") or {}
+    layouts = model.get("insertFxLayouts") or {}
+    secondary = {
+        pair[1]
+        for pair in model.get("channelPairs") or []
+        if isinstance(pair, list)
+        and len(pair) == 2
+        and isinstance(node_params.get(pair[0]), dict)
+        and node_params[pair[0]].get("stereoLink") is True
+    }
+    by_engine = {}
+    for node_id, domain in holders.items():
+        if node_id in secondary:
+            continue
+        raw = sanitized(node_params, node_id, "insertFx")
+        if raw is None or isinstance(raw, bool):
+            continue
+        entry = (layouts.get(domain) or {}).get(str(int(raw)) if float(raw).is_integer() else str(raw))
+        if not isinstance(entry, dict):
+            continue
+        by_engine.setdefault(entry.get("engine"), []).append((node_id, entry.get("layout"), entry.get("effect")))
+    for held in by_engine.values():
+        if len({layout for _, layout, _ in held}) > 1:
+            out.append(("insertFxLayout", ", ".join(f"{node} {effect}" for node, _, effect in held), ""))
+    return out
 
 
 def insert_fx_pair_problems(plan, pairs, param_space):

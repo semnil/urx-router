@@ -9,14 +9,16 @@ import { describe, expect, it, vi } from "vitest";
 import { $, bootApp, deviceCommands, statusText } from "./main.test-util";
 import type { TauriShell } from "./main.test-util";
 import { fxParams } from "./core/control/fx-effect";
-import { denormalizeInsertFx, PARAMS } from "./core/control/params";
 import {
-  cmdAddr,
-  insertFxControl,
-  nodeLeafRules,
-  planToCommandOrigins,
-  planToCommands,
-} from "./core/control/translate";
+  EQ_ONE_KNOB_LEVEL_MAX,
+  EQ_ONE_KNOB_TYPE_ALL_OPTIONS,
+  EQ_ONE_KNOB_TYPE_DEFAULT,
+  INSERT_FX_NONE,
+  OSC_MODE_BURST,
+  PARAMS,
+} from "./core/control/params";
+import { ENGINE_COMPANDER_INPUT, insertFxDefaults } from "./core/control/insert-fx-effect";
+import { cmdAddr, nodeLeafRules, planToCommandOrigins, planToCommands } from "./core/control/translate";
 import { nodeParamContestPath } from "./core/plan-history";
 import { getModel } from "./models";
 import { defaultPlan } from "./models/initial-state";
@@ -38,7 +40,7 @@ import {
   countedHead,
   paramRow,
   COMPANDER_H,
-  pickFxType,
+  pickInsertFx,
   undoEdit,
   quiet,
   deviceWrites,
@@ -47,7 +49,10 @@ import {
 
 // A raw the unit holds and this app cannot write. The load path repairs a document, so the way
 // one reaches the plan is a DEVICE read: the unit's own encoder stops where the window does,
-// but the wire does not, and an earlier build of this app could put one there.
+// but the wire does not, and an earlier build of this app could put one there. Only a value the
+// read still takes as the unit's raw arrives this way — the oscillator's, the output buses' EQ,
+// STREAMING's DELAY Frame rate: an FX or Insert-FX value is read through the control package,
+// which refuses one outside what it writes.
 //
 // What the plan may take from a write is keyed on the ADDRESSES the device confirmed, not on
 // the write having succeeded — the last case is why. A live session whose snapshot already
@@ -74,14 +79,20 @@ function boundedLeavesAtFactory(): Record<string, number> {
 }
 
 describe("a value the unit holds and the app cannot write", () => {
-  const lpf = fxParams(1024).find((d) => d.key === "delayLpf")!;
-  const BELOW = lpf.rawMin! - 1;
-  // BOTH channels' slots are seeded, from the catalogue rather than by hand: a slot the
-  // table has not been told about reads 0, and 0 is outside several of these windows too, so
-  // a partial seed would move the count this case asserts for a reason it is not about. Every
-  // node-param leaf the write bounds is seeded at the factory plan's value for the same reason —
-  // a GATE attack, a stereo channel's Rec Point and the oscillator interval all read 0 otherwise,
-  // and the write takes each of those back as well.
+  // The oscillator's Interval, which a read still takes as the unit's raw and the write bounds to its
+  // window. An FX value or an Insert-FX engine value outside what the app writes does not reach the
+  // plan this way: the control package refuses it on the read, and the node is left unread.
+  const OSC_INTERVAL = PARAMS.OSC_BURST_INTERVAL.id;
+  const MIN = 1;
+  const MAX = 30;
+  const BELOW = MIN - 1;
+  /** The Interval as the inspector draws it. */
+  const interval = (v: number): string => `${v} s`;
+  // Every node-param leaf the write bounds is seeded at the factory plan's value — a GATE attack,
+  // a stereo channel's Rec Point and the oscillator interval all read 0 otherwise, and the write
+  // takes each of those back as well — and each FX return at its factory type's values, from the
+  // catalogue rather than by hand, since the control package reads an FX return only as an effect
+  // it offers. A partial seed would move the count these cases assert for a reason they are not about.
   const unitInRule = (): Record<string, number> => {
     const seed: Record<string, number> = { ...boundedLeavesAtFactory(), [`${PARAMS.SAMPLE_RATE.id}/0/0`]: 48_000 };
     for (const [typeId, arrId, type] of [
@@ -93,33 +104,55 @@ describe("a value the unit holds and the app cannot write", () => {
     }
     return seed;
   };
-  const unitHoldingLowLpf = (): Record<string, number> => ({ ...unitInRule(), [`685/0/${lpf.slot}`]: BELOW });
-  // Read off the surface rather than out of module state: what the operator sees IS the
-  // question. The effect's parameters are drawn by the FX EFFECT tuning screen, so the node is
-  // selected, its launcher pressed, the readout taken and the screen closed again — reopened
-  // per reading so each one is a fresh draw of the plan as it stands.
-  const withFxScreen = <T>(nodeId: string, use: (box: HTMLElement) => T): T => {
-    pressNode(nodeId);
-    $<HTMLButtonElement>("btn-fx-screen").click();
-    const box = $("dyn-screen-box");
-    const out = use(box);
-    box.querySelector<HTMLButtonElement>(".consent-actions button")!.click();
-    return out;
+  // The oscillator in Burst Noise, the mode the Interval belongs to, with the Interval below its window.
+  const unitHoldingLowInterval = (): Record<string, number> => ({
+    ...unitInRule(),
+    [`${PARAMS.OSC_MODE.id}/0/0`]: OSC_MODE_BURST,
+    [`${OSC_INTERVAL}/0/0`]: BELOW,
+  });
+  // …and CH 1 and CH 2 running Compander-H, with the effect's own values in their engine. No Effect
+  // chosen on both after the read puts two insert-FX selectors, heads, in the write, for the cases
+  // that stop a write on one: the refused one has the other behind it, unsent.
+  const unitWithCompanders = (): Record<string, number> => {
+    const seed = unitHoldingLowInterval();
+    for (const y of [0, 1]) seed[`${PARAMS.INSERT_FX.id}/0/${y}`] = COMPANDER_H;
+    for (const [slot, v] of Object.entries(insertFxDefaults("compander", COMPANDER_H)))
+      seed[`${ENGINE_COMPANDER_INPUT}/0/${slot}`] = v;
+    return seed;
   };
-  const shownFx = (nodeId: string, planKey: string): string =>
-    withFxScreen(nodeId, (box) => box.querySelector<HTMLElement>(`[data-dyn-val="fx:${planKey}"]`)?.textContent ?? "");
-  const shownLpf = (): string => shownFx("bus.fx2", "delayLpf");
-  /** The screen's Hi.Ratio slider, which is where an ordinary operator edit to an FX channel
-   *  is made here — a row of the delay face that is NOT the LPF these cases are about. Read
-   *  and written through the same open, since the controls draw a captured snapshot and a
-   *  handle kept across a write would be answering for the plan as it was. */
-  const fxEdit = (nodeId: string): HTMLInputElement =>
-    withFxScreen(nodeId, (box) => box.querySelector<HTMLInputElement>('input[data-dyn="fx:delayHiRatio"]')!);
+  /** The insert effect of each of `nodes` taken off, the way the operator takes it off: each
+   *  selector is then a write. */
+  const clearEffects = (...nodes: string[]): void => {
+    for (const id of nodes) {
+      pressNode(id);
+      pickInsertFx(INSERT_FX_NONE);
+    }
+  };
+  // Read off the surface rather than out of module state: what the operator sees IS the
+  // question. The node is selected and the Interval's readout taken, per reading, so each one is
+  // a fresh draw of the plan as it stands.
+  const shownInterval = (): string => {
+    pressNode("bus.osc");
+    return paramRow(t().inspector.oscInterval).querySelector(".param-val")?.textContent ?? "";
+  };
+  /** One of the oscillator's sliders, taken fresh from the inspector: the Interval, or the Level,
+   *  which is where an ordinary operator edit to the node is made here — a row that is NOT the
+   *  Interval these cases are about. */
+  const oscSlider = (label: string): HTMLInputElement => {
+    pressNode("bus.osc");
+    return paramRow(label).querySelector<HTMLInputElement>("input[type=range]")!;
+  };
+  /** Move `slider` to `value` the way a drag ends. */
+  const slideTo = (slider: HTMLInputElement, value: string): void => {
+    slider.value = value;
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    slider.dispatchEvent(new Event("change", { bubbles: true }));
+  };
 
   // What the status assertions after a selection rest on: `pressNode` completes the press, so
   // the board's path-trace line does not land over the line a case is reading.
   it("completes the node press, so the path trace never writes over the line", SLOW, async () => {
-    const shell = await bootDevice({}, true, unitHoldingLowLpf());
+    const shell = await bootDevice({}, true, unitHoldingLowInterval());
     const fx2 = (): SVGGElement => $("graph-host").querySelector<SVGGElement>('g.node[data-id="bus.fx2"]')!;
 
     // The control first, because it is what bounds the wait below. An OPEN press holds and
@@ -144,11 +177,11 @@ describe("a value the unit holds and the app cannot write", () => {
   });
 
   it("reads it verbatim, then takes the sent value once the device has confirmed it", SLOW, async () => {
-    const shell = await bootDevice({}, true, unitHoldingLowLpf());
+    const shell = await bootDevice({}, true, unitHoldingLowInterval());
     $("btn-fetch").click();
     await invoked(shell, "vd_disconnect");
     // The read is verbatim: what the unit holds, not what the app could write.
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
+    expect(shownInterval()).toBe(interval(BELOW));
 
     $("btn-write").click();
     await invoked(shell, "vd_disconnect", 2);
@@ -156,22 +189,14 @@ describe("a value the unit holds and the app cannot write", () => {
     expect(statusText()).toContain(t().status.paramsBounded(1));
     // …and the write's own value is what the plan ends up holding, so the panel and the unit
     // name the same setting from here on.
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
   });
 
-  // A node's own params take the same path: a read files an insert-FX engine's values under the
-  // bare slot as the unit reported them, and the write sends the slot's own bound. Read back
-  // through two saves, since the document is where the plan's value goes on living.
-  it("takes an insert-FX raw the read stored verbatim back once the device confirmed it", SLOW, async () => {
-    const { ENGINE_COMPANDER_INPUT, insertFxDefaults } = await import("./core/control/insert-fx-effect");
-    const ifx = insertFxControl(getModel("URX44V"), "ch1")!;
-    const seed = unitInRule();
-    seed[`${ifx.param}/0/${ifx.instances[0]}`] = denormalizeInsertFx(COMPANDER_H);
-    for (const [slot, v] of Object.entries(insertFxDefaults("compander", COMPANDER_H)))
-      seed[`${ENGINE_COMPANDER_INPUT}/0/${slot}`] = v;
-    const PAST = 99_999;
-    seed[`${ENGINE_COMPANDER_INPUT}/0/7`] = PAST;
-    const shell = await bootDevice(SAVES, true, seed);
+  // The document is where the plan's value goes on living, so the same is read back through two
+  // saves: the read files the unit's raw there as the unit reported it, and the write's bound
+  // replaces it once the device has confirmed it.
+  it("takes a raw the read stored verbatim back in the document once the device confirmed it", SLOW, async () => {
+    const shell = await bootDevice(SAVES, true, unitHoldingLowInterval());
     const saved = async (): Promise<unknown> => {
       const before = shell.count("write_text_file");
       $("btn-save").click();
@@ -179,24 +204,21 @@ describe("a value the unit holds and the app cannot write", () => {
       const doc = JSON.parse(
         String((shell.args[shell.invokes.lastIndexOf("write_text_file")] as { contents: string }).contents),
       );
-      return doc.nodeParams.ch1.insertFxParams["7"];
+      return doc.nodeParams["bus.osc"].osc.interval;
     };
 
     $("btn-fetch").click();
     await invoked(shell, "vd_disconnect");
-    expect(await saved(), "the read is verbatim").toBe(PAST);
+    expect(await saved(), "the read is verbatim").toBe(BELOW);
 
     $("btn-write").click();
     await invoked(shell, "vd_disconnect", 2);
-    const sent = shell.invokes
-      .map((cmd, i) => (cmd === "vd_set" ? shell.args[i] : undefined))
-      .filter((a): a is Record<string, unknown> => !!a && a.paramId === ENGINE_COMPANDER_INPUT && a.y === 7);
     expect(
-      sent.map((a) => a.value),
-      "the write sends the slot's bound",
-    ).toEqual([2000]);
+      deviceWriteLog(shell).flatMap((w) => (w.paramId === OSC_INTERVAL ? [w.value] : [])),
+      "the write sends the bound",
+    ).toEqual([MIN]);
     expect(statusText()).toContain(t().status.paramsBounded(1));
-    expect(await saved()).toBe(2000);
+    expect(await saved()).toBe(MIN);
   });
 
   // The recorder tail runs in a FINALLY, after the write has written its outcome. A read that
@@ -212,7 +234,7 @@ describe("a value the unit holds and the app cannot write", () => {
   // gate to throw hands `withDevice` a bare "Canceled" and the count goes unsaid, which is
   // the same silence this whole block exists to close.
   it("reports what a cancel between the numeric phase and the names took back", SLOW, async () => {
-    const table = deviceCommands({ "plugin:dialog|message": "Ok" }, unitHoldingLowLpf());
+    const table = deviceCommands({ "plugin:dialog|message": "Ok" }, unitHoldingLowInterval());
     const baseGet = table.vd_get as (a: Record<string, unknown>) => number;
     const baseSet = table.vd_set as (a: Record<string, unknown>) => void;
     // The address the confirm diff reads LAST, taken from that diff rather than named here:
@@ -235,7 +257,7 @@ describe("a value the unit holds and the app cannot write", () => {
     const shell = (await bootApp({ tauri: table }))!;
     $("btn-fetch").click();
     await invoked(shell, "vd_disconnect");
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
+    expect(shownInterval()).toBe(interval(BELOW));
 
     $("btn-write").click();
     await invoked(shell, "vd_disconnect", 2);
@@ -243,12 +265,12 @@ describe("a value the unit holds and the app cannot write", () => {
     // be measuring a cancel taken before anything went out.
     expect(deviceWrites(shell)).toBeGreaterThan(10);
     await vi.waitFor(() => expect(statusText()).toBe(t().status.canceled + ` — ${t().status.paramsBounded(1)}`));
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
   });
 
   it("keeps the line that says the plan changed when the recorder re-read fails", SLOW, async () => {
     const withRecorderRead = async (failRead: boolean): Promise<TauriShell> => {
-      const seed = unitHoldingLowLpf();
+      const seed = unitHoldingLowInterval();
       seed[TRACK_COUNT_SEED] = 8;
       const table = deviceCommands({ "plugin:dialog|message": "Ok" }, seed);
       const baseGet = table.vd_get as (a: Record<string, unknown>) => number;
@@ -263,7 +285,7 @@ describe("a value the unit holds and the app cannot write", () => {
         const value = baseGet(a);
         // Cancel during the converge's re-read, once this address has answered: the rate went
         // out earlier in the same round, so the recorder tail is armed by the time it lands.
-        if (written && Number(a.paramId) === 685 && Number(a.y) === lpf.slot) $("btn-write").click();
+        if (written && Number(a.paramId) === OSC_INTERVAL) $("btn-write").click();
         return value;
       };
       const shell = (await bootApp({ tauri: table }))!;
@@ -281,12 +303,12 @@ describe("a value the unit holds and the app cannot write", () => {
     // The control: with the re-read answering, the cancel line carries the count.
     await withRecorderRead(false);
     await vi.waitFor(() => expect(statusText()).toBe(line));
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
 
     // And with it failing, which is the half that lost the line.
     const shell = await withRecorderRead(true);
     await vi.waitFor(() => expect(statusText()).toBe(line));
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
     // The dialog is still raised — the read failure is news of its own, not something the
     // restored line stands in for.
     expect(errors(shell)).toContain(t().error.trackCountReread(t().error.shell.deviceLost));
@@ -297,7 +319,7 @@ describe("a value the unit holds and the app cannot write", () => {
     // value the write sent. The loop throws and there is no result to read the confirmation
     // off — and this write was the plan's only chance at it, since the value that landed is
     // what stops the address differing: every later diff finds the unit already agreeing.
-    const base = deviceCommands({ "plugin:dialog|message": "Ok" }, unitHoldingLowLpf());
+    const base = deviceCommands({ "plugin:dialog|message": "Ok" }, unitHoldingLowInterval());
     const get = base.vd_get as (a: Record<string, unknown>) => number;
     const set = base.vd_set as (a: Record<string, unknown>) => void;
     let writes = 0;
@@ -312,14 +334,14 @@ describe("a value the unit holds and the app cannot write", () => {
           const value = get(a);
           // A second press is what cancels an in-flight write. Only after a write has gone out,
           // so the diff that builds the confirm prompt runs to the end.
-          if (writes > 0 && a.paramId === 685 && a.y === lpf.slot) $("btn-write").click();
+          if (writes > 0 && a.paramId === OSC_INTERVAL) $("btn-write").click();
           return value;
         },
       },
     }))!;
     $("btn-fetch").click();
     await invoked(shell, "vd_disconnect");
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
+    expect(shownInterval()).toBe(interval(BELOW));
 
     $("btn-write").click();
     await invoked(shell, "vd_disconnect", 2);
@@ -329,12 +351,13 @@ describe("a value the unit holds and the app cannot write", () => {
     // The line is written in the handler that catches the abort, which runs AFTER the
     // connection is released — so the disconnect this case waited on does not imply it yet.
     await vi.waitFor(() => expect(statusText()).toContain(t().status.canceled));
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
     expect(statusText()).toContain(t().status.paramsBounded(1));
   });
 
-  /** The insert-FX selector accepts its write and does not keep it, so a second round goes
-   *  out, and that one fails with `fail` — which stops the loop before it can re-read. */
+  /** The insert-FX selectors the operator's No Effect on CH 1 and CH 2 puts in the write accept
+   *  their write and do not keep it, so a second round goes out, and that one fails with `fail` —
+   *  which stops the loop before it can re-read. */
   const writeStoppedBySelector = async (fail: string): Promise<void> => {
     //
     // SAVES because a write that fails offers its report — an unstubbed save dialog rejects,
@@ -350,7 +373,7 @@ describe("a value the unit holds and the app cannot write", () => {
         "plugin:dialog|message": (a: Record<string, unknown>) =>
           a.buttons === "OkCancel" && writing && ++confirms > 1 ? "Cancel" : "Ok",
       },
-      unitHoldingLowLpf(),
+      unitWithCompanders(),
     );
     const set = base.vd_set as (a: Record<string, unknown>) => void;
     // EVERY insert-FX selector, and counted per ADDRESS. Refusing one of the family would let
@@ -381,7 +404,8 @@ describe("a value the unit holds and the app cannot write", () => {
     }))!;
     $("btn-fetch").click();
     await invoked(shell, "vd_disconnect");
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
+    expect(shownInterval()).toBe(interval(BELOW));
+    clearEffects("ch1", "ch2");
 
     writing = true;
     $("btn-write").click();
@@ -432,7 +456,7 @@ describe("a value the unit holds and the app cannot write", () => {
           return "Ok";
         },
       },
-      unitHoldingLowLpf(),
+      unitWithCompanders(),
     );
     const set = base.vd_set as (a: Record<string, unknown>) => void;
     const get = base.vd_get as (a: Record<string, unknown>) => number;
@@ -459,7 +483,8 @@ describe("a value the unit holds and the app cannot write", () => {
     }))!;
     $("btn-fetch").click();
     await invoked(shell, "vd_disconnect");
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
+    expect(shownInterval()).toBe(interval(BELOW));
+    clearEffects("ch1", "ch2");
 
     writing = true;
     $("btn-write").click();
@@ -478,7 +503,7 @@ describe("a value the unit holds and the app cannot write", () => {
   // just been cleared for the dialog: the operator would be looking at a run that says nothing
   // failed. Driven at the site that also KEEPS a line, so both halves have to survive.
   it("puts the error on the line when the dialog cannot be raised", SLOW, async () => {
-    const seed = unitHoldingLowLpf();
+    const seed = unitHoldingLowInterval();
     seed[TRACK_COUNT_SEED] = 8;
     const table = deviceCommands(
       {
@@ -520,7 +545,7 @@ describe("a value the unit holds and the app cannot write", () => {
   // shell gets round to it, and by then the operator may have been told something else — the
   // failure it carries is already logged, while the line on screen is what they are reading.
   it("leaves a line written after the dialog failed alone", SLOW, async () => {
-    const seed = unitHoldingLowLpf();
+    const seed = unitHoldingLowInterval();
     seed[TRACK_COUNT_SEED] = 8;
     let refuseDialog = (): void => {};
     const table = deviceCommands(
@@ -578,7 +603,7 @@ describe("a value the unit holds and the app cannot write", () => {
     await retryAfterStop((n, attempt) => (attempt > 1 ? "keep" : n === 1 ? "drop" : "refuse"));
     await vi.waitFor(() => expect(statusText().endsWith(BOUNDED_ONE)).toBe(true));
     expect(countFor(statusText().replace(BOUNDED_ONE, ""), t().status.written)).toBeGreaterThan(0);
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
   });
 
   // …and once it stops again. The second stop reports its own outcome; the count is the
@@ -587,7 +612,7 @@ describe("a value the unit holds and the app cannot write", () => {
     await retryAfterStop((n) => (n === 1 ? "drop" : "refuse"));
     await vi.waitFor(() => expect(statusText().endsWith(BOUNDED_ONE)).toBe(true));
     expect(statusText().startsWith(countedHead(t().status.writeStopped(0, 0)))).toBe(true);
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
   });
 
   // A cancel inside the retry's CONVERGE — after it has sent something, so the loop is past
@@ -600,7 +625,7 @@ describe("a value the unit holds and the app cannot write", () => {
       },
     );
     await vi.waitFor(() => expect(statusText()).toBe(t().status.canceled + BOUNDED_ONE));
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
   });
 
   // A cancel in a RETRY that throws out of the attempt — its diff, before anything is sent —
@@ -613,7 +638,7 @@ describe("a value the unit holds and the app cannot write", () => {
       },
     );
     await vi.waitFor(() => expect(statusText()).toBe(t().status.canceled + BOUNDED_ONE));
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
   });
 
   it("takes what earlier rounds confirmed when a later round's send is REFUSED", SLOW, async () => {
@@ -622,7 +647,7 @@ describe("a value the unit holds and the app cannot write", () => {
     // 1 sent and read back, and not the values a head of this kind resets. And there is no
     // later write that would offer it again.
     await writeStoppedBySelector("broker-rejected");
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
     expect(statusText()).toContain(t().status.paramsBounded(1));
   });
 
@@ -631,7 +656,7 @@ describe("a value the unit holds and the app cannot write", () => {
     // so the selector may have landed and reset this address on its way out; the plan may take
     // nothing from a write it cannot vouch for.
     await writeStoppedBySelector("device-lost");
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
+    expect(shownInterval()).toBe(interval(BELOW));
     // The line the write ended on, named before the negative below reads it: a `not` alone is
     // satisfied by any other line, this one included, and by no line at all.
     expect(statusText().startsWith(countedHead(t().status.writeStopped(0, 0)))).toBe(true);
@@ -642,10 +667,10 @@ describe("a value the unit holds and the app cannot write", () => {
     // The one address under test accepts the write and does not hold it. The converge cannot
     // close on it, the write reports a residual, and the unit's value for that address is then
     // not what was sent — which is the whole reason nothing may be taken from it.
-    const shell = await bootDevice(SAVES, true, unitHoldingLowLpf(), (a) => a.paramId === 685 && a.y === lpf.slot);
+    const shell = await bootDevice(SAVES, true, unitHoldingLowInterval(), (a) => a.paramId === OSC_INTERVAL);
     $("btn-fetch").click();
     await invoked(shell, "vd_disconnect");
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
+    expect(shownInterval()).toBe(interval(BELOW));
 
     const sets = deviceWrites(shell);
     $("btn-write").click();
@@ -653,7 +678,7 @@ describe("a value the unit holds and the app cannot write", () => {
     // The positive control. Without it the case passes on a write that never happened — with
     // `total === 0` forced, it goes green in a tenth of the time and asserts nothing.
     expect(deviceWrites(shell)).toBeGreaterThan(sets);
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
+    expect(shownInterval()).toBe(interval(BELOW));
     // The line the write ended on, named rather than denied: a `not` alone is satisfied by any
     // other line and by no line at all. One residual — the single address this case makes the
     // unit decline to keep — and naming the whole line is also what says no bounded note rode
@@ -662,82 +687,96 @@ describe("a value the unit holds and the app cannot write", () => {
   });
 
   // Two nodes and two keys on one of them. Every flow case above carries exactly one problem,
-  // so neither the per-node loop nor the count is pinned by them: adopting one channel and
-  // leaving the other stranded, or reporting 1 where 3 were taken, both pass.
+  // so neither the per-node loop nor the count is pinned by them: adopting one node and
+  // leaving the other stranded, or reporting 1 where 3 were taken, both pass. The other node is
+  // MIX 1, whose EQ 1-knob the unit holds at a Type its list does not offer and a Level past the
+  // top, at every instance the write sends them to.
   it("takes every confirmed value, across keys and across channels", SLOW, async () => {
-    const hpf = fxParams(1024).find((d) => d.key === "delayHpf")!;
-    const revxLpf = fxParams(0).find((d) => d.key === "revxLpf")!;
-    const seed = unitHoldingLowLpf();
-    seed[`685/0/${hpf.slot}`] = hpf.rawMin! - 1;
-    seed[`681/0/${revxLpf.slot}`] = revxLpf.rawMin! - 1;
-    const shell = await bootDevice({}, true, seed);
+    const model = getModel("URX44V");
+    const factory = defaultPlan("URX44V");
+    const origins = planToCommandOrigins(model, factory);
+    const addrsOf = (path: string): string[] =>
+      planToCommands(model, factory)
+        .filter((c) => origins.get(cmdAddr(c)) === nodeParamContestPath("bus.mix1", path))
+        .map((c) => `${c.paramId}/${c.x}/${c.y}`);
+    const seed = unitHoldingLowInterval();
+    const TYPE_OFF_LIST = EQ_ONE_KNOB_TYPE_ALL_OPTIONS.length;
+    const LEVEL_PAST = EQ_ONE_KNOB_LEVEL_MAX + 1;
+    for (const at of addrsOf("eqOneKnob.type")) seed[at] = TYPE_OFF_LIST;
+    for (const at of addrsOf("eqOneKnob.level")) seed[at] = LEVEL_PAST;
+    expect(addrsOf("eqOneKnob.type").length * addrsOf("eqOneKnob.level").length, "the premise").toBeGreaterThan(0);
+    const shell = await bootDevice(SAVES, true, seed);
+    const saved = async (): Promise<Record<string, unknown>> => {
+      const before = shell.count("write_text_file");
+      $("btn-save").click();
+      await vi.waitFor(() => expect(shell.count("write_text_file")).toBe(before + 1), { timeout: 10_000 });
+      const doc = JSON.parse(
+        String((shell.args[shell.invokes.lastIndexOf("write_text_file")] as { contents: string }).contents),
+      );
+      return doc.nodeParams["bus.mix1"].eqOneKnob;
+    };
     $("btn-fetch").click();
     await invoked(shell, "vd_disconnect");
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
+    expect(shownInterval()).toBe(interval(BELOW));
+    const read = await saved();
+    expect([read.type, read.level], "the premise: both read verbatim").toEqual([TYPE_OFF_LIST, LEVEL_PAST]);
 
     $("btn-write").click();
     await invoked(shell, "vd_disconnect", 2);
     expect(statusText()).toContain(t().status.paramsBounded(3));
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
-    // …and the OTHER channel, which a loop over one node would have left where it was.
-    expect(shownFx("bus.fx1", "revxLpf")).toBe(revxLpf.format!(revxLpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
+    // …and the OTHER node's two keys, which a loop over one node would have left where they were.
+    const taken = await saved();
+    expect([taken.type, taken.level]).toEqual([EQ_ONE_KNOB_TYPE_DEFAULT, EQ_ONE_KNOB_LEVEL_MAX]);
   });
 
   // The adoption lands in the history BASELINE rather than as an entry, so an undo taken after
   // it spends the operator's own edit and leaves the adopted value standing. Nothing pinned
   // that: skipping the absorb entirely left all four cases above green.
   it("survives an undo, which spends the operator's edit instead", SLOW, async () => {
-    const shell = await bootDevice({}, true, unitHoldingLowLpf());
+    const shell = await bootDevice({}, true, unitHoldingLowInterval());
     $("btn-fetch").click();
     await invoked(shell, "vd_disconnect");
 
     // An ordinary app edit first, so the undo has something of the operator's to spend.
-    const before = fxEdit("bus.fx2").value;
-    withFxScreen("bus.fx2", (box) => {
-      const row = box.querySelector<HTMLInputElement>('input[data-dyn="fx:delayHiRatio"]')!;
-      // To an END of its own range rather than by a fixed step, whatever the seed left it at:
-      // a step from a value already AT an end is clamped back to where it was — an edit that
-      // never happened, which the undo below then has nothing to spend.
-      row.value = row.value === row.max ? row.min : row.max;
-      row.dispatchEvent(new Event("input", { bubbles: true }));
-      row.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(fxEdit("bus.fx2").value).not.toBe(before);
+    const level = (): string => oscSlider(t().inspector.oscLevel).value;
+    const before = level();
+    const slider = oscSlider(t().inspector.oscLevel);
+    // To an END of its own range rather than by a fixed step, whatever the seed left it at:
+    // a step from a value already AT an end is clamped back to where it was — an edit that
+    // never happened, which the undo below then has nothing to spend.
+    slideTo(slider, slider.value === slider.max ? slider.min : slider.max);
+    expect(level()).not.toBe(before);
 
     $("btn-write").click();
     await invoked(shell, "vd_disconnect", 2);
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
 
     // The chord goes to the focused range input otherwise (ui/history.ts routes it there).
     (document.activeElement as HTMLElement | null)?.blur();
     shell.emit(EDIT_MENU_EVENT, EDIT_UNDO_ID);
-    await vi.waitFor(() => expect(fxEdit("bus.fx2").value).toBe(before), { timeout: 10_000 });
+    await vi.waitFor(() => expect(level()).toBe(before), { timeout: 10_000 });
     // …and the adopted value is still there: the undo did not hand the unwritable raw back.
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
   });
 
   it("takes it from a live flush that carried the address", SLOW, async () => {
-    const shell = await bootDevice({}, true, unitHoldingLowLpf());
+    const shell = await bootDevice({}, true, unitHoldingLowInterval());
     $("btn-live").click();
     await vi.waitFor(() => expect(shell.count("vd_params_subscribe")).toBe(1), { timeout: 20_000 });
     // A session on its own sends nothing, and NOT because the snapshot carries the unwritable
     // raw: `capture` fills it from `planToCommands`, so it holds the NORMALISED value while the
     // unit holds the raw. Nothing is sent because plan-normalised equals snapshot-normalised.
-    // What sends the plan's own copy of this address is the undo of an edit to it: the LPF moved
-    // to a value the app can write and sent, then the undo puts the raw it read back, and that
-    // flush carries it.
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
-    withFxScreen("bus.fx2", (box) => {
-      const row = box.querySelector<HTMLInputElement>('input[data-dyn="fx:delayLpf"]')!;
-      row.value = row.max;
-      row.dispatchEvent(new Event("input", { bubbles: true }));
-      row.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await vi.waitFor(() => expect(shownLpf()).toBe(lpf.format!(lpf.rawMax!, {})), { timeout: 10_000 });
+    // What sends the plan's own copy of this address is the undo of an edit to it: the Interval
+    // moved to a value the app can write and sent, then the undo puts the raw it read back, and
+    // that flush carries it.
+    expect(shownInterval()).toBe(interval(BELOW));
+    slideTo(oscSlider(t().inspector.oscInterval), String(MAX));
+    await vi.waitFor(() => expect(shownInterval()).toBe(interval(MAX)), { timeout: 10_000 });
     await quiet(shell);
     undoEdit(shell);
 
-    await vi.waitFor(() => expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {})), { timeout: 20_000 });
+    await vi.waitFor(() => expect(shownInterval()).toBe(interval(MIN)), { timeout: 20_000 });
     // …and the operator is told, on the line that reports the read which took the value back.
     expect(statusText()).toContain(t().status.paramsBounded(1));
   });
@@ -747,10 +786,10 @@ describe("a value the unit holds and the app cannot write", () => {
   // emit produces, so there is no diff to send. Keyed on the run's success rather than on the
   // addresses it carried, the plan took a value nothing had written.
   it("takes nothing from a live flush that did not carry the address", SLOW, async () => {
-    const shell = await bootDevice({}, true, unitHoldingLowLpf());
+    const shell = await bootDevice({}, true, unitHoldingLowInterval());
     $("btn-live").click();
     await vi.waitFor(() => expect(shell.count("vd_params_subscribe")).toBe(1), { timeout: 20_000 });
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
+    expect(shownInterval()).toBe(interval(BELOW));
 
     // An unrelated control on an unrelated node, driven the way the operator drives it.
     const sets = deviceWrites(shell);
@@ -762,44 +801,52 @@ describe("a value the unit holds and the app cannot write", () => {
 
     // The flush happened — without this the case would pass on nothing having been sent at all.
     await vi.waitFor(() => expect(deviceWrites(shell)).toBeGreaterThan(sets), { timeout: 20_000 });
-    await new Promise((r) => setTimeout(r, 200));
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
+    // Read once the flush has finished, not after a fixed wait a slower flush outlasts.
+    await quiet(shell);
+    expect(shownInterval()).toBe(interval(BELOW));
   });
 
   // A session that ENDS on a failed converge after that converge confirmed the address. The
   // count is held for the line the flush writes once it has sent, and that line never comes;
   // the next session's first flush must not print it as its own.
   it("leaves a failed session's taken-back count behind with that session", SLOW, async () => {
-    // Once the undo is armed, the FX 2 type selector is accepted and not kept twice — by the
-    // flush's head write and by the converge's first round — and refused on the third, which is
-    // the converge's second round: the LPF is confirmed by the first round's re-read, then the
-    // loop fails.
-    let typeWrites = 0;
+    // The undo of an Interval edit and CH 1's No Effect go out in one flush. Once armed, CH 1's
+    // insert-FX selector is accepted and not kept twice — by the flush's head write and by the
+    // converge's first round — and refused on the third, which is the converge's second round.
+    // The Interval the flush sends is accepted and not kept, so the converge's first round sends
+    // it again — a converge confirms only what it sends itself — and the unit keeps that one: the
+    // second round's re-read confirms it, then the loop fails.
+    let selectorWrites = 0;
+    let intervalWrites = 0;
     let armed = false;
-    const base = deviceCommands({ "plugin:dialog|message": "Ok" }, unitHoldingLowLpf());
+    const base = deviceCommands({ "plugin:dialog|message": "Ok" }, unitWithCompanders());
     const set = base.vd_set as (a: Record<string, unknown>) => void;
     const shell = (await bootApp({
       tauri: {
         ...base,
         vd_set: (a: Record<string, unknown>) => {
-          if (a.paramId !== 683 || !armed) return set(a);
-          if (++typeWrites > 2) throw new Error(`broker-rejected: ${a.paramId}:${a.x}:${a.y}`);
+          if (!armed) return set(a);
+          if (a.paramId === OSC_INTERVAL && ++intervalWrites === 1) return null;
+          if (a.paramId !== PARAMS.INSERT_FX.id) return set(a);
+          if (++selectorWrites > 2) throw new Error(`broker-rejected: ${a.paramId}:${a.x}:${a.y}`);
           return null;
         },
       },
     }))!;
     $("btn-live").click();
     await vi.waitFor(() => expect(shell.count("vd_params_subscribe")).toBe(1), { timeout: 20_000 });
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
-    pickFxType("bus.fx2", 1025);
+    expect(shownInterval()).toBe(interval(BELOW));
+    slideTo(oscSlider(t().inspector.oscInterval), String(MAX));
     await quiet(shell);
     armed = true;
     undoEdit(shell);
+    clearEffects("ch1");
     // The session ended on the refusal, and the converge had taken the value back first.
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 20_000 });
-    expect(typeWrites).toBe(3);
+    expect(selectorWrites).toBe(3);
+    expect(intervalWrites, "the flush's write and the converge's").toBe(2);
     await vi.waitFor(() => expect(errors(shell).length).toBeGreaterThan(0), { timeout: 20_000 });
-    expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
+    expect(shownInterval()).toBe(interval(MIN));
 
     // The next session, and an unrelated edit in it.
     await vi.waitFor(() => expect($<HTMLSelectElement>("rate-picker").disabled).toBe(false), { timeout: 20_000 });
@@ -822,12 +869,14 @@ describe("a value the unit holds and the app cannot write", () => {
   // …and the same, with a flush whose converge DID confirm a set — just not this address. The
   // case above cannot separate "the set does not carry it" from "there is no set", because a
   // plain fader flush runs no converge and the set is empty. An effect-type change on the OTHER
-  // channel converges its own slots and leaves this one alone.
+  // channel converges, and its rounds write this address too, since the unit answers it with a
+  // raw the plan's write differs from; the unit does not keep that write, so the set the converge
+  // confirms is the other channel's alone.
   it("takes nothing from a flush whose confirmed addresses are another channel's", SLOW, async () => {
-    const shell = await bootDevice({}, true, unitHoldingLowLpf());
+    const shell = await bootDevice({}, true, unitHoldingLowInterval(), (a) => a.paramId === OSC_INTERVAL);
     $("btn-live").click();
     await vi.waitFor(() => expect(shell.count("vd_params_subscribe")).toBe(1), { timeout: 20_000 });
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
+    expect(shownInterval()).toBe(interval(BELOW));
 
     const sets = deviceWrites(shell);
     pressNode("bus.fx1");
@@ -837,8 +886,14 @@ describe("a value the unit holds and the app cannot write", () => {
     sel.dispatchEvent(new Event("change", { bubbles: true }));
 
     await vi.waitFor(() => expect(deviceWrites(shell)).toBeGreaterThan(sets), { timeout: 20_000 });
-    await new Promise((r) => setTimeout(r, 300));
-    expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
+    // Read once the flush and its converge have finished: the type's array waits behind the
+    // type's announcement, so a fixed wait can end before the converge does.
+    await quiet(shell);
+    expect(
+      deviceWriteLog(shell).some((w) => w.paramId === OSC_INTERVAL),
+      "the premise: the converge wrote this address, and the unit did not keep it",
+    ).toBe(true);
+    expect(shownInterval()).toBe(interval(BELOW));
   });
 });
 

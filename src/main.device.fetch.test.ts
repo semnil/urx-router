@@ -62,6 +62,8 @@ import {
   deviceReads,
   deviceWriteLog,
   nameWriteLog,
+  deviceWriteAt,
+  companderUnitRead,
 } from "./main.device.test-util";
 
 /** The unit's answer to every read, with Follow USB — the read's first — held until released,
@@ -196,7 +198,7 @@ describe("Fetch from device", () => {
     selectNode("ch1");
     pickSignalType(1); // STEREO, with no effect selected on either member
 
-    const unit = heldRead((a) => (a.paramId === PARAMS.INSERT_FX.id ? COMPANDER_H : unwrittenRead(a)));
+    const unit = heldRead((a) => (a.paramId === PARAMS.INSERT_FX.id ? COMPANDER_H : companderUnitRead(a)));
     shell.answer("vd_get", unit.vd_get);
     $("btn-fetch").click();
     await unit.reading;
@@ -532,12 +534,13 @@ describe("Fetch from device", () => {
       url: `/?plan=${encodeURIComponent(Buffer.from(serialize(defaultPlan("URX44V")), "utf8").toString("base64url"))}`,
       tauri: deviceCommands({
         "plugin:dialog|message": "Ok",
-        // CH 1 runs Compander-H with a threshold and a ratio of its own.
+        // CH 1 runs Compander-H with a threshold and a ratio of its own, and the effect's own
+        // values in the rest of the engine.
         vd_get: (a: Record<string, unknown>) =>
           a.paramId === ifx.param
             ? 1793
-            : a.paramId === ENGINE_COMPANDER_INPUT && held[Number(a.y)] !== undefined
-              ? held[Number(a.y)]
+            : a.paramId === ENGINE_COMPANDER_INPUT
+              ? (held[Number(a.y)] ?? insertFxDefaults("compander", 1793)[Number(a.y)] ?? read(a))
               : read(a),
       }),
     }))!;
@@ -554,8 +557,8 @@ describe("Fetch from device", () => {
     expect(asked, "the premise: the write asked").toHaveLength(1);
     expect(stripsNamed(asked[0])).toEqual([fullLabel(model.nodes.find((n) => n.id === "ch1")!)]);
     const sent = shell.invokes
-      .map((cmd, i) => (cmd === "vd_set" ? shell.args[i] : undefined))
-      .filter((a): a is Record<string, unknown> => !!a && a.paramId === ENGINE_COMPANDER_INPUT && a.y === 6);
+      .map((_, i) => deviceWriteAt(shell, i))
+      .filter((a): a is NonNullable<typeof a> => a !== null && a.paramId === ENGINE_COMPANDER_INPUT && a.y === 6);
     expect(sent.map((a) => a.value)).toContain(insertFxDefaults("compander", 1793)[6]);
   });
 

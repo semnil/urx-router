@@ -62,7 +62,7 @@ import {
   unverifiedAddresses,
 } from "./translate";
 import { planProblems } from "../plan-validate";
-import { PROCESSING_FACTORY_RAW } from "./processing-factory.test-util";
+import { factoryRawAt } from "./processing-factory.test-util";
 import {
   D_GAIN_SOURCES,
   denormalizeInsertFx,
@@ -79,7 +79,7 @@ import {
 } from "./params";
 import { D_GAIN_MIN_DB, hpfFreqLinkWritable, PORT_REF_NONE, VD_LEVEL_OFF } from "./vd";
 import { writeSettle } from "./settle";
-import { ENGINE_GUITAR } from "./insert-fx-effect";
+import { ENGINE_COMPANDER_INPUT, ENGINE_GUITAR, seedInsertFxParams } from "./insert-fx-effect";
 import { unwrittenText } from "./device-io.test-util";
 import {
   cancelledBeforeWriting,
@@ -162,24 +162,30 @@ const INSERT_FX_SELECTORS: ReadonlySet<number> = new Set([
   PARAMS.OUTPUT_INSERT_FX_STEREO.id,
   PARAMS.OUTPUT_INSERT_FX_MIX.id,
 ]);
-function unwrittenAnswer(id: number): number {
+function unwrittenAnswer(id: number, x = 0, y = 0): number {
   if (PORT_REF_PARAMS.has(id)) return PORT_REF_NONE;
   if (id === PARAMS.HPF_FREQ.id) return 800;
   // A stereo channel's Rec Point is PRE EQ or PRE FADER on the unit; 0 is no stage there.
   if (id === PARAMS.REC_POINT_STEREO.id) return REC_POINT_DEFAULT;
   // The processing addresses whose raw 0 the control package refuses hold their factory value.
-  if (PROCESSING_FACTORY_RAW[id] !== undefined) return PROCESSING_FACTORY_RAW[id]!;
+  const factory = factoryRawAt(id, x, y);
+  if (factory !== undefined) return factory;
   return INSERT_FX_SELECTORS.has(id) ? denormalizeInsertFx(INSERT_FX_NONE) : 0;
 }
 
 function installMockDevice(seed: Plan): Map<string, number> {
+  // The unit holds every slot of the effect a selector names: it fills the engine when the effect is selected, as
+  // the app's selection seeds the plan, and the control package refuses a 0 at some slots.
+  seed = structuredClone(seed);
+  for (const np of Object.values(seed.nodeParams))
+    if (np?.insertFx !== undefined) np.insertFxParams = seedInsertFxParams(np.insertFxParams, np.insertFx).params;
   const table = new Map<string, number>();
   for (const c of planToCommands(model, seed)) table.set(`${c.paramId}:${c.x}:${c.y}`, c.vdValue);
   vi.mocked(vdConnect).mockResolvedValue({ model: "URX44V", label: "URX44V", firmware: "", epoch: 1 });
   vi.mocked(vdDisconnect).mockResolvedValue(undefined);
   vi.mocked(vdGet).mockImplementation((id, x, y) => {
     const k = `${id}:${x}:${y}`;
-    return Promise.resolve(table.has(k) ? table.get(k)! : unwrittenAnswer(id));
+    return Promise.resolve(table.has(k) ? table.get(k)! : unwrittenAnswer(id, x, y));
   });
   vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
     table.set(`${id}:${x}:${y}`, v);
@@ -705,20 +711,17 @@ describe("stereo-link sweep", () => {
   // A pass whose pairs are linked must name ONE effect per pair, on both members — the
   // shape the device mirrors. Asked of the emitted commands rather than of the plan, since
   // the command is what reaches the unit.
-  it("URX44V: a linked pass writes one selector per pair, to both instances", () => {
+  // One write per linked pair, at its primary: the unit moves the other member's selector with it (R2-5
+  // decision 5), so the second member is not written.
+  it("URX44V: a linked pass writes one selector per pair, at its primary", () => {
     const m = getModel("URX44V");
     const seed = emptyPlan(m.id);
     ensureFixedConnections(m, seed);
     for (let pass = unlinkedPassesFor(m); pass < passesFor(m); pass++) {
-      const byY = new Map<number, number>();
-      for (const c of planToCommands(m, perturbedPlan(m, seed, pass))) {
-        if (c.paramId === PARAMS.INSERT_FX.id) byY.set(c.y, c.vdValue);
-      }
-      expect({ pass, pair0: byY.get(0) === byY.get(1), pair1: byY.get(2) === byY.get(3) }).toEqual({
-        pass,
-        pair0: true,
-        pair1: true,
-      });
+      const ys = planToCommands(m, perturbedPlan(m, seed, pass))
+        .filter((c) => c.paramId === PARAMS.INSERT_FX.id)
+        .map((c) => c.y);
+      expect({ pass, ys }).toEqual({ pass, ys: [0, 2] });
     }
   });
 });
@@ -848,7 +851,7 @@ describe("runSelfTest", () => {
     // "never written" and "written back to that value" compare equal instead of reading
     // as a change the run did not make.
     const valueAt = (t: Map<string, number>, k: string): number =>
-      t.has(k) ? t.get(k)! : unwrittenAnswer(Number(k.split(":")[0]));
+      t.has(k) ? t.get(k)! : unwrittenAnswer(...(k.split(":").map(Number) as [number, number, number]));
     const before = new Map(table);
 
     const report = await runSelfTest(model, 0);
@@ -1023,6 +1026,58 @@ describe("runSelfTest", () => {
     expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
     expect(vi.mocked(deviceWrite)).not.toHaveBeenCalled();
     expect(table).toEqual(before);
+  });
+
+  // An effect value the unit holds between the steps the control package writes it on (R2-5 decision 6): a
+  // Compander value, or a Ping Pong delay time. The restore would put the package's step back, so the run
+  // declines before its first write; a Rev.R3 HPF raw the package reads as THRU does not stop it.
+  it.each([
+    [
+      "a Compander threshold",
+      (plan: Plan) => {
+        plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, insertFx: 1793 };
+      },
+      `${ENGINE_COMPANDER_INPUT}:0:6`,
+      -1005,
+      "-10.05",
+    ],
+    [
+      "a Ping Pong delay time",
+      (plan: Plan) => {
+        plan.nodeParams["bus.fx2"] = { ...plan.nodeParams["bus.fx2"], fxEffect: { type: 1025 } };
+      },
+      "685:0:6",
+      125,
+      "12.5",
+    ],
+  ])("does not start on a unit holding %s between the package's steps", async (_, holds, addr, raw, value) => {
+    const seed = defaultPlan("URX44V");
+    holds(seed);
+    const table = installMockDevice(seed);
+    table.set(addr, raw);
+    const before = new Map(table);
+    vi.mocked(deviceWrite).mockClear();
+
+    const report = await runSelfTest(model, 0);
+
+    expect(report.phase).toBe("refused");
+    expect(report.refusal).toBe("effectUnwritable");
+    expect(report.errors.join("\n")).toContain(`${addr} (${value})`);
+    expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
+    expect(vi.mocked(deviceWrite)).not.toHaveBeenCalled();
+    expect(table).toEqual(before);
+  });
+
+  it("starts on a unit holding a Rev.R3 HPF raw the package reads as THRU", async () => {
+    const seed = defaultPlan("URX44V");
+    seed.nodeParams["bus.fx2"] = { ...seed.nodeParams["bus.fx2"], fxEffect: { type: 768 } };
+    const table = installMockDevice(seed);
+    table.set("685:0:15", 3);
+
+    const report = await runSelfTest(model, 0);
+
+    expect(report.refusal).not.toBe("effectUnwritable");
+    expect(report.phase).not.toBe("refused");
   });
 
   // A unit holding an input gain between whole dB — one another writer left there. The control
@@ -2075,7 +2130,7 @@ describe("unverified-guess workflow (URX44)", () => {
     vi.mocked(vdDisconnect).mockResolvedValue(undefined);
     vi.mocked(vdGet).mockImplementation((id, x, y) => {
       const k = `${id}:${x}:${y}`;
-      return Promise.resolve(table.has(k) ? table.get(k)! : unwrittenAnswer(id));
+      return Promise.resolve(table.has(k) ? table.get(k)! : unwrittenAnswer(id, x, y));
     });
     vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
       table.set(`${id}:${x}:${y}`, v);

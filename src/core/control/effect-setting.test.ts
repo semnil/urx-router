@@ -331,3 +331,37 @@ describe("the selectors and the FX type through the package adapter", () => {
     expect(decodeSetting({ ...at(0), roomSize: undefined }, 23)).toBeUndefined();
   });
 });
+
+describe("the unwritten effect raws the fakes answer", () => {
+  it("answers, at every FX array slot whose raw 0 the package refuses, a raw it reads, and No Effect at the selectors", async () => {
+    const { EFFECT_FACTORY_RAW_AT, EFFECT_FACTORY_RAW_BY_PARAM } = await import("./processing-factory.test-util");
+    const { FX_EFFECT_TYPE_DEFAULT, fxParams } = await import("./fx-effect");
+    for (const id of [135, 578, 671]) expect(EFFECT_FACTORY_RAW_BY_PARAM[id], `${id}`).toBe(4294967295);
+    for (const [fx, bus, array] of [
+      [0, "fx-1", 681],
+      [1, "fx-2", 685],
+    ] as const) {
+      const type = FX_EFFECT_TYPE_DEFAULT[fx];
+      const effect = fxEffectOf(bus, type)!;
+      const roomSize = EFFECT_FACTORY_RAW_AT[`${array}:0:12`];
+      for (const d of fxParams(type)) {
+        const at = fxParameterAt(effect, d.slot);
+        if (!at) continue;
+        const target: EffectParameterTarget = {
+          id: "bus.fx.parameter",
+          effect,
+          parameter: at.parameter,
+          ...(at.parameter === "reverb-time" ? { roomSize } : {}),
+        };
+        const held = EFFECT_FACTORY_RAW_AT[`${array}:0:${d.slot}`];
+        expect([effect, d.slot, held !== undefined && decodeParameter(target, held) !== undefined]).toEqual([
+          effect,
+          d.slot,
+          true,
+        ]);
+        // Both ways: a slot whose 0 the package refuses is in the table.
+        if (decodeParameter(target, 0) === undefined) expect(held, `${array}:0:${d.slot}`).not.toBeUndefined();
+      }
+    }
+  });
+});

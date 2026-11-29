@@ -8,7 +8,11 @@ import type { ModelId } from "../../src/models/types";
 import { cmdAddr, planToCommandOrigins, planToCommands } from "../../src/core/control/translate";
 import { nodeParamContestPath, walkParamLeaves } from "../../src/core/plan-history";
 import { IDLE_FULL_MS } from "../../src/core/control/follow";
-import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "../../src/core/control/processing-factory.test-util";
+import {
+  EFFECT_FACTORY_RAW_AT,
+  FACTORY_RAW_BY_PARAM,
+  PROCESSING_FACTORY_TEXT,
+} from "../../src/core/control/processing-factory.test-util";
 
 // Fake URX device for the live-sync race harness (docs/{en,ja}/live-race-harness.md).
 //
@@ -94,6 +98,9 @@ export interface FakeConfig {
   /** What an address neither written nor in `factory` answers, by parameter id, where the
    *  control package refuses 0 (`PROCESSING_FACTORY_RAW`); 0 elsewhere. */
   unwritten: Readonly<Record<number, number>>;
+  /** Unwritten raws by `"<paramId>:<x>:<y>"`, ahead of `unwritten`: an FX array's slots at its factory type
+   *  (`EFFECT_FACTORY_RAW_AT`). */
+  unwrittenAt: Readonly<Record<string, number>>;
   /** The same for the string half: the SSMCS preset's factory text (`PROCESSING_FACTORY_TEXT`);
    *  a blank elsewhere. */
   unwrittenText: Readonly<Record<number, string>>;
@@ -327,7 +334,8 @@ export async function installFake(page: Page, opts: InstallOptions = {}): Promis
     announceMs: opts.announceMs ?? ANNOUNCE_MS,
     panLink: opts.panLink ?? [],
     factory: factoryNodeParamMem(model),
-    unwritten: PROCESSING_FACTORY_RAW,
+    unwritten: FACTORY_RAW_BY_PARAM,
+    unwrittenAt: EFFECT_FACTORY_RAW_AT,
     unwrittenText: PROCESSING_FACTORY_TEXT,
   };
   // On the CONTEXT, not the page: MIDI control is a second window, which is a second
@@ -671,7 +679,8 @@ export async function installFake(page: Page, opts: InstallOptions = {}): Promis
         return s && s.left > 0 && !s.notified ? s : undefined;
       };
       // What an address holds: what was written there, else what a unit nothing wrote answers.
-      const held = (k: string): number => fake.mem[k] ?? config.unwritten[Number(k.split(":")[0])] ?? 0;
+      const held = (k: string): number =>
+        fake.mem[k] ?? config.unwrittenAt[k] ?? config.unwritten[Number(k.split(":")[0])] ?? 0;
       const heldStr = (k: string): string => fake.memStr[k] ?? config.unwrittenText[Number(k.split(":")[0])] ?? "";
       const takeVisible = (k: string): number => {
         const s = openStale(k);

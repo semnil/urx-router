@@ -451,6 +451,75 @@ describe("sendCommands: Clip Safe OFF behind an A.Gain", () => {
   });
 });
 
+// An effect parameter's package write reads its holder's selector first (and REV-X Reverb Time its Room Size), and
+// a read straight after a write answers the value it replaced until the write is announced (R2-5 M1): the value is
+// held until the unit has announced the selector, FX type or Room Size sent ahead of it (`EffectHold`).
+describe("sendCommands: an effect parameter behind what its package write reads first", () => {
+  const at = (paramId: number, y: number, vdValue: number, setting: VdCommand["setting"]): VdCommand =>
+    ({ name: "INSERT_FX", paramId, x: 0, y, vdValue, setting }) as VdCommand;
+  const selector = at(135, 1, 512, { model: "URX44V", id: "channel.insert-fx.type", target: { channel: 2 } });
+  const coarse = at(701, 6, 3, {
+    model: "URX44V",
+    id: "channel.insert-fx.parameter",
+    target: { channel: 2, effect: "pitch-fix", parameter: "coarse" },
+  });
+  const fxType = at(679, 0, 0, { model: "URX44V", id: "bus.fx.type", target: { bus: "fx-1" } });
+  const room = at(681, 12, 20, {
+    model: "URX44V",
+    id: "bus.fx.parameter",
+    target: { bus: "fx-1", effect: "rev-x-hall", parameter: "room-size" },
+  });
+  const time = at(681, 7, 30, {
+    model: "URX44V",
+    id: "bus.fx.parameter",
+    target: { bus: "fx-1", effect: "rev-x-hall", parameter: "reverb-time" },
+    roomSize: 20,
+  });
+  const fx2Value = at(685, 7, 5, {
+    model: "URX44V",
+    id: "bus.fx.parameter",
+    target: { bus: "fx-2", effect: "mono-delay", parameter: "feedback" },
+  });
+  const sent = (): string[] => vi.mocked(vdSet).mock.calls.map((c) => `${c[0]}:${c[2]}`);
+  const ticks = async (): Promise<void> => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+
+  it("holds an engine value until the selector ahead of it is announced", async () => {
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    const done = sendCommands([selector, coarse], undefined, undefined, undefined, 60_000);
+    await ticks();
+    expect(sent(), "only the selector has gone out").toEqual(["135:1"]);
+    writeSettle.note({ paramId: 135, x: 0, y: 1, value: 512 });
+    const outcomes = await done;
+    expect(sent()).toEqual(["135:1", "701:6"]);
+    expect(outcomes.every((o) => o.ok)).toBe(true);
+  });
+
+  it("holds Reverb Time behind both its FX type and its Room Size", async () => {
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    const done = sendCommands([fxType, room, time], undefined, undefined, undefined, 60_000);
+    await ticks();
+    expect(sent(), "the type, and Room Size behind it, wait").toEqual(["679:0"]);
+    writeSettle.note({ paramId: 679, x: 0, y: 0, value: 0 });
+    await ticks();
+    expect(sent(), "Room Size went out once the type was announced; Reverb Time waits for it").toEqual([
+      "679:0",
+      "681:12",
+    ]);
+    writeSettle.note({ paramId: 681, x: 0, y: 12, value: 20 });
+    await done;
+    expect(sent()).toEqual(["679:0", "681:12", "681:7"]);
+  });
+
+  it("does not hold a value behind another bus's type, nor one with nothing sent ahead of it", async () => {
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    await sendCommands([fxType, fx2Value], undefined, undefined, undefined, 60_000);
+    await sendCommands([coarse], undefined, undefined, undefined, 60_000);
+    expect(sent()).toEqual(["679:0", "685:7", "701:6"]);
+  });
+});
+
 describe("sendConverging", () => {
   // A mutable device: vdSet stores, vdGet reads. An optional stubborn address
   // ignores writes until it has been written `stickAfter` times (models a param
@@ -460,7 +529,7 @@ describe("sendConverging", () => {
     const writes = new Map<string, number>();
     vi.mocked(vdGet).mockImplementation((id, x, y) => {
       const k = `${id}:${x}:${y}`;
-      return Promise.resolve(table.has(k) ? table.get(k)! : unwrittenRaw(id));
+      return Promise.resolve(table.has(k) ? table.get(k)! : unwrittenRaw(id, x, y));
     });
     vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
       const k = `${id}:${x}:${y}`;
@@ -1641,7 +1710,7 @@ describe("a failed read at a guessed address", () => {
     void vi
       .mocked(vdGet)
       .mockImplementation((id, _x, yy) =>
-        id === paramId && yy === y ? Promise.reject(new Error("timeout")) : Promise.resolve(unwrittenRaw(id)),
+        id === paramId && yy === y ? Promise.reject(new Error("timeout")) : Promise.resolve(unwrittenRaw(id, _x, yy)),
       );
 
   it("names the guess in diffPlan's error, and only there", async () => {
@@ -1677,7 +1746,7 @@ describe("a MIX's colour, read as the control package reads it", () => {
     const table = deviceTableFor(plan);
     for (const [k, v] of Object.entries(edit)) table.set(k, v);
     vi.mocked(vdGet).mockImplementation((id, x, y) =>
-      Promise.resolve(table.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id)),
+      Promise.resolve(table.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id, x, y)),
     );
   };
 
@@ -1730,7 +1799,7 @@ describe("a MIX's colour, read as the control package reads it", () => {
     const table = deviceTableFor(plan);
     table.set(colourAt(1), 10);
     vi.mocked(vdGet).mockImplementation((id, x, y) =>
-      Promise.resolve(table.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id)),
+      Promise.resolve(table.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id, x, y)),
     );
     // The unit takes the write at the second instance and answers 11 there from then on.
     vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
@@ -1884,7 +1953,7 @@ describe("confirmedAddrs", () => {
     vi.mocked(vdGet).mockImplementation((id, x, y) => {
       if (breakAt?.(id, x, y)) return Promise.reject(new Error("read timeout"));
       const k = `${id}:${x}:${y}`;
-      return Promise.resolve(table.has(k) ? table.get(k)! : unwrittenRaw(id));
+      return Promise.resolve(table.has(k) ? table.get(k)! : unwrittenRaw(id, x, y));
     });
     vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
       table.set(`${id}:${x}:${y}`, v);
@@ -2019,13 +2088,24 @@ describe("confirmedAddrs", () => {
   });
 
   /** The commands whose write moves values the catalogue does not enumerate. */
+  /** The factory plan with FX2's type moved off its factory value, so a head the device does not already hold
+   *  is in the write. */
+  const headedPlan = (): Plan => {
+    const plan = defaultPlan("URX44V");
+    plan.nodeParams["bus.fx2"] = { ...plan.nodeParams["bus.fx2"], fxEffect: { type: 768 } };
+    return plan;
+  };
+
   const headCmds = (plan: Plan): VdCommand[] => {
     const heads = new Set(
       Object.entries(PARAMS as Record<string, ParamSpec>)
         .filter(([, spec]) => spec.sideEffect !== undefined)
         .map(([name]) => name),
     );
-    return planToCommands(model, plan).filter((c) => heads.has(c.name) && c.vdValue !== 0);
+    // One the device does not already hold: its unwritten answer differs from what the plan sends.
+    return planToCommands(model, plan).filter(
+      (c) => heads.has(c.name) && c.vdValue !== unwrittenRaw(c.paramId, c.x, c.y),
+    );
   };
 
   it("keeps what an earlier round confirmed when a side-effect head is REFUSED", async () => {
@@ -2033,7 +2113,7 @@ describe("confirmedAddrs", () => {
     // this kind resets — so it says nothing about what an earlier round read back. Invalidating
     // on the round being PLANNED discarded those, and the plan then kept a value the unit is
     // not at with no diff left to offer it again.
-    const plan = defaultPlan("URX44V");
+    const plan = headedPlan();
     const stuck = headCmds(plan)[0]!;
     expect(stuck).toBeDefined();
     const kept = otherThan(plan, stuck);
@@ -2050,7 +2130,7 @@ describe("confirmedAddrs", () => {
     // head may have landed and reset the very address an earlier round confirmed. Only an
     // explicit refusal says otherwise, and treating the two alike adopted a value the unit no
     // longer held.
-    const plan = defaultPlan("URX44V");
+    const plan = headedPlan();
     const stuck = headCmds(plan)[0]!;
     const kept = otherThan(plan, stuck);
     stubborn(stuck, (c) => new Error(`device-lost: ${c.paramId}:${c.x}:${c.y}`));
@@ -2105,7 +2185,7 @@ describe("confirmedAddrs", () => {
     // The other half of the same rule. This round's head is acknowledged and the command after
     // it is refused, so the loop stops with no re-read: which values the head reset is what
     // this loop settles by re-reading, and it never got to.
-    const plan = defaultPlan("URX44V");
+    const plan = headedPlan();
     const order = planToCommands(model, plan);
     const head = headCmds(plan)[0]!;
     const at = (c: VdCommand): number => order.findIndex((o) => cmdAddr(o) === cmdAddr(c));

@@ -28,7 +28,12 @@ import { closeDynScreen, graphNode, insertFxBypass, insertFxSelect, param, param
 import { en } from "../../src/i18n/en";
 // The insert-FX catalogue, for the engine slots a selection puts in the plan. A data module like
 // `en.ts`: no DOM and no `src/ui` behind it.
-import { ENGINE_GUITAR, insertFxWritableSlots } from "../../src/core/control/insert-fx-effect";
+import {
+  ENGINE_COMPANDER_INPUT,
+  ENGINE_GUITAR,
+  insertFxDefaults,
+  insertFxWritableSlots,
+} from "../../src/core/control/insert-fx-effect";
 import { chooseOption } from "../choose-option";
 
 // T2e shape-change — the two catalog cases whose subject is a constraint that lives in
@@ -143,11 +148,16 @@ const setsAfter = (trace: TraceEvent[], at: number): ReturnType<typeof setsOf> =
  * Bounded by the first read AFTER the writes rather than the first read at all, because a
  * flush carrying a reset head opens with one of its own: the park reads what that head is
  * about to reset before anything goes out (live.ts). Taken as the boundary, that read left
- * this reporting an empty flush.
+ * this reporting an empty flush. A read of a MONO IN's insert-FX selector is not the boundary
+ * either: the control package reads every one of them ahead of each engine value the flush
+ * writes (R2-5), so those reads sit between the flush's own writes.
  */
 const flushWrites = (trace: TraceEvent[], at: number): ReturnType<typeof setsOf> => {
   const sets = setsAfter(trace, at);
-  const firstGet = sets.length === 0 ? undefined : getsOf(trace).find((g) => g.start > sets[0]!.start);
+  const firstGet =
+    sets.length === 0
+      ? undefined
+      : getsOf(trace).find((g) => g.start > sets[0]!.start && !g.addr?.startsWith("135:0:"));
   return sets.filter((s) => firstGet === undefined || s.start < firstGet.start);
 };
 
@@ -751,15 +761,22 @@ test.describe("T2e shape-change", () => {
     context,
   }) => {
     // Both sessions start from the same device state: ch1 holding Compander-H (so the
-    // "compander" slot is taken and the engine array is in the write set), ch2..ch4 on
-    // No Effect. The fake starts each insert-FX selector at the factory No Effect; seeding the
-    // three sentinels beside Compander-H states the whole starting state in one place.
+    // "compander" slot is taken and the engine array is in the write set), with the effect's
+    // own values in its engine, and ch2..ch4 on No Effect. The fake starts each insert-FX
+    // selector at the factory No Effect; seeding the three sentinels beside Compander-H states
+    // the whole starting state in one place.
     const seed = (p: Page): Promise<void> =>
       seedMem(p, {
         [insertFxAddr(0)]: COMPANDER_H,
         [insertFxAddr(1)]: INSERT_FX_VD_NONE,
         [insertFxAddr(2)]: INSERT_FX_VD_NONE,
         [insertFxAddr(3)]: INSERT_FX_VD_NONE,
+        ...Object.fromEntries(
+          Object.entries(insertFxDefaults("compander", COMPANDER_H)).map(([slot, v]) => [
+            `${ENGINE_COMPANDER_INPUT}:0:${slot}`,
+            v,
+          ]),
+        ),
       });
 
     // Page A — the device is running at 192 kHz, above every insert effect's ceiling.

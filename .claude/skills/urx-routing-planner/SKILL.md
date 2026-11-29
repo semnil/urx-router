@@ -77,7 +77,10 @@ single slot across every MIX / STEREO output. So "compress CH1 and CH2" or "a
 multi-band on MIX 1 while STEREO runs a compander" is **not** possible: pick one
 node, or fall back to the node's own GATE / COMP / EQ, which are per-node and not
 shared. A plan that gives one slot to two nodes loads with a warning from the app,
-and `scripts/plan_tool.py` warns about it too.
+and `scripts/plan_tool.py` warns about it too — unless the two effects lay the slot
+out differently (two different guitar amps, or a compander beside the Multi-Band
+Compressor): the app refuses that document, and `plan_tool.py validate` exits
+non-zero (`insertFxLayout`, below).
 
 **A STEREO MONO IN pair can only hold a compander.** The same Effect list says the
 guitar amps and Pitch Fix "cannot be used when Signal Type is stereo", while a
@@ -239,6 +242,13 @@ Reason codes:
      (`[insertFxPair] ch1 / ch2: <keys>`). Give both members the same `insertFx`,
      `insertFxOn` and `insertFxParams`, or leave all three out on both — an effect
      on one member alone disagrees, since the other is filled with No Effect.
+   - `insertFxLayout` — two nodes select effects that lay one device-wide slot out
+     differently: two different guitar amps on two MONO IN channels, or a compander
+     beside the Multi-Band Compressor on the outputs; the row names each node and
+     its effect (`[insertFxLayout] ch1 clean, ch2 crunch`). The unit keeps both
+     selections and runs the one written last, and the app writes none of that
+     effect's values while both stand. Keep the effect on one node, or give the
+     nodes effects that share the layout (the same guitar amp, or the two companders).
    - `notPlanFile` / `planVersionUnsupported` / `unknownModel` — the document
      itself is refused, before the routing is even looked at: the text must be
      JSON (`NaN` and `Infinity` are not — an off / -∞ level is `-96.5`), `format`
@@ -349,7 +359,7 @@ app and tooling parse, not prose:
   names each name it would shorten),
 - the `?plan=` deep link,
 - the validator's reason codes (`noRule`, `singleInput`, `monoPairOnly`,
-  `duplicate`, `insertFxPair`, and the document-level ones in step 5).
+  `duplicate`, `insertFxPair`, `insertFxLayout`, and the document-level ones in step 5).
 
 The desktop app's menu labels follow whatever UI language the user has selected,
 so name a menu in the user's language and you may add the English label in

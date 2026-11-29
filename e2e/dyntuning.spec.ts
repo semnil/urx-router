@@ -4,7 +4,11 @@ import { panelHeight, pickBand, pickPlot, screenBox, steadySliderTracks } from "
 import { chooseOption } from "./choose-option";
 import { insertFxSection, openInsertFxSection } from "./insert-fx-section";
 import { answerTimingOf, installAnswerQueue, installPackageCalls } from "./tauri-stub";
-import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "../src/core/control/processing-factory.test-util";
+import {
+  EFFECT_FACTORY_RAW_AT,
+  FACTORY_RAW_BY_PARAM,
+  PROCESSING_FACTORY_TEXT,
+} from "../src/core/control/processing-factory.test-util";
 
 // Channel tuning screens (GATE / COMP / EQ). The meter half needs a live session,
 // which is desktop-only, so this spec stubs the Tauri IPC bridge before boot — and
@@ -117,13 +121,21 @@ const openFromInspector = async (page: Page, id: string, kind: keyof typeof SECT
 
 /** What the stub answers at an address nothing wrote where the control package refuses 0, and at
  *  a string nothing wrote: the factory raws, and the SSMCS preset's factory text. */
-const FACTORY = { factory: PROCESSING_FACTORY_RAW, factoryText: PROCESSING_FACTORY_TEXT };
-type Factory = { factory: Record<number, number>; factoryText: Record<number, string> };
+const FACTORY = {
+  factory: FACTORY_RAW_BY_PARAM,
+  factoryAt: EFFECT_FACTORY_RAW_AT,
+  factoryText: PROCESSING_FACTORY_TEXT,
+};
+type Factory = {
+  factory: Record<number, number>;
+  factoryAt: Record<string, number>;
+  factoryText: Record<number, string>;
+};
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(installAnswerQueue);
   await page.addInitScript(installPackageCalls);
-  await page.addInitScript(({ factory, factoryText }: Factory) => {
+  await page.addInitScript(({ factory, factoryAt, factoryText }: Factory) => {
     localStorage.setItem("urx-lang", "en");
     localStorage.setItem("urx-theme", "dark");
     localStorage.setItem("urx-model", "URX44V");
@@ -242,7 +254,10 @@ test.beforeEach(async ({ page }) => {
             // level row out from under the pointer).
             state.gets++;
             return Promise.resolve(
-              state.mem[`${args.paramId}:${args.x}:${args.y}`] ?? factory[Number(args.paramId)] ?? 0,
+              state.mem[`${args.paramId}:${args.x}:${args.y}`] ??
+                factoryAt[`${args.paramId}:${args.x}:${args.y}`] ??
+                factory[Number(args.paramId)] ??
+                0,
             );
           case "vd_get_str":
             return Promise.resolve(factoryText[Number(args?.paramId)] ?? "");

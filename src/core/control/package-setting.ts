@@ -33,6 +33,7 @@ import {
   isEffectParameterSetting,
   parameterWritesBackAsIs,
   plannedParameter,
+  ruleOf as parameterRuleOf,
   type EffectParameterSettingId,
   type EffectParameterTarget,
   type EffectSettingId,
@@ -228,6 +229,12 @@ function valueRuleOf(setting: PackageSetting): ValueRule {
 
 /** The value rule `setting` encodes with on its target: for a test to draw the setting's values from. */
 export function ruleFor(setting: PackageSetting): ValueRule {
+  // A parameter setting's rule is its effect's parameter's (REV-X Reverb Time's a stop table in its Room Size).
+  if (isParameter(setting)) {
+    const rule = parameterRuleOf(parameterOf(setting));
+    if (!rule) throw new Error(`no ${setting.id} rule for ${JSON.stringify(setting.target)}`);
+    return rule as ValueRule;
+  }
   const definition = (
     settingDefinitions as unknown as Record<
       string,

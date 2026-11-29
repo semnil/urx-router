@@ -16,14 +16,20 @@ vi.mock("../platform", () => ({ vdGet: vi.fn(), vdGetStr: vi.fn() }));
 
 import { vdGet, vdGetStr } from "../platform";
 import { COLOR_OFF, COLOR_PALETTE, D_GAIN_SOURCES, MIC_LINE_JACK_BASE, PARAMS, silentKey } from "./params";
-import { fxEffectTypes, fxParams } from "./fx-effect";
+import { fxEffectTypes, fxParams, resolveFxEffectType } from "./fx-effect";
 import { defaultPlan } from "../../models/initial-state";
 import { applyDeviceState, applySilentState, applySourceState, formatReadbackReport, heldByHold } from "./readback";
 import { readableContestKey } from "../plan-history";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
 import { addrKey, insertFxControl, MIX_FADER_INSTANCES, planToCommands, sendControl } from "./translate";
-import { insertFxReadableSlots } from "./insert-fx-effect";
+import {
+  insertFxDefaults,
+  insertFxEngine,
+  insertFxFamilyOf,
+  insertFxReadableSlots,
+  seedInsertFxParams,
+} from "./insert-fx-effect";
 import { unwrittenRaw, unwrittenText } from "./device-io.test-util";
 import { deviceReadHeldName } from "./device-read";
 import { LEVEL_OFF_DB, VD_LEVEL_OFF } from "./vd";
@@ -35,16 +41,37 @@ const model = getModel("URX44V");
 // of the emit↔readback round-trip: any address emit did not set falls back to a
 // neutral default (0, or the none sentinel for port-refs).
 function deviceTableFor(plan: Plan): Map<string, number> {
+  // A unit holds every slot of the effect a selector names — it fills the engine when the effect is selected,
+  // as the app's selection seeds the plan — where the plan's own emit sends only the slots the plan holds. The
+  // read takes each slot through the control package, which refuses a 0 at some of them.
+  const full = structuredClone(plan);
+  for (const np of Object.values(full.nodeParams))
+    if (np?.insertFx !== undefined) np.insertFxParams = seedInsertFxParams(np.insertFxParams, np.insertFx).params;
   const table = new Map<string, number>();
-  for (const cmd of planToCommands(model, plan)) table.set(`${cmd.paramId}:${cmd.x}:${cmd.y}`, cmd.vdValue);
+  for (const cmd of planToCommands(model, full)) table.set(`${cmd.paramId}:${cmd.x}:${cmd.y}`, cmd.vdValue);
   return table;
+}
+
+/** What the unit does when its panel moves a layout head at `at` to `value`: it fills the array the head lays
+ *  out with the new effect's factory values (an FX type its FX array, an Insert-FX selector its engine). */
+function moveHead(table: Map<string, number>, at: string, value: number): void {
+  table.set(at, value);
+  const paramId = Number(at.split(":")[0]);
+  if (paramId === 679 || paramId === 683) {
+    for (const d of fxParams(value)) table.set(`${paramId === 679 ? 681 : 685}:0:${d.slot}`, d.def);
+    return;
+  }
+  const family = insertFxFamilyOf(value);
+  if (!family) return;
+  const engine = insertFxEngine(family, paramId !== 135);
+  for (const [slot, raw] of Object.entries(insertFxDefaults(family, value))) table.set(`${engine}:0:${slot}`, raw);
 }
 
 function mockVdGetFrom(table: Map<string, number>): void {
   vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
     const hit = table.get(`${paramId}:${x}:${y}`);
     if (hit !== undefined) return Promise.resolve(hit);
-    return Promise.resolve(unwrittenRaw(paramId));
+    return Promise.resolve(unwrittenRaw(paramId, x, y));
   });
 }
 
@@ -120,7 +147,9 @@ function richPlan(): Plan {
 
   // Bus faders / EQ / insert FX.
   plan.nodeParams["bus.stereo"] = { on: true, level: 2, eqOn: true, insertFx: 1793 };
-  plan.nodeParams["bus.mix1"] = { level: -4, insertFx: 1792 };
+  // Compander-S beside STEREO's Compander-H: one engine, one layout. A Multi-band compressor here would be two
+  // layouts on that engine, which the load refuses and the control package reads no value of.
+  plan.nodeParams["bus.mix1"] = { level: -4, insertFx: 1794 };
 
   // Ducker on + detail (out.ducker1 → ch_5_6, stereo index 0).
   plan.nodeParams["out.ducker1"] = {
@@ -195,7 +224,7 @@ describe("applyDeviceState round-trip", () => {
     expect(target.nodeParams["bus.stereo"].insertFx).toBe(1793);
     expect(target.nodeParams["bus.stereo"].on).toBe(true);
     expect(target.nodeParams["bus.mix1"].level).toBe(-4);
-    expect(target.nodeParams["bus.mix1"].insertFx).toBe(1792);
+    expect(target.nodeParams["bus.mix1"].insertFx).toBe(1794);
 
     // Ducker.
     expect(target.nodeParams["out.ducker1"].duckerOn).toBe(true);
@@ -365,7 +394,7 @@ describe("applyDeviceState round-trip", () => {
       if (paramId === PARAMS.HI_Z.id) return Promise.resolve(y === 2 ? 1 : 0);
       if (paramId === 12) return Promise.resolve(100 * (3 + y));
       if (Object.values(D_GAIN_SOURCES).some((a) => a.id === paramId)) return Promise.resolve(paramId * 100);
-      return Promise.resolve(unwrittenRaw(paramId));
+      return Promise.resolve(unwrittenRaw(paramId, _x, y));
     });
     const target = emptyPlan("URX44V");
     const result = await applyDeviceState(model, target);
@@ -416,7 +445,9 @@ describe("applyDeviceState round-trip", () => {
   it("names the guess a failed input-stage read rests on", async () => {
     const m44 = getModel("URX44");
     vi.mocked(vdGet).mockImplementation((id: number, _x: number, y: number) =>
-      id === PARAMS.HA_GAIN.id && y === 1 ? Promise.reject(new Error("timeout")) : Promise.resolve(unwrittenRaw(id)),
+      id === PARAMS.HA_GAIN.id && y === 1
+        ? Promise.reject(new Error("timeout"))
+        : Promise.resolve(unwrittenRaw(id, _x, y)),
     );
     const result = await applyDeviceState(m44, emptyPlan("URX44"));
     const label = m44.nodes.find((n) => n.id === "in.micline_1_2")!.label;
@@ -868,7 +899,7 @@ describe("applyDeviceState and STREAMING's source list", () => {
       vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
         if (paramId === id) return Promise.reject(new Error("read timeout"));
         const hit = table.get(`${paramId}:${x}:${y}`);
-        return Promise.resolve(hit ?? unwrittenRaw(paramId));
+        return Promise.resolve(hit ?? unwrittenRaw(paramId, x, y));
       });
     };
     failing(PARAMS.STREAM_SRC_R.id);
@@ -1264,11 +1295,10 @@ describe("applyDeviceState write overlay", () => {
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       if (paramId === 693 && !switched) {
         switched = true;
-        table.set(`${selector.paramId}:0:${selector.y}`, 1793);
-        for (const k of [...table.keys()]) if (k.startsWith("693:")) table.set(k, 222);
+        moveHead(table, `${selector.paramId}:0:${selector.y}`, 1793);
       }
       const hit = table.get(`${paramId}:${x}:${y}`);
-      return Promise.resolve(hit ?? unwrittenRaw(paramId));
+      return Promise.resolve(hit ?? unwrittenRaw(paramId, x, y));
     });
 
     const r = await read(plan, announced(selector, 1792));
@@ -1408,7 +1438,7 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
       const table = deviceTableFor(richPlan());
       const hit = table.get(`${paramId}:${_x}:${_y}`);
       if (hit !== undefined) return Promise.resolve(hit);
-      return Promise.resolve(unwrittenRaw(paramId));
+      return Promise.resolve(unwrittenRaw(paramId, _x, _y));
     });
 
     const target = emptyPlan("URX44V");
@@ -1436,7 +1466,7 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
       const table = deviceTableFor(richPlan());
       const hit = table.get(`${paramId}:${_x}:${y}`);
       if (hit !== undefined) return Promise.resolve(hit);
-      return Promise.resolve(unwrittenRaw(paramId));
+      return Promise.resolve(unwrittenRaw(paramId, _x, y));
     });
 
     const target = emptyPlan("URX44V");
@@ -1462,7 +1492,7 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
       const table = deviceTableFor(richPlan());
       const hit = table.get(`${paramId}:${_x}:${y}`);
       if (hit !== undefined) return Promise.resolve(hit);
-      return Promise.resolve(unwrittenRaw(paramId));
+      return Promise.resolve(unwrittenRaw(paramId, _x, y));
     });
 
     const target = emptyPlan("URX44V");
@@ -1792,7 +1822,7 @@ describe("applySilentState", () => {
     const table = deviceTableFor(plan);
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       seen.push(`${paramId}:${x}:${y}`);
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId, x, y));
     });
     await applySilentState(model, plan, undefined, undefined, undefined, scope);
     return seen;
@@ -1829,8 +1859,11 @@ describe("applySilentState", () => {
     // gesture: the park stands between it and the write it precedes. A family a HEAD lays out
     // is read TWICE — the pair that has to agree before anything is applied, which is the
     // only thing that can see a head taken away and brought back — and each head once more
-    // than that, ahead of the pass and behind each of the two readings. D.Gain has no head
-    // and no pair: one read.
+    // than that, ahead of the pass and behind each of the two readings — and an FX type once
+    // more for each array value of each reading, since the control package reads it before the
+    // value to check it names the effect (R2-5 decision 2) — and REV-X's Room Size once more in
+    // each reading, from the unit under the park's overlay, for the Reverb Time read in it. D.Gain
+    // has no head and no pair: one read.
     const heads = new Set([
       "679:0:0",
       "683:0:0",
@@ -1841,8 +1874,26 @@ describe("applySilentState", () => {
     ]);
     const counts = new Map<string, number>();
     for (const a of seen) counts.set(a, (counts.get(a) ?? 0) + 1);
+    const checks = (addr: string): number => {
+      const fx = addr === "679:0:0" ? 0 : addr === "683:0:0" ? 1 : null;
+      if (fx === null) return 0;
+      const type = resolveFxEffectType(fx, plan.nodeParams[fx === 0 ? "bus.fx1" : "bus.fx2"]?.fxEffect?.type);
+      // Each array value, and REV-X's Room Size read again from the unit.
+      return 2 * (fxParams(type).length + ([0, 1, 2].includes(type) ? 1 : 0));
+    };
+    const roomSizeOf = (fx: 0 | 1): string | null => {
+      const type = resolveFxEffectType(fx, plan.nodeParams[fx === 0 ? "bus.fx1" : "bus.fx2"]?.fxEffect?.type);
+      return [0, 1, 2].includes(type) ? `${fx === 0 ? 681 : 685}:0:12` : null;
+    };
+    const rooms = new Set([roomSizeOf(0), roomSizeOf(1)].filter((a): a is string => a !== null));
     const wrong = [...counts].filter(([addr, n]) => {
-      const want = heads.has(addr) ? 3 : dGainIds().has(Number(addr.split(":")[0])) ? 1 : 2;
+      const want = heads.has(addr)
+        ? 3 + checks(addr)
+        : dGainIds().has(Number(addr.split(":")[0]))
+          ? 1
+          : rooms.has(addr)
+            ? 4
+            : 2;
       return n !== want;
     });
     expect(wrong, "each address read the number of times its family needs").toEqual([]);
@@ -2078,7 +2129,7 @@ describe("applySilentState", () => {
     const lpf = fxParams(delay.value).find((d) => d.key === "delayLpf")!;
     const table = deviceTableFor(plan);
     // The hand on the unit: it is on the delay now, and the app was never told.
-    table.set("679:0:0", delay.value);
+    moveHead(table, "679:0:0", delay.value);
     table.set(`681:0:${lpf.slot}`, 40);
     plan.nodeParams["bus.fx1"]!.fxEffect!.params![lpf.key] = 3;
 
@@ -2105,9 +2156,9 @@ describe("applySilentState", () => {
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       if (paramId === 681 && flips > 0) {
         flips--;
-        table.set("679:0:0", delay.value); // the panel, mid-read
+        moveHead(table, "679:0:0", delay.value); // the panel, mid-read
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId, x, y));
     });
     const r = await applySilentState(model, plan);
 
@@ -2147,7 +2198,7 @@ describe("applySilentState", () => {
         returned = true;
         for (const [k, v] of snapshot) if (k.startsWith("679:") || k.startsWith("681:")) table.set(k, v);
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId, x, y));
     });
     const plan = structuredClone(sentPlan);
     const r = await applySilentState(model, plan, undefined, undefined, sent);
@@ -2171,14 +2222,36 @@ describe("applySilentState", () => {
     // so neither attempt's values belong to the type the one behind them ended on.
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       if (paramId === 679) return Promise.resolve(types[i++ % types.length]);
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId, x, y));
     });
     const r = await applySilentState(model, plan);
 
     expect([...r.unreadNodes], "the node the caller may not treat as read").toEqual(["bus.fx1"]);
-    expect(r.errors.join(" "), "and the failure names the head").toContain("EFFECT TYPE");
+    // Named by the head, or — where the head sampled still at both ends of an attempt — by the control
+    // package's check, which found it naming the other effect under a value (R2-5 decision 2).
+    expect(r.errors.join(" "), "and the failure names the head").toMatch(/EFFECT TYPE|effect-mismatch/);
     // The positive control: every other node still landed.
     expect(r.applied).toBeGreaterThan(0);
+  });
+
+  // An array value the control package refuses under a type that held still is the node's own failure: the read
+  // takes no other attempt, and the refusal is what it reports.
+  it("fails the node at once when its array is refused under a type that held still", async () => {
+    const plan = defaultPlan("URX44V");
+    const table = deviceTableFor(plan);
+    table.set("681:0:12", 99); // REV-X Room Size, past its last value
+    vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) =>
+      Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId, x, y)),
+    );
+    const r = await applySilentState(model, plan);
+
+    expect([...r.unreadNodes]).toEqual(["bus.fx1"]);
+    expect(r.errors.join(" "), "the refusal, at its address").toContain("681:0:12");
+    expect(r.errors.join(" ")).not.toMatch(/did not hold still/);
+    expect(
+      vi.mocked(vdGet).mock.calls.filter((c) => c[0] === 681 && c[2] === 12),
+      "one attempt",
+    ).toHaveLength(1);
   });
 
   // A family read is one TRANSACTION. An attempt the unit moved a head under is discarded,
@@ -2198,9 +2271,9 @@ describe("applySilentState", () => {
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       if (paramId === 681 && flips > 0) {
         flips--;
-        table.set("679:0:0", delay.value); // the panel, inside the first attempt
+        moveHead(table, "679:0:0", delay.value); // the panel, inside the first attempt
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId, x, y));
     });
     const r = await applySilentState(model, plan);
 
@@ -2222,7 +2295,7 @@ describe("applySilentState", () => {
     let i = 0;
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       if (paramId === 679) return Promise.resolve(types[i++ % types.length]);
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId, x, y));
     });
     const r = await applySilentState(model, plan);
 
@@ -2275,7 +2348,7 @@ describe("applySilentState", () => {
     plan.nodeParams["bus.stereo"] = { ...was, insertFx: 1792, insertFxOn: true };
     const table = deviceTableFor(plan);
     const ifx = insertFxControl(model, "bus.stereo")!;
-    table.set(`${ifx.param}:0:${ifx.instances[0]}`, 1793); // the panel chose another effect
+    moveHead(table, `${ifx.param}:0:${ifx.instances[0]}`, 1793); // the panel chose another effect
     plan.nodeParams["bus.stereo"] = { ...plan.nodeParams["bus.stereo"], insertFxOn: false };
 
     mockVdGetFrom(table);
@@ -2298,16 +2371,16 @@ describe("applySilentState", () => {
     const time = fxParams(0).find((d) => d.key === "reverbTime")!;
     const table = deviceTableFor(plan);
     const STEADY = table.get(`681:0:${time.slot}`)!;
-    const DURING = STEADY + 37;
-    // One pass' worth of array reads answer the OTHER layout's values while both readings of
-    // the head answer the type the unit started and ended on.
-    let contaminated = fxParams(0).length;
+    // Another stop, which the read takes as a value of this layout: the control package refuses a raw the
+    // layout has no value for outright, and the excursion is about a value it does have.
+    const DURING = STEADY > 30 ? STEADY - 17 : STEADY + 17;
+    // One pass' worth of array reads answers the OTHER layout's value at Reverb Time while both readings
+    // of the head answer the type the unit started and ended on.
+    const perPass = fxParams(0).length;
+    let arrayReads = 0;
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
-      if (paramId === 681 && contaminated > 0) {
-        contaminated--;
-        return Promise.resolve(DURING);
-      }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
+      if (paramId === 681 && ++arrayReads <= perPass && y === time.slot) return Promise.resolve(DURING);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId, x, y));
     });
     const r = await read(plan);
 
@@ -2329,17 +2402,18 @@ describe("applySilentState", () => {
     const time = fxParams(0).find((d) => d.key === "reverbTime")!;
     const table = deviceTableFor(plan);
     const STEADY = table.get(`681:0:${time.slot}`)!;
-    const DURING = STEADY + 41;
-    // The first reading is clean; the excursion lands inside the second.
+    // Another stop of this layout, as above.
+    const DURING = STEADY > 30 ? STEADY - 21 : STEADY + 21;
+    // The first reading is clean; the excursion lands inside the second, at Reverb Time.
     // Every descriptor slot, and nothing else.
     const perPass = fxParams(0).length;
     let arrayReads = 0;
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       if (paramId === 681) {
         arrayReads++;
-        if (arrayReads > perPass && arrayReads <= perPass * 2) return Promise.resolve(DURING);
+        if (arrayReads > perPass && arrayReads <= perPass * 2 && y === time.slot) return Promise.resolve(DURING);
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId, x, y));
     });
     const r = await read(plan);
 
@@ -2360,14 +2434,13 @@ describe("applySilentState", () => {
     const ifx = insertFxControl(model, "bus.stereo")!;
     const engine = 693;
     const STEADY = table.get(`${engine}:0:14`)!;
+    // Another threshold, which the read takes as a value of this layout (as for the FX array above).
     const DURING = STEADY + 13;
-    let contaminated = insertFxReadableSlots("mbc").length;
+    const perPass = insertFxReadableSlots("mbc").length;
+    let engineReads = 0;
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
-      if (paramId === engine && contaminated > 0) {
-        contaminated--;
-        return Promise.resolve(DURING);
-      }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
+      if (paramId === engine && ++engineReads <= perPass && y === 14) return Promise.resolve(DURING);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId, x, y));
     });
     const r = await read(plan);
 
@@ -2467,7 +2540,7 @@ describe("applySilentState", () => {
     const table = deviceTableFor(plan);
     vi.mocked(vdGet).mockImplementation((id: number, x: number, y: number) => {
       if (id === paramId && (instance === null || y === instance)) throw new Error("device-lost");
-      return Promise.resolve(table.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id));
+      return Promise.resolve(table.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id, x, y));
     });
 
     const r = await applySilentState(model, plan);
@@ -2492,7 +2565,8 @@ describe("applySourceState and the input stage", () => {
     const table = deviceTableFor(plan);
     table.set(`${PARAMS.HA_GAIN.id}:0:0`, 7100);
     const source = {
-      get: async (paramId: number, x: number, y: number) => table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId),
+      get: async (paramId: number, x: number, y: number) =>
+        table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId, x, y),
       getStr: async () => "",
     };
 

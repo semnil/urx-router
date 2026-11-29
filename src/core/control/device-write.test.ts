@@ -6,7 +6,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as platform from "../platform";
 import { readAddressOf } from "./client";
-import { deviceRead, deviceReadName, deviceReadText, RefusedReadingError } from "./device-read";
+import { deviceRead, deviceReadName, deviceReadText, EffectNotHeldError, RefusedReadingError } from "./device-read";
+import { OperationFailureError } from "@urx/device-control/operations";
 import { deviceWrite, deviceWriteName, writeErrorOf } from "./device-write";
 import shared from "../package-records.fixture.json";
 import { errorText, t } from "../../i18n";
@@ -167,6 +168,48 @@ describe("writeErrorOf", () => {
     )) as Error;
     expect(error.message).toMatch(new RegExp(`^${platform.WRITES_HELD}:`));
     expect(platform.refusedBeforeSending(error)).toBe(true);
+  });
+});
+
+// An effect parameter the control package stops before sending (R2-5): its check that the holder's selector names the
+// effect found another one. Worded apart from a Console Lock hold, and marked not sent.
+describe("an effect parameter the package's check stops", () => {
+  const coarse: PackageSetting = {
+    model: "URX44V",
+    id: "channel.insert-fx.parameter",
+    target: { channel: 2, effect: "pitch-fix", parameter: "coarse" },
+  };
+  // The unit's CH 2 selector on Clean, where the write expects Pitch Fix.
+  const unitOnClean = (args: Args) =>
+    args.method === "getNumeric"
+      ? { record: { kind: "success", value: args.paramId === 135 ? "256" : "0", evidence: { state: "read" } } }
+      : { record: accepted };
+
+  it("words a prerequisite refusal as effect-mismatch, with nothing sent", () => {
+    const error = writeErrorOf(
+      new OperationFailureError({ code: "precondition_failed", phase: "preparation", progress: null }),
+      "701:0:6",
+    );
+    expect(error.message).toBe("effect-mismatch: 701:0:6");
+    expect(platform.refusedBeforeSending(error)).toBe(true);
+    expect(errorText(error)).toBe(t().error.shell.effectMismatch("701:0:6"));
+  });
+
+  it("refuses the write before sending it when the unit's selector names another effect", async () => {
+    const shell = installShell({ vd_package_request: unitOnClean, ...quiet });
+    const error = (await deviceWrite({ paramId: 701, x: 0, y: 6, setting: coarse }, 3).catch(
+      (e: unknown) => e,
+    )) as Error;
+    expect(error.message).toBe("effect-mismatch: 701:0:6");
+    expect(platform.refusedBeforeSending(error)).toBe(true);
+    expect(shell.calls.some(([cmd, a]) => cmd === "vd_package_request" && a.method === "setNumeric")).toBe(false);
+  });
+
+  it("reads it as a value the unit does not hold, rather than as a failed read", async () => {
+    installShell({ vd_package_request: unitOnClean, ...quiet });
+    const error = await deviceRead(coarse, 701, 0, 6).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(EffectNotHeldError);
+    expect((error as Error).message).toBe("effect-mismatch: 701:0:6");
   });
 });
 

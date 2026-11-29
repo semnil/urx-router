@@ -391,7 +391,7 @@ describe("the deep link", () => {
       (plan.nodeParams.ch1 as Record<string, unknown>).on = 0;
       (plan.nodeParams.ch3 as Record<string, unknown>).hpf = 2;
       plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, insertFx: 256 };
-      plan.nodeParams.ch2 = { ...plan.nodeParams.ch2, insertFx: 257 };
+      plan.nodeParams.ch2 = { ...plan.nodeParams.ch2, insertFx: 256 };
       history.replaceState(null, "", `/?plan=${encodeURIComponent(await encodePlanParam(plan, {}))}`);
       await boot();
 
@@ -851,7 +851,7 @@ describe("Pan Link in the panel", () => {
     const plan = defaultPlan("URX44V");
     plan.nodeParams["bus.mix1"] = { ...plan.nodeParams["bus.mix1"], panLink: true };
     plan.nodeParams["ch1"] = { ...plan.nodeParams["ch1"], insertFx: 256 };
-    plan.nodeParams["ch2"] = { ...plan.nodeParams["ch2"], insertFx: 257 };
+    plan.nodeParams["ch2"] = { ...plan.nodeParams["ch2"], insertFx: 256 };
     sendConnection(plan, "ch1", "bus.stereo")!.params = { pan: -13 };
     sendConnection(plan, "ch2", "bus.stereo")!.params = { pan: 20 };
     sendConnection(plan, "ch1", "bus.mix1")!.params = { pan: 40 };
@@ -912,7 +912,7 @@ describe("a COMP 1-knob that is on in a loaded plan", () => {
   });
 
   it("names each value in the report a held load shows", async () => {
-    history.replaceState(null, "", await doc({ ch1: { insertFx: 256 }, ch2: { insertFx: 257 } }));
+    history.replaceState(null, "", await doc({ ch1: { insertFx: 256 }, ch2: { insertFx: 256 } }));
     await boot();
 
     await vi.waitFor(() => expect($("load-report").hidden).toBe(false), APP_SETTLE);
@@ -956,7 +956,7 @@ describe("an M.B.Comp 1-knob that is on in a loaded plan", () => {
   });
 
   it("names each slot in the report a held load shows", async () => {
-    history.replaceState(null, "", await doc({ ch1: { insertFx: 256 }, ch2: { insertFx: 257 } }));
+    history.replaceState(null, "", await doc({ ch1: { insertFx: 256 }, ch2: { insertFx: 256 } }));
     await boot();
 
     await vi.waitFor(() => expect($("load-report").hidden).toBe(false), APP_SETTLE);

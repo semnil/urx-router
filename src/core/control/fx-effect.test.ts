@@ -807,10 +807,17 @@ describe("fx-effect readback round-trip", () => {
       ["685:0:7", 15], // reverbTime
       ["685:0:14", 54], // erRevBalance
     ]);
+    // Every other Rev.R3 slot at its factory value: the read takes each through the control package, which
+    // reads a 0 at the LPF as no value of it.
+    const { fxParams: params } = await import("./fx-effect");
+    for (const d of params(768)) if (!table.has(`685:0:${d.slot}`)) table.set(`685:0:${d.slot}`, d.def);
     vi.doMock("../platform", () => ({
       vdGet: vi.fn((id: number, x: number, y: number) => Promise.resolve(table.get(`${id}:${x}:${y}`) ?? 0)),
       vdGetStr: vi.fn(() => Promise.resolve("")),
     }));
+    vi.doMock("./device-read", async (importOriginal) =>
+      (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
+    );
     const { applyDeviceState } = await import("./readback");
     const { getModel: gm } = await import("../../models");
     const { emptyPlan: ep } = await import("../plan");

@@ -19,11 +19,23 @@ const illegalPlan = {
   connections: [{ from: "ch1:out", to: "ch2:in", kind: "source" }],
 };
 
-// Two MONO IN channels claiming the one device-wide guitar-amp slot (Clean 256 /
-// Crunch 257). The inspector cannot author this — insertFxMenu locks a slot another
-// node holds — but a device readback runs no such check, so a plan saved from the
-// unit can carry it. Warned rather than refused, so Fetch -> Save -> reopen works.
+// Two MONO IN channels claiming the one device-wide guitar-amp slot, both with Clean (256).
+// The inspector cannot author this — insertFxMenu locks a slot another node holds — but a
+// device readback runs no such check, so a plan saved from the unit can carry it. Warned
+// rather than refused, so Fetch -> Save -> reopen works.
 const slotConflictPlan = {
+  format: "urx-router-plan",
+  version: 1,
+  modelId: "URX44V",
+  connections: [],
+  nodeParams: { ch1: { insertFx: 256 }, ch2: { insertFx: 256 } },
+};
+
+// The same slot with two Guitar Amp variants (Clean 256 / Crunch 257), which lay the one
+// engine out differently. The unit keeps both selectors and runs the engine for the one
+// written last, so no write of this document leaves the unit holding it: refused, a plan
+// saved from a unit in that state included.
+const layoutConflictPlan = {
   format: "urx-router-plan",
   version: 1,
   modelId: "URX44V",
@@ -45,7 +57,7 @@ const conflictAndBoundedPlan = {
   connections: [],
   nodeParams: {
     ch1: { insertFx: 256 },
-    ch2: { insertFx: 257 },
+    ch2: { insertFx: 256 },
     "bus.fx2": { fxEffect: { type: 1024, params: { delayLpf: 20 } } },
   },
 };
@@ -263,7 +275,17 @@ test("an insert-FX slot conflict warns and loads on the operator's word", async 
   await page.locator('#graph-host g.node[data-id="ch1"]').click();
   await expect(page.locator("#inspector .param", { hasText: "EFFECT TYPE" }).locator("select")).toHaveValue("256");
   await page.locator('#graph-host g.node[data-id="ch2"]').click();
-  await expect(page.locator("#inspector .param", { hasText: "EFFECT TYPE" }).locator("select")).toHaveValue("257");
+  await expect(page.locator("#inspector .param", { hasText: "EFFECT TYPE" }).locator("select")).toHaveValue("256");
+});
+
+test("two Guitar Amp variants on one engine are refused, naming each holder's effect", async ({ page }) => {
+  await page.goto(`/?plan=${planParam(layoutConflictPlan)}`);
+  await expect(report(page)).toBeVisible();
+  const body = page.locator("#load-report-body");
+  await expect(body).toContainText("URX Router plan validation failed");
+  await expect(body).toContainText("[insertFxLayout] ch1 clean, ch2 crunch");
+  await expect(page.locator("#statusbar")).not.toContainText("Plan loaded");
+  await expect(page.locator("#load-report-proceed")).toHaveCount(0);
 });
 
 test("a repaired value is reported beside the conflict, and is repaired once the load runs", async ({ page }) => {

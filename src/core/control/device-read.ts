@@ -29,6 +29,17 @@ export class RefusedReadingError extends RangeError {
   }
 }
 
+/** A read of an effect parameter the control package stopped before reading it: the unit's selector there names
+ *  another effect, or another holder of its engine holds another layout (R2-5). The unit holds no value of the
+ *  parameter as the read asked for it — which a comparing read takes as a difference, and the readback as a node
+ *  it could not read. Its message is the failure as the shell words it (`effect-mismatch: …`). */
+export class EffectNotHeldError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EffectNotHeldError";
+  }
+}
+
 /** `readSetting` for a setting held as data rather than spelled at the call. */
 const readHeldSetting = readSetting as unknown as (
   context: OperationContext,
@@ -48,10 +59,13 @@ export async function deviceRead(
     return (await readHeldSetting(context, setting.id, setting.target)).value;
   } catch (error) {
     const failure = writeErrorOf(error, `${paramId}:${x}:${y}`);
+    const code = operationFailureOf(error);
     // The unit's answer, which the setting does not have: a refusal of that reading, not a failed read.
-    throw operationFailureOf(error)?.code === "invalid_response"
-      ? new RefusedReadingError(undefined, failure.message)
-      : failure;
+    if (code?.code === "invalid_response") throw new RefusedReadingError(undefined, failure.message);
+    // The package's own check before an effect parameter's read: another effect is held there.
+    if (code?.code === "precondition_failed" && code.phase === "preparation")
+      throw new EffectNotHeldError(failure.message);
+    throw failure;
   } finally {
     context.finish();
   }

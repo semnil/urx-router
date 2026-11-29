@@ -1217,7 +1217,7 @@ test.describe("T3b undo", () => {
     const before = await insertSel.inputValue();
     await setLatency(page, { get: 8, set: 60 });
 
-    await blockAt(page, "vd_get", 20);
+    await blockAt(page, "vd_get", 44);
     await mark(page, "converge-trigger");
     await chooseOption(insertSel, { label: "Compander-H" });
     await page.waitForFunction(() => window.__urxFake.blocked(), null, { timeout: 20_000 });
@@ -1231,7 +1231,9 @@ test.describe("T3b undo", () => {
     // front of its head writes, scoped to the families this selector resets, and one in
     // front of the converge — and both MERGE into the plan, so an undo pressed inside
     // either is refused like one pressed inside any other follow read. The barrier's count
-    // reaches past the first and lands in the second. What the refusal is not is a loss:
+    // reaches past the first and lands in the second: the first park's five reads, then the
+    // control package's read of every MONO IN's selector ahead of each of the Compander's six
+    // engine values (four apiece), then fifteen into the second. What the refusal is not is a loss:
     // the press is answered before the open entry is committed, so the entry stands and
     // the next press applies it.
     await mark(page, "undo-in-park");

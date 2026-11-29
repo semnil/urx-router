@@ -227,6 +227,32 @@ describe("LiveSync on a unit holding a value between the package's steps", () =>
   });
 });
 
+// The control package reads an FX return's type before each value of its array, and a read straight after a write
+// answers the type it replaced until the unit announces the new one. So the flush that sends a type holds the array
+// behind it until that announcement, as the Clip Safe OFF below waits for its A.Gain.
+describe("LiveSync: an FX value behind the type it is read under", () => {
+  it("holds the array until the type the flush sent is announced", async () => {
+    const plan = basePlan();
+    const live = liveFor(plan);
+    live.begin(clonePlanState(plan));
+    plan.nodeParams["bus.fx1"] = { ...plan.nodeParams["bus.fx1"], fxEffect: { type: 1 } };
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    const fx = (): string[] =>
+      vi
+        .mocked(vdSet)
+        .mock.calls.filter((c) => c[0] === 679 || c[0] === 681)
+        .map((c) => `${c[0]}:${c[2]}`);
+    expect(fx(), "only the type has gone out").toEqual(["679:0"]);
+    await vi.advanceTimersByTimeAsync(SETTLE_TIMEOUT_MS / 2);
+    expect(fx(), "the array still waits").toEqual(["679:0"]);
+    writeSettle.note({ paramId: 679, x: 0, y: 0, value: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx().slice(0, 2), "Room Size first, once the type is announced").toEqual(["679:0", "681:12"]);
+    live.end();
+  });
+});
+
 // Clip Safe OFF landing together with an A.Gain write puts that A.Gain back, so a flush
 // carrying both sends the A.Gain and holds the OFF until the unit has announced it.
 describe("LiveSync: Clip Safe OFF behind an A.Gain", () => {
@@ -774,7 +800,10 @@ describe("LiveSync sideEffect converge", () => {
     plan.nodeParams["bus.fx1"] = { ...plan.nodeParams["bus.fx1"], fxEffect: { type: 1 } };
     live.schedule();
     await vi.advanceTimersByTimeAsync(120);
-    await vi.advanceTimersByTimeAsync(CONVERGE_TO_CAP_MS);
+    // FX type 1 is a REV-X: its parameters wait for the type's notify and its Reverb Time for
+    // Room Size's, and the stub announces neither, so the flush and each of the six rounds
+    // behind it wait both bounds out.
+    await vi.advanceTimersByTimeAsync(CONVERGE_TO_CAP_MS + 7 * 2 * SETTLE_TIMEOUT_MS);
 
     expect(seen[0], "already closed to a reconcile inside the first park").toBe(true);
     expect(live.isWriting(), "and open again once the flush is done").toBe(false);

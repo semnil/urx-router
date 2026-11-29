@@ -33,7 +33,9 @@ export function writeErrorOf(error: unknown, where: string): Error {
   const failure = operationFailureOf(error);
   if (!failure) return error instanceof Error ? error : new Error(String(error));
   const progress = (failure.progress ?? {}) as { outcome?: unknown; responseCode?: unknown };
-  const unsent = progress.outcome === "not_sent";
+  // A prerequisite check stops before any request of the write, and carries no progress (an effect parameter's
+  // selector reads, R2-5): nothing of it was sent.
+  const unsent = progress.outcome === "not_sent" || failure.progress === null;
   let text: string;
   switch (failure.code) {
     case "response_timeout":
@@ -55,6 +57,12 @@ export function writeErrorOf(error: unknown, where: string): Error {
       text = `broker-timeout: sending ${where}`;
       break;
     case "precondition_failed":
+      // The package's own check before an effect parameter's write (R2-5): the unit's selector names
+      // another effect, or another holder of the engine holds another layout. Nothing was sent.
+      if (failure.phase === "preparation") {
+        text = `effect-mismatch: ${where}`;
+        break;
+      }
       // A write the shell held for the unit's Console Lock: the page has handed the announcement
       // on by now (package-transport.ts), so its own hold is set, and the refusal is that hold's.
       text = deviceWritesHeld()
