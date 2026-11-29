@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { SUPPORTED_SYSTEM_FIRMWARE } from "../src/core/control/firmware";
+import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "../src/core/control/processing-factory.test-util";
 import type { ModelId } from "../src/models/types";
 
 type AnswerLater = (cmd: string, answer: Promise<unknown>) => Promise<unknown>;
@@ -83,18 +84,19 @@ export function installPackageCalls(): void {
       return Promise.resolve(cmd === "vd_package_cancel" || cmd === "vd_package_finish" ? null : true);
     const method = String(args?.method);
     const write = method === "setNumeric" || method === "setText";
-    const text = method === "setText" || method === "getName";
+    const text = method === "setText" || method === "getName" || method === "getText";
     const address = { paramId: Number(args?.paramId), x: Number(args?.x), y: Number(args?.y) };
-    // A channel's name goes as the string the unit holds (vd_set_str / vd_get_str), read back as text.
+    // A channel's name and a string setting (the SSMCS preset) go as the string the unit holds
+    // (vd_set_str / vd_get_str), a name read back as text and a string setting as the string.
     const sent = text ? (write ? "vd_set_str" : "vd_get_str") : write ? "vd_set" : "vd_get";
     const value = text ? String(args?.value ?? "") : Number(args?.value);
     return w.__TAURI_INTERNALS__.invoke(sent, write ? { ...address, value } : address).then(
       (read) => ({
         record: write
           ? { kind: "success", value: null, evidence: { state: "accepted" } }
-          : text
+          : method === "getName"
             ? { kind: "success", value: { kind: "text", value: String(read ?? "") }, evidence: { state: "read" } }
-            : { kind: "success", value: String(read), evidence: { state: "read" } },
+            : { kind: "success", value: String(read ?? ""), evidence: { state: "read" } },
       }),
       () => ({
         record: {
@@ -233,7 +235,12 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
   await page.addInitScript(installAnswerQueue);
   await page.addInitScript(installPackageCalls);
   await page.addInitScript(
-    (o: DeviceStubOptions) => {
+    (
+      o: DeviceStubOptions & {
+        factory: Readonly<Record<number, number>>;
+        factoryText: Readonly<Record<number, string>>;
+      },
+    ) => {
       localStorage.setItem("urx-lang", "en");
       localStorage.setItem("urx-model", o.model ?? "URX44V");
       localStorage.setItem("urx-rate", "48000");
@@ -273,8 +280,9 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
       // link cannot write; and the stereo channels' Rec Point (264) answers the factory PRE FADER,
       // since a stereo channel has only PRE EQ and PRE FADER and the control package reads any
       // other raw as an invalid response. Written as the raw values the unit answers rather than
-      // taken from the app's encoder.
-      const unwritten: Record<number, number> = { 705: 0x80000100, 706: 0x80000101, 26: 800, 264: 4 };
+      // taken from the app's encoder; with them, the channel processing addresses whose raw 0 the
+      // control package refuses answer their factory value (`PROCESSING_FACTORY_RAW`).
+      const unwritten: Record<number, number> = { ...o.factory, 705: 0x80000100, 706: 0x80000101, 26: 800, 264: 4 };
       // The channels' input sources answer the factory routing, per instance: each mono slot
       // its own MIC/LINE jack (22), and the stereo channels AUX IN, USB MAIN A, B and C by
       // position (209 / 210). All 0 there would be every channel on jack 1, a state the unit's
@@ -458,6 +466,9 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
           if (cmd === "vd_get_str") {
             const s = o.strings?.[`${Number(args?.paramId)}:${Number(args?.y ?? 0)}`];
             if (s !== undefined) return Promise.resolve(s);
+            // A string setting nothing wrote answers its factory text (`PROCESSING_FACTORY_TEXT`).
+            const factory = o.factoryText[Number(args?.paramId)];
+            if (factory !== undefined) return Promise.resolve(factory);
           }
           // Recorded with its y: the string params that need it (CH SETTING names,
           // the user-defined knob triples) are addressed per instance, so a spec
@@ -501,7 +512,7 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
       const answer = internals.invoke;
       internals.invoke = (cmd, args) => window.__urxAnswerLater(cmd, answer(cmd, args));
     },
-    { ...opts, firmware },
+    { ...opts, firmware, factory: PROCESSING_FACTORY_RAW, factoryText: PROCESSING_FACTORY_TEXT },
   );
 }
 

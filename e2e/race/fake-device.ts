@@ -8,6 +8,7 @@ import type { ModelId } from "../../src/models/types";
 import { cmdAddr, planToCommandOrigins, planToCommands } from "../../src/core/control/translate";
 import { nodeParamContestPath, walkParamLeaves } from "../../src/core/plan-history";
 import { IDLE_FULL_MS } from "../../src/core/control/follow";
+import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "../../src/core/control/processing-factory.test-util";
 
 // Fake URX device for the live-sync race harness (docs/{en,ja}/live-race-harness.md).
 //
@@ -90,6 +91,12 @@ export interface FakeConfig {
   panLink: PanLinkGroup[];
   /** What the state map holds before anything is written: `factoryNodeParamMem`. */
   factory: Record<string, number>;
+  /** What an address neither written nor in `factory` answers, by parameter id, where the
+   *  control package refuses 0 (`PROCESSING_FACTORY_RAW`); 0 elsewhere. */
+  unwritten: Readonly<Record<number, number>>;
+  /** The same for the string half: the SSMCS preset's factory text (`PROCESSING_FACTORY_TEXT`);
+   *  a blank elsewhere. */
+  unwrittenText: Readonly<Record<number, string>>;
 }
 
 /**
@@ -320,6 +327,8 @@ export async function installFake(page: Page, opts: InstallOptions = {}): Promis
     announceMs: opts.announceMs ?? ANNOUNCE_MS,
     panLink: opts.panLink ?? [],
     factory: factoryNodeParamMem(model),
+    unwritten: PROCESSING_FACTORY_RAW,
+    unwrittenText: PROCESSING_FACTORY_TEXT,
   };
   // On the CONTEXT, not the page: MIDI control is a second window, which is a second
   // page here, and it needs the same bridge before its bundle resolves.
@@ -409,7 +418,8 @@ export async function installFake(page: Page, opts: InstallOptions = {}): Promis
         t0,
         log,
         // A node-param leaf's address starts at its factory value (FakeConfig.factory), and any
-        // other address nothing wrote reads 0, except STREAMING's source (705 / 706): its list
+        // other address nothing wrote reads `FakeConfig.unwritten` (`held`), except STREAMING's
+        // source (705 / 706): its list
         // on the unit offers STEREO / MIX 1 / MIX 2, so it starts on the factory STEREO, as
         // tagged port refs; and the channels' input sources, which start on the factory
         // routing — each mono slot its own MIC/LINE jack (22), the stereo channels AUX IN, USB
@@ -660,9 +670,12 @@ export async function installFake(page: Page, opts: InstallOptions = {}): Promis
         const s = fake.stale[k];
         return s && s.left > 0 && !s.notified ? s : undefined;
       };
+      // What an address holds: what was written there, else what a unit nothing wrote answers.
+      const held = (k: string): number => fake.mem[k] ?? config.unwritten[Number(k.split(":")[0])] ?? 0;
+      const heldStr = (k: string): string => fake.memStr[k] ?? config.unwrittenText[Number(k.split(":")[0])] ?? "";
       const takeVisible = (k: string): number => {
         const s = openStale(k);
-        if (!s) return fake.mem[k] ?? 0;
+        if (!s) return held(k);
         s.left--;
         s.spent++;
         return s.value as number;
@@ -676,7 +689,7 @@ export async function installFake(page: Page, opts: InstallOptions = {}): Promis
       // with nothing to retry.
       const takeVisibleStr = (k: string): string => {
         const s = openStale(k);
-        if (!s) return fake.memStr[k] ?? "";
+        if (!s) return heldStr(k);
         s.left--;
         s.spent++;
         return s.value as string;
@@ -688,22 +701,22 @@ export async function installFake(page: Page, opts: InstallOptions = {}): Promis
       const armStale = (k: string): Stale | undefined => {
         const n = fake.staleAfterWrite[k];
         if (!n) return undefined;
-        const entry: Stale = { value: openStale(k)?.value ?? fake.mem[k] ?? 0, left: n, spent: 0, notified: false };
+        const entry: Stale = { value: openStale(k)?.value ?? held(k), left: n, spent: 0, notified: false };
         fake.stale[k] = entry;
         return entry;
       };
       const armStaleStr = (k: string): Stale | undefined => {
         const n = fake.staleAfterWrite[k];
         if (!n) return undefined;
-        const entry: Stale = { value: openStale(k)?.value ?? fake.memStr[k] ?? "", left: n, spent: 0, notified: false };
+        const entry: Stale = { value: openStale(k)?.value ?? heldStr(k), left: n, spent: 0, notified: false };
         fake.stale[k] = entry;
         return entry;
       };
       // What a read of the address would answer once any staleness window is over: the
       // value the unit REPORTS, which `diverge` overrides and `mem` otherwise holds.
-      const reported = (k: string): number => (k in fake.diverge ? fake.diverge[k] : (fake.mem[k] ?? 0));
+      const reported = (k: string): number => (k in fake.diverge ? fake.diverge[k] : held(k));
       /** The same question on the string path, answered from the string maps. */
-      const reportedStr = (k: string): string => fake.memStr[k] ?? "";
+      const reportedStr = (k: string): string => heldStr(k);
       // The unit announces a write that CHANGED the value it reports, and that
       // announcement is what ends the staleness window — the boundary the staleness was
       // measured against rather than a separate stimulus. Nothing else closes it: a
