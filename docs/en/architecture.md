@@ -460,6 +460,8 @@ carries a one-line map of the same directories and points here.
       MIC/LINE input node's side and the source token of a digital input source node, for the input stage,
       and the channel number of a mixer channel node, for the channel controls. The plan keeps the values on
       those nodes; the package addresses them by jack, token and channel number
+    - `name-clock.ts` one ordering for the names the unit announces and the names a read asks for, so Live
+      sync's capture can tell at an address which came last
     - `sends-target.ts` HOME's [Sends] destination, the destination the unit's side menu shows: the
       packed encode / decode (STEREO, FX 1, FX 2, MIX 1, MIX 2) and its read and write.
       `encodeSendsTarget` answers nothing for FX 2 above 96 kHz, a value the unit takes over the link
@@ -1282,10 +1284,12 @@ controls"), as the input stage is:
   the sweep at each of its own addresses — a bus's name has two, and a plan's read takes the first — and refuses
   to sweep if one cannot be read; its restore compares each of those names exactly, blank ones included, puts back
   one this app sends as it was, and counts any other as not put back rather than replacing it with the form this
-  app sends; a preset changed to another preset is not put back. Live sync records them as what the unit holds,
-  at the session's start and after each read that took names, and keeps over them a rename the unit announced after
-  that read was issued; so a rename to the form this app sends is a difference, and the next flush settles the unit
-  on that form, as it does after a rename on the unit.
+  app sends; a preset changed to another preset is not put back. Live sync keeps, at each name address, the unit's
+  value and the name the plan held for the node when that value was last confirmed — by the session's start, a read
+  that took names, a rename the unit announced, or its own write — and sends a name only once the plan's name has
+  been edited since, and only to the addresses whose value differs. A name the unit holds in another form is the
+  unit's until then: a bus's two sides apart, a control character, a name longer than eight characters. A rename the
+  unit announces after a read asked for that name is kept over the read's answer, and one announced before it is not.
 
 ## Localization (i18n)
 

@@ -46,6 +46,7 @@ import { carriedByOn, readRefusedSwitches, unsentRefusedSwitches } from "../inpu
 import type { SwitchSession } from "../input-lock";
 import { vdGet as vdGetLive, vdGetStr as vdGetStrLive } from "../platform";
 import { deviceRead, deviceReadHeldName, type HeldNameValue } from "./device-read";
+import { nameTick } from "./name-clock";
 import { channelOf, sourceTokenOf } from "./input-targets";
 import type { SourceToken } from "@urx/device-control/catalog";
 import {
@@ -358,6 +359,10 @@ export interface ReadbackResult {
    * the plan's copy. Absent when the read took no name.
    */
   heldNames?: ReadonlyMap<string, HeldNameValue>;
+  /** The name ordering's tick (`name-clock.ts`) just before this read asked for each name in
+   *  `heldNames`, by the same address: what tells a rename the unit announced after the read asked
+   *  from one it announced before. Absent when the read took no name. */
+  heldNameTicks?: ReadonlyMap<string, number>;
 }
 
 /** A node's fixed main path into STEREO — the send connection carrying its
@@ -867,6 +872,7 @@ async function readPass(
   const unsourced: string[] = [];
   const sourceUnread: string[] = [];
   const heldNames = new Map<string, HeldNameValue>();
+  const heldNameTicks = new Map<string, number>();
 
   for (const node of model.nodes) {
     signal?.throwIfAborted();
@@ -1207,6 +1213,7 @@ async function readPass(
         const addresses = source.name ? nc.instances : nc.instances.slice(0, 1);
         let held: HeldNameValue = "";
         for (const [i, y] of addresses.entries()) {
+          heldNameTicks.set(`${nc.param}:${y}`, nameTick());
           const at = await readAt(y);
           if (i === 0) held = at;
           heldNames.set(`${nc.param}:${y}`, at);
@@ -1670,7 +1677,7 @@ async function readPass(
     deviceSampleRate,
     ...(unsourced.length ? { unsourced } : {}),
     ...(sourceUnread.length ? { sourceUnread } : {}),
-    ...(heldNames.size ? { heldNames } : {}),
+    ...(heldNames.size ? { heldNames, heldNameTicks } : {}),
   };
 }
 

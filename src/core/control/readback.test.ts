@@ -1567,6 +1567,10 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
     expect(plan.nodeNames.ch2).toBeUndefined();
     expect(plan.nodeNames.ch3).toBe("Vox");
     expect(plan.nodeNames["bus.mix1"]).toBeUndefined();
+    // Each address with the name ordering's tick just before it was asked, in the order asked.
+    const ticks = [...(r.heldNameTicks ?? new Map()).entries()];
+    expect(ticks.map(([k]) => k)).toEqual([...r.heldNames!.keys()]);
+    expect(ticks.every(([, t], i) => i === 0 || t > ticks[i - 1]![1])).toBe(true);
   });
 
   // A name arrives bounded, like one typed into the app. The unit's own screen takes

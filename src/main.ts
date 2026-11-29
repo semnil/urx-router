@@ -2854,10 +2854,10 @@ const follow =
             const trimmed = normalizeNodeName(value);
             if (trimmed) plan.nodeNames[node] = trimmed;
             else delete plan.nodeNames[node];
-            // The snapshot takes the device's OWN value, not the normalized one: the two
-            // agreeing is what stops a flush from writing the operator's board edit
-            // back off the board, and where they disagree the next flush is what
-            // settles the device on the bounded name.
+            // The snapshot takes the device's OWN value, not the normalized one, and the
+            // plan's name the unit just gave it: the two agreeing is what stops a flush from
+            // writing the operator's board edit back off the board, and a name the unit
+            // holds in another form than the plan's stays the unit's until it is edited.
             live?.noteDirectName(paramId, y, value);
             return true;
           });
@@ -2917,7 +2917,7 @@ async function reconcileNodesNow(nodeIds: ReadonlySet<string>, edits?: PlanWrite
   // Ahead of the re-base and the reflect: an incomplete read merged nothing, and
   // the session it belongs to ends at this throw.
   assertReadComplete(merged, "device-follow scoped readback issues:");
-  live?.resync(merged.deviceView, since, nodeIds, merged.heldNames);
+  live?.resync(merged.deviceView, since, nodeIds, merged);
   followAuthor(merged.devicePatch);
   followFull = true;
   requestReflect();
@@ -2962,7 +2962,7 @@ async function reconcileAllNow(edits?: PlanWriteWatch): Promise<void> {
   // Ahead of the re-base and the reflect, as in the scoped reconcile above.
   assertReadComplete(merged, "device-follow readback issues:");
   plan.unreadNodes = merged.unreadNodes;
-  live?.resync(merged.deviceView, since, undefined, merged.heldNames);
+  live?.resync(merged.deviceView, since, undefined, merged);
   followAuthor(merged.devicePatch);
   followFull = true;
   requestReflect();
@@ -6553,7 +6553,7 @@ if (!DEMO) {
         liveStarting = true;
         // The copy the starting read ran against: without it an edit made during the
         // multi-second read is snapshotted as a value the device was already given.
-        live.begin(merged.deviceView, merged.heldNames);
+        live.begin(merged.deviceView, merged);
         // Nothing is sent until the lock has been read again behind the notify registration
         // (below): a lock that arrived between the starting read and the registration announced
         // itself to nobody.

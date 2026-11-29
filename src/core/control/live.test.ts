@@ -33,6 +33,7 @@ import { vdSet, vdSetStr, vdGet, vdGetStr, vdParamsSubscribe, type ParamUpdate }
 import { DeviceFollow } from "./follow";
 import { COMP_EQ_SSMCS, PARAMS, silentKey } from "./params";
 import { addrKey, cmdAddr, nameControl, planToCommands } from "./translate";
+import { nameTick } from "./name-clock";
 import type { SharedOwners } from "./translate";
 import { CONVERGE_DEFER_MAX_MS, DEBOUNCE_MS, LiveSync } from "./live";
 import { MBC_ONE_KNOB, insertFxParamKey } from "./insert-fx-effect";
@@ -1695,107 +1696,140 @@ describe("LiveSync late echo of a write the snapshot has moved past", () => {
     expect(values()).toEqual(["AB"]);
   });
 
-  // The other half of the same record, and the rule a rename made on the unit already follows
-  // (main.ts `applyName`): the plan holding a name the unit cannot be sent as it is, the next
-  // flush settles the unit on the form this app sends.
-  it("settles the unit on the form this app sends a name it holds in another form", async () => {
-    const plan = basePlan();
-    plan.nodeNames = { ...plan.nodeNames, ch1: "A\tB" };
-    const live = liveFor(plan);
-    live.begin(clonePlanState(plan));
-
+  // The plan holds one name per node; the unit holds one per address and in forms this app does not
+  // send. A name goes out once the plan's name is edited, and until then the unit's stands: a flush
+  // for anything else writes no name.
+  const nameKeyOf = (node: string, i = 0): string => {
+    const nc = nameControl(getModel("URX44V"), node)!;
+    return `${nc.param}:${nc.instances[i]}`;
+  };
+  const flushNames = async (live: ReturnType<typeof liveFor>): Promise<string[]> => {
     live.schedule();
     await vi.advanceTimersByTimeAsync(120);
-    expect(vi.mocked(vdSetStr).mock.calls.map((c) => c[3])).toEqual(["AB"]);
-  });
-
-  // What the read took is the unit's own name, before the plan's bound cut it to eight characters
-  // or dropped a trailing blank: the view holds the cut form, which is also the sent form, so a
-  // record taken from the view counted a unit holding the longer name as already settled.
-  it("settles a name the plan's bound cut on its way in, from the start read and from a reconcile", async () => {
+    return vi.mocked(vdSetStr).mock.calls.map((c) => `${c[0]}:${c[2]}=${c[3]}`);
+  };
+  it("writes no name a flush for something else finds the unit holding in another form", async () => {
     const plan = basePlan();
-    plan.nodeNames = { ...plan.nodeNames, ch1: "12345678", ch2: "XYZ" };
-    const values = (): string[] => vi.mocked(vdSetStr).mock.calls.map((c) => c[3]);
-    const flush = async (): Promise<void> => {
-      live.schedule();
-      await vi.advanceTimersByTimeAsync(120);
-    };
+    plan.nodeNames = { ...plan.nodeNames, ch1: "A\tB", ch2: "12345678", "bus.mix1": "MixL" };
     const live = liveFor(plan);
-    const at = (node: string): string => {
-      const nc = nameControl(getModel("URX44V"), node)!;
-      return `${nc.param}:${nc.instances[0]}`;
-    };
-    live.begin(
-      clonePlanState(plan),
-      new Map([
-        [at("ch1"), "123456789"],
-        [at("ch2"), "XYZ\t"],
+    live.begin(clonePlanState(plan), {
+      heldNames: new Map([
+        [nameKeyOf("ch1"), "A\tB"],
+        [nameKeyOf("ch2"), "123456789"],
+        [nameKeyOf("bus.mix1"), "MixL"],
+        [nameKeyOf("bus.mix1", 1), "MixR"],
       ]),
-    );
-    await flush();
-    expect(values()).toEqual(["12345678", "XYZ"]);
-    await flush();
-    expect(values(), "sent, it is what the unit holds").toEqual(["12345678", "XYZ"]);
+    });
 
-    live.resync(clonePlanState(plan), live.directMark(), new Set(["ch2"]), new Map([[at("ch2"), "XYZ\u007f"]]));
-    await flush();
-    expect(values()).toEqual(["12345678", "XYZ", "XYZ"]);
+    setCh1Fader(plan, -6);
+    expect(await flushNames(live)).toEqual([]);
   });
 
-  // A rename the unit announces while a read is in flight comes after the name that read took: the
-  // capture keeps the announcement, so the operator's move back to the old name is a difference.
-  it("keeps a rename the unit announced during a read over the name that read took", async () => {
+  // An edit goes to each address whose value differs, and to no other.
+  it("sends an edited name to each address that holds another", async () => {
+    const plan = basePlan();
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "MixL" };
+    const live = liveFor(plan);
+    live.begin(clonePlanState(plan), {
+      heldNames: new Map([
+        [nameKeyOf("bus.mix1"), "Main"],
+        [nameKeyOf("bus.mix1", 1), "MixR"],
+      ]),
+    });
+
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Main" };
+    expect(await flushNames(live)).toEqual([`${nameKeyOf("bus.mix1", 1)}=Main`]);
+    expect(await flushNames(live), "nothing goes again").toEqual([`${nameKeyOf("bus.mix1", 1)}=Main`]);
+  });
+
+  // A rename the unit announced is the plan's name too (main.ts `applyName`): no address of the node
+  // reads as edited, so the other side of a bus keeps its own name.
+  it("takes a rename the unit announced as no edit at the node's other address", async () => {
+    const plan = basePlan();
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "MixL" };
+    const live = liveFor(plan);
+    const [l, r] = [nameKeyOf("bus.mix1"), nameKeyOf("bus.mix1", 1)];
+    live.begin(clonePlanState(plan), {
+      heldNames: new Map([
+        [l, "MixL"],
+        [r, "MixR"],
+      ]),
+    });
+
+    const [param, y] = r.split(":").map(Number);
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Right" };
+    live.noteDirectName(param!, y!, "Right");
+    expect(await flushNames(live)).toEqual([]);
+  });
+
+  // A rename the unit announces after a read asked for that name is the newer word at that address:
+  // the capture keeps it over the read's, so the operator's move back to the old name is an edit to
+  // send. One announced before the read asked is what the read's answer already carries.
+  it("orders a rename the unit announced against the read's request at that address", async () => {
     const plan = basePlan();
     plan.nodeNames = { ...plan.nodeNames, ch1: "Old" };
-    const nc = nameControl(getModel("URX44V"), "ch1")!;
-    const k = `${nc.param}:${nc.instances[0]}`;
-    const values = (): string[] => vi.mocked(vdSetStr).mock.calls.map((c) => c[3]);
+    const k = nameKeyOf("ch1");
+    const [param, y] = k.split(":").map(Number);
     const live = liveFor(plan);
-    live.begin(clonePlanState(plan), new Map([[k, "Old"]]));
+    live.begin(clonePlanState(plan), { heldNames: new Map([[k, "Old"]]) });
 
     for (const nodes of [undefined, new Set(["ch1"])]) {
       vi.mocked(vdSetStr).mockClear();
+      // After the read asked: the read took "Old", the unit announced "New", the plan took it.
       const since = live.directMark();
-      // The read took "Old"; the unit then announced its own rename, before the read landed.
-      live.noteDirectName(nc.param, nc.instances[0]!, "New");
-      live.resync(clonePlanState(plan), since, nodes, new Map([[k, "Old"]]));
-      live.schedule();
-      await vi.advanceTimersByTimeAsync(120);
-      expect(values(), nodes ? "a scoped read" : "a read of the whole unit").toEqual(["Old"]);
-      // The write replaced that announcement: a later capture from a read issued before it does
-      // not bring it back.
-      live.resync(clonePlanState(plan), since, nodes, new Map([[k, "Old"]]));
-      live.schedule();
-      await vi.advanceTimersByTimeAsync(120);
-      expect(values(), "sent once").toEqual(["Old"]);
+      const asked = nameTick();
+      plan.nodeNames = { ...plan.nodeNames, ch1: "New" };
+      live.noteDirectName(param!, y!, "New");
+      live.resync(clonePlanState({ ...plan, nodeNames: { ...plan.nodeNames, ch1: "Old" } }), since, nodes, {
+        heldNames: new Map([[k, "Old"]]),
+        heldNameTicks: new Map([[k, asked]]),
+      });
+      plan.nodeNames = { ...plan.nodeNames, ch1: "Old" };
+      expect(await flushNames(live), nodes ? "a scoped read" : "a read of the whole unit").toEqual([`${k}=Old`]);
+      // Before the read asked: the unit announced "New", then the read asked and took "Later".
+      vi.mocked(vdSetStr).mockClear();
+      const since2 = live.directMark();
+      plan.nodeNames = { ...plan.nodeNames, ch1: "New" };
+      live.noteDirectName(param!, y!, "New");
+      const asked2 = nameTick();
+      live.resync(clonePlanState({ ...plan, nodeNames: { ...plan.nodeNames, ch1: "Later" } }), since2, nodes, {
+        heldNames: new Map([[k, "Later"]]),
+        heldNameTicks: new Map([[k, asked2]]),
+      });
+      plan.nodeNames = { ...plan.nodeNames, ch1: "New" };
+      expect(await flushNames(live), "the read's answer is the newer").toEqual([`${k}=New`]);
+      plan.nodeNames = { ...plan.nodeNames, ch1: "Old" };
+      await flushNames(live);
     }
   });
 
-  // An announcement older than the read is what the read already saw, or what came after it on the
-  // unit: the read's name stands.
-  it("takes the read's name over an announcement the read was issued after", async () => {
+  // The write replaced the announcement: a later capture from a read issued before it does not bring
+  // it back.
+  it("drops an announcement its own write replaced", async () => {
     const plan = basePlan();
-    plan.nodeNames = { ...plan.nodeNames, ch1: "New" };
-    const nc = nameControl(getModel("URX44V"), "ch1")!;
-    const k = `${nc.param}:${nc.instances[0]}`;
+    plan.nodeNames = { ...plan.nodeNames, ch1: "Old" };
+    const k = nameKeyOf("ch1");
+    const [param, y] = k.split(":").map(Number);
     const live = liveFor(plan);
-    live.begin(clonePlanState(plan), new Map([[k, "New"]]));
-    live.noteDirectName(nc.param, nc.instances[0]!, "New");
+    live.begin(clonePlanState(plan), { heldNames: new Map([[k, "Old"]]) });
     const since = live.directMark();
-    live.resync(clonePlanState(plan), since, undefined, new Map([[k, "Later"]]));
-    live.schedule();
-    await vi.advanceTimersByTimeAsync(120);
-    expect(vi.mocked(vdSetStr).mock.calls.map((c) => c[3])).toEqual(["New"]);
+    plan.nodeNames = { ...plan.nodeNames, ch1: "New" };
+    live.noteDirectName(param!, y!, "New");
+    plan.nodeNames = { ...plan.nodeNames, ch1: "Old" };
+    expect(await flushNames(live)).toEqual([`${k}=Old`]);
+    live.resync(clonePlanState(plan), since, undefined, { heldNames: new Map([[k, "Old"]]) });
+    expect(await flushNames(live), "sent once").toEqual([`${k}=Old`]);
   });
 
   // The converge's copy is the plan this session sent from, not a read: its names went out in
   // the sent form, and recording them in the plan's form would send the same name again.
-  it("sends that name once across a converge", async () => {
+  it("sends an edited name once across a converge", async () => {
     const plan = basePlan();
     plan.nodeNames = { ...plan.nodeNames, ch1: "A\tB" };
     const live = liveFor(plan);
     live.begin(clonePlanState(plan));
 
+    plan.nodeNames = { ...plan.nodeNames, ch1: "A\tC" };
     plan.nodeParams["bus.mix1"] = { ...plan.nodeParams["bus.mix1"], busType: 1 };
     live.schedule();
     await vi.advanceTimersByTimeAsync(120);
@@ -1805,7 +1839,7 @@ describe("LiveSync late echo of a write the snapshot has moved past", () => {
     live.schedule();
     await vi.advanceTimersByTimeAsync(120);
     await vi.advanceTimersByTimeAsync(2000);
-    expect(vi.mocked(vdSetStr).mock.calls.map((c) => c[3])).toEqual(["AB"]);
+    expect(vi.mocked(vdSetStr).mock.calls.map((c) => c[3])).toEqual(["AC"]);
   });
 
   it("does the same for a name the snapshot has moved past", async () => {

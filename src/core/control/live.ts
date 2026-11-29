@@ -26,6 +26,8 @@ import {
 } from "./translate";
 import type { SharedOwners, NameWrite, VdCommand, WriteScope } from "./translate";
 import type { HeldNameValue } from "./device-read";
+import { nameTick } from "./name-clock";
+import { normalizeNodeName } from "../plan";
 import { ClipSafeHold, confirmedAddrs, reachedAndFailed, sendConverging } from "./client";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
@@ -78,6 +80,13 @@ for (const [name, spec] of Object.entries(PARAMS as Record<string, ParamSpec>)) 
 // commands collapse: a second spelling here would let a collapsed command miss its
 // snapshot entry.
 const nameKey = (w: NameWrite): string => `${w.param}:${w.y}`;
+
+/** What a read behind a capture says of the names: each as the unit held it, by address, and the
+ *  name ordering's tick when the read asked for it (`ReadbackResult`). */
+export interface NamesRead {
+  readonly heldNames?: ReadonlyMap<string, HeldNameValue>;
+  readonly heldNameTicks?: ReadonlyMap<string, number>;
+}
 
 /** What a writable address resolves to, for device-follow routing of a notify. */
 export interface FollowAddr {
@@ -235,6 +244,14 @@ export class LiveSync {
   private flushDone: Promise<void> = Promise.resolve();
   private readonly snapshot = new Map<number, number>();
   private readonly nameSnapshot = new Map<string, string>();
+  // Beside each name address's value on the unit, the name the plan held for its node when that
+  // value was last confirmed: the plan holds one name per node and the unit one per address, so a
+  // name goes out only once the plan's name was edited since, and only to an address that differs.
+  // A name the unit holds in another form — a bus's two sides apart, a character this app does not
+  // send — is the unit's until then.
+  private readonly nameShown = new Map<string, string>();
+  // Each node's name addresses (`nameKey`), as the follow set registers them.
+  private readonly nameKeysOf = new Map<string, string[]>();
   // Name address -> owner node. Kept apart from `index` because a name is not a
   // VdCommand: it has no catalog entry, no follow strategy and no value in the
   // numeric snapshot. Registering the addresses without this map would make every
@@ -268,7 +285,7 @@ export class LiveSync {
   // at. A read issued before it took the name it replaced, and a capture from that read would put the
   // replaced name back in the record; the rename would then match the operator's move back to it and
   // never go.
-  private readonly nameJournal = new Map<string, { value: string; at: number }>();
+  private readonly nameJournal = new Map<string, { value: string; at: number; tick: number }>();
   private directSeq = 0;
   // The last value the unit announced per address, echo or not, at the journal position it
   // arrived at (`directSeq`, shared with the direct journal so one mark orders both). The
@@ -485,7 +502,7 @@ export class LiveSync {
       else nodes.add(c.node);
     }
     for (const w of planToNameWrites(model, plan)) {
-      if (this.nameSnapshot.get(nameKey(w)) === w.value) continue;
+      if (!this.nameWanted(w, w.value, w.node === undefined ? undefined : plan.nodeNames[w.node])) continue;
       if (w.node === undefined) whole = true;
       else nodes.add(w.node);
     }
@@ -524,7 +541,7 @@ export class LiveSync {
    *  read ran against — without it an edit made during the multi-second starting read
    *  is enshrined as a value the device was already given. Omit it only where the plan
    *  itself is device truth (no read spanned an await). */
-  begin(deviceView?: Plan, heldNames?: ReadonlyMap<string, HeldNameValue>): void {
+  begin(deviceView?: Plan, read?: NamesRead): void {
     this.clipSafeHold = new ClipSafeHold();
     this.directJournal.clear();
     this.nameJournal.clear();
@@ -542,7 +559,7 @@ export class LiveSync {
     this.inFlightNames.clear();
     // Same session boundary: a mark taken on a previous link means nothing on this one.
     this.recentWrites.clear();
-    this.capture(deviceView, undefined, undefined, { heldNames });
+    this.capture(deviceView, undefined, undefined, { read });
     // The caller subscribes for this session itself (main.ts: live.begin then follow.begin),
     // so the capture above is already accounted for and must not make the next flush ask again.
     this.followSetStale = false;
@@ -564,10 +581,10 @@ export class LiveSync {
     deviceView?: Plan,
     since?: number,
     nodes?: ReadonlySet<string>,
-    /** The names the read behind the view took as the unit held them (`ReadbackResult.heldNames`). */
-    heldNames?: ReadonlyMap<string, HeldNameValue>,
+    /** The names the read behind the view took as the unit held them, and when it asked for each. */
+    read?: NamesRead,
   ): void {
-    this.capture(deviceView, since, nodes, { heldNames });
+    this.capture(deviceView, since, nodes, { read });
   }
 
   /** The journal position to hand back to resync() with the view a read produces. Taken
@@ -910,12 +927,12 @@ export class LiveSync {
       unread,
       readNames = true,
       namesSent = false,
-      heldNames,
+      read,
     }: {
       unread?: ReadonlySet<number>;
       /** The names the read took as the unit held them, by address, before the plan's bound cut or
-       *  trimmed them. */
-      heldNames?: ReadonlyMap<string, HeldNameValue>;
+       *  trimmed them, and the name ordering's tick when it asked for each. */
+      read?: NamesRead;
       /** Whether the read behind this view carried the covered nodes' own names. */
       readNames?: boolean;
       /** Whether the view's names are ones this session sent rather than ones a read put there:
@@ -951,9 +968,11 @@ export class LiveSync {
     // carried no node names (`readNames`) says nothing about those either, on any node.
     const prior = nodes ? new Map(this.snapshot) : null;
     const priorNames = nodes || !readNames ? new Map(this.nameSnapshot) : null;
+    const priorShown = priorNames ? new Map(this.nameShown) : null;
     const covered = (node: string | undefined): boolean => !nodes || (node !== undefined && nodes.has(node));
     this.snapshot.clear();
     this.nameSnapshot.clear();
+    this.nameShown.clear();
     const commands = planToCommands(model, plan, scope);
     for (const c of commands) {
       const k = cmdAddr(c);
@@ -973,13 +992,17 @@ export class LiveSync {
     const held = (w: NameWrite): string => {
       if (!deviceView || namesSent || w.name !== undefined || w.node === undefined) return w.value;
       // The write was built from the view's names, so the view names its node.
-      const was = heldNames?.get(nameKey(w));
+      const was = read?.heldNames?.get(nameKey(w));
       return typeof was === "string" ? was : deviceView.nodeNames[w.node]!;
     };
-    for (const w of planToNameWrites(model, deviceView ?? plan)) {
+    const view = deviceView ?? plan;
+    for (const w of planToNameWrites(model, view)) {
       const key = nameKey(w);
-      const value = covered(w.node) && (readNames || w.name !== undefined) ? held(w) : priorNames?.get(key);
+      const taken = covered(w.node) && (readNames || w.name !== undefined);
+      const value = taken ? held(w) : priorNames?.get(key);
       if (value !== undefined) this.nameSnapshot.set(key, value);
+      const shown = taken ? (w.node === undefined ? undefined : view.nodeNames[w.node]) : priorShown?.get(key);
+      if (shown !== undefined) this.nameShown.set(key, shown);
     }
     if (since !== undefined) {
       // Restore what the view could not know: a notify the device sent after the read was
@@ -988,8 +1011,14 @@ export class LiveSync {
       for (const [k, entry] of this.directJournal) {
         if (entry.at > since && this.index.has(k)) this.snapshot.set(k, entry.value);
       }
-      // And a rename the unit announced after the read was issued, over the name the read took.
-      for (const [k, entry] of this.nameJournal) if (entry.at > since) this.nameSnapshot.set(k, entry.value);
+      // And a rename the unit announced after the read asked for that name, over the name the read
+      // took: at an address the read asked, by the name ordering; elsewhere, after the read was issued.
+      for (const [k, entry] of this.nameJournal) {
+        const asked = read?.heldNameTicks?.get(k);
+        if (asked === undefined ? entry.at <= since : entry.tick <= asked) continue;
+        this.nameSnapshot.set(k, entry.value);
+        this.noteShown(k, entry.value);
+      }
     }
     // An announcement the read behind this capture was issued after, on a node that read
     // covered (`nodes`; absent = the whole device), is carried by the rebuilt snapshot. One
@@ -1030,6 +1059,7 @@ export class LiveSync {
     // addresses against ~800, and a name notify only fires when someone renames, so
     // the steady-state cost is nil.
     this.nameIndex.clear();
+    this.nameKeysOf.clear();
     for (const node of model.nodes) {
       const nc = nameControl(model, node.id);
       if (!nc) continue;
@@ -1037,6 +1067,10 @@ export class LiveSync {
         addrs.push([nc.param, 0, y]);
         this.nameIndex.set(addrKey(nc.param, 0, y), node.id);
       }
+      this.nameKeysOf.set(
+        node.id,
+        nc.instances.map((y) => `${nc.param}:${y}`),
+      );
     }
     // The string writes that ARE a catalog row — the SSMCS preset — join it too. Without
     // this they were in no list at all rather than merely unsubscribed: this method is what
@@ -1117,7 +1151,28 @@ export class LiveSync {
   noteDirectName(paramId: number, y: number, value: string): void {
     const k = `${paramId}:${y}`;
     this.nameSnapshot.set(k, value);
-    this.nameJournal.set(k, { value, at: ++this.directSeq });
+    this.noteShown(k, value);
+    this.nameJournal.set(k, { value, at: ++this.directSeq, tick: nameTick() });
+  }
+
+  /** A rename the unit announced at `k`, which the plan takes for the node (`main.ts` applyName,
+   *  bounded as every name entering it is): the name the plan now shows at each of the node's
+   *  addresses, so no address of it reads as edited. */
+  private noteShown(k: string, value: string): void {
+    const node = [...this.nameKeysOf].find(([, keys]) => keys.includes(k))?.[0];
+    for (const key of node === undefined ? [k] : this.nameKeysOf.get(node)!)
+      this.nameShown.set(key, normalizeNodeName(value));
+  }
+
+  /** Whether a name write is to go out with `value`, built from the plan's name `shown` for its node:
+   *  where the unit's value differs, and — for a node's name — once the plan's name was edited since
+   *  the record was confirmed. */
+  private nameWanted(w: NameWrite, value: string, shown: string | undefined): boolean {
+    const k = nameKey(w);
+    if (this.nameSnapshot.get(k) === value) return false;
+    if (w.name !== undefined || w.node === undefined) return true;
+    const confirmed = this.nameShown.get(k);
+    return confirmed === undefined || confirmed !== (shown ?? "");
   }
 
   private async flush(): Promise<void> {
@@ -1395,8 +1450,17 @@ export class LiveSync {
       // list carrying a string the plan has stopped holding. Rarer than a value — only a
       // readback can bring a device-side name in — and never yet caught in the harness, but
       // it is one structure, so it gets one rule.
+      // Each write's value with the plan's name for its node it was built from, which is what the
+      // record takes once the write lands.
+      const namesNow = (): Map<string, { value: string; shown: string | undefined }> =>
+        new Map(
+          planToNameWrites(model, plan).map((n) => [
+            nameKey(n),
+            { value: n.value, shown: n.node === undefined ? undefined : plan.nodeNames[n.node] },
+          ]),
+        );
       let namesAt = this.snapshotEpoch;
-      let freshNames: Map<string, string> | null = null;
+      let freshNames = namesNow();
       for (const w of planToNameWrites(model, plan)) {
         if (this.held()) {
           stoppedByLock();
@@ -1405,11 +1469,12 @@ export class LiveSync {
         const k = nameKey(w);
         if (this.snapshotEpoch !== namesAt) {
           namesAt = this.snapshotEpoch;
-          freshNames = new Map(planToNameWrites(model, plan).map((n) => [nameKey(n), n.value]));
+          freshNames = namesNow();
         }
-        const value = freshNames ? freshNames.get(k) : w.value;
-        if (value === undefined) continue;
-        if (this.nameSnapshot.get(k) === value) continue;
+        const entry = freshNames.get(k);
+        if (entry === undefined) continue;
+        const { value, shown } = entry;
+        if (!this.nameWanted(w, value, shown)) continue;
         if (nameHead(w) && unwatched()) {
           this.pending = true;
           continue;
@@ -1430,6 +1495,7 @@ export class LiveSync {
         }
         if (this.sessionGen !== gen) return;
         this.nameSnapshot.set(k, value);
+        if (shown !== undefined) this.nameShown.set(k, shown);
         // A rename on the unit the journal holds for this address is one this write replaced.
         this.nameJournal.delete(k);
         this.notePending(this.pendingNames, k, value);

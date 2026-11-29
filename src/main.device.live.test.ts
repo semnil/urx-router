@@ -1383,51 +1383,59 @@ describe("the live session", () => {
   });
 });
 
-// The starting read hands Live sync the names as the unit held them, beside the plan's copy: a name
-// longer than the unit's eight characters is cut on its way into the plan, so a record taken from
-// the plan counted a unit still holding the long name as already given the cut one.
-describe("a name the unit holds past the plan's bound", () => {
-  it("is settled on the form this app sends by the session's first send", SLOW, async () => {
-    const nc = nameControl(getModel("URX44V"), "ch1")!;
+// The starting read and each reconcile hand Live sync the names as the unit held them, at each
+// address, beside the plan's one name per node: a name goes out once it is edited, and only to an
+// address that holds another, so a name the unit holds in another form — longer than eight
+// characters, a bus's two sides apart — is the unit's until then.
+describe("a name the unit holds in another form than the plan's", () => {
+  const model44 = getModel("URX44V");
+  const ch1 = nameControl(model44, "ch1")!;
+  const mix1 = nameControl(model44, "bus.mix1")!;
+  const unitNames = (names: Record<string, string>) => (a: Record<string, unknown>) =>
+    names[`${a.paramId}:${a.y}`] ?? "";
+  const rename = (node: string, name: string): void => {
+    selectNode(node);
+    const field = row(t().inspector.name).querySelector<HTMLInputElement>('input[type="text"]')!;
+    field.value = name;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  it("is not rewritten by a send for something else", SLOW, async () => {
     const shell = await bootDevice({
-      vd_get_str: (a: Record<string, unknown>) => (a.paramId === nc.param && a.y === 0 ? "123456789" : ""),
+      vd_get_str: unitNames({
+        [`${ch1.param}:0`]: "123456789",
+        [`${mix1.param}:${mix1.instances[0]}`]: "MixL",
+        [`${mix1.param}:${mix1.instances[1]}`]: "MixR",
+      }),
     });
     $("btn-live").click();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
 
     turnOscOn();
-    await vi.waitFor(() => expect(nameWriteLog(shell)).toContainEqual({ paramId: nc.param, y: 0, value: "12345678" }), {
-      timeout: 25_000,
-    });
+    await wroteToDevice(shell, 1); // the edit reached the unit
+    await quiet(shell);
+    expect(nameWriteLog(shell)).toEqual([]);
   });
 
-  it("is settled the same way after the reconcile that read it", SLOW, async () => {
-    const nc = nameControl(getModel("URX44V"), "ch1")!;
-    let renamedOnUnit = false;
+  it("is sent once it is edited, to each address that holds another", SLOW, async () => {
     const shell = await bootDevice({
-      vd_get_str: (a: Record<string, unknown>) =>
-        renamedOnUnit && a.paramId === nc.param && a.y === 0 ? "123456789" : "",
+      vd_get_str: unitNames({
+        [`${mix1.param}:${mix1.instances[0]}`]: "Main",
+        [`${mix1.param}:${mix1.instances[1]}`]: "MixR",
+      }),
     });
     $("btn-live").click();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
 
-    renamedOnUnit = true;
-    // A scoped parameter: its notify makes the follow re-read the node, names included.
-    notifyChannel(shell).onmessage([{ param_id: PARAMS.HPF_FREQ.id, x: 0, y: 0, value: 40 }]);
-    await shell.delivered();
-    selectNode("ch1");
+    rename("bus.mix1", "Bus");
     await vi.waitFor(
-      () => {
-        selectNode("ch1");
-        expect($("inspector").querySelector<HTMLInputElement>('input[type="text"]')?.value).toBe("12345678");
-      },
-      { timeout: 25_000, interval: 50 },
+      () =>
+        expect(nameWriteLog(shell)).toEqual([
+          { paramId: mix1.param, y: mix1.instances[0], value: "Bus" },
+          { paramId: mix1.param, y: mix1.instances[1], value: "Bus" },
+        ]),
+      { timeout: 25_000 },
     );
-
-    turnOscOn();
-    await vi.waitFor(() => expect(nameWriteLog(shell)).toContainEqual({ paramId: nc.param, y: 0, value: "12345678" }), {
-      timeout: 25_000,
-    });
   });
 });
 
