@@ -1261,8 +1261,10 @@ controls"), as the input stage is:
   `NameWrite.setting`), addressed by the channel number the package names a mixer channel node with (`channelOf`
   in `input-targets.ts`), and goes out with the package's `writeSetting` (`device-write.ts`). The router bounds a
   value first — a fader below its lowest level is -∞ and one above +10 dB is +10 dB, a pan is held to ±63, a Rec
-  Point or a PAN/BAL off the channel's menu takes the router's default, and a name is cut to the unit's eight
-  characters with its trailing spaces dropped — and the package decides the rest: a fader on its 0.01 dB grid and a
+  Point or a PAN/BAL off the channel's menu takes the router's default, and a name loses the control characters the
+  package refuses (the C0 controls, tab, newline and carriage return included, DEL and the C1 controls) and is then
+  cut to the unit's eight characters with its trailing spaces dropped (`channelNameForUnit` in `plan.ts`) — and the
+  package decides the rest: a fader on its 0.01 dB grid and a
   pan on whole steps, a tie rounding down. A mono pair's Signal Type is written once, at the pair's primary: that
   one write links or unlinks the whole pair, the unit setting the partner's with it (measured on the URX44V's two
   pairs and the URX22's; the URX44 is taken to behave as the URX44V). A bus's colour and name still go out as

@@ -843,6 +843,18 @@ export function stripXmlInvalid(text: string): string {
   return text.replace(XML_INVALID_CHARS, "");
 }
 
+/** The code points the control package refuses in a channel's name: the C0 controls (tab, newline
+ *  and carriage return included), DEL and the C1 controls, and a surrogate with no partner. */
+const NAME_REFUSED_CHARS =
+  /[\u0000-\u001F\u007F-\u009F]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** A mixer channel's name as it is sent to the unit through the control package: without the code
+ *  points the package refuses, then `normalizeNodeName` (cut to the field width, trailing padding
+ *  dropped), so the name the unit gets is the longest it can take. */
+export function channelNameForUnit(name: string): string {
+  return normalizeNodeName(name.replace(NAME_REFUSED_CHARS, ""));
+}
+
 /** A node name as a document load keeps it: `normalizeNodeName` of the name without the code
  *  points an export cannot carry. A name read from the unit takes `normalizeNodeName` alone, so
  *  no write rewrites the unit's own name for that. */

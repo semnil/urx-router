@@ -22,7 +22,13 @@ import type {
   SsmcsBand,
   SsmcsParams,
 } from "../plan";
-import { incomingConnection, normalizeNodeName, SEND_LEVEL_UNNAMED_DB, SSMCS_INITIAL } from "../plan";
+import {
+  channelNameForUnit,
+  incomingConnection,
+  normalizeNodeName,
+  SEND_LEVEL_UNNAMED_DB,
+  SSMCS_INITIAL,
+} from "../plan";
 import type { JackSide, NodeParams } from "../plan";
 import { connParamContestKey, nodeColorContestKey, nodeParamContestPath } from "../plan-history";
 import type { ParamRangeProblem } from "../plan-validate";
@@ -3480,8 +3486,10 @@ export function planToNameWrites(model: DeviceModel, plan: Plan): NameWrite[] {
     const channel = channelOf(node.id);
     const setting: PackageSetting | undefined =
       channel === undefined ? undefined : { model: model.id, id: "channel.name", target: { channel } };
+    // A channel's name also goes without the control characters the package refuses.
+    const value = setting ? channelNameForUnit(name) : normalizeNodeName(name);
     for (const y of nc.instances)
-      out.push({ param: nc.param, y, value: normalizeNodeName(name), node: node.id, ...(setting ? { setting } : {}) });
+      out.push({ param: nc.param, y, value, node: node.id, ...(setting ? { setting } : {}) });
   }
   // SSMCS Sweet Spot Data preset (param 91): a 4-digit zero-padded string, so it
   // rides this string-write path. MONO IN channels in SSMCS mode that carry an

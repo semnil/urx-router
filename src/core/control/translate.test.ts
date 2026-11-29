@@ -1768,6 +1768,18 @@ describe("CH SETTING name", () => {
     ]);
   });
 
+  // The control package refuses a control character in a channel's name, so the router drops them
+  // first and cuts what is left; a bus's name, which goes out on the string path, keeps them.
+  it("sends a channel's name without the control characters the package refuses, then cut", () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    plan.nodeNames.ch1 = "Vo\tcal\u007f \u0085Lead";
+    plan.nodeNames["bus.mix1"] = "Mix\tA";
+    const writes = planToNameWrites(model, plan);
+    expect(writes.find((w) => w.node === "ch1")?.value).toBe("Vocal Le");
+    expect(writes.find((w) => w.node === "bus.mix1")?.value).toBe("Mix\tA");
+  });
+
   it("does not write names for unnamed or non-nameable nodes", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
