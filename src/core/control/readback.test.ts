@@ -15,15 +15,7 @@ vi.mock("./device-read", async (importOriginal) =>
 vi.mock("../platform", () => ({ vdGet: vi.fn(), vdGetStr: vi.fn() }));
 
 import { vdGet, vdGetStr } from "../platform";
-import {
-  COLOR_OFF,
-  COLOR_PALETTE,
-  D_GAIN_SOURCES,
-  MIC_LINE_JACK_BASE,
-  PARAMS,
-  PORT_REF_PARAM_IDS as PORT_REF_PARAMS,
-  silentKey,
-} from "./params";
+import { COLOR_OFF, COLOR_PALETTE, D_GAIN_SOURCES, MIC_LINE_JACK_BASE, PARAMS, silentKey } from "./params";
 import { fxEffectTypes, fxParams } from "./fx-effect";
 import { defaultPlan } from "../../models/initial-state";
 import { applyDeviceState, applySilentState, applySourceState, formatReadbackReport, heldByHold } from "./readback";
@@ -32,15 +24,9 @@ import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
 import { addrKey, insertFxControl, planToCommands } from "./translate";
 import { insertFxReadableSlots } from "./insert-fx-effect";
+import { unwrittenRaw } from "./device-io.test-util";
 
 const model = getModel("URX44V");
-
-// param_ids whose encoding is a port-ref (the catalog's canonical set). An address
-// the emit pass never wrote must read back as the broker's "nothing selected"
-// sentinel (0xffffffff), so the readback decodes it to null and leaves/clears the
-// wire instead of decoding raw 0 into a real port (which would wrongly fabricate a
-// routing wire — the stereo-source 209/210 and SD-rec 736 among them).
-const PORT_REF_NONE = 0xffffffff;
 
 // Build the device's "current state" table from what emit would write for a plan,
 // so vdGet returns exactly the values planToCommands produced. This is the heart
@@ -56,7 +42,7 @@ function mockVdGetFrom(table: Map<string, number>): void {
   vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
     const hit = table.get(`${paramId}:${x}:${y}`);
     if (hit !== undefined) return Promise.resolve(hit);
-    return Promise.resolve(PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0);
+    return Promise.resolve(unwrittenRaw(paramId));
   });
 }
 
@@ -334,7 +320,7 @@ describe("applyDeviceState round-trip", () => {
       if (paramId === PARAMS.HI_Z.id) return Promise.resolve(y === 2 ? 1 : 0);
       if (paramId === 12) return Promise.resolve(100 * (3 + y));
       if (Object.values(D_GAIN_SOURCES).some((a) => a.id === paramId)) return Promise.resolve(paramId * 100);
-      return Promise.resolve(PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0);
+      return Promise.resolve(unwrittenRaw(paramId));
     });
     const target = emptyPlan("URX44V");
     const result = await applyDeviceState(model, target);
@@ -385,9 +371,7 @@ describe("applyDeviceState round-trip", () => {
   it("names the guess a failed input-stage read rests on", async () => {
     const m44 = getModel("URX44");
     vi.mocked(vdGet).mockImplementation((id: number, _x: number, y: number) =>
-      id === PARAMS.HA_GAIN.id && y === 1
-        ? Promise.reject(new Error("timeout"))
-        : Promise.resolve(PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : 0),
+      id === PARAMS.HA_GAIN.id && y === 1 ? Promise.reject(new Error("timeout")) : Promise.resolve(unwrittenRaw(id)),
     );
     const result = await applyDeviceState(m44, emptyPlan("URX44"));
     const label = m44.nodes.find((n) => n.id === "in.micline_1_2")!.label;
@@ -838,7 +822,7 @@ describe("applyDeviceState and STREAMING's source list", () => {
       vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
         if (paramId === id) return Promise.reject(new Error("read timeout"));
         const hit = table.get(`${paramId}:${x}:${y}`);
-        return Promise.resolve(hit ?? (PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0));
+        return Promise.resolve(hit ?? unwrittenRaw(paramId));
       });
     };
     failing(PARAMS.STREAM_SRC_R.id);
@@ -1221,7 +1205,7 @@ describe("applyDeviceState write overlay", () => {
         for (const k of [...table.keys()]) if (k.startsWith("693:")) table.set(k, 222);
       }
       const hit = table.get(`${paramId}:${x}:${y}`);
-      return Promise.resolve(hit ?? (PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0));
+      return Promise.resolve(hit ?? unwrittenRaw(paramId));
     });
 
     const r = await read(plan, announced(selector, 1792));
@@ -1361,7 +1345,7 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
       const table = deviceTableFor(richPlan());
       const hit = table.get(`${paramId}:${_x}:${_y}`);
       if (hit !== undefined) return Promise.resolve(hit);
-      return Promise.resolve(PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0);
+      return Promise.resolve(unwrittenRaw(paramId));
     });
 
     const target = emptyPlan("URX44V");
@@ -1389,7 +1373,7 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
       const table = deviceTableFor(richPlan());
       const hit = table.get(`${paramId}:${_x}:${y}`);
       if (hit !== undefined) return Promise.resolve(hit);
-      return Promise.resolve(PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0);
+      return Promise.resolve(unwrittenRaw(paramId));
     });
 
     const target = emptyPlan("URX44V");
@@ -1415,7 +1399,7 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
       const table = deviceTableFor(richPlan());
       const hit = table.get(`${paramId}:${_x}:${y}`);
       if (hit !== undefined) return Promise.resolve(hit);
-      return Promise.resolve(PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0);
+      return Promise.resolve(unwrittenRaw(paramId));
     });
 
     const target = emptyPlan("URX44V");
@@ -1714,7 +1698,7 @@ describe("applySilentState", () => {
     const table = deviceTableFor(plan);
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       seen.push(`${paramId}:${x}:${y}`);
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     await applySilentState(model, plan, undefined, undefined, undefined, scope);
     return seen;
@@ -2029,7 +2013,7 @@ describe("applySilentState", () => {
         flips--;
         table.set("679:0:0", delay.value); // the panel, mid-read
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await applySilentState(model, plan);
 
@@ -2069,7 +2053,7 @@ describe("applySilentState", () => {
         returned = true;
         for (const [k, v] of snapshot) if (k.startsWith("679:") || k.startsWith("681:")) table.set(k, v);
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const plan = structuredClone(sentPlan);
     const r = await applySilentState(model, plan, undefined, undefined, sent);
@@ -2093,7 +2077,7 @@ describe("applySilentState", () => {
     // so neither attempt's values belong to the type the one behind them ended on.
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       if (paramId === 679) return Promise.resolve(types[i++ % types.length]);
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await applySilentState(model, plan);
 
@@ -2122,7 +2106,7 @@ describe("applySilentState", () => {
         flips--;
         table.set("679:0:0", delay.value); // the panel, inside the first attempt
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await applySilentState(model, plan);
 
@@ -2144,7 +2128,7 @@ describe("applySilentState", () => {
     let i = 0;
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       if (paramId === 679) return Promise.resolve(types[i++ % types.length]);
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await applySilentState(model, plan);
 
@@ -2229,7 +2213,7 @@ describe("applySilentState", () => {
         contaminated--;
         return Promise.resolve(DURING);
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await read(plan);
 
@@ -2261,7 +2245,7 @@ describe("applySilentState", () => {
         arrayReads++;
         if (arrayReads > perPass && arrayReads <= perPass * 2) return Promise.resolve(DURING);
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await read(plan);
 
@@ -2289,7 +2273,7 @@ describe("applySilentState", () => {
         contaminated--;
         return Promise.resolve(DURING);
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await read(plan);
 
@@ -2389,7 +2373,7 @@ describe("applySilentState", () => {
     const table = deviceTableFor(plan);
     vi.mocked(vdGet).mockImplementation((id: number, x: number, y: number) => {
       if (id === paramId && (instance === null || y === instance)) throw new Error("device-lost");
-      return Promise.resolve(table.get(`${id}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id));
     });
 
     const r = await applySilentState(model, plan);
@@ -2414,8 +2398,7 @@ describe("applySourceState and the input stage", () => {
     const table = deviceTableFor(plan);
     table.set(`${PARAMS.HA_GAIN.id}:0:0`, 7100);
     const source = {
-      get: async (paramId: number, x: number, y: number) =>
-        table.get(`${paramId}:${x}:${y}`) ?? (PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0),
+      get: async (paramId: number, x: number, y: number) => table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId),
       getStr: async () => "",
     };
 

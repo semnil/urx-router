@@ -319,6 +319,9 @@ function packageFailureOf(error: unknown): Record<string, unknown> {
   };
 }
 
+/** Marks a `vd_package_request` built here, which a shell rebinds to its own table (`tauriShell`). */
+const PACKAGE_CALLS = Symbol("package calls");
+
 /** The control package's commands, answered from the table `of` returns: a request is that table's
  *  `vd_set` or `vd_get` at the same address, as the shell's K34 record; every other call succeeds. */
 function packageCommands(of: () => Record<string, unknown>): Record<string, unknown> {
@@ -327,22 +330,25 @@ function packageCommands(of: () => Record<string, unknown>): Record<string, unkn
     return typeof answer === "function" ? (answer as (a: Record<string, unknown>) => unknown)(args) : answer;
   };
   return {
-    vd_package_request: async (a: Record<string, unknown>) => {
-      const address = { paramId: a.paramId, x: Number(a.x), y: Number(a.y) };
-      try {
-        if (a.method === "setNumeric") {
-          await call("vd_set", { ...address, value: Number(a.value) });
-          return { record: { kind: "success", value: null, evidence: { state: "accepted" } } };
+    vd_package_request: Object.assign(
+      async (a: Record<string, unknown>) => {
+        const address = { paramId: a.paramId, x: Number(a.x), y: Number(a.y) };
+        try {
+          if (a.method === "setNumeric") {
+            await call("vd_set", { ...address, value: Number(a.value) });
+            return { record: { kind: "success", value: null, evidence: { state: "accepted" } } };
+          }
+          if (a.method === "getNumeric") {
+            const value = await call("vd_get", address);
+            return { record: { kind: "success", value: String(value), evidence: { state: "read" } } };
+          }
+        } catch (error) {
+          return { record: packageFailureOf(error) };
         }
-        if (a.method === "getNumeric") {
-          const value = await call("vd_get", address);
-          return { record: { kind: "success", value: String(value), evidence: { state: "read" } } };
-        }
-      } catch (error) {
-        return { record: packageFailureOf(error) };
-      }
-      throw new Error(`this stub answers no package ${String(a.method)}`);
-    },
+        throw new Error(`this stub answers no package ${String(a.method)}`);
+      },
+      { [PACKAGE_CALLS]: true },
+    ),
     vd_package_adopt: true,
     vd_package_fail_delivery: true,
     vd_package_terminate: true,
@@ -399,6 +405,11 @@ let epoch = 0;
  */
 export function tauriShell(commands: Record<string, unknown> = {}): TauriShell {
   const table: Record<string, unknown> = { ...BASE_COMMANDS, ...commands };
+  // The control package's requests answer from this shell's own vd_get / vd_set, so an answer a
+  // case sets while it runs (`answer`) reaches a package read or write as it reaches a direct one.
+  const request = table.vd_package_request as Record<symbol, unknown> | undefined;
+  if (typeof request === "function" && request[PACKAGE_CALLS])
+    table.vd_package_request = packageCommands(() => table).vd_package_request;
   const guard = (commands as Record<symbol, unknown>)[GUARD] as ((v: unknown) => unknown) | undefined;
   const once = new Map<string, unknown>();
   const invokes: string[] = [];
