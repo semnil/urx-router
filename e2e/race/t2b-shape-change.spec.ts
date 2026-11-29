@@ -50,7 +50,7 @@ import { chooseOption } from "../choose-option";
 // is a timing verdict — every assertion is about which IPC happened, in what order,
 // and against which registered address set.
 
-/** SIGNAL_TYPE (23) is written to BOTH channels of the MONO IN pair. */
+/** SIGNAL_TYPE (23) is written once, at the MONO IN pair's primary; the partner's index is the unit's to set. */
 const CH1_SIGNAL_TYPE = "23:0:0";
 const CH2_SIGNAL_TYPE = "23:0:1";
 /** PAN_BAL (891) lives on the pair's PRIMARY channel alone. */
