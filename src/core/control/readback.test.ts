@@ -25,7 +25,7 @@ import type { PendingWrites } from "./settle";
 import { addrKey, insertFxControl, planToCommands } from "./translate";
 import { insertFxReadableSlots } from "./insert-fx-effect";
 import { unwrittenRaw } from "./device-io.test-util";
-import { deviceReadName } from "./device-read";
+import { deviceReadHeldName } from "./device-read";
 import { LEVEL_OFF_DB, VD_LEVEL_OFF } from "./vd";
 
 const model = getModel("URX44V");
@@ -962,13 +962,13 @@ describe("applyDeviceState write overlay", () => {
     const cmd = oneKnobCommand(source);
     mockVdGetFrom(staleTable(source, cmd));
     vi.mocked(vdGetStr).mockResolvedValue("Vox");
-    const before = vi.mocked(deviceReadName).mock.calls.length;
+    const before = vi.mocked(deviceReadHeldName).mock.calls.length;
 
     const target = emptyPlan("URX44V");
     await applyDeviceState(model, target, undefined, new Set(["ch1"]), announced(cmd, 1));
 
     expect(target.nodeNames.ch1).toBe("Vox");
-    expect(vi.mocked(deviceReadName).mock.calls.length - before).toBe(1);
+    expect(vi.mocked(deviceReadHeldName).mock.calls.length - before).toBe(1);
     expect(wasRead(cmd)).toBe(false);
   });
 
@@ -1549,6 +1549,30 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
   // length only after a save and reload. Bounding it here also lets the next converge
   // settle the device on the same string instead of diffing forever against a name
   // the emit would cut.
+  // The plan holds a name under its bound; what the unit held is kept beside it, exactly, for the
+  // self-test's restore and Live sync's record — blank names and a preset included.
+  it("keeps every name it read as the unit held it, beside the plan's bounded copy", async () => {
+    mockVdGetFrom(new Map());
+    const held: Record<number, string> = { 0: "12345678901", 1: "   ", 2: "Vox\t" };
+    vi.mocked(vdGetStr).mockImplementation((paramId: number, _x: number, y: number) =>
+      Promise.resolve(paramId === 18 ? (held[y] ?? "") : ""),
+    );
+    vi.mocked(deviceReadHeldName).mockImplementationOnce(async (_setting, paramId, y) =>
+      paramId === 18 && y === 0 ? null : (held[y] ?? ""),
+    );
+
+    const plan = emptyPlan("URX44V");
+    const r = await applyDeviceState(model, plan);
+
+    expect(r.heldNames?.get("ch1")).toBeNull();
+    expect(r.heldNames?.get("ch2")).toBe("   ");
+    expect(r.heldNames?.get("ch3")).toBe("Vox\t");
+    expect(r.heldNames?.get("bus.mix1")).toBe("");
+    expect(plan.nodeNames.ch1).toBeUndefined();
+    expect(plan.nodeNames.ch2).toBeUndefined();
+    expect(plan.nodeNames.ch3).toBe("Vox");
+  });
+
   it("cuts a device name longer than the unit's own screen can produce", async () => {
     mockVdGetFrom(new Map());
     vi.mocked(vdGetStr).mockImplementation((paramId: number, _x: number, y: number) =>

@@ -46,7 +46,7 @@ import {
   vdSetStr,
 } from "../platform";
 import type { ParamUpdate } from "../platform";
-import { deviceRead, deviceReadName } from "./device-read";
+import { deviceRead, deviceReadHeldName, deviceReadName } from "./device-read";
 import { deviceWrite } from "./device-write";
 import {
   auditUnverified,
@@ -1134,18 +1134,21 @@ describe("runSelfTest", () => {
   // without the control characters the package refuses, so a name holding one was replaced with
   // its stripped form — on a name nothing in the run had moved — under a verdict that said the
   // unit was restored.
-  function heldNamesFixture(moveOnLink: boolean) {
+  // `start` is what the unit holds when the run begins, `moved` what linking a pair leaves there; a
+  // null is a channel the unit names with a preset, which only the package's read can tell.
+  function heldNamesFixture(start: Record<string, string | null>, moved: Record<string, string | null> = {}) {
     installMockDevice(populatedPlan());
     const at = (id: string): string => {
       const nc = nameControl(model, id)!;
       return `${nc.param}:${nc.instances[0]}`;
     };
-    const strings = new Map<string, string>([
-      [at("ch1"), "A\tB"],
-      [at("ch3"), "Vox"],
-    ]);
+    const strings = new Map<string, string | null>(Object.entries(start).map(([id, name]) => [at(id), name]));
     const nameWrites: string[] = [];
     vi.mocked(vdGetStr).mockImplementation((id, _x, y) => Promise.resolve(strings.get(`${id}:${y}`) ?? ""));
+    vi.mocked(deviceReadHeldName).mockImplementation((_setting, id, y) => {
+      const k = `${id}:${y}`;
+      return Promise.resolve(strings.has(k) ? strings.get(k)! : "");
+    });
     vi.mocked(vdSetStr).mockImplementation((id, _x, y, v) => {
       nameWrites.push(`${id}:${y}=${JSON.stringify(v)}`);
       strings.set(`${id}:${y}`, v);
@@ -1154,16 +1157,17 @@ describe("runSelfTest", () => {
     const inner = vi.mocked(vdSet).getMockImplementation()!;
     vi.mocked(vdSet).mockImplementation(async (id, x, y, v) => {
       await inner(id, x, y, v);
-      if (moveOnLink && id === PARAMS.SIGNAL_TYPE.id && v === 1) {
-        strings.set(at("ch1"), "moved");
-        strings.set(at("ch3"), "moved");
-      }
+      if (id === PARAMS.SIGNAL_TYPE.id && v === 1)
+        for (const [node, name] of Object.entries(moved)) strings.set(at(node), name);
     });
     return { strings, nameWrites, at };
   }
+  const CONTROL_CHAR_START = { ch1: "A\tB", ch3: "Vox" };
+  const restoreLine = (at: string, held: string): string =>
+    `restore ${at.replace(":", ":0:")}: still differs from ${held}, which this app cannot send`;
 
   it("leaves a held name nothing moved as the unit holds it", async () => {
-    const { strings, nameWrites, at } = heldNamesFixture(false);
+    const { strings, nameWrites, at } = heldNamesFixture(CONTROL_CHAR_START);
 
     const report = await runSelfTest(model, 0);
 
@@ -1175,24 +1179,27 @@ describe("runSelfTest", () => {
   // Every read of a mixer channel's name in the run goes through the control package — the
   // second read of the side a strip does not use included, which read it as a raw string.
   it("reads every channel name through the control package, the unused side's included", async () => {
-    const { at } = heldNamesFixture(false);
-    const before = vi.mocked(deviceReadName).mock.calls.length;
+    const { at } = heldNamesFixture(CONTROL_CHAR_START);
+    const before = [deviceReadName, deviceReadHeldName].map((f) => vi.mocked(f).mock.calls.length);
 
     await runSelfTest(model, 0);
 
     const [param, y] = at("ch1").split(":").map(Number);
+    const here = ([, id, yy]: readonly unknown[]): boolean => id === param && yy === y;
+    const [asText, asHeld] = [deviceReadName, deviceReadHeldName].map(
+      (f, i) => vi.mocked(f).mock.calls.slice(before[i]).filter(here).length,
+    );
+    // The capture, the unused side's read and the restore's two comparisons read it as the unit
+    // holds it.
+    expect(asHeld).toBeGreaterThanOrEqual(4);
+    // The fake's held read answers on its own; its text read is the one that goes through the raw
+    // string read. Any other raw read of the address is one around the package.
     const raw = vi.mocked(vdGetStr).mock.calls.filter(([id, , yy]) => id === param && yy === y).length;
-    const viaPackage = vi
-      .mocked(deviceReadName)
-      .mock.calls.slice(before)
-      .filter(([, id, yy]) => id === param && yy === y).length;
-    // The capture, the unused side's read and the restore's two diffs.
-    expect(viaPackage).toBeGreaterThanOrEqual(4);
-    expect(raw).toBe(viaPackage);
+    expect(raw).toBe(asText);
   });
 
   it("puts back a moved name as it was held, and counts one it cannot send as not put back", async () => {
-    const { strings, nameWrites, at } = heldNamesFixture(true);
+    const { strings, nameWrites, at } = heldNamesFixture(CONTROL_CHAR_START, { ch1: "moved", ch3: "moved" });
 
     const report = await runSelfTest(model, 0);
 
@@ -1203,15 +1210,37 @@ describe("runSelfTest", () => {
     expect(nameWrites).toEqual([`${at("ch3")}="Vox"`]);
     expect(strings.get(at("ch1"))).toBe("moved");
     expect(report.restored).toBe(false);
-    expect(report.errors).toContain(
-      `restore ${at("ch1").replace(":", ":0:")}: still differs from "A\\tB", which this app cannot send`,
+    expect(report.errors).toContain(restoreLine(at("ch1"), '"A\\tB"'));
+  });
+
+  // Every name the capture read is compared, the blank ones included — the plan holds those as no
+  // name, so a comparison built from the plan left them out — and exactly: a blank or a tab that
+  // went is a difference, since the unit keeps a name as written. Only a name this app sends as it
+  // was goes back; a preset is none.
+  it("compares every name the capture read exactly, blank and preset ones included", async () => {
+    const { strings, nameWrites, at } = heldNamesFixture(
+      { ch1: "", ch2: "   ", ch3: "        X", ch4: "Vox\t", ch_5_6: null },
+      { ch1: "Moved", ch2: "Moved", ch3: "Moved", ch4: "Vox", ch_5_6: "Moved" },
     );
+
+    const report = await runSelfTest(model, 0);
+
+    expect(nameWrites).toEqual([`${at("ch1")}=""`]);
+    expect(strings.get(at("ch1"))).toBe("");
+    expect(report.restored).toBe(false);
+    for (const [id, held] of [
+      ["ch2", '"   "'],
+      ["ch3", '"        X"'],
+      ["ch4", '"Vox\\t"'],
+      ["ch_5_6", "the unit's preset name"],
+    ] as const)
+      expect(report.errors, id).toContain(restoreLine(at(id), held));
   });
 
   // A restore taken after the run — an interrupted one's — puts back the same names: what the
   // capture held travels with what the restore needs.
   it("puts back the held names in a restore taken after the run", async () => {
-    const { strings, nameWrites, at } = heldNamesFixture(false);
+    const { strings, nameWrites, at } = heldNamesFixture(CONTROL_CHAR_START);
     const kept: PendingRestore = {
       model: model.id,
       original: { ...populatedPlan(), nodeNames: { ch1: "A\tB", ch3: "Vox" } },
@@ -1232,9 +1261,7 @@ describe("runSelfTest", () => {
     expect(nameWrites).toEqual([`${at("ch3")}="Vox"`]);
     expect(strings.get(at("ch1"))).toBe("moved");
     expect(restore.restored).toBe(false);
-    expect(restore.errors).toContain(
-      `restore ${at("ch1").replace(":", ":0:")}: still differs from "A\\tB", which this app cannot send`,
-    );
+    expect(restore.errors).toContain(restoreLine(at("ch1"), '"A\\tB"'));
   });
 
   // Two presets the sweep moved (CH1's and CH2's), with the restore's writes recorded in order.

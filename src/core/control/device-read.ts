@@ -39,16 +39,22 @@ const readHeldName = readSetting as unknown as (
   target: PackageSetting["target"],
 ) => Promise<{ value: { kind: "text"; text: string } | { kind: "preset"; presetIndex: string } }>;
 
-/** Reads a channel's name from the unit through the control package: its text, or "" where the unit
- *  names the channel with a preset (no name of the plan's own); `param`/`y` name it in a failure. */
-export async function deviceReadName(setting: PackageSetting, param: number, y: number): Promise<string> {
+/** Reads a channel's name from the unit through the control package as the unit holds it: its text,
+ *  or null where the unit names the channel with a preset; `param`/`y` name it in a failure. */
+export async function deviceReadHeldName(setting: PackageSetting, param: number, y: number): Promise<string | null> {
   const context = new OperationContext(packageTransport(), setting.model);
   try {
     const { value } = await readHeldName(context, setting.id, setting.target);
-    return value.kind === "text" ? value.text : "";
+    return value.kind === "text" ? value.text : null;
   } catch (error) {
     throw writeErrorOf(error, `${param}:0:${y}`);
   } finally {
     context.finish();
   }
+}
+
+/** Reads a channel's name from the unit through the control package: its text, or "" where the unit
+ *  names the channel with a preset (no name of the plan's own); `param`/`y` name it in a failure. */
+export async function deviceReadName(setting: PackageSetting, param: number, y: number): Promise<string> {
+  return (await deviceReadHeldName(setting, param, y)) ?? "";
 }

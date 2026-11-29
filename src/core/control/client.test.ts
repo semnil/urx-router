@@ -28,6 +28,7 @@ import {
   newConfirmLedger,
   compareNames,
   comparePlan,
+  diffHeldNames,
   diffNames,
   diffPlan,
   dryRun,
@@ -53,6 +54,7 @@ import {
   cmdAddr,
   planToCommands,
   planToNameWrites,
+  nameControl,
   sendControl,
   type NameWrite,
   type VdCommand,
@@ -68,6 +70,7 @@ const unwrittenRaw = (id: number): number =>
 import type { ParamSpec } from "./params";
 import { PORT_REF_NONE } from "./vd";
 import { writeSettle } from "./settle";
+import { deviceReadHeldName } from "./device-read";
 
 const model = getModel("URX44V");
 
@@ -1138,7 +1141,7 @@ describe("diffNames", () => {
     vi.mocked(vdGetStr).mockImplementation((param, _x, y) =>
       Promise.resolve(writes.find((w) => w.param === param && w.y === y)?.value ?? ""),
     );
-    expect(await diffNames(model, plan)).toEqual({ writes: [], errors: [], unwritable: [] });
+    expect(await diffNames(model, plan)).toEqual({ writes: [], errors: [] });
   });
 
   // The device pads a name out to its field width; a plan name that fits is not a
@@ -1200,44 +1203,76 @@ describe("diffNames", () => {
     expect(errors[0]).toBe(`name ${writes[0].param}:${writes[0].y}: link-down`);
   });
 
-  // What a restore puts back is the name the unit held, which is not always one this app can
-  // send: a channel's goes without the control characters the package refuses, and every name
-  // is cut to the unit's length on its way into the plan. Compared with what the plan would
-  // send, a name nothing touched read as a difference and was replaced with the sent form.
-  it("compares with the names the unit held, and leaves out a held name this app cannot send", async () => {
-    const plan = basePlan();
-    plan.nodeNames["ch1"] = "A\tB";
-    plan.nodeNames["ch2"] = "Vox";
-    plan.nodeNames["ch3"] = "ABCDEFGH";
-    const held = new Map([
-      ["ch1", "A\tB"],
-      ["ch2", "Vox   "],
-      ["ch3", "ABCDEFGHIJ"],
-    ]);
-    const writes = planToNameWrites(model, plan);
-    const of = (node: string): NameWrite => writes.find((w) => w.node === node)!;
-    const device = new Map<string, string>();
+  it("reads nothing for a plan that names no node", async () => {
+    expect(await diffNames(model, basePlan())).toEqual({ writes: [], errors: [] });
+    expect(vi.mocked(vdGetStr)).not.toHaveBeenCalled();
+  });
+});
+
+// What a restore puts back is the name the unit held, which is not always one this app can send: a
+// channel's goes without the control characters the package refuses, every name is cut to the
+// unit's eight characters with its trailing blanks dropped, and a preset is no string at all. The
+// unit keeps a name exactly as written, so the comparison is exact and so is the test of whether
+// a write can put the name back.
+describe("diffHeldNames", () => {
+  const held = new Map<string, string | null>([
+    ["ch1", "A\tB"],
+    ["ch2", "Vox"],
+    ["ch3", "ABCDEFGHIJ"],
+    ["ch4", "Vox\t"],
+    ["bus.mix1", "   "],
+    ["bus.mix2", ""],
+    ["ch_5_6", null],
+  ]);
+  const device = new Map<string, string | null>();
+  const nodeAt = new Map<string, string>();
+  for (const node of held.keys()) {
+    const nc = nameControl(model, node)!;
+    for (const y of nc.instances) nodeAt.set(`${nc.param}:${y}`, node);
+  }
+  beforeEach(() => {
     vi.mocked(vdGetStr).mockImplementation((param, _x, y) =>
-      Promise.resolve(device.get(writes.find((w) => w.param === param && w.y === y)!.node!) ?? ""),
+      Promise.resolve(device.get(nodeAt.get(`${param}:${y}`)!) ?? ""),
     );
-    // The unit still holds each name as it was: nothing to put back.
-    for (const [node, name] of held) device.set(node, name);
-    expect(await diffNames(model, plan, undefined, held)).toEqual({ writes: [], errors: [], unwritable: [] });
-    // Each moved: the one this app can send as it was is written, the others cannot be.
-    for (const node of held.keys()) device.set(node, "moved");
-    expect(await diffNames(model, plan, undefined, held)).toEqual({
-      writes: [of("ch2")],
-      errors: [],
-      unwritable: [of("ch1"), of("ch3")],
+    // A preset reads as null through the package; the raw string read has no such answer.
+    vi.mocked(deviceReadHeldName).mockImplementation((_setting, param, y) => {
+      const node = nodeAt.get(`${param}:${y}`)!;
+      return Promise.resolve(device.has(node) ? device.get(node)! : "");
     });
-    // Without what the unit held, the plan's form is what is compared, as a send compares it.
+  });
+  const nodesOf = (writes: readonly NameWrite[]): string[] => [...new Set(writes.map((w) => w.node!))];
+
+  it("puts nothing back where the unit still holds each name exactly", async () => {
     for (const [node, name] of held) device.set(node, name);
-    expect((await diffNames(model, plan)).writes).toEqual([of("ch1"), of("ch3")]);
+    expect(await diffHeldNames(model, held)).toEqual({ writes: [], errors: [], unwritable: [] });
   });
 
-  it("reads nothing for a plan that names no node", async () => {
-    expect(await diffNames(model, basePlan())).toEqual({ writes: [], errors: [], unwritable: [] });
-    expect(vi.mocked(vdGetStr)).not.toHaveBeenCalled();
+  it("writes back the names this app sends as they were, and leaves out the rest", async () => {
+    for (const node of held.keys()) device.set(node, "Moved");
+    const r = await diffHeldNames(model, held);
+    expect(r.errors).toEqual([]);
+    expect(nodesOf(r.writes)).toEqual(["ch2", "bus.mix2"]);
+    expect(r.writes.every((w) => w.value === held.get(w.node!))).toBe(true);
+    expect(nodesOf(r.unwritable.map((u) => u.write))).toEqual(["ch1", "ch3", "ch4", "bus.mix1", "ch_5_6"]);
+    expect(r.unwritable.map((u) => u.held)).toContain(null);
+  });
+
+  // A blank that went, or a trailing tab, is a difference: the unit does not pad names.
+  it("tells a lost trailing blank from the name it ended", async () => {
+    for (const [node, name] of held) device.set(node, name);
+    device.set("ch4", "Vox");
+    device.set("bus.mix1", "");
+    const r = await diffHeldNames(model, held);
+    expect(nodesOf(r.unwritable.map((u) => u.write))).toEqual(["ch4", "bus.mix1"]);
+    expect(r.writes).toEqual([]);
+  });
+
+  it("names the channel's name it could not read and goes on", async () => {
+    for (const [node, name] of held) device.set(node, name);
+    vi.mocked(deviceReadHeldName).mockRejectedValueOnce(new Error("timeout"));
+    const r = await diffHeldNames(model, held);
+    expect(r.errors).toHaveLength(1);
+    expect(r.errors[0]).toMatch(/^name \d+:\d+: timeout$/);
   });
 });
 

@@ -45,6 +45,11 @@ export async function readThroughVdGet(
     deviceReadName: vi.fn((_setting: Parameters<typeof actual.deviceReadName>[0], paramId: number, y: number) =>
       platform.vdGetStr(paramId, 0, y),
     ),
+    // The mocked platform holds names as strings, so no channel reads as named by a preset.
+    deviceReadHeldName: vi.fn(
+      (_setting: Parameters<typeof actual.deviceReadHeldName>[0], paramId: number, y: number): Promise<string | null> =>
+        platform.vdGetStr(paramId, 0, y),
+    ),
   };
 }
 

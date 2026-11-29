@@ -4,16 +4,18 @@
 // (Rust vd commands); this module sequences and reports the writes.
 
 import type { DeviceModel } from "../../models/types";
-import type { Plan } from "../plan";
+import { channelNameForUnit, normalizeNodeName, type Plan } from "../plan";
 import { refusedBeforeSending, vdGet, vdGetStr, vdSet, vdSetStr } from "../platform";
-import { deviceRead, deviceReadName } from "./device-read";
+import { deviceRead, deviceReadHeldName, deviceReadName } from "./device-read";
 import { deviceWrite, deviceWriteName } from "./device-write";
-import { encodeSetting } from "./package-setting";
+import { channelOf } from "./input-targets";
+import { encodeSetting, type PackageSetting } from "./package-setting";
 import { PARAMS } from "./params";
 import type { ParamSpec } from "./params";
 import {
   addrKey,
   cmdAddr,
+  nameControl,
   planToCommands,
   planToNameWrites,
   ssmcsInternalReadRefusal,
@@ -475,38 +477,73 @@ export interface NameOutcome {
  * analogue of diffPlan, so a name-only edit is counted and a matching name is
  * not re-sent. A read failure is reported and the write left out, matching
  * diffPlan: the caller aborts rather than writing over a name it could not read.
- *
- * With `held`, a node's name is compared with the one the unit held when it was read rather
- * than with the one the plan sends: what a restore puts back. Where the unit no longer holds
- * that name and the write would put a different one there — the held name has characters the
- * control package refuses, or is longer than the unit's length — the write goes in `unwritable`
- * instead: no name this app sends is the one that was there.
  */
 export async function diffNames(
   model: DeviceModel,
   plan: Plan,
   /** Stops the reads between two names, as the numeric diff's does. */
   signal?: AbortSignal,
-  /** The names the unit held, by node, as `ReadbackResult.heldNames` gives them. */
-  held?: ReadonlyMap<string, string>,
-): Promise<{ writes: NameWrite[]; errors: string[]; unwritable: NameWrite[] }> {
+): Promise<{ writes: NameWrite[]; errors: string[] }> {
   const writes: NameWrite[] = [];
   const errors: string[] = [];
-  const unwritable: NameWrite[] = [];
   for (const write of planToNameWrites(model, plan)) {
     signal?.throwIfAborted();
     try {
       const current = (await readName(write)).trimEnd();
-      const was = write.name === undefined && write.node !== undefined ? held?.get(write.node) : undefined;
-      const target = was === undefined ? write.value : was.trimEnd();
-      if (current === target) continue;
-      if (target === write.value) writes.push(write);
-      else unwritable.push(write);
+      if (current !== write.value) writes.push(write);
     } catch (e) {
       errors.push(`name ${write.param}:${write.y}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
   // A stop that came during the last read stops here too, before the caller acts on the diff.
+  signal?.throwIfAborted();
+  return { writes, errors };
+}
+
+/** A name a restore cannot put back: the write that would come nearest, and the name the unit held. */
+export interface UnwritableName {
+  readonly write: NameWrite;
+  /** The name as the unit held it, null for a channel it named with a preset. */
+  readonly held: string | null;
+}
+
+/**
+ * The node names a restore puts back: each name the unit held when it was read (`held`, by node, as
+ * `ReadbackResult.heldNames` gives them — blank ones and a channel named with a preset included),
+ * compared exactly with what the unit holds now. The unit keeps a name as it was written, trailing
+ * blanks and all, so one that differs is written back where this app sends that same string, and
+ * is `unwritable` otherwise: a preset, a control character the package refuses, a name longer than
+ * the unit's eight characters or ending in a blank, none of which this app sends as it was.
+ */
+export async function diffHeldNames(
+  model: DeviceModel,
+  held: ReadonlyMap<string, string | null>,
+  /** Stops the reads between two names, as the numeric diff's does. */
+  signal?: AbortSignal,
+): Promise<{ writes: NameWrite[]; errors: string[]; unwritable: UnwritableName[] }> {
+  const writes: NameWrite[] = [];
+  const errors: string[] = [];
+  const unwritable: UnwritableName[] = [];
+  for (const [node, was] of held) {
+    const nc = nameControl(model, node);
+    if (!nc) continue;
+    const channel = channelOf(node);
+    const setting: PackageSetting | undefined =
+      channel === undefined ? undefined : { model: model.id, id: "channel.name", target: { channel } };
+    const value = setting ? channelNameForUnit(was ?? "") : normalizeNodeName(was ?? "");
+    for (const y of nc.instances) {
+      signal?.throwIfAborted();
+      const write: NameWrite = { param: nc.param, y, value, node, ...(setting ? { setting } : {}) };
+      try {
+        const current = setting ? await deviceReadHeldName(setting, nc.param, y) : await vdGetStr(nc.param, 0, y);
+        if (current === was) continue;
+        if (was !== null && value === was) writes.push(write);
+        else unwritable.push({ write, held: was });
+      } catch (e) {
+        errors.push(`name ${nc.param}:${y}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  }
   signal?.throwIfAborted();
   return { writes, errors, unwritable };
 }

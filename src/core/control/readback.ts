@@ -45,7 +45,7 @@ import type { PlanPatch, PlanWriteWitness } from "../plan-history";
 import { carriedByOn, readRefusedSwitches, unsentRefusedSwitches } from "../input-lock";
 import type { SwitchSession } from "../input-lock";
 import { vdGet as vdGetLive, vdGetStr as vdGetStrLive } from "../platform";
-import { deviceRead, deviceReadName } from "./device-read";
+import { deviceRead, deviceReadHeldName } from "./device-read";
 import { channelOf, sourceTokenOf } from "./input-targets";
 import type { SourceToken } from "@urx/device-control/catalog";
 import {
@@ -163,9 +163,9 @@ export interface ParamSource {
    *  source answers raws of its own (a settings file), which `readSettingFrom` then decodes with
    *  the package's codec. */
   setting?(setting: PackageSetting, paramId: number, x: number, y: number): Promise<PackageValue>;
-  /** A mixer channel's name, read from the unit with the package's `readSetting`: its text, or ""
+  /** A mixer channel's name, read from the unit with the package's `readSetting`: its text, or null
    *  where the unit names it with a preset. Absent where the source holds names as strings. */
-  name?(setting: PackageSetting, paramId: number, y: number): Promise<string>;
+  name?(setting: PackageSetting, paramId: number, y: number): Promise<string | null>;
 }
 
 /** `raw` of `setting` at its address, decoded with the package's codec; a raw the codec refuses
@@ -197,7 +197,7 @@ const LIVE_SOURCE: ParamSource = {
   get: (paramId, x, y) => vdGetLive(paramId, x, y),
   getStr: (paramId, x, y) => vdGetStrLive(paramId, x, y),
   setting: (setting, paramId, x, y) => deviceRead(setting, paramId, x, y),
-  name: (setting, paramId, y) => deviceReadName(setting, paramId, y),
+  name: (setting, paramId, y) => deviceReadHeldName(setting, paramId, y),
 };
 
 /** A source answering `answer`'s raw where it has one and `source` otherwise, the package's
@@ -351,11 +351,13 @@ export interface ReadbackResult {
    */
   sourceUnread?: string[];
   /**
-   * Each name this read took, by node, as the unit held it: before the bound the plan stores a
-   * name under, which cuts it to the unit's length and drops its trailing padding. What the
-   * self-test puts back is this, not the plan's copy. Absent when the read took no name.
+   * Each name this read took, by node, as the unit held it — the string exactly, null where the unit
+   * names a channel with a preset (which the plan holds as no name): before the bound the plan
+   * stores a name under, which cuts it to the unit's length and drops its trailing blanks. What the
+   * self-test puts back and what Live sync records as the unit's are this, not the plan's copy.
+   * Absent when the read took no name.
    */
-  heldNames?: ReadonlyMap<string, string>;
+  heldNames?: ReadonlyMap<string, string | null>;
 }
 
 /** A node's fixed main path into STEREO — the send connection carrying its
@@ -864,7 +866,7 @@ async function readPass(
   let deviceSampleRate: number | undefined;
   const unsourced: string[] = [];
   const sourceUnread: string[] = [];
-  const heldNames = new Map<string, string>();
+  const heldNames = new Map<string, string | null>();
 
   for (const node of model.nodes) {
     signal?.throwIfAborted();
@@ -1201,7 +1203,7 @@ async function readPass(
             ? await source.name({ model: model.id, id: "channel.name", target: { channel } }, nc.param, nc.instances[0])
             : await vdGetStr(nc.param, 0, nc.instances[0]);
         heldNames.set(node.id, held);
-        const name = normalizeNodeName(held);
+        const name = normalizeNodeName(held ?? "");
         if (name) plan.nodeNames[node.id] = name;
         else delete plan.nodeNames[node.id];
         applied++;

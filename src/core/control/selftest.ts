@@ -55,7 +55,7 @@ import type { Plan } from "../plan";
 import { emptyPlan, PHANTOM_KEYS } from "../plan";
 import { canConnect, isStereoLinkedPair, mirrorLinkedPair, partnerChannel } from "../routing";
 import { stoppedByNotificationsLost, vdConnect, vdDisconnect, vdGet, vdGetStr } from "../platform";
-import { deviceRead, deviceReadName } from "./device-read";
+import { deviceRead, deviceReadHeldName } from "./device-read";
 import { deviceWrite } from "./device-write";
 import { writesBackAsIs } from "./package-setting";
 import {
@@ -77,6 +77,7 @@ import {
 import type { ParamSpec } from "./params";
 import {
   ClipSafeHold,
+  diffHeldNames,
   diffNames,
   diffPlan,
   reachedAndFailed,
@@ -352,7 +353,7 @@ export interface PendingRestore {
   readonly writeBack: ReadonlyMap<number, VdCommand>;
   readonly preSweep: ReadonlyMap<number, number>;
   /** The names as the unit held them at the capture, which the restore puts back. */
-  readonly heldNames: ReadonlyMap<string, string>;
+  readonly heldNames: ReadonlyMap<string, string | null>;
 }
 
 // What the restore emits, named once: the diagnostic below asks "which addresses will
@@ -744,7 +745,7 @@ export async function captureDeviceState(
   sourceUnread: string[];
   unreadNodes: ReadonlySet<string>;
   /** The names as the unit held them (`ReadbackResult.heldNames`). */
-  heldNames: ReadonlyMap<string, string>;
+  heldNames: ReadonlyMap<string, string | null>;
 }> {
   const plan = emptyPlan(model.id);
   if (deviceModel !== model.id) {
@@ -1399,36 +1400,36 @@ async function restoreCaptured(
     report.restoreResidual += unsent;
     // The string half: what the converge cannot write, verified the way it verifies its
     // own. A name the first read could not see is counted too, since nothing put it back.
-    // Compared with the names as the unit held them, not as this app would send them: a name
-    // the capture read is put back as it was or counted as not put back, never replaced with
-    // the form this app sends.
+    // The node names are the ones the capture read, compared exactly with what the unit holds:
+    // each is put back as it was or counted as not put back, never replaced with the form this
+    // app sends. The presets are the plan's, verified as the converge's own.
     if (!presetRefused) {
-      const names = await phaseStep(diffNames(model, original, signal, heldNames));
+      const names = await phaseStep(diffHeldNames(model, heldNames, signal));
       if (!names) return;
-      const renamed = await phaseStep(
-        sendNames(
-          names.writes.filter((w) => w.name === undefined),
-          signal,
-        ),
-      );
+      const renamed = await phaseStep(sendNames(names.writes, signal));
       if (!renamed) return;
       report.errors.push(...nameFailureLines(renamed));
     }
-    const namesAfter = await phaseStep(diffNames(model, original, signal, heldNames));
+    const namesAfter = await phaseStep(diffHeldNames(model, heldNames, signal));
     if (!namesAfter) return;
-    report.errors.push(...namesAfter.errors.map((e) => `restore name verify: ${e}`));
+    const presetsAfter = await phaseStep(diffNames(model, { ...original, nodeNames: {} }, signal));
+    if (!presetsAfter) return;
+    const verifyErrors = [...namesAfter.errors, ...presetsAfter.errors];
+    report.errors.push(...verifyErrors.map((e) => `restore name verify: ${e}`));
+    const held = (name: string | null): string => (name === null ? "the unit's preset name" : JSON.stringify(name));
     for (const w of namesAfter.writes)
       report.errors.push(`restore ${w.param}:0:${w.y}: still differs from ${JSON.stringify(w.value)}`);
-    for (const w of namesAfter.unwritable)
-      report.errors.push(
-        `restore ${w.param}:0:${w.y}: still differs from ${JSON.stringify(heldNames.get(w.node ?? ""))}, which this app cannot send`,
-      );
+    for (const { write: w, held: was } of namesAfter.unwritable)
+      report.errors.push(`restore ${w.param}:0:${w.y}: still differs from ${held(was)}, which this app cannot send`);
+    for (const w of presetsAfter.writes)
+      report.errors.push(`restore ${w.param}:0:${w.y}: still differs from ${JSON.stringify(w.value)}`);
     report.restoreResidual +=
       presets.readErrors.length +
       presets.unconfirmed.length +
-      namesAfter.errors.length +
+      verifyErrors.length +
       namesAfter.writes.length +
-      namesAfter.unwritable.length;
+      namesAfter.unwritable.length +
+      presetsAfter.writes.length;
     report.restored = report.restoreResidual === 0;
     report.phase = "done";
   }
@@ -1505,7 +1506,7 @@ async function unusedSideCommands(
     // The input stage is the unit's own value, read through the control package as every other
     // read of the unit reads it, and so is a mixer channel's name.
     setting: (setting, paramId, x, y) => deviceRead(setting, paramId, x, y),
-    name: (setting, paramId, y) => deviceReadName(setting, paramId, y),
+    name: (setting, paramId, y) => deviceReadHeldName(setting, paramId, y),
   };
   const shadow = emptyPlan(model.id);
   const read = await applySourceState(model, shadow, otherSide, signal);
