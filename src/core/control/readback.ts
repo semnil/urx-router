@@ -160,7 +160,8 @@ export interface ParamSource {
   /** True for an address the source does not carry and the unit keeps through a load of the
    *  source: a read of it keeps the plan's value. Absent on the live device. */
   keeps?(paramId: number, x: number, y: number): boolean;
-  /** A setting the control package owns (the input stage), at the address given: read from the
+  /** A setting the control package owns (the input stage, a channel's basic controls and its
+   *  processing), at the address given: read from the
    *  unit with the package's `readSetting` where the source reads the unit. Absent where the
    *  source answers raws of its own (a settings file), which `readSettingFrom` then decodes with
    *  the package's codec. */
@@ -2517,7 +2518,8 @@ async function readSsmcsInternal(
 }
 
 // Read the SSMCS morphing-strip raw values for a MONO IN channel (mirrors
-// pushSsmcsCommands). Sweet Spot Data (string param 91) is plan/UI-only.
+// pushSsmcsCommands). Sweet Spot Data (string param 91) is read beside it, through the
+// control package (`readPresetFrom`).
 async function readSsmcs(source: ParamSource, model: DeviceModel, nodeId: string, y: number): Promise<SsmcsParams> {
   const { vdGet } = readers(source);
   const on = vdToBool(await vdGet(PARAMS.SSMCS_ON.id, 0, y));

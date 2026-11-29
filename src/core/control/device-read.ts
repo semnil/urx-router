@@ -1,7 +1,7 @@
-// The input stage's reads from the unit through the control package (K35): `readSetting` over
-// the shell's transport (`package-transport.ts`), its failure worded as `vdGet`'s would be. Only the
-// unit is read this way; the readback's overlays and a settings file answer what they hold, decoded
-// with the package's codec (`decodeInput`).
+// The reads from the unit through the control package (K35) — the input stage, a channel's basic
+// controls and its processing: `readSetting` over the shell's transport (`package-transport.ts`), its
+// failure worded as `vdGet`'s would be. Only the unit is read this way; the readback's overlays and a
+// settings file answer what they hold, decoded with the package's codec (`decodeSetting`).
 
 import { OperationContext, readSetting } from "@urx/device-control/operations";
 import { packageTransport } from "../package-transport";

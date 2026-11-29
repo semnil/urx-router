@@ -2900,8 +2900,8 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
       }
       // SSMCS detail (MONO IN, SSMCS mode). Comp/EQ section ON are emitted above
       // via channelSections (compOn/eqOn). Sweet Spot Data is a string param, so it
-      // rides the string-write path (collectSsmcsPresetWrites), not this numeric
-      // catalog. All values here raw.
+      // rides the string-write path (planToNameWrites), not this numeric catalog.
+      // All values here raw.
       if (!dyn.comp && cc.hasMicStrip && (np.compEqType ?? COMP_EQ_COMP_FIRST) === COMP_EQ_SSMCS) {
         pushSsmcsCommands(out, model, node.id, dyn.y, np.ssmcs);
       }
