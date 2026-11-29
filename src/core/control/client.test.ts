@@ -1318,6 +1318,24 @@ describe("diffHeldNames", () => {
     expect(errors[0]).toMatch(/^name \d+:\d+: timeout$/);
     expect(read.length).toBeGreaterThan(0);
   });
+
+  // A rejection that is no Error is still worded, in both reads.
+  it("words a rejection that is no Error as a string", async () => {
+    vi.mocked(vdGetStr).mockRejectedValueOnce("link-down");
+    expect((await readHeldNames(model)).errors).toEqual([expect.stringMatching(/: link-down$/)]);
+    for (const [node, name] of held) setNode(node, name);
+    vi.mocked(deviceReadHeldName).mockRejectedValueOnce("link-down");
+    expect((await diffHeldNames(model, entries(held))).errors).toEqual([expect.stringMatching(/: link-down$/)]);
+  });
+
+  // An address the model gives no name is no name to put back.
+  it("passes over a held entry for a node with no name", async () => {
+    expect(await diffHeldNames(model, [{ node: "in.micline_1_2", y: 0, held: "X" }])).toEqual({
+      writes: [],
+      errors: [],
+      unwritable: [],
+    });
+  });
 });
 
 describe("sendNames", () => {

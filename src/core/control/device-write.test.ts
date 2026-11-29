@@ -82,6 +82,16 @@ describe("deviceWrite", () => {
     expect(shell.calls).toEqual([]);
   });
 
+  it("refuses a channel's name write on the page's holds first, with nothing sent", async () => {
+    const shell = installShell({});
+    platform.holdDeviceWrites(true);
+    const name = { model: "URX44V", id: "channel.name", target: { channel: 1 } } as const;
+    const error = await deviceWriteName({ param: 18, y: 0, setting: name }, "Vox").catch((e: unknown) => e);
+    expect(String((error as Error).message)).toMatch(new RegExp(`^${platform.WRITES_HELD}:`));
+    expect(platform.refusedBeforeSending(error)).toBe(true);
+    expect(shell.calls).toEqual([]);
+  });
+
   it("words the unit's rejection as vdSet's, with its response code", async () => {
     installShell({
       vd_package_request: () => ({

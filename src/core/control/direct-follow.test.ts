@@ -125,6 +125,16 @@ describe("emit ∘ applyDirect fixed point (direct follow reflects a device edit
   });
 });
 
+// A channel's basic controls are decoded with the control package's channel number, which only a
+// mixer channel has: on any other node the announcement is not applied directly, and the node's
+// own read takes it.
+describe("a basic channel control announced on a node that is no mixer channel", () => {
+  it("is not applied directly", () => {
+    for (const name of ["CH_FADER", "CH_PAN", "CH_ON"] as const)
+      expect(applyDirect(base(), "bus.mix1", name, 0), name).toBe(false);
+  });
+});
+
 describe("Pan Link turned off on the unit", () => {
   // The unit leaves every send pan into the MIX where Pan Link held it — at its source's pan —
   // and announces none of it, so the notify for the switch is what carries the send pans into
