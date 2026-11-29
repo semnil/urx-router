@@ -30,6 +30,8 @@ import {
   comparePlan,
   diffHeldNames,
   diffNames,
+  readHeldNames,
+  type HeldName,
   diffPlan,
   dryRun,
   formatCompareReport,
@@ -1224,32 +1226,37 @@ describe("diffHeldNames", () => {
     ["bus.mix2", ""],
     ["ch_5_6", null],
   ]);
+  // The fake holds a name per address; a node's addresses all take its one name unless a case sets
+  // one of them apart. A preset reads as null through the package; the raw string read has no such
+  // answer.
   const device = new Map<string, string | null>();
-  const nodeAt = new Map<string, string>();
-  for (const node of held.keys()) {
+  const addrsOf = (node: string): { a: string; y: number }[] => {
     const nc = nameControl(model, node)!;
-    for (const y of nc.instances) nodeAt.set(`${nc.param}:${y}`, node);
-  }
+    return nc.instances.map((y) => ({ a: `${nc.param}:${y}`, y }));
+  };
+  const setNode = (node: string, name: string | null): void => {
+    for (const { a } of addrsOf(node)) device.set(a, name);
+  };
+  const entries = (names: ReadonlyMap<string, string | null>): HeldName[] =>
+    [...names].flatMap(([node, name]) => addrsOf(node).map(({ y }) => ({ node, y, held: name })));
   beforeEach(() => {
-    vi.mocked(vdGetStr).mockImplementation((param, _x, y) =>
-      Promise.resolve(device.get(nodeAt.get(`${param}:${y}`)!) ?? ""),
-    );
-    // A preset reads as null through the package; the raw string read has no such answer.
+    device.clear();
+    vi.mocked(vdGetStr).mockImplementation((param, _x, y) => Promise.resolve(device.get(`${param}:${y}`) ?? ""));
     vi.mocked(deviceReadHeldName).mockImplementation((_setting, param, y) => {
-      const node = nodeAt.get(`${param}:${y}`)!;
-      return Promise.resolve(device.has(node) ? device.get(node)! : "");
+      const a = `${param}:${y}`;
+      return Promise.resolve(device.has(a) ? device.get(a)! : "");
     });
   });
   const nodesOf = (writes: readonly NameWrite[]): string[] => [...new Set(writes.map((w) => w.node!))];
 
   it("puts nothing back where the unit still holds each name exactly", async () => {
-    for (const [node, name] of held) device.set(node, name);
-    expect(await diffHeldNames(model, held)).toEqual({ writes: [], errors: [], unwritable: [] });
+    for (const [node, name] of held) setNode(node, name);
+    expect(await diffHeldNames(model, entries(held))).toEqual({ writes: [], errors: [], unwritable: [] });
   });
 
   it("writes back the names this app sends as they were, and leaves out the rest", async () => {
-    for (const node of held.keys()) device.set(node, "Moved");
-    const r = await diffHeldNames(model, held);
+    for (const node of held.keys()) setNode(node, "Moved");
+    const r = await diffHeldNames(model, entries(held));
     expect(r.errors).toEqual([]);
     expect(nodesOf(r.writes)).toEqual(["ch2", "bus.mix2"]);
     expect(r.writes.every((w) => w.value === held.get(w.node!))).toBe(true);
@@ -1259,20 +1266,43 @@ describe("diffHeldNames", () => {
 
   // A blank that went, or a trailing tab, is a difference: the unit does not pad names.
   it("tells a lost trailing blank from the name it ended", async () => {
-    for (const [node, name] of held) device.set(node, name);
-    device.set("ch4", "Vox");
-    device.set("bus.mix1", "");
-    const r = await diffHeldNames(model, held);
+    for (const [node, name] of held) setNode(node, name);
+    setNode("ch4", "Vox");
+    setNode("bus.mix1", "");
+    const r = await diffHeldNames(model, entries(held));
     expect(nodesOf(r.unwritable.map((u) => u.write))).toEqual(["ch4", "bus.mix1"]);
     expect(r.writes).toEqual([]);
   });
 
+  // A bus's name has two addresses, and the unit can hold a different name at each: each is read and
+  // compared with what it held itself, never with the other's.
+  it("reads and compares each address of a name on its own", async () => {
+    const [l, r] = addrsOf("bus.stream");
+    device.set(l!.a, "");
+    device.set(r!.a, "StreamR");
+    const { held: read, errors } = await readHeldNames(model);
+    expect(errors).toEqual([]);
+    expect(read.filter((h) => h.node === "bus.stream").map((h) => h.held)).toEqual(["", "StreamR"]);
+    expect(await diffHeldNames(model, read)).toEqual({ writes: [], errors: [], unwritable: [] });
+    device.set(r!.a, "Moved");
+    const moved = await diffHeldNames(model, read);
+    expect(moved.writes.map((w) => [w.node, w.y, w.value])).toEqual([["bus.stream", r!.y, "StreamR"]]);
+  });
+
   it("names the channel's name it could not read and goes on", async () => {
-    for (const [node, name] of held) device.set(node, name);
+    for (const [node, name] of held) setNode(node, name);
     vi.mocked(deviceReadHeldName).mockRejectedValueOnce(new Error("timeout"));
-    const r = await diffHeldNames(model, held);
+    const r = await diffHeldNames(model, entries(held));
     expect(r.errors).toHaveLength(1);
     expect(r.errors[0]).toMatch(/^name \d+:\d+: timeout$/);
+  });
+
+  it("names a name it could not read before the sweep", async () => {
+    vi.mocked(vdGetStr).mockRejectedValueOnce(new Error("timeout"));
+    const { held: read, errors } = await readHeldNames(model);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/^name \d+:\d+: timeout$/);
+    expect(read.length).toBeGreaterThan(0);
   });
 });
 

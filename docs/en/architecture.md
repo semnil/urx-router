@@ -1277,9 +1277,11 @@ controls"), as the input stage is:
 - **A name the unit holds in another form.** The unit can hold a name this app does not send as it is — one with a
   control character in it, longer than eight characters, ending in a blank, or a preset — and keeps a name exactly
   as it was written, trailing blanks included. A read keeps every name it took as the unit held it, beside the
-  plan's bounded copy (`ReadbackResult.heldNames`; a preset is null). The self-test's restore compares each of
-  those names exactly, blank ones included, puts back one this app sends as it was, and counts any other as not
-  put back rather than replacing it with the form this app sends. Live sync records them as what the unit holds,
+  plan's bounded copy (`ReadbackResult.heldNames`; a preset is null). The self-test reads every node name before
+  the sweep at each of its own addresses — a bus's name has two, and a plan's read takes the first — and refuses
+  to sweep if one cannot be read; its restore compares each of those names exactly, blank ones included, puts back
+  one this app sends as it was, and counts any other as not put back rather than replacing it with the form this
+  app sends. Live sync records them as what the unit holds,
   at the session's start and after each read that took names, so a rename to the form this app sends is a
   difference, and the next flush settles the unit on that form, as it does after a rename on the unit.
 

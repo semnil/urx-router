@@ -1237,6 +1237,44 @@ describe("runSelfTest", () => {
       expect(report.errors, id).toContain(restoreLine(at(id), held));
   });
 
+  // A bus's name has two addresses; the capture reads the first. The restore compares each with
+  // what that address held before the sweep, so a right side the run never moved is left alone
+  // rather than given the left side's name.
+  it("leaves alone a bus's right-side name the run did not move", async () => {
+    const { strings, nameWrites } = heldNamesFixture({});
+    const r = (node: string): string => {
+      const nc = nameControl(model, node)!;
+      return `${nc.param}:${nc.instances[1]}`;
+    };
+    strings.set(r("bus.mix1"), "MixR");
+    strings.set(r("bus.stream"), "StreamR");
+
+    const report = await runSelfTest(model, 0);
+
+    expect(nameWrites).toEqual([]);
+    expect(strings.get(r("bus.mix1"))).toBe("MixR");
+    expect(strings.get(r("bus.stream"))).toBe("StreamR");
+    expect(report.restored).toBe(true);
+  });
+
+  it("refuses to sweep when a name it would put back cannot be read first", async () => {
+    const { at } = heldNamesFixture(CONTROL_CHAR_START);
+    const real = vi.mocked(vdGetStr).getMockImplementation()!;
+    const nc = nameControl(model, "bus.mix1")!;
+    let reads = 0;
+    vi.mocked(vdGetStr).mockImplementation((id, x, y) =>
+      // The capture's read of the left side passes; the read before the sweep of the right fails.
+      id === nc.param && y === nc.instances[1] && ++reads === 1 ? Promise.reject(new Error("timeout")) : real(id, x, y),
+    );
+
+    const report = await runSelfTest(model, 0);
+
+    expect(at("ch1")).toBeDefined();
+    expect(report.refusal).toBe("unreadable");
+    expect(report.errors).toContain(`start name read name ${nc.param}:${nc.instances[1]}: timeout`);
+    expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
+  });
+
   // A restore taken after the run — an interrupted one's — puts back the same names: what the
   // capture held travels with what the restore needs.
   it("puts back the held names in a restore taken after the run", async () => {
@@ -1248,10 +1286,10 @@ describe("runSelfTest", () => {
       unrestorable: new Map(),
       writeBack: new Map(),
       preSweep: new Map(),
-      heldNames: new Map([
-        ["ch1", "A\tB"],
-        ["ch3", "Vox"],
-      ]),
+      heldNames: [
+        { node: "ch1", y: 0, held: "A\tB" },
+        { node: "ch3", y: 2, held: "Vox" },
+      ],
     };
     strings.set(at("ch1"), "moved");
     strings.set(at("ch3"), "moved");

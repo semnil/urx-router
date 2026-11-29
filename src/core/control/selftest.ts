@@ -79,6 +79,8 @@ import {
   ClipSafeHold,
   diffHeldNames,
   diffNames,
+  readHeldNames,
+  type HeldName,
   diffPlan,
   reachedAndFailed,
   readAddressOf,
@@ -352,8 +354,9 @@ export interface PendingRestore {
   readonly unrestorable: ReadonlyMap<number, VdCommand>;
   readonly writeBack: ReadonlyMap<number, VdCommand>;
   readonly preSweep: ReadonlyMap<number, number>;
-  /** The names as the unit held them at the capture, which the restore puts back. */
-  readonly heldNames: ReadonlyMap<string, string | null>;
+  /** The node names as the unit held them before the sweep, at each of their addresses: what the
+   *  restore puts back. */
+  readonly heldNames: readonly HeldName[];
 }
 
 // What the restore emits, named once: the diagnostic below asks "which addresses will
@@ -744,8 +747,6 @@ export async function captureDeviceState(
   errors: string[];
   sourceUnread: string[];
   unreadNodes: ReadonlySet<string>;
-  /** The names as the unit held them (`ReadbackResult.heldNames`). */
-  heldNames: ReadonlyMap<string, string | null>;
 }> {
   const plan = emptyPlan(model.id);
   if (deviceModel !== model.id) {
@@ -756,7 +757,6 @@ export async function captureDeviceState(
       errors: [`connected device is ${deviceModel}, not ${model.id}`],
       sourceUnread: [],
       unreadNodes: new Set(),
-      heldNames: new Map(),
     };
   }
   const r = await applyDeviceState(model, plan, signal);
@@ -767,7 +767,6 @@ export async function captureDeviceState(
     errors: r.errors,
     sourceUnread: r.sourceUnread ?? [],
     unreadNodes: r.unreadNodes,
-    heldNames: r.heldNames ?? new Map(),
   };
 }
 
@@ -996,6 +995,20 @@ export async function runSelfTest(
       if (!writeBack.has(cmdAddr(command))) writeBack.set(cmdAddr(command), command);
       report.diag.unusedSide.push(`${command.name} ${formatAddrKey(cmdAddr(command))}`);
     }
+    // And the node names, each at its own address — a bus's name has two, and the capture read
+    // the first — before anything is perturbed: what the restore compares with and puts back. One
+    // that cannot be read is one the restore could neither confirm nor put back.
+    const startNames = await phaseStep(readHeldNames(model, signal));
+    if (!startNames) return report; // cancelled during the read of the names
+    if (startNames.errors.length) {
+      report.errors.push(...startNames.errors.map((line) => `start name read ${line}`));
+      report.errors.push(
+        `refusing to sweep: ${startNames.errors.length} name(s) the restore would put back could not be read first`,
+      );
+      report.phase = "refused";
+      report.refusal = "unreadable";
+      return report;
+    }
     // And slot 1 of an insert-FX engine no channel holds. Slot 1 is the engine's ON: while a
     // channel holds the engine it follows that channel's INS FX ON, which the restore writes.
     // A pass that selects the effect on a channel and then releases it leaves the engine held
@@ -1056,7 +1069,7 @@ export async function runSelfTest(
       report.refusal = "inputGainUnwritable";
       return report;
     }
-    pending = { model: model.id, original, captured, unrestorable, writeBack, preSweep, heldNames: cap.heldNames };
+    pending = { model: model.id, original, captured, unrestorable, writeBack, preSweep, heldNames: startNames.held };
 
     // 2. Sweep: each pass writes a silent perturbed plan (converging, so params
     // the device resets as a side effect of a mode change are re-sent) and the

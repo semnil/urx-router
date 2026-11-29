@@ -500,6 +500,46 @@ export async function diffNames(
   return { writes, errors };
 }
 
+/** A name as the unit held it at one of its addresses: the string exactly, null for a channel the
+ *  unit names with a preset. */
+export interface HeldName {
+  readonly node: string;
+  readonly y: number;
+  readonly held: string | null;
+}
+
+/**
+ * Every node name the unit holds, read at each of its own addresses — a bus's name has two, and a
+ * plan's read takes only the first — as the unit holds it: what a restore compares with. A read that
+ * fails is named in `errors` and its address left out.
+ */
+export async function readHeldNames(
+  model: DeviceModel,
+  signal?: AbortSignal,
+): Promise<{ held: HeldName[]; errors: string[] }> {
+  const held: HeldName[] = [];
+  const errors: string[] = [];
+  for (const node of model.nodes) {
+    const nc = nameControl(model, node.id);
+    if (!nc) continue;
+    const channel = channelOf(node.id);
+    for (const y of nc.instances) {
+      signal?.throwIfAborted();
+      try {
+        const name =
+          channel === undefined
+            ? await vdGetStr(nc.param, 0, y)
+            : await deviceReadHeldName({ model: model.id, id: "channel.name", target: { channel } }, nc.param, y);
+        held.push({ node: node.id, y, held: name });
+      } catch (e) {
+        errors.push(`name ${nc.param}:${y}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  }
+  signal?.throwIfAborted();
+  return { held, errors };
+}
+
 /** A name a restore cannot put back: the write that would come nearest, and the name the unit held. */
 export interface UnwritableName {
   readonly write: NameWrite;
@@ -508,40 +548,38 @@ export interface UnwritableName {
 }
 
 /**
- * The node names a restore puts back: each name the unit held when it was read (`held`, by node, as
- * `ReadbackResult.heldNames` gives them — blank ones and a channel named with a preset included),
- * compared exactly with what the unit holds now. The unit keeps a name as it was written, trailing
+ * The node names a restore puts back: each name the unit held at an address (`held`, as
+ * `readHeldNames` read them — blank ones and a channel named with a preset included), compared
+ * exactly with what the unit holds there now. The unit keeps a name as it was written, trailing
  * blanks and all, so one that differs is written back where this app sends that same string, and
  * is `unwritable` otherwise: a preset, a control character the package refuses, a name longer than
  * the unit's eight characters or ending in a blank, none of which this app sends as it was.
  */
 export async function diffHeldNames(
   model: DeviceModel,
-  held: ReadonlyMap<string, string | null>,
+  held: readonly HeldName[],
   /** Stops the reads between two names, as the numeric diff's does. */
   signal?: AbortSignal,
 ): Promise<{ writes: NameWrite[]; errors: string[]; unwritable: UnwritableName[] }> {
   const writes: NameWrite[] = [];
   const errors: string[] = [];
   const unwritable: UnwritableName[] = [];
-  for (const [node, was] of held) {
+  for (const { node, y, held: was } of held) {
     const nc = nameControl(model, node);
     if (!nc) continue;
+    signal?.throwIfAborted();
     const channel = channelOf(node);
     const setting: PackageSetting | undefined =
       channel === undefined ? undefined : { model: model.id, id: "channel.name", target: { channel } };
     const value = setting ? channelNameForUnit(was ?? "") : normalizeNodeName(was ?? "");
-    for (const y of nc.instances) {
-      signal?.throwIfAborted();
-      const write: NameWrite = { param: nc.param, y, value, node, ...(setting ? { setting } : {}) };
-      try {
-        const current = setting ? await deviceReadHeldName(setting, nc.param, y) : await vdGetStr(nc.param, 0, y);
-        if (current === was) continue;
-        if (was !== null && value === was) writes.push(write);
-        else unwritable.push({ write, held: was });
-      } catch (e) {
-        errors.push(`name ${nc.param}:${y}: ${e instanceof Error ? e.message : String(e)}`);
-      }
+    const write: NameWrite = { param: nc.param, y, value, node, ...(setting ? { setting } : {}) };
+    try {
+      const current = setting ? await deviceReadHeldName(setting, nc.param, y) : await vdGetStr(nc.param, 0, y);
+      if (current === was) continue;
+      if (was !== null && value === was) writes.push(write);
+      else unwritable.push({ write, held: was });
+    } catch (e) {
+      errors.push(`name ${nc.param}:${y}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
   signal?.throwIfAborted();
