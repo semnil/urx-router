@@ -893,9 +893,18 @@ export class LiveSync {
     deviceView?: Plan,
     since?: number,
     nodes?: ReadonlySet<string>,
-    unread?: ReadonlySet<number>,
-    /** Whether the read behind this view carried the covered nodes' own names. */
-    readNames = true,
+    {
+      unread,
+      readNames = true,
+      namesSent = false,
+    }: {
+      unread?: ReadonlySet<number>;
+      /** Whether the read behind this view carried the covered nodes' own names. */
+      readNames?: boolean;
+      /** Whether the view's names are ones this session sent rather than ones a read put there:
+       *  the converge's own copy, whose names went out in the form this app sends them. */
+      namesSent?: boolean;
+    } = {},
   ): void {
     // A re-base re-authors the plan from the device, so a collision reported against the
     // pre-read plan may already be gone — a reconcile reads the shared address once and
@@ -939,9 +948,16 @@ export class LiveSync {
     }
     for (const [k, v] of kept) if (v !== undefined && this.snapshot.has(k)) this.snapshot.set(k, v);
     this.rebuildFollowSet(model, plan, scope, commands);
+    // A node's name as the unit holds it: the read put the unit's own name into the view, which
+    // is not always the form this app sends — a mixer channel's goes without the characters the
+    // control package refuses. Recording the sent form would make a rename to it no difference.
+    const held = (w: NameWrite): string =>
+      deviceView && !namesSent && w.name === undefined && w.node !== undefined
+        ? (deviceView.nodeNames[w.node] ?? w.value)
+        : w.value;
     for (const w of planToNameWrites(model, deviceView ?? plan)) {
       const key = nameKey(w);
-      const value = covered(w.node) && (readNames || w.name !== undefined) ? w.value : priorNames?.get(key);
+      const value = covered(w.node) && (readNames || w.name !== undefined) ? held(w) : priorNames?.get(key);
       if (value !== undefined) this.nameSnapshot.set(key, value);
     }
     if (since !== undefined) {
@@ -1568,7 +1584,10 @@ export class LiveSync {
             at && unverifiedGuessAt(model, at.paramId, at.y),
           );
         }
-        this.capture(converged, since, undefined, new Set([...ownOns, ...unsentHeads.keys()]));
+        this.capture(converged, since, undefined, {
+          unread: new Set([...ownOns, ...unsentHeads.keys()]),
+          namesSent: true,
+        });
         for (const [k, v] of unsentHeads) if (v === undefined) this.snapshot.delete(k);
         for (const [k, v] of unsentNameHeads) {
           if (v === undefined) this.nameSnapshot.delete(k);
@@ -1637,7 +1656,7 @@ export class LiveSync {
         // copy is what the device holds: re-base from it and an edit made during the
         // await — on the read node or any other — stays a diff. Null = the plan it read
         // into is gone, and there is nothing a snapshot could describe.
-        if (deviceView) this.capture(deviceView, since, refetch, undefined, false);
+        if (deviceView) this.capture(deviceView, since, refetch, { readNames: false });
       }
       // A flush with NEITHER epilogue — the ordinary edit: a fader, a mute, a pan, a rename
       // — issues no read at all, so nothing here would ever notice the unit silently
