@@ -174,6 +174,8 @@ export interface DiffResult {
    *  caller that goes on to read the address again keeps these, since the next answer can be an
    *  ordinary one and would otherwise be the only record. */
   refused: string[];
+  /** The commands behind `refused`, in the same order. */
+  refusedCommands: VdCommand[];
 }
 
 /**
@@ -263,6 +265,7 @@ export async function diffPlan(model: DeviceModel, plan: Plan, opts: DiffOptions
   const causes: string[] = [];
   const unread: VdCommand[] = [];
   const refused: string[] = [];
+  const refusedCommands: VdCommand[] = [];
   for (const command of planToCommands(model, plan, scope, emit)) {
     if (exclude?.has(cmdAddr(command))) continue;
     signal?.throwIfAborted();
@@ -282,11 +285,14 @@ export async function diffPlan(model: DeviceModel, plan: Plan, opts: DiffOptions
       errors.push(line);
       causes.push(cause);
       unread.push(command);
-      if (e instanceof RefusedReadingError) refused.push(line);
+      if (e instanceof RefusedReadingError) {
+        refused.push(line);
+        refusedCommands.push(command);
+      }
       if (stopOnError) break;
     }
   }
-  return { diffs, errors, causes, unread, refused };
+  return { diffs, errors, causes, unread, refused, refusedCommands };
 }
 
 /**

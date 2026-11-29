@@ -45,7 +45,7 @@ import type { PlanPatch, PlanWriteWitness } from "../plan-history";
 import { carriedByOn, readRefusedSwitches, unsentRefusedSwitches } from "../input-lock";
 import type { SwitchSession } from "../input-lock";
 import { vdGet as vdGetLive, vdGetStr as vdGetStrLive } from "../platform";
-import { decodedRaw, deviceRead, deviceReadHeldName, type HeldNameValue } from "./device-read";
+import { decodedRaw, deviceRead, deviceReadHeldName, RefusedReadingError, type HeldNameValue } from "./device-read";
 import { nameTick } from "./name-clock";
 import { channelOf, sourceTokenOf } from "./input-targets";
 import type { SourceToken } from "@urx/device-control/catalog";
@@ -398,6 +398,13 @@ export interface ReadbackResult {
    * the plan's copy. Absent when the read took no name.
    */
   heldNames?: ReadonlyMap<string, HeldNameValue>;
+  /**
+   * Nodes whose colour this read could not take because the setting refused the unit's answer — an
+   * index outside the palette (`RefusedReadingError`). A colour is an annotation, so the node is not in
+   * `unreadNodes` for it; a caller that must not go on from such a colour reads it here. Absent when
+   * there was none.
+   */
+  refusedColors?: string[];
   /** The name ordering's tick (`name-clock.ts`) just before this read asked for each name in
    *  `heldNames`, by the same address: what tells a rename the unit announced after the read asked
    *  from one it announced before. Absent when the read took no name. */
@@ -910,6 +917,7 @@ async function readPass(
   let deviceSampleRate: number | undefined;
   const unsourced: string[] = [];
   const sourceUnread: string[] = [];
+  const refusedColors: string[] = [];
   const heldNames = new Map<string, HeldNameValue>();
   const heldNameTicks = new Map<string, number>();
 
@@ -1209,6 +1217,7 @@ async function readPass(
       else delete plan.nodeColors[node.id];
       applied++;
     } catch (e) {
+      if (e instanceof RefusedReadingError) refusedColors.push(node.id);
       errors.push(`${node.label}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
@@ -1750,6 +1759,7 @@ async function readPass(
     deviceSampleRate,
     ...(unsourced.length ? { unsourced } : {}),
     ...(sourceUnread.length ? { sourceUnread } : {}),
+    ...(refusedColors.length ? { refusedColors } : {}),
     ...(heldNames.size ? { heldNames, heldNameTicks } : {}),
   };
 }

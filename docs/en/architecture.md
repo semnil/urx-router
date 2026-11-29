@@ -1353,7 +1353,10 @@ buses"), and so are a MONITOR's ON and level, from K35's "Outputs and monitoring
   (`VdCommand.readAs`). At every read of a command's address, a raw the package reads as an invalid response — for
   any setting the package owns, and for a MIX's colour — is a reading its setting refuses (`RefusedReadingError`),
   not a read that failed: the self-test keeps it in its report when a later read of that address answers an
-  ordinary value, and its write-back does not send that address again. A raw the package reads as an invalid response fails the read: a send's leaves its source
+  ordinary value, and its write-back does not send that address again. A MIX's colour refused that way before the
+  self-test's first write — at its capture of the unit, or at the check of the captured plan against it — makes the
+  run decline without writing (`refusal: "unreadable"`); a reading of any other setting refused there is reported and
+  the run goes on. A raw the package reads as an invalid response fails the read: a send's leaves its source
   unread, a TO ST's the MIX, a bus control's the bus, and a MONITOR's ON or level the whole MONITOR, the values read
   beside them included; a bus's colour, an annotation, fails alone, as a channel's does. A bus's name is read
   through the package at its first address and with the string read at its second (`nameSettingAt` in
