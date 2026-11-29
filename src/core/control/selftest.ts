@@ -979,8 +979,16 @@ export async function runSelfTest(
     // COMP/EQ type refills the side that comes into use, and a STEREO-linked pair copies one
     // member's values onto the other's unused side. Read here, before anything is perturbed,
     // and written back after the restore like the rest of this set.
-    const unused = await phaseStep(unusedSideCommands(model, captured, cap.unreadNodes, signal));
-    if (!unused) return report; // cancelled during the read of the other side
+    // And the node names, each at its own address — a bus's name has two, and the capture read
+    // the first — read in the same step: what the restore compares with and puts back.
+    const before = await phaseStep(
+      (async () => ({
+        unused: await unusedSideCommands(model, captured, cap.unreadNodes, signal),
+        startNames: await readHeldNames(model, signal),
+      }))(),
+    );
+    if (!before) return report; // cancelled during the read of the other side or of the names
+    const { unused, startNames } = before;
     if (unused.unread.length) {
       // What each of those reads failed on, the setting and the value it answered among them.
       report.errors.push(...unused.errors.map((line) => `unused-side read ${line}`));
@@ -995,11 +1003,7 @@ export async function runSelfTest(
       if (!writeBack.has(cmdAddr(command))) writeBack.set(cmdAddr(command), command);
       report.diag.unusedSide.push(`${command.name} ${formatAddrKey(cmdAddr(command))}`);
     }
-    // And the node names, each at its own address — a bus's name has two, and the capture read
-    // the first — before anything is perturbed: what the restore compares with and puts back. One
-    // that cannot be read is one the restore could neither confirm nor put back.
-    const startNames = await phaseStep(readHeldNames(model, signal));
-    if (!startNames) return report; // cancelled during the read of the names
+    // A name that could not be read is one the restore could neither confirm nor put back.
     if (startNames.errors.length) {
       report.errors.push(...startNames.errors.map((line) => `start name read ${line}`));
       report.errors.push(
@@ -1423,10 +1427,14 @@ async function restoreCaptured(
       if (!renamed) return;
       report.errors.push(...nameFailureLines(renamed));
     }
-    const namesAfter = await phaseStep(diffHeldNames(model, heldNames, signal));
-    if (!namesAfter) return;
-    const presetsAfter = await phaseStep(diffNames(model, { ...original, nodeNames: {} }, signal));
-    if (!presetsAfter) return;
+    const after = await phaseStep(
+      (async () => ({
+        names: await diffHeldNames(model, heldNames, signal),
+        presets: await diffNames(model, { ...original, nodeNames: {} }, signal),
+      }))(),
+    );
+    if (!after) return;
+    const { names: namesAfter, presets: presetsAfter } = after;
     const verifyErrors = [...namesAfter.errors, ...presetsAfter.errors];
     report.errors.push(...verifyErrors.map((e) => `restore name verify: ${e}`));
     const held = (name: HeldNameValue): string =>
