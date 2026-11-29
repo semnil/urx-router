@@ -41,6 +41,7 @@ import {
   turnOscOn,
   COMPANDER_H,
   deviceWrites,
+  deviceReadAt,
 } from "./main.device.test-util";
 
 describe("the Follow USB badge", () => {
@@ -301,9 +302,13 @@ describe("the Follow USB badge", () => {
     selectNode(id);
     return insertFxSection()!.querySelector("select")!.value;
   };
-  /** The parameter ids of every `vd_get` from ledger position `from` on, in order. */
+  /** The parameter ids of every parameter read from ledger position `from` on, in order, whichever
+   *  way it went (`deviceReadAt`). */
   const readsFrom = (shell: TauriShell, from: number): unknown[] =>
-    shell.invokes.flatMap((cmd, i) => (i >= from && cmd === "vd_get" ? [shell.args[i]?.paramId] : []));
+    shell.invokes.flatMap((_, i) => {
+      const read = i >= from ? deviceReadAt(shell, i) : null;
+      return read ? [read.paramId] : [];
+    });
   /** The flow has ended one way or the other: a session came up, or the link was handed
    *  back. The rate picker locks for exactly as long as something holds the link. */
   const settled = async (): Promise<void> =>

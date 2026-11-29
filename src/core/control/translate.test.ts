@@ -557,15 +557,15 @@ describe("planToCommands", () => {
     }
   });
 
-  it("emits Signal Type to both channels of a pair and PAN/BAL to the primary", () => {
+  // One write at the primary links or unlinks the whole pair (the unit sets the partner's link
+  // with it), and it goes out through the control package.
+  it("emits Signal Type and PAN/BAL once each, at the pair's primary", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
     plan.nodeParams["ch1"] = { stereoLink: true, panBal: 1 };
     const sig = planToCommands(model, plan).filter((c) => c.name === "SIGNAL_TYPE");
-    expect(sig.map((c) => uri(c))).toEqual([
-      "/vd/parameters/23:0:0?operation=value",
-      "/vd/parameters/23:0:1?operation=value",
-    ]);
+    expect(sig.map((c) => uri(c))).toEqual(["/vd/parameters/23:0:0?operation=value"]);
+    expect(sig[0].setting).toEqual({ model: "URX44V", id: "channel.stereo-link", target: { channel: 1 } });
     const pb = planToCommands(model, plan).filter((c) => c.name === "PAN_BAL");
     expect(pb).toHaveLength(1);
     expect(uri(pb[0])).toBe("/vd/parameters/891:0:0?operation=value");

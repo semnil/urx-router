@@ -34,6 +34,7 @@ export type ChannelSettingId =
   | "channel.color"
   | "channel.rec-point"
   | "channel.stereo-assign"
+  | "channel.stereo-link"
   | "channel.name";
 
 export type PackageSettingId = InputSettingId | ChannelSettingId;

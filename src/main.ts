@@ -10,6 +10,9 @@ import {
 } from "./core/control/fx-effect";
 import { takeFxReseeds } from "./app/fx-reseed";
 import type { DeviceModel, ModelId } from "./models/types";
+import { deviceRead } from "./core/control/device-read";
+import { channelOf } from "./core/control/input-targets";
+import { decodeSetting, type PackageSetting } from "./core/control/package-setting";
 import { parseRef, ref } from "./models/types";
 import {
   alignLinkedSendPans,
@@ -1620,12 +1623,22 @@ function observeLinkNotify(p: ParamUpdate): void {
   const node = recallSafeRows(model).find((r) => r.kind === "mono" && r.y === p.y)?.node;
   const primary = node === undefined ? null : pairPrimary(model, node);
   if (primary === null) return;
+  // Decoded as the control package reads the link: a raw it refuses is no link announced.
+  const linked = decodeSetting(linkSetting(model, primary), p.value);
+  if (linked === undefined) return;
   linkHeard.set(primary, (linkHeard.get(primary) ?? 0) + 1);
   // The unit announces a value that changed, so a link announced on is one it has just made, whatever
   // the session last learned; it announces both channels, and the first one's copies.
-  takeLink(primary, p.value !== 0, node === primary);
+  takeLink(primary, linked === true, node === primary);
   simView?.unitStateChanged();
 }
+
+/** A mono pair's stereo link as the control package reads and writes it, at the pair's primary. */
+const linkSetting = (model: DeviceModel, primary: string): PackageSetting => ({
+  model: model.id,
+  id: "channel.stereo-link",
+  target: { channel: channelOf(primary)! },
+});
 
 /** Put each pair's first RECALL SAFE row on its second, by the pair's primary (`withLinkCopies`), and
  *  hold the second row's [Safe] and selection over a read, which answers what the row held before. */
@@ -1795,7 +1808,7 @@ async function readRecallLinks(): Promise<void> {
       if (unitLinks !== session || recallGen !== gen) return;
       const y = recallSafeRows(model).find((r) => r.node === primary)?.y;
       if (y === undefined) continue;
-      const on = (await vdGet(PARAMS.SIGNAL_TYPE.id, 0, y)) !== 0;
+      const on = (await deviceRead(linkSetting(model, primary), PARAMS.SIGNAL_TYPE.id, 0, y)) === true;
       if (unitLinks === session && recallGen === gen && linkHeard.get(primary) === heard.get(primary))
         takeLink(primary, on, false);
     }

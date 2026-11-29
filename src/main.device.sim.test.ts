@@ -27,6 +27,7 @@ import {
   FOLLOW_USB_SEED,
   errors,
   connectAs,
+  deviceWriteLog,
 } from "./main.device.test-util";
 
 // The side a stereo channel shows is linked to the unit's LCD selection while live: the
@@ -373,11 +374,9 @@ describe("the SIM view over a live session", () => {
   });
 
   // The values a case writes to the unit, in order.
+  /** The writes of `paramId` the shell received, as [y, value], whichever way they went (`deviceWriteAt`). */
   const setsOf = (shell: TauriShell, paramId: number): [number, number][] =>
-    shell.invokes.flatMap((cmd, i) => {
-      const a = shell.args[i] as Record<string, number>;
-      return cmd === "vd_set" && a.paramId === paramId ? [[a.y, a.value] as [number, number]] : [];
-    });
+    deviceWriteLog(shell).flatMap((w) => (w.paramId === paramId ? [[w.y, w.value] as [number, number]] : []));
   const transport = () => {
     const params = simMounted.unit?.params;
     if (!params) throw new Error("the glass is not mounted");
@@ -2259,7 +2258,8 @@ describe("the SIM view over a live session", () => {
       let holding = false;
       cmds.vd_set = (a: Record<string, unknown>) => {
         set(a);
-        if (a.paramId !== LINK || a.y !== 1) return undefined;
+        // The one link write, at the primary, held while the unit answers it.
+        if (a.paramId !== LINK || a.y !== 0) return undefined;
         holding = true;
         return held;
       };
@@ -2268,8 +2268,8 @@ describe("the SIM view over a live session", () => {
       await openSim();
       await goLive();
       await transport().write("ch.ch1.signalType", "STEREO");
-      await vi.waitFor(() => expect(holding, "the premise: the second write is out").toBe(true), { timeout: 10_000 });
-      // The unit answers the first write.
+      await vi.waitFor(() => expect(holding, "the premise: the link write is out").toBe(true), { timeout: 10_000 });
+      // The unit answers the write while it is still out.
       notifyChannel(shell).onmessage([{ param_id: LINK, x: 0, y: 0, value: 1 }]);
       await shell.delivered();
       // Name pressed on CH 2's row, which the link gave CH 1's [Safe] and CH Level: the unit gives CH 1's
@@ -2283,10 +2283,8 @@ describe("the SIM view over a live session", () => {
       release();
       await vi.waitFor(
         () =>
-          expect(setsOf(shell, LINK)).toEqual([
-            [0, 1],
-            [1, 1],
-          ]),
+          // One write at the primary links the pair.
+          expect(setsOf(shell, LINK)).toEqual([[0, 1]]),
         { timeout: 10_000 },
       );
       expect(await rows(), "the same once the write is done").toEqual([true, true, true, true, true]);
@@ -2615,10 +2613,8 @@ describe("the SIM view over a live session", () => {
     await transport().write("ch.ch1.signalType", "STEREO");
     await vi.waitFor(
       () =>
-        expect(setsOf(shell, LINK)).toEqual([
-          [0, 1],
-          [1, 1],
-        ]),
+        // One write at the primary links the pair.
+        expect(setsOf(shell, LINK)).toEqual([[0, 1]]),
       { timeout: 10_000 },
     );
     // The unit answers the link at both channels.

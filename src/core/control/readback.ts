@@ -894,7 +894,7 @@ async function readPass(
       // Signal Type (stereo link, 23) + PAN/BAL (891): pair-level CH SETTING held on
       // the pair's primary (odd) channel. Read at the primary's input index only.
       if (model.channelPairs.some(([a]) => a === node.id)) {
-        update.stereoLink = vdToBool(await vdGet(PARAMS.SIGNAL_TYPE.id, 0, cc.y));
+        update.stereoLink = (await read("channel.stereo-link", PARAMS.SIGNAL_TYPE.id, cc.y)) === true;
         update.panBal = await readRaw("channel.pan-mode", PARAMS.PAN_BAL.id, cc.y);
       }
       // Polarity invert: one (mono) or two independent L/R (stereo).

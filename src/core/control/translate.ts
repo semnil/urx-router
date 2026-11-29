@@ -2750,25 +2750,31 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   }
 
   // MONO IN pair-level CH SETTING: Signal Type (stereo link) and PAN/BAL mode, both
-  // held on the pair's primary (odd) channel. Signal Type (23) writes BOTH channels'
-  // input indices (1 = STEREO link / 0 = MONO x2); PAN/BAL (891) writes the primary's
-  // index only (0 = PAN / 1 = BAL). Both reset dependent device state, so live must
-  // converge. Commands are attributed to the primary node.
+  // held on the pair's primary (odd) channel and written there only, through the control
+  // package: Signal Type (23, 1 = STEREO link / 0 = MONO x2) once at the primary, which links
+  // or unlinks the whole pair (the unit sets the partner's with it), and PAN/BAL (891,
+  // 0 = PAN / 1 = BAL). Both reset dependent device state, so live must converge. Commands
+  // are attributed to the primary node.
   //
   // Emitted BEFORE the two connection blocks below: switching either selector makes
   // the unit slam the pair's CH_PAN and every bus send's pan (BAL→PAN hard-pans to ±63,
   // PAN→BAL and unlinking centre), so a pan written ahead of the selector is discarded
   // by the device. The selector leads and the plan's pans land on top.
-  for (const [primary, secondary] of model.channelPairs) {
+  for (const [primary] of model.channelPairs) {
     const np = plan.nodeParams[primary];
     if (!np) continue;
     const py = channelControl(model, primary)?.y;
-    const sy = channelControl(model, secondary)?.y;
     if (py === undefined) continue;
-    if (np.stereoLink !== undefined && sy !== undefined) {
-      out.push(command("SIGNAL_TYPE", py, np.stereoLink ? 1 : 0));
-      out.push(command("SIGNAL_TYPE", sy, np.stereoLink ? 1 : 0));
-    }
+    if (np.stereoLink !== undefined)
+      out.push(
+        viaChannel(
+          command("SIGNAL_TYPE", py, np.stereoLink ? 1 : 0),
+          model,
+          "channel.stereo-link",
+          primary,
+          !!np.stereoLink,
+        ),
+      );
     if (np.panBal !== undefined)
       out.push(
         viaChannelRaw(

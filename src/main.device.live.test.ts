@@ -52,6 +52,7 @@ import {
   deviceReads,
   lastDeviceRead,
   deviceWrites,
+  readFromDevice,
 } from "./main.device.test-util";
 
 describe("the live session", () => {
@@ -1168,9 +1169,7 @@ describe("the live session", () => {
       timeout: 25_000,
     });
     expect(
-      shell.args
-        .slice(from)
-        .some((a, i) => shell.invokes[from + i] === "vd_get" && a?.paramId === PARAMS.SIGNAL_TYPE.id),
+      readFromDevice(shell, PARAMS.SIGNAL_TYPE.id, from),
       "the premise: the read asked for the Signal Type first",
     ).toBe(true);
     // The pair-level address, at the primary's index alone — which is the only index the
