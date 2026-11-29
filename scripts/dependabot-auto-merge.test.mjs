@@ -21,6 +21,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { load } from "js-yaml";
 import { runBlock } from "./workflow-block.test-util.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -330,6 +331,8 @@ function linesUnder(lines, at) {
 
 it("runs the jobs for one pull request one at a time, in one group that queues the waiting ones", () => {
   const lines = TEXT.split("\n");
+  // A group on the whole workflow would hold or cancel the job's runs whatever the job sets, however its key is written.
+  expect(Object.keys(load(TEXT))).not.toContain("concurrency");
   const jobAt = lines.indexOf("  auto-merge:", lines.indexOf("jobs:"));
   expect(jobAt).toBeGreaterThan(0);
   const concurrencyAt = linesUnder(lines, jobAt).find((line) => !line.nested && line.text === "concurrency:")?.n;

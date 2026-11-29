@@ -50,6 +50,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "cross-env": "^10.1.0",
     "esbuild": "^0.28.2",
+    "js-yaml": "^5.5.0",
     "jsdom": "^31.0.1",
     "monocart-coverage-reports": "^3.3.0",
     "prettier": "^3.10.1",
