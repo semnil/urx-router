@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { getModel, MODEL_IDS } from "../../models";
 import { defaultPlan } from "../../models/initial-state";
 import type { ModelId } from "../../models/types";
-import { emptyPlan, ensureFixedConnections, setExclusiveConnection } from "../plan";
+import { emptyPlan, ensureFixedConnections, setExclusiveConnection, SSMCS_INITIAL } from "../plan";
 import type { Plan } from "../plan";
 import {
   COLOR_OFF,
   COLOR_OFF_INDEX,
   COLOR_PALETTE,
   COMP_EQ_COMP_FIRST,
+  COMP_EQ_SSMCS,
   D_GAIN_SOURCES,
   EQ_TYPE_PASS,
   INSERT_FX_NONE,
@@ -33,6 +34,7 @@ import {
   dynPosRange,
   dynToPos,
   formatAddrKey,
+  inputEq,
   inputStageOf,
   inputStageReaders,
   inputStageReadSet,
@@ -46,6 +48,7 @@ import {
   planToCommandOrigins,
   planToFollowOnlyAddrs,
   planToNameWrites,
+  processingSettingAt,
   sendControl,
   SSMCS_INTERNAL_SETTINGS,
   ssmcsInternalCommand,
@@ -54,6 +57,8 @@ import {
 import type { DynField, VdCommand } from "./translate";
 import { COMP_RATIO_CH_STEPS, COMP_RATIO_INF, COMP_RATIO_STEPS } from "./comp-ratio";
 import { GATE_RANGE_OFF_DB, VD_LEVEL_OFF } from "./vd";
+import { channelOf } from "./input-targets";
+import { isProcessingSetting } from "./package-setting";
 
 // The broker REST uri a command addresses ("/vd/parameters/{id}:{x}:{y}?operation=value").
 // The transport addresses hardware by paramId/x/y, so the uri is derived here for
@@ -594,8 +599,18 @@ describe("planToCommands", () => {
     const writes = planToNameWrites(model, plan).filter((w) => w.param === 91);
     // It carries its catalog name, which a node's own name does not: that is what lets the
     // live flush see it is a sideEffect head. Both carry the node that owns them, which is
-    // the node a head reads back and the node a scoped read covers.
-    expect(writes).toEqual([{ param: 91, y: 0, value: "0002", name: "SWEET_SPOT_DATA", node: "ch1" }]);
+    // the node a head reads back and the node a scoped read covers. The control package writes it
+    // as the channel's preset.
+    expect(writes).toEqual([
+      {
+        param: 91,
+        y: 0,
+        value: "0002",
+        name: "SWEET_SPOT_DATA",
+        node: "ch1",
+        setting: { model: "URX44V", id: "channel.ssmcs.preset", target: { channel: 1 } },
+      },
+    ]);
     const named = { ...plan, nodeNames: { ...plan.nodeNames, ch1: "KICK" } };
     const chName = planToNameWrites(model, named).find((w) => w.value === "KICK");
     expect(chName).toBeDefined();
@@ -2608,5 +2623,68 @@ describe("the basic channel controls through the control package", () => {
     ensureFixedConnections(m, plan);
     plan.nodeColors["bus.mix1"] = COLOR_PALETTE[1]!.hex;
     expect(planToCommands(m, plan).find((c) => c.name === "MIX_COLOR")?.setting).toBeUndefined();
+  });
+});
+
+// The channel processing family goes out through the control package (K35 "Channel processing"):
+// each command carries the package's setting — the input EQ's bands by the band their address
+// belongs to, the SSMCS EQ's by their own, the ducker's at the stereo channel it hangs under — and a
+// read names the same setting at each of those addresses, whichever bank the channel's mode selects
+// (`processingSettingAt`). The SSMCS internal values keep their own read, so the read names none.
+describe("channel processing through the control package", () => {
+  const model = getModel("URX44V");
+  const plan = defaultPlan("URX44V");
+  plan.nodeParams.ch2 = { ...plan.nodeParams.ch2, compEqType: COMP_EQ_SSMCS, ssmcs: structuredClone(SSMCS_INITIAL) };
+  const ducker = model.nodes.find((n) => n.kind === "ducker")!;
+  const commands = planToCommands(model, plan);
+  const of = (name: string, node: string): VdCommand | undefined =>
+    commands.find((c) => c.name === name && c.node === node);
+
+  it("carries each command's package setting", () => {
+    expect(of("HPF_FREQ", "ch1")?.setting).toEqual({
+      model: "URX44V",
+      id: "channel.hpf.frequency",
+      target: { channel: 1 },
+    });
+    expect(of("SSMCS_EQ_MID_Q", "ch2")?.setting).toEqual({
+      model: "URX44V",
+      id: "channel.ssmcs.eq.band.q",
+      target: { channel: 2, band: "mid" },
+    });
+    const lowMid = inputEq(model, "ch_5_6", COMP_EQ_COMP_FIRST)!.bands.find((b) => b.name === "lowMid")!;
+    expect(commands.find((c) => c.paramId === lowMid.freq && c.node === "ch_5_6")?.setting).toEqual({
+      model: "URX44V",
+      id: "channel.eq.band.frequency",
+      target: { channel: 5, band: "low-mid" },
+    });
+    expect(of("DUCKER_THRESHOLD", ducker.id)?.setting).toEqual({
+      model: "URX44V",
+      id: "channel.ducker.threshold",
+      target: { channel: channelOf(ducker.attachTo!) },
+    });
+  });
+
+  it("names the same setting at each address a read takes, and none outside the family", () => {
+    let checked = 0;
+    for (const c of commands) {
+      if (!c.setting || !isProcessingSetting(c.setting.id) || c.node === undefined) continue;
+      const internal = SSMCS_INTERNAL_SETTINGS.some((s) => s.name === c.name);
+      expect(processingSettingAt(model, c.node, c.paramId), `${c.name} ${c.node}`).toEqual(
+        internal ? undefined : c.setting,
+      );
+      checked++;
+    }
+    expect(checked, "the premise: both banks and the ducker went out").toBeGreaterThan(100);
+    expect(processingSettingAt(model, "ch1", PARAMS.CH_FADER.id)).toBeUndefined();
+    expect(processingSettingAt(model, "bus.mix1", PARAMS.EQ_BAND_FREQ.id)).toBeUndefined();
+  });
+
+  it("sends a value off the package's steps on the package's step, a tie going down", () => {
+    const off = structuredClone(plan);
+    const np = off.nodeParams[ducker.id]!;
+    off.nodeParams[ducker.id] = { ...np, ducker: { ...np.ducker, threshold: -40.5 } };
+    const sent = planToCommands(model, off).find((c) => c.name === "DUCKER_THRESHOLD" && c.node === ducker.id)!;
+    expect(sent.vdValue).toBe(-4100);
+    expect(of("DUCKER_THRESHOLD", ducker.id)!.vdValue).toBe(-4000);
   });
 });

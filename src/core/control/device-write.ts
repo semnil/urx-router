@@ -6,7 +6,13 @@
 // own rejection read the same whichever way the write went.
 
 import { OperationContext, operationFailureOf, writeSetting } from "@urx/device-control/operations";
-import { valueOfRaw, type PackageSetting, type PackageSettingId, type PackageValue } from "./package-setting";
+import {
+  valueOfRaw,
+  valueOfText,
+  type PackageSetting,
+  type PackageSettingId,
+  type PackageValue,
+} from "./package-setting";
 import { packageTransport } from "../package-transport";
 import { deviceWritesHeld, pageWriteRefusal, vdSet, vdSetStr, WRITES_HELD } from "../platform";
 
@@ -82,14 +88,16 @@ async function writePackage(setting: PackageSetting, raw: number, where: string)
   }
 }
 
-/** A name write through the control package: the router has already cut the name to the unit's
- *  length and dropped its trailing spaces (`normalizeNodeName`), and the package sends it as it is. */
-async function writePackageName(setting: PackageSetting, name: string, where: string): Promise<void> {
+/** A string write through the control package. A channel's name: the router has already cut it to
+ *  the unit's length and dropped its trailing spaces (`normalizeNodeName`), and the package sends it
+ *  as it is. The SSMCS preset: its four digits, handed over as the index they stand for. */
+async function writePackageName(setting: PackageSetting, text: string, where: string): Promise<void> {
   const refused = pageWriteRefusal();
   if (refused) return refused;
   const context = new OperationContext(packageTransport(), setting.model);
   try {
-    await writeHeldSetting(context, setting.id, setting.target, name);
+    const value = setting.id === "channel.name" ? text : valueOfText(setting, text);
+    await writeHeldSetting(context, setting.id, setting.target, value);
   } catch (error) {
     throw writeErrorOf(error, where);
   } finally {
@@ -97,7 +105,8 @@ async function writePackageName(setting: PackageSetting, name: string, where: st
   }
 }
 
-/** One name write: through the control package for a channel's name, `vdSetStr` otherwise. */
+/** One string write: through the control package for a channel's name and the SSMCS preset,
+ *  `vdSetStr` otherwise. */
 export function deviceWriteName(
   write: { readonly param: number; readonly y: number; readonly setting?: PackageSetting },
   value: string,

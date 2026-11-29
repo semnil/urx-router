@@ -53,7 +53,7 @@ import {
 } from "./insert-fx-effect";
 import { isFixedConnection, monoPairOf, requiresSource, sendTapWritable } from "../routing";
 import { jackGainRange } from "../input-lock";
-import { SOURCE_GAIN } from "@urx/device-control/catalog";
+import { SOURCE_GAIN, type ChannelBandTarget } from "@urx/device-control/catalog";
 import { channelOf, mixerChannelOf, sourceTokenOf } from "./input-targets";
 import {
   encodeSetting,
@@ -64,6 +64,7 @@ import {
   type InputSettingId,
   type PackageSetting,
   type PackageValue,
+  type ProcessingSettingId,
 } from "./package-setting";
 import {
   EQ_TYPE_GEQ,
@@ -427,6 +428,168 @@ function viaChannel(
 function viaChannelRaw(cmd: VdCommand, model: DeviceModel, id: ChannelSettingId, nodeId: string): VdCommand {
   const value = valueOfRaw({ model: model.id, id, target: { channel: mixerChannelOf(nodeId) } }, cmd.vdValue);
   return viaChannel(cmd, model, id, nodeId, value);
+}
+
+/** The channel processing commands the control package writes (K35 "Channel processing"), by the
+ *  router's command name: the package's setting for each, and for an SSMCS EQ band its band. The
+ *  input EQ's bands are named by the band the command's address belongs to (`processingSetting`). */
+const PROCESSING: Partial<Record<ParamName, { id: ProcessingSettingId; band?: "low" | "mid" | "high" }>> = {
+  COMP_EQ_TYPE: { id: "channel.processing-mode" },
+  HPF_ON: { id: "channel.hpf.on" },
+  HPF_FREQ: { id: "channel.hpf.frequency" },
+  GATE_ON: { id: "channel.gate.on" },
+  GATE_THRESHOLD: { id: "channel.gate.threshold" },
+  GATE_RANGE: { id: "channel.gate.range" },
+  GATE_ATTACK: { id: "channel.gate.attack" },
+  GATE_HOLD: { id: "channel.gate.hold" },
+  GATE_DECAY: { id: "channel.gate.decay" },
+  COMP_ON: { id: "channel.comp.on" },
+  COMP_THRESHOLD: { id: "channel.comp.threshold" },
+  COMP_RATIO: { id: "channel.comp.ratio" },
+  COMP_ATTACK: { id: "channel.comp.attack" },
+  COMP_RELEASE: { id: "channel.comp.release" },
+  COMP_GAIN: { id: "channel.comp.gain" },
+  COMP_KNEE: { id: "channel.comp.knee" },
+  COMP_AUTO_MAKEUP: { id: "channel.comp.auto-makeup" },
+  COMP_ONE_KNOB: { id: "channel.comp.one-knob.on" },
+  COMP_ONE_KNOB_LEVEL: { id: "channel.comp.one-knob.level" },
+  EQ_ON: { id: "channel.eq.on" },
+  STEREO_CH_EQ_ON: { id: "channel.eq.on" },
+  EQ_BAND_ON: { id: "channel.eq.band.on" },
+  EQ_BAND_TYPE: { id: "channel.eq.band.type" },
+  EQ_BAND_Q: { id: "channel.eq.band.q" },
+  EQ_BAND_FREQ: { id: "channel.eq.band.frequency" },
+  EQ_BAND_GAIN: { id: "channel.eq.band.gain" },
+  EQ_ONE_KNOB_ON: { id: "channel.eq.one-knob.on" },
+  EQ_ONE_KNOB_TYPE: { id: "channel.eq.one-knob.type" },
+  EQ_ONE_KNOB_LEVEL: { id: "channel.eq.one-knob.level" },
+  SSMCS_ON: { id: "channel.ssmcs.on" },
+  SSMCS_COMP_DRIVE: { id: "channel.ssmcs.comp-drive" },
+  SSMCS_MORPHING: { id: "channel.ssmcs.morphing" },
+  SSMCS_OUT_GAIN: { id: "channel.ssmcs.output-gain" },
+  SSMCS_COMP_ON: { id: "channel.ssmcs.comp.on" },
+  SSMCS_COMP_ATTACK: { id: "channel.ssmcs.comp.attack" },
+  SSMCS_COMP_RELEASE: { id: "channel.ssmcs.comp.release" },
+  SSMCS_COMP_RATIO: { id: "channel.ssmcs.comp.ratio" },
+  SSMCS_COMP_KNEE: { id: "channel.ssmcs.comp.knee" },
+  SSMCS_COMP_THRESHOLD: { id: "channel.ssmcs.internal-threshold" },
+  SSMCS_COMP_MAKEUP: { id: "channel.ssmcs.internal-makeup" },
+  SSMCS_SC_ON: { id: "channel.ssmcs.sidechain.on" },
+  SSMCS_SC_Q: { id: "channel.ssmcs.sidechain.q" },
+  SSMCS_SC_FREQ: { id: "channel.ssmcs.sidechain.frequency" },
+  SSMCS_SC_GAIN: { id: "channel.ssmcs.sidechain.gain" },
+  SSMCS_EQ_ON: { id: "channel.ssmcs.eq.on" },
+  SSMCS_EQ_LOW_ON: { id: "channel.ssmcs.eq.band.on", band: "low" },
+  SSMCS_EQ_LOW_FREQ: { id: "channel.ssmcs.eq.band.frequency", band: "low" },
+  SSMCS_EQ_LOW_GAIN: { id: "channel.ssmcs.eq.band.gain", band: "low" },
+  SSMCS_EQ_MID_ON: { id: "channel.ssmcs.eq.band.on", band: "mid" },
+  SSMCS_EQ_MID_Q: { id: "channel.ssmcs.eq.band.q", band: "mid" },
+  SSMCS_EQ_MID_FREQ: { id: "channel.ssmcs.eq.band.frequency", band: "mid" },
+  SSMCS_EQ_MID_GAIN: { id: "channel.ssmcs.eq.band.gain", band: "mid" },
+  SSMCS_EQ_HIGH_ON: { id: "channel.ssmcs.eq.band.on", band: "high" },
+  SSMCS_EQ_HIGH_FREQ: { id: "channel.ssmcs.eq.band.frequency", band: "high" },
+  SSMCS_EQ_HIGH_GAIN: { id: "channel.ssmcs.eq.band.gain", band: "high" },
+  DUCKER_ON: { id: "channel.ducker.on" },
+  DUCKER_THRESHOLD: { id: "channel.ducker.threshold" },
+  DUCKER_RANGE: { id: "channel.ducker.range" },
+  DUCKER_ATTACK: { id: "channel.ducker.attack" },
+  DUCKER_DECAY: { id: "channel.ducker.decay" },
+  DUCKER_SRC: { id: "channel.ducker.key-source" },
+};
+
+/** The package's band token for the input EQ band `name`. */
+const PACKAGE_EQ_BAND: Record<(typeof EQ_BAND_NAMES)[number], string> = {
+  low: "low",
+  lowMid: "low-mid",
+  highMid: "high-mid",
+  high: "high",
+};
+
+/** The package setting a channel processing command of `channel` writes, or undefined for a
+ *  command outside the family. `eq` is the channel's input EQ, whose band a band command's
+ *  address names. */
+export function processingSetting(
+  model: DeviceModel,
+  cmd: VdCommand,
+  channel: number,
+  eq?: EqControl | null,
+): PackageSetting | undefined {
+  const entry = PROCESSING[cmd.name];
+  if (!entry) return undefined;
+  if (entry.band) return { model: model.id, id: entry.id, target: { channel, band: entry.band } };
+  if (!cmd.name.startsWith("EQ_BAND_")) return { model: model.id, id: entry.id, target: { channel } };
+  const band = eq?.bands.find((b) => [b.on, b.type, b.q, b.freq, b.gain].includes(cmd.paramId));
+  if (!band) throw new Error(`${cmd.name} ${cmd.paramId} is no band of channel ${channel}'s EQ`);
+  return { model: model.id, id: entry.id, target: { channel, band: PACKAGE_EQ_BAND[band.name] } as ChannelBandTarget };
+}
+
+/** Each processing command name the package writes, by its address on a channel — every one but
+ *  the input EQ's bands and 1-knob, whose addresses follow the channel's EQ (`processingSettingAt`),
+ *  and the SSMCS internal values, which keep their own read (`SsmcsInternalSetting`). Built on first
+ *  use, as the internal values are declared further down. */
+let processingAt: ReadonlyMap<number, ParamName> | undefined;
+const processingNameAt = (paramId: number): ParamName | undefined =>
+  (processingAt ??= new Map(
+    (Object.keys(PROCESSING) as ParamName[])
+      .filter((name) => !/^EQ_(BAND|ONE_KNOB)_/.test(name) && !SSMCS_INTERNAL_SETTINGS.some((s) => s.name === name))
+      .map((name) => [PARAMS[name].id, name]),
+  )).get(paramId);
+
+/**
+ * The package setting a channel processing address of `nodeId` holds — a mixer channel, or a ducker
+ * node for the stereo channel it hangs under — or undefined for an address outside the family. The
+ * address is the unit's whichever bank the channel's mode selects, so a read can take the bank the
+ * unit is on; the SSMCS internal values are outside, as they keep their own read.
+ */
+export function processingSettingAt(model: DeviceModel, nodeId: string, paramId: number): PackageSetting | undefined {
+  const node = model.nodes.find((n) => n.id === nodeId);
+  const owner = node?.kind === "ducker" ? node.attachTo : nodeId;
+  const channel = owner === undefined ? undefined : channelOf(owner);
+  if (owner === undefined || channel === undefined) return undefined;
+  const eq = inputEq(model, owner, COMP_EQ_COMP_FIRST);
+  const band = eq?.bands.find((b) => [b.on, b.type, b.q, b.freq, b.gain].includes(paramId));
+  if (band) {
+    const field = (["on", "type", "q", "freq", "gain"] as const).find((f) => band[f] === paramId)!;
+    const name = `EQ_BAND_${{ on: "ON", type: "TYPE", q: "Q", freq: "FREQ", gain: "GAIN" }[field]}` as ParamName;
+    return processingSetting(model, { name, paramId } as VdCommand, channel, eq);
+  }
+  const ok = eqOneKnob(model, owner, COMP_EQ_COMP_FIRST);
+  const knob: ParamName | undefined =
+    paramId === ok?.on
+      ? "EQ_ONE_KNOB_ON"
+      : paramId === ok?.type
+        ? "EQ_ONE_KNOB_TYPE"
+        : paramId === ok?.level
+          ? "EQ_ONE_KNOB_LEVEL"
+          : undefined;
+  const name = knob ?? processingNameAt(paramId);
+  return name === undefined ? undefined : processingSetting(model, { name, paramId } as VdCommand, channel, eq);
+}
+
+/** Puts each channel processing command `out` holds from `first` on through the control package,
+ *  for `channel` (`eq`: its input EQ, which names a band command's band). */
+function wrapProcessing(
+  out: VdCommand[],
+  first: number,
+  model: DeviceModel,
+  channel: number,
+  eq?: EqControl | null,
+): void {
+  for (let i = first; i < out.length; i++) {
+    const cmd = out[i]!;
+    if (cmd.setting) continue;
+    const setting = processingSetting(model, cmd, channel, eq);
+    if (setting) out[i] = viaPackageRaw(cmd, setting);
+  }
+}
+
+/** `cmd` written through the control package as `setting`: the raw the router chose, read by the
+ *  package's codec, planned and encoded back — the router's own raw where it is on the package's
+ *  grid, the package's rounding of it (a tie going down) where it is not. Throws for a raw the
+ *  package does not read as a value of the setting. */
+function viaPackageRaw(cmd: VdCommand, setting: PackageSetting): VdCommand {
+  const value = valueOfRaw(setting, cmd.vdValue);
+  return { ...cmd, vdValue: encodeSetting(setting, plannedValue(setting, value)), setting };
 }
 
 /** A channel fader level in the package's terms, inside the router's bound: below the lowest real
@@ -2659,6 +2822,7 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     if (!np) continue;
     const cc = channelControl(model, node.id);
     if (!cc) continue;
+    const first = out.length;
     if (np.on !== undefined)
       out.push(
         viaChannel(rawCommand("CH_ON", cc.on, "bool", cc.y, np.on ? 1 : 0), model, "channel.on", node.id, !!np.on),
@@ -2742,6 +2906,10 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
         pushSsmcsCommands(out, model, node.id, dyn.y, np.ssmcs);
       }
     }
+    // The channel's processing goes out through the control package (K35 "Channel processing"),
+    // each command chosen as above: which bank the mode selects, what the unit drives, the order.
+    const channel = channelOf(node.id);
+    if (channel !== undefined) wrapProcessing(out, first, model, channel, ieq);
     own(node.id);
   }
 
@@ -3038,6 +3206,7 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     const dc = duckerControl(model, node.id);
     const np = plan.nodeParams[node.id];
     if (!dc) continue;
+    const first = out.length;
     if (np?.duckerOn !== undefined) out.push(command("DUCKER_ON", dc.y, np.duckerOn ? 1 : 0));
     if (np?.ducker) pushDynCommands(out, DUCKER_FIELDS, dc.y, np.ducker as Record<string, number | undefined>);
     // Ducker key source (259): the incoming key wire picks a channel or bus; emit
@@ -3050,6 +3219,9 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     } else {
       out.push(command("DUCKER_SRC", dc.y, PORT_REF_NONE));
     }
+    // Through the control package, addressed by the stereo channel the ducker hangs under.
+    const channel = node.attachTo === undefined ? undefined : channelOf(node.attachTo);
+    if (channel !== undefined) wrapProcessing(out, first, model, channel);
     own(node.id);
   }
 
@@ -3442,7 +3614,8 @@ export interface NameWrite {
    *  `VdCommand.node` exists: a `"refetch"` head is repaired by re-reading its owner, and a
    *  read scoped to some nodes carries the names of those nodes and no others. */
   node: string;
-  /** A mixer channel's name: the control package's setting it is written and read as. */
+  /** The control package's setting a mixer channel's name and the SSMCS preset are written and
+   *  read as. */
   setting?: PackageSetting;
 }
 
@@ -3491,12 +3664,14 @@ export function planToNameWrites(model: DeviceModel, plan: Plan): NameWrite[] {
     if ((np?.compEqType ?? COMP_EQ_COMP_FIRST) !== COMP_EQ_SSMCS) continue;
     const cc = channelControl(model, node.id);
     if (!cc?.hasMicStrip) continue;
+    // The router bounds the index to the unit's presets, and the package writes it.
     out.push({
       param: PARAMS.SWEET_SPOT_DATA.id,
       y: cc.y,
       value: sweetSpotDataToStr(idx),
       name: "SWEET_SPOT_DATA",
       node: node.id,
+      setting: { model: model.id, id: "channel.ssmcs.preset", target: { channel: mixerChannelOf(node.id) } },
     });
   }
   return out;

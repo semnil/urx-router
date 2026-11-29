@@ -1022,9 +1022,7 @@ describe("Console Lock and a write outside a session", () => {
     box.shell = shell;
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
-    const presets = shell.invokes.filter(
-      (cmd, i) => cmd === "vd_set_str" && shell.args[i]?.paramId === PARAMS.SWEET_SPOT_DATA.id,
-    ).length;
+    const presets = nameWriteLog(shell).filter((w) => w.paramId === PARAMS.SWEET_SPOT_DATA.id).length;
     expect(presets, "the premise: the presets went out").toBe(3);
     expect(box.renamed, "the premise: a name went out").toBe(true);
     const took = deviceWrites(shell) + nameWriteLog(shell).length;

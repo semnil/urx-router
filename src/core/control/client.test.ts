@@ -63,14 +63,12 @@ import {
 } from "./translate";
 import { defaultPlan } from "../../models/initial-state";
 import { FX_EFFECT_TYPE_DEFAULT, fxParams } from "./fx-effect";
-import { NODE_NAME_MAX_CHARS, PARAMS, PORT_REF_PARAM_IDS as PORT_REF_PARAMS, REC_POINT_DEFAULT } from "./params";
+import { NODE_NAME_MAX_CHARS, PARAMS } from "./params";
+import { unwrittenRaw } from "./device-io.test-util";
 
-/** What the fake unit answers at an address nothing wrote: a port ref's none, a stereo channel's
- *  Rec Point at PRE FADER (the unit has only PRE EQ and PRE FADER there), and 0 elsewhere. */
-const unwrittenRaw = (id: number): number =>
-  PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : id === PARAMS.REC_POINT_STEREO.id ? REC_POINT_DEFAULT : 0;
+// What the fake unit answers at an address nothing wrote: the shared answer of every fake
+// (device-io.test-util.ts).
 import type { ParamSpec } from "./params";
-import { PORT_REF_NONE } from "./vd";
 import { writeSettle } from "./settle";
 import { deviceReadHeldName, type HeldNameValue } from "./device-read";
 

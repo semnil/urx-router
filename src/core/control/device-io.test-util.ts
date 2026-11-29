@@ -5,6 +5,7 @@
 // itself is device-write.test.ts's.
 
 import { PARAMS, PORT_REF_PARAM_IDS, REC_POINT_DEFAULT } from "./params";
+import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "./processing-factory.test-util";
 import { PORT_REF_NONE } from "./vd";
 
 /** `./device-write` with `deviceWrite` sending every write to the mocked `vdSet`. It is a spy, so a
@@ -25,25 +26,40 @@ export async function writeThroughVdSet(
   };
 }
 
-/** `./device-read` with `deviceRead` reading the mocked `vdGet` and decoding it with the package's
- *  codec. A spy too, for the same reason as the write's. */
+/** `./device-read` with `deviceRead` reading the mocked `vdGet` — the mocked `vdGetStr` for a string
+ *  setting, the SSMCS preset — and decoding it with the package's codec. A spy too, for the same
+ *  reason as the write's. */
 export async function readThroughVdGet(
   actual: typeof import("./device-read"),
 ): Promise<typeof import("./device-read")> {
   const platform = await import("../platform");
-  const { decodeSetting } = await import("./package-setting");
+  const { decodeSetting, ruleFor, textOfSetting, valueOfText } = await import("./package-setting");
   const { vi } = await import("vitest");
+  type Setting = Parameters<typeof actual.deviceRead>[0];
+  const isText = (setting: Setting): boolean => ruleFor(setting).kind === "text-index";
+  const bad = (paramId: number, x: number, y: number): Error => new Error(`broker-bad-response: ${paramId}:${x}:${y}`);
+  const read = async (setting: Setting, paramId: number, x: number, y: number) => {
+    if (isText(setting)) {
+      try {
+        return valueOfText(setting, await platform.vdGetStr(paramId, x, y));
+      } catch {
+        throw bad(paramId, x, y);
+      }
+    }
+    const value = decodeSetting(setting, await platform.vdGet(paramId, x, y));
+    if (value === undefined) throw bad(paramId, x, y);
+    return value;
+  };
   return {
     ...actual,
-    deviceRead: vi.fn(
-      async (setting: Parameters<typeof actual.deviceRead>[0], paramId: number, x: number, y: number) => {
-        const value = decodeSetting(setting, await platform.vdGet(paramId, x, y));
-        if (value === undefined) throw new Error(`broker-bad-response: ${paramId}:${x}:${y}`);
-        return value;
-      },
-    ),
+    deviceRead: vi.fn(read),
     deviceReadName: vi.fn((_setting: Parameters<typeof actual.deviceReadName>[0], paramId: number, y: number) =>
       platform.vdGetStr(paramId, 0, y),
+    ),
+    deviceReadText: vi.fn(async (setting: Setting, paramId: number, y: number) =>
+      setting.id === "channel.name"
+        ? platform.vdGetStr(paramId, 0, y)
+        : textOfSetting(setting, await read(setting, paramId, 0, y)),
     ),
     // The mocked platform holds names as strings, so no channel reads as named by a preset.
     deviceReadHeldName: vi.fn(
@@ -56,13 +72,22 @@ export async function readThroughVdGet(
   };
 }
 
+/** What a fake unit answers at a string address nothing wrote: the SSMCS preset its factory text
+ *  (`PROCESSING_FACTORY_TEXT`; the package reads a blank preset as an invalid response), a name a
+ *  blank. */
+export function unwrittenText(paramId: number): string {
+  return PROCESSING_FACTORY_TEXT[paramId] ?? "";
+}
+
 /** What a fake unit answers at an address nothing wrote, where 0 is not a value the unit holds:
  *  a port ref (the catalog's canonical set) answers the broker's "nothing selected" sentinel, which
  *  the readback decodes to no wire, where a raw 0 would decode to a real port and fabricate a
  *  routing wire (the stereo sources 209 / 210 and the SD recorder's 736 among them); a stereo
  *  channel's Rec Point answers PRE FADER, since a stereo channel has only PRE EQ and PRE FADER and
- *  the control package reads any other raw as an invalid response; 0 elsewhere. */
+ *  the control package reads any other raw as an invalid response; a channel processing address
+ *  whose raw 0 the package refuses answers its factory value (`PROCESSING_FACTORY_RAW`); 0 elsewhere. */
 export function unwrittenRaw(paramId: number): number {
   if (PORT_REF_PARAM_IDS.has(paramId)) return PORT_REF_NONE;
-  return paramId === PARAMS.REC_POINT_STEREO.id ? REC_POINT_DEFAULT : 0;
+  if (paramId === PARAMS.REC_POINT_STEREO.id) return REC_POINT_DEFAULT;
+  return PROCESSING_FACTORY_RAW[paramId] ?? 0;
 }

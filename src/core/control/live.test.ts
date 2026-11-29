@@ -34,6 +34,7 @@ import { DeviceFollow } from "./follow";
 import { COMP_EQ_SSMCS, PARAMS, silentKey } from "./params";
 import { addrKey, cmdAddr, nameControl, planToCommands } from "./translate";
 import { nameTick } from "./name-clock";
+import { unwrittenRaw, unwrittenText } from "./device-io.test-util";
 import type { SharedOwners } from "./translate";
 import { CONVERGE_DEFER_MAX_MS, DEBOUNCE_MS, LiveSync } from "./live";
 import { MBC_ONE_KNOB, insertFxParamKey } from "./insert-fx-effect";
@@ -85,7 +86,9 @@ beforeEach(() => {
   // the file and a case asserting the whole call list saw earlier cases' name writes.
   vi.mocked(vdSetStr).mockReset().mockResolvedValue(undefined);
   vi.mocked(vdGet).mockReset().mockResolvedValue(0);
-  vi.mocked(vdGetStr).mockReset().mockResolvedValue("");
+  vi.mocked(vdGetStr)
+    .mockReset()
+    .mockImplementation((id) => Promise.resolve(unwrittenText(id)));
   vi.useFakeTimers();
 });
 
@@ -344,7 +347,7 @@ describe("LiveSync sideEffect converge", () => {
         edited = true;
         plan.nodeParams["bus.fx2"] = { fxEffect: { type: 768 } };
       }
-      return Promise.resolve(table.get(key(id, x, y)) ?? 0);
+      return Promise.resolve(table.get(key(id, x, y)) ?? unwrittenRaw(id));
     });
     const seen: Array<{ addrs: ReadonlySet<number>; sent: Plan }> = [];
     const live = new LiveSync({
@@ -796,7 +799,7 @@ describe("LiveSync sideEffect converge", () => {
     plan.nodeParams.ch1 = { on: true };
     const table = new Map<string, number>();
     const key = (id: number, x: number, y: number): string => `${id}:${x}:${y}`;
-    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? 0));
+    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? unwrittenRaw(id)));
     // One address the device accepts and does not keep, so a second round happens, and then
     // refuses — which is what stops the loop before it can re-read.
     const stuck = planToCommands(model, plan).find((c) => c.name === "CH_ON")!;
@@ -866,7 +869,7 @@ describe("LiveSync sideEffect converge", () => {
       table.set(key(id, x, y), v);
       return Promise.resolve();
     });
-    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? 0));
+    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? unwrittenRaw(id)));
     const live = liveFor(plan);
     live.begin();
     setCh1CompEqType(plan, 1);
@@ -2623,10 +2626,10 @@ describe("LiveSync sideEffect refetch", () => {
         await gate("str", id, x, y);
       });
       vi.mocked(vdGet).mockImplementation(
-        async (id: number, x: number, y: number) => numbers.get(addrKey(id, x, y)) ?? 0,
+        async (id: number, x: number, y: number) => numbers.get(addrKey(id, x, y)) ?? unwrittenRaw(id),
       );
       vi.mocked(vdGetStr).mockImplementation(
-        async (id: number, x: number, y: number) => names.get(`${id}:${x}:${y}`) ?? "",
+        async (id: number, x: number, y: number) => names.get(`${id}:${x}:${y}`) ?? unwrittenText(id),
       );
       const witness = new PlanWriteWitness(() => plan);
       const live = new LiveSync({
@@ -4572,7 +4575,7 @@ describe("LiveSync converge writes and their announcements", () => {
         table.set(key(id, x, y), v);
         return Promise.resolve();
       });
-      vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? 0));
+      vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? unwrittenRaw(id)));
       live = liveFor(plan);
       live.begin();
       setCh1CompEqType(plan, 1);
@@ -4602,7 +4605,7 @@ describe("LiveSync converge writes and their announcements", () => {
         return new Promise<void>((resolve) => (land = resolve));
       return Promise.resolve();
     });
-    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? 0));
+    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? unwrittenRaw(id)));
     const live = liveFor(plan);
     live.begin();
     setCh1CompEqType(plan, 1);
@@ -4971,7 +4974,7 @@ describe("LiveSync: Console Lock", () => {
     });
     const key = (id: number, x: number, y: number): string => `${id}:${x}:${y}`;
     const table = new Map(planToCommands(model, plan).map((c) => [key(c.paramId, c.x, c.y), c.vdValue]));
-    vi.mocked(vdGet).mockImplementation(async (id, x, y) => table.get(key(id, x, y)) ?? 0);
+    vi.mocked(vdGet).mockImplementation(async (id, x, y) => table.get(key(id, x, y)) ?? unwrittenRaw(id));
     live.begin();
     plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, compEqType: 1 };
     // The unit moves two of the plan's values behind the head, which the converge puts back.

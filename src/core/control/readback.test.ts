@@ -24,7 +24,7 @@ import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
 import { addrKey, insertFxControl, planToCommands } from "./translate";
 import { insertFxReadableSlots } from "./insert-fx-effect";
-import { unwrittenRaw } from "./device-io.test-util";
+import { unwrittenRaw, unwrittenText } from "./device-io.test-util";
 import { deviceReadHeldName } from "./device-read";
 import { LEVEL_OFF_DB, VD_LEVEL_OFF } from "./vd";
 
@@ -65,7 +65,7 @@ beforeEach(() => {
   // Names read via the string IPC; default to empty (no custom name) so the
   // numeric round-trip tests see clean nodeNames. Name-specific tests override.
   vi.mocked(vdGetStr).mockReset();
-  vi.mocked(vdGetStr).mockResolvedValue("");
+  vi.mocked(vdGetStr).mockImplementation((id) => Promise.resolve(unwrittenText(id)));
 });
 
 // A representative plan touching every readback group: channel strip, sends,
@@ -288,6 +288,49 @@ describe("applyDeviceState round-trip", () => {
     });
   });
 
+  // The rest of a channel's processing is read through the control package (K35 "Channel
+  // processing"), the ducker as the stereo channel it hangs under: a raw the package reads as an
+  // invalid response fails the read of the node, where the router's own decode would have taken it
+  // — a switch at 2 as on, a knee off its menu as it came.
+  describe("a channel's processing, read through the control package", () => {
+    const ducker = model.nodes.find((n) => n.kind === "ducker")!;
+    it.each([
+      ["an HPF switch at 2", "ch1", `${PARAMS.HPF_ON.id}:0:0`, 2],
+      ["a COMP knee off its menu", "ch1", `${PARAMS.COMP_KNEE.id}:0:0`, 99],
+      ["a stereo channel's LOW band frequency of 0", "ch_5_6", `${PARAMS.STEREO_CH_EQ_ON.id + 8}:0:0`, 0],
+      ["a ducker switch at 2", ducker.id, `${PARAMS.DUCKER_ON.id}:0:0`, 2],
+    ])("fails the read of a node on %s", async (_, node, at, raw) => {
+      mockVdGetFrom(new Map([[at, raw]]));
+      const target = emptyPlan("URX44V");
+      const result = await applyDeviceState(model, target);
+      const label = model.nodes.find((n) => n.id === node)!.label;
+      expect(result.errors).toContain(`${label}: broker-bad-response: ${at}`);
+      expect(result.unreadNodes.has(node)).toBe(true);
+    });
+
+    it("fails the read of a channel whose SSMCS preset is no preset", async () => {
+      const source = emptyPlan("URX44V");
+      ensureFixedConnections(model, source);
+      source.nodeParams.ch2 = { compEqType: 1, ssmcs: { sweetSpotData: 3 } };
+      mockVdGetFrom(deviceTableFor(source));
+      const preset = `${PARAMS.SWEET_SPOT_DATA.id}:0:1`;
+      vi.mocked(vdGetStr).mockImplementation((id, x, y) =>
+        Promise.resolve(`${id}:${x}:${y}` === preset ? "" : unwrittenText(id)),
+      );
+      const target = emptyPlan("URX44V");
+      const result = await applyDeviceState(model, target);
+      expect(result.errors).toContain(`CH 2: broker-bad-response: ${preset}`);
+      expect(result.unreadNodes.has("ch2")).toBe(true);
+      // …and a preset the unit holds is read as its index.
+      vi.mocked(vdGetStr).mockImplementation((id, x, y) =>
+        Promise.resolve(`${id}:${x}:${y}` === preset ? "0003" : unwrittenText(id)),
+      );
+      const again = emptyPlan("URX44V");
+      expect((await applyDeviceState(model, again)).errors).toEqual([]);
+      expect(again.nodeParams.ch2?.ssmcs?.sweetSpotData).toBe(3);
+    });
+  });
+
   it("reconstructs the same wire set (sends, OSC assign, routing) as the source plan", async () => {
     const source = richPlan();
     mockVdGetFrom(deviceTableFor(source));
@@ -453,7 +496,8 @@ describe("applyDeviceState round-trip", () => {
     // Seed an existing ducker key wire that readback must preserve.
     target.connections.push({ from: "ch1:out", to: "out.ducker1:in", kind: "key" });
 
-    // DUCKER_SRC (259) reads back a non-none port value that maps to no node.
+    // DUCKER_SRC (259) reads back a non-none port value that maps to no node: one the control
+    // package does not offer as a key source, so its read is refused.
     const UNKNOWN_PORT = 9999;
     mockVdGetFrom(new Map([["259:0:0", UNKNOWN_PORT]]));
 
@@ -462,7 +506,7 @@ describe("applyDeviceState round-trip", () => {
     const wire = target.connections.find((c) => c.to === ref("out.ducker1", "in") && c.kind === "key");
     expect(wire).toBeDefined();
     expect(wire!.from).toBe("ch1:out");
-    expect(result.errors.some((e) => e.includes(`unknown source port ${UNKNOWN_PORT}`))).toBe(true);
+    expect(result.errors).toContainEqual(expect.stringContaining("broker-bad-response: 259:0:0"));
     // …and says so in the provenance, not only in `errors`. The wire the operator is
     // looking at is the PLAN's, unconfirmed, which is what "left at plan default"
     // means — and the badge and the report read that set, not the error list.

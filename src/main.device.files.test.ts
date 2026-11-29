@@ -20,6 +20,7 @@ import { formatRate, trackCountCeiling } from "./core/constraints";
 import { SETTLE_TIMEOUT_MS } from "./core/control/settle";
 import { EDIT_MENU_EVENT, EDIT_REDO_ID, EDIT_UNDO_ID } from "./core/platform";
 import { t } from "./i18n";
+import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "./core/control/processing-factory.test-util";
 import {
   SLOW,
   bootDevice,
@@ -40,6 +41,7 @@ import {
   turnOscOn,
   deviceWrites,
   nameWriteLog,
+  deviceWriteAt,
 } from "./main.device.test-util";
 
 // The experimental `.urxf` import: the unit's own microSD settings file read onto the plan
@@ -477,10 +479,11 @@ describe("importing a settings file", () => {
       return shell;
     };
     /** The values written to `paramId` from invoke `from` on, in order. */
+    // Whichever way a write went, `vd_set` or through the control package (`deviceWriteAt`).
     const written = (shell: TauriShell, paramId: number, from: number): number[] =>
-      shell.invokes.flatMap((cmd, i) => {
-        const a = shell.args[i] as Record<string, number> | undefined;
-        return i >= from && cmd === "vd_set" && a?.paramId === paramId ? [a.value] : [];
+      shell.invokes.flatMap((_, i) => {
+        const w = i >= from ? deviceWriteAt(shell, i) : null;
+        return w && w.paramId === paramId ? [w.value] : [];
       });
     const importNow = async (shell: TauriShell): Promise<number> => {
       const from = shell.invokes.length;
@@ -1182,9 +1185,14 @@ describe("importing a settings file", () => {
       const model = getModel("URX44V");
       const numbers = new Set<number>();
       const strings = new Set<number>();
+      // Every address a full read asks for, found by a read of a unit nothing wrote: the control
+      // package refuses a 0 at some processing addresses and a blank preset, and a refused read
+      // would end the walk of its channel there.
+      const unwritten = (id: number): number => PROCESSING_FACTORY_RAW[id] ?? 0;
+      const unwrittenText = (id: number): string => PROCESSING_FACTORY_TEXT[id] ?? "";
       await applySourceState(model, defaultPlan("URX44V"), {
-        get: async (id, x) => (numbers.add(id + x), 0),
-        getStr: async (id, x) => (strings.add(id + x), ""),
+        get: async (id, x) => (numbers.add(id + x), unwritten(id + x)),
+        getStr: async (id, x) => (strings.add(id + x), unwrittenText(id + x)),
       });
       const HPF = PARAMS.HPF_FREQ.id;
       const fields: Field[] = [
@@ -1194,9 +1202,14 @@ describe("importing a settings file", () => {
           elemSize: 4,
           // CH 1 at 250 Hz, a stop of the knob outside the window; CH 2 at 100 Hz, inside it;
           // CH 3 at the 300 Hz the unit already holds, which the import therefore does not move.
-          values: Array.from({ length: 64 }, (_, y) => (id === HPF ? ([2500, 1000, 3000][y] ?? 800) : 0)),
+          values: Array.from({ length: 64 }, (_, y) => (id === HPF ? ([2500, 1000, 3000][y] ?? 800) : unwritten(id))),
         })),
-        ...[...strings].map((id): Field => ({ id, typecode: 4, elemSize: 16, values: Array(64).fill("") })),
+        ...[...strings].map((id): Field => ({
+          id,
+          typecode: 4,
+          elemSize: 16,
+          values: Array(64).fill(unwrittenText(id)),
+        })),
       ];
       let line = "";
       const shell = await liveImport(

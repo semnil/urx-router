@@ -53,6 +53,7 @@ import {
   decodeInput,
   decodeSetting,
   encodeSetting,
+  valueOfText,
   type ChannelSettingId,
   type PackageSetting,
   type PackageValue,
@@ -99,6 +100,7 @@ import {
   colorControl,
   nameControl,
   planToCommands,
+  processingSettingAt,
   DUCKER_FIELDS,
   duckerControl,
   channelInputSlots,
@@ -126,7 +128,6 @@ import {
 import type { EmittedDynField, EqControl, EqOneKnobControl, GeqControl, SsmcsInternalSetting } from "./translate";
 import type { ParamEncoding } from "./params";
 import {
-  strToSweetSpotData,
   vdToAttack,
   vdToBool,
   vdToBurstWidth,
@@ -188,6 +189,37 @@ async function readSettingFrom(
 ): Promise<PackageValue> {
   if (source.setting) return source.setting(setting, paramId, x, y);
   return decodedInput(setting, await source.get(paramId, x, y), paramId, x, y);
+}
+
+/**
+ * `source` for the processing of `nodeId` — a mixer channel, or a ducker node — read through the
+ * control package (K35 "Channel processing"): each address the family holds is read as the
+ * package's setting (`readSettingFrom`) and handed on as the raw the package sends for that value,
+ * so every decode below keeps the plan's representation, while a raw the package reads as an
+ * invalid response fails the read. Every other address, the SSMCS internal values included, is the
+ * source's own.
+ */
+function processingSource(source: ParamSource, model: DeviceModel, nodeId: string): ParamSource {
+  return {
+    ...source,
+    get: async (paramId, x, y) => {
+      const setting = processingSettingAt(model, nodeId, paramId);
+      if (!setting) return source.get(paramId, x, y);
+      return encodeSetting(setting, await readSettingFrom(source, setting, paramId, x, y));
+    },
+  };
+}
+
+/** The SSMCS Sweet Spot preset `setting` names, at its address: through the source's own package
+ *  read where it has one, otherwise its text decoded with the package's codec. */
+async function readPresetFrom(
+  source: ParamSource,
+  setting: PackageSetting,
+  paramId: number,
+  y: number,
+): Promise<number> {
+  if (source.setting) return Number(await source.setting(setting, paramId, 0, y));
+  return Number(valueOfText(setting, await source.getStr(paramId, 0, y)));
 }
 
 // Delegating rather than referencing the imports directly: the binding is resolved
@@ -898,6 +930,9 @@ async function readPass(
     /** A choice the plan keeps as the unit's raw value (Rec Point, PAN/BAL). */
     const readRaw = async (id: ChannelSettingId, paramId: number, y: number): Promise<number> =>
       encodeSetting(setting(id), await read(id, paramId, y));
+    // The channel's processing, read through the control package the same way.
+    const proc = processingSource(source, model, node.id);
+    const { vdGet: procGet } = readers(proc);
     try {
       const fader = await read("channel.fader", cc.fader, cc.y);
       const level = fader === "-inf" ? LEVEL_OFF_DB : Number(fader);
@@ -905,10 +940,10 @@ async function readPass(
       const on = (await read("channel.on", cc.on, cc.y)) === true;
       const update: NodeParams = { on };
       if (cc.hasHpf) {
-        update.hpf = vdToBool(await vdGet(PARAMS.HPF_ON.id, 0, cc.y));
-        update.hpfFreq = vdToFreq(await vdGet(PARAMS.HPF_FREQ.id, 0, cc.y));
+        update.hpf = vdToBool(await procGet(PARAMS.HPF_ON.id, 0, cc.y));
+        update.hpfFreq = vdToFreq(await procGet(PARAMS.HPF_FREQ.id, 0, cc.y));
       }
-      if (cc.hasMicStrip) update.compEqType = await vdGet(PARAMS.COMP_EQ_TYPE.id, 0, cc.y);
+      if (cc.hasMicStrip) update.compEqType = await procGet(PARAMS.COMP_EQ_TYPE.id, 0, cc.y);
       // Rec Point: per-channel record / direct-out tap (cc.recPoint = mono 137 / stereo 264).
       update.recPoint = await readRaw("channel.rec-point", cc.recPoint, cc.y);
       // Signal Type (stereo link, 23) + PAN/BAL (891): pair-level CH SETTING held on
@@ -925,32 +960,37 @@ async function readPass(
       // Channel-strip section ON (GATE/COMP/EQ). The active COMP/EQ bank follows
       // the type just read; each toggle decodes against its own onValue polarity.
       for (const sec of channelSections(model, node.id, update.compEqType ?? 0)) {
-        update[sec.key] = (await vdGet(sec.param, 0, sec.y)) === sec.onValue;
+        update[sec.key] = (await procGet(sec.param, 0, sec.y)) === sec.onValue;
       }
       // Input 4-band PEQ band values (mono COMP->EQ mode / stereo channels).
       const ieq = inputEq(model, node.id, update.compEqType ?? 0);
-      if (ieq) update.eqBands = await readEqBands(source, ieq);
+      if (ieq) update.eqBands = await readEqBands(proc, ieq);
       // Input EQ 1-knob (ON / TYPE / LEVEL).
       const iok = eqOneKnob(model, node.id, update.compEqType ?? 0);
-      if (iok) update.eqOneKnob = await readEqOneKnob(source, iok);
+      if (iok) update.eqOneKnob = await readEqOneKnob(proc, iok);
       // Input GATE / COMP detail values (MONO IN channels; COMP only in COMP->EQ).
       const dyn = channelDynamics(model, node.id, update.compEqType ?? 0);
       if (dyn) {
-        update.gate = await readDyn(source, dyn.gate, dyn.y);
+        update.gate = await readDyn(proc, dyn.gate, dyn.y);
         if (dyn.comp) {
           update.comp = {
-            ...(await readDyn(source, dyn.comp, dyn.y)),
-            knee: await vdGet(PARAMS.COMP_KNEE.id, 0, dyn.y),
-            autoMakeup: vdToBool(await vdGet(PARAMS.COMP_AUTO_MAKEUP.id, 0, dyn.y)),
-            oneKnob: vdToBool(await vdGet(PARAMS.COMP_ONE_KNOB.id, 0, dyn.y)),
-            oneKnobLevel: await vdGet(PARAMS.COMP_ONE_KNOB_LEVEL.id, 0, dyn.y),
+            ...(await readDyn(proc, dyn.comp, dyn.y)),
+            knee: await procGet(PARAMS.COMP_KNEE.id, 0, dyn.y),
+            autoMakeup: vdToBool(await procGet(PARAMS.COMP_AUTO_MAKEUP.id, 0, dyn.y)),
+            oneKnob: vdToBool(await procGet(PARAMS.COMP_ONE_KNOB.id, 0, dyn.y)),
+            oneKnobLevel: await procGet(PARAMS.COMP_ONE_KNOB_LEVEL.id, 0, dyn.y),
           };
         } else if ((update.compEqType ?? 0) === COMP_EQ_SSMCS) {
           // SSMCS mode: read the morphing strip's raw values (mirrors emission).
           // Comp/EQ section ON were read above via channelSections (compOn/eqOn).
-          // Sweet Spot Data is a string param (91), read via the string IPC.
-          const sweetSpotData = strToSweetSpotData((await vdGetStr(PARAMS.SWEET_SPOT_DATA.id, 0, dyn.y)).trim());
-          update.ssmcs = { ...(await readSsmcs(source, model, node.id, dyn.y)), sweetSpotData };
+          // Sweet Spot Data is a string param (91), read through the package as the preset's index.
+          const sweetSpotData = await readPresetFrom(
+            source,
+            { model: model.id, id: "channel.ssmcs.preset", target: { channel } },
+            PARAMS.SWEET_SPOT_DATA.id,
+            dyn.y,
+          );
+          update.ssmcs = { ...(await readSsmcs(proc, model, node.id, dyn.y)), sweetSpotData };
         }
       }
       // → STEREO bus assign ON (post-fader, V1.3) onto the main path connection's on.
@@ -1320,14 +1360,19 @@ async function readPass(
     if (!dc) continue;
     attempted.add(node.id);
     try {
-      const duckerOn = vdToBool(await vdGet(PARAMS.DUCKER_ON.id, 0, dc.y));
-      const ducker = await readDyn(source, DUCKER_FIELDS, dc.y);
+      // Read through the control package, as the stereo channel the ducker hangs under.
+      const proc = processingSource(source, model, node.id);
+      const { vdGet: procGet } = readers(proc);
+      const duckerOn = vdToBool(await procGet(PARAMS.DUCKER_ON.id, 0, dc.y));
+      const ducker = await readDyn(proc, DUCKER_FIELDS, dc.y);
       plan.nodeParams[node.id] = { ...plan.nodeParams[node.id], duckerOn, ducker };
       applied++;
-      // Ducker key source (259): decode the port to its channel/bus node. An
-      // unknown port is left untouched (logged) so a value we cannot map does not
-      // wrongly clear the existing wire; only the none sentinel clears it.
-      const port = vdToPortRef(await vdGet(PARAMS.DUCKER_SRC.id, 0, dc.y));
+      // Ducker key source (259): decode the port to its channel/bus node. A port the
+      // control package does not offer fails this read, leaving the plan's wire; one
+      // it offers that maps to no node here is left untouched (logged) the same way, so a
+      // value we cannot map does not wrongly clear the existing wire; only the none
+      // sentinel clears it.
+      const port = vdToPortRef(await procGet(PARAMS.DUCKER_SRC.id, 0, dc.y));
       const src = port === null ? null : nodeForPort(model, port);
       if (src) setExclusiveConnection(plan, ref(src, "out"), ref(node.id, "in"), "key");
       else if (port === null) clearIncoming(plan, ref(node.id, "in"), "key");

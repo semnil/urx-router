@@ -6,7 +6,7 @@
 import { OperationContext, readSetting } from "@urx/device-control/operations";
 import { packageTransport } from "../package-transport";
 import { writeErrorOf } from "./device-write";
-import type { PackageSetting, PackageSettingId, PackageValue } from "./package-setting";
+import { textOfSetting, type PackageSetting, type PackageSettingId, type PackageValue } from "./package-setting";
 
 /** `readSetting` for a setting held as data rather than spelled at the call. */
 const readHeldSetting = readSetting as unknown as (
@@ -70,4 +70,11 @@ export async function deviceReadHeldName(setting: PackageSetting, param: number,
 export async function deviceReadName(setting: PackageSetting, param: number, y: number): Promise<string> {
   const held = await deviceReadHeldName(setting, param, y);
   return typeof held === "string" ? held : "";
+}
+
+/** Reads a string setting from the unit through the control package, as the text the router
+ *  compares: a channel's name (`deviceReadName`), or the SSMCS preset as its four digits. */
+export async function deviceReadText(setting: PackageSetting, param: number, y: number): Promise<string> {
+  if (setting.id === "channel.name") return deviceReadName(setting, param, y);
+  return textOfSetting(setting, await deviceRead(setting, param, 0, y));
 }

@@ -5,8 +5,8 @@
 
 import type { DeviceModel } from "../../models/types";
 import { channelNameForUnit, normalizeNodeName, type Plan } from "../plan";
-import { refusedBeforeSending, vdGet, vdGetStr, vdSet, vdSetStr } from "../platform";
-import { deviceRead, deviceReadHeldName, deviceReadName, sameHeldName, type HeldNameValue } from "./device-read";
+import { refusedBeforeSending, vdGet, vdGetStr, vdSet } from "../platform";
+import { deviceRead, deviceReadHeldName, deviceReadText, sameHeldName, type HeldNameValue } from "./device-read";
 import { deviceWrite, deviceWriteName } from "./device-write";
 import { channelOf } from "./input-targets";
 import { encodeSetting, type PackageSetting } from "./package-setting";
@@ -18,6 +18,7 @@ import {
   nameControl,
   planToCommands,
   planToNameWrites,
+  SSMCS_INTERNAL_SETTINGS,
   ssmcsInternalReadRefusal,
   unverifiedGuessNote,
 } from "./translate";
@@ -228,13 +229,19 @@ export class RefusedReadingError extends RangeError {
  * package owns (the input stage) is read through it and answered as the raw value it stands for.
  */
 export async function readAddressOf(command: VdCommand): Promise<number> {
-  if (command.setting)
+  // An SSMCS internal value is read as the unit's raw, so that one outside its set is refused with
+  // the value the unit answered, which a read through the package words as an invalid response
+  // alone; inside its set the raw is the value, as the package's codec has it.
+  if (command.setting && !isSsmcsInternal(command.name))
     return encodeSetting(command.setting, await deviceRead(command.setting, command.paramId, command.x, command.y));
   const value = await vdGet(command.paramId, command.x, command.y);
   const refusal = ssmcsInternalReadRefusal(command.name, value);
   if (refusal !== null) throw new RefusedReadingError(value, refusal);
   return value;
 }
+
+/** Whether `name` is one of the SSMCS internal settings. */
+const isSsmcsInternal = (name: string): boolean => SSMCS_INTERNAL_SETTINGS.some((s) => s.name === name);
 
 export async function diffPlan(model: DeviceModel, plan: Plan, opts: DiffOptions = {}): Promise<DiffResult> {
   const { signal, stopOnError = false, scope = "all", emit = {}, exclude, matched } = opts;
@@ -591,7 +598,7 @@ export async function diffHeldNames(
 /** The name `write` is compared with: a channel's through the control package, any other's as the
  *  string the unit holds. */
 const readName = (write: NameWrite): Promise<string> =>
-  write.setting ? deviceReadName(write.setting, write.param, write.y) : vdGetStr(write.param, 0, write.y);
+  write.setting ? deviceReadText(write.setting, write.param, write.y) : vdGetStr(write.param, 0, write.y);
 
 /**
  * Send CH SETTING name writes (string params, via the string IPC). Separate from
@@ -661,7 +668,7 @@ export async function sendPresetsFirst(
     // Before the write: only a notify after it can be this write's announcement.
     const mark = writeSettle.mark();
     try {
-      await vdSetStr(write.param, 0, write.y, write.value);
+      await deviceWriteName(write, write.value);
       outcomes.push({ write, ok: true });
       boundaryMarks.set(addrKey(write.param, 0, write.y), mark);
     } catch (e) {
