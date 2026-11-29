@@ -2248,11 +2248,33 @@ mod imp {
         fn connected(
             answer: impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static,
         ) -> (mpsc::Sender<Cmd>, Unit, Arc<LinkCounters>) {
+            connected_within(answer, DEADLINE)
+        }
+
+        /// `connected` with a request deadline of the case's own: a long one, for a case whose
+        /// verdict is about the order of two events and not about the deadline.
+        fn connected_within(
+            answer: impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static,
+            deadline: Duration,
+        ) -> (mpsc::Sender<Cmd>, Unit, Arc<LinkCounters>) {
             let unit = Unit::start("<device-id-a>", answer);
             let list = device_list(&[(&unit, "URX44V")]);
-            let (tx, summary, counters) = start(list, "URX44V");
+            let (tx, summary, counters) = start_within(list, "URX44V", deadline);
             summary.expect("the unit opens");
             (tx, unit, counters)
+        }
+
+        /// A request deadline no case here reaches: longer than `GATE_HELD_AT_MOST`, so a gate a
+        /// failing case leaves shut lets the unit answer before the deadline would.
+        const LONG: Duration = Duration::from_secs(10);
+
+        /// Waits for `done`, for as long as `GATE_HELD_AT_MOST`; fails the case if it never holds.
+        fn until(what: &str, done: impl Fn() -> bool) {
+            let started = Instant::now();
+            while !done() {
+                assert!(started.elapsed() < GATE_HELD_AT_MOST, "never: {what}");
+                thread::sleep(Duration::from_millis(1));
+            }
         }
 
         thread_local! {
@@ -3279,7 +3301,8 @@ mod imp {
         // waits for the adoption.
         #[test]
         fn a_package_result_keeps_the_wire_slot_until_the_page_adopts_it() {
-            let (tx, unit, _) = connected(plain);
+            // A deadline the worker's request cannot reach while it waits for the adoption.
+            let (tx, unit, _) = connected_within(plain, LONG);
             let link = package();
             let read = link
                 .request(
@@ -3370,9 +3393,11 @@ mod imp {
             // Shorter than the worker's own response deadline in these cases, so the end is the
             // hold's and not the deadline's.
             let hold = Duration::from_millis(80);
-            let (tx, _unit, _) = connected(plain);
+            let (tx, _unit, _) = connected_within(plain, LONG);
             let link = package();
             link.hold_for(hold);
+            // Taken before the request, so the time to the end is never less than the hold.
+            let started = std::time::Instant::now();
             link.request(
                 1,
                 "request-1",
@@ -3381,7 +3406,6 @@ mod imp {
                 package_call(Method::GetNumeric, 1.0, None),
             )
             .unwrap();
-            let started = std::time::Instant::now();
             assert_eq!(
                 get(tx.clone(), 2, 0, 0),
                 Err(crate::vd::package::ENDED.to_string())
@@ -3396,9 +3420,8 @@ mod imp {
                 "the slot went with the connection"
             );
 
-            let (tx, _unit, _) = connected(plain);
+            let (tx, _unit, _) = connected_within(plain, LONG);
             let link = package();
-            link.hold_for(hold);
             link.request(
                 1,
                 "request-1",
@@ -3408,6 +3431,9 @@ mod imp {
             )
             .unwrap();
             assert!(link.adopt("request-1"));
+            // Shortened once the result is adopted, so the adoption cannot come too late; the hold is
+            // read at each check, so a slot the adoption had not released would end at it.
+            link.hold_for(hold);
             thread::sleep(hold * 2);
             assert_eq!(
                 get(tx.clone(), 2, 0, 0),
@@ -3416,12 +3442,27 @@ mod imp {
             );
         }
 
-        /// `plain`, each reply sent `after` the request arrives.
-        fn slow(after: Duration) -> impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static {
+        /// The address the control-package requests in these cases read and write.
+        const PACKAGE_AT: &str = "/vd/parameters/1:0:0";
+
+        /// `plain`, the reply to a read or write of `PACKAGE_AT` held until `gate` opens; every other
+        /// request — the session's opening, a registration, the worker's own — answered at once.
+        fn gated(gate: Gate) -> impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static {
             move |request: &Value| {
-                thread::sleep(after);
+                let uri = request["vdp"]["uri"].as_str().unwrap_or("");
+                if uri.split('?').next() == Some(PACKAGE_AT) && !uri.contains("regist") {
+                    gate.wait();
+                }
                 plain(request)
             }
+        }
+
+        /// Whether the unit has received the read or write of `PACKAGE_AT`: the request is then on
+        /// its way, and its ticket open.
+        fn package_request_at_unit(unit: &Unit) -> bool {
+            unit.seen()
+                .iter()
+                .any(|uri| uri.split('?').next() == Some(PACKAGE_AT) && !uri.contains("regist"))
         }
 
         // A resend of a request — Tauri sends one again when the page could not read its reply —
@@ -3429,7 +3470,8 @@ mod imp {
         // first is out, once it is in, and once the page has adopted it.
         #[test]
         fn a_resent_package_request_reaches_the_unit_once_and_keeps_its_record() {
-            let (_tx, unit, _) = connected(slow(Duration::from_millis(100)));
+            let gate = Gate::new();
+            let (_tx, unit, _) = connected_within(gated(gate.clone()), LONG);
             let link = package();
             let write = |link: Arc<PackageLink>| {
                 thread::spawn(move || {
@@ -3444,8 +3486,11 @@ mod imp {
                 })
             };
             let first = write(Arc::clone(&link));
-            thread::sleep(Duration::from_millis(30));
+            until("the first write at the unit", || writes_to(&unit, 1) == 1);
+            // The first is out, its reply held; the resend answers the first call's record whether it
+            // arrives before the reply or after it.
             let resent = write(Arc::clone(&link));
+            gate.open();
             let (first, resent) = (first.join().unwrap(), resent.join().unwrap());
             assert_eq!(
                 resent, first,
@@ -3548,7 +3593,8 @@ mod imp {
                 Err(crate::vd::package::ENDED.to_string())
             );
 
-            let (tx, _unit, _) = connected(slow(Duration::from_millis(100)));
+            let gate = Gate::new();
+            let (tx, unit, _) = connected_within(gated(gate.clone()), LONG);
             let link = package();
             let on_its_way = {
                 let link = Arc::clone(&link);
@@ -3562,7 +3608,9 @@ mod imp {
                     )
                 })
             };
-            thread::sleep(Duration::from_millis(30));
+            until("the first read at the unit", || {
+                package_request_at_unit(&unit)
+            });
             let passed = {
                 let link = Arc::clone(&link);
                 thread::spawn(move || {
@@ -3575,6 +3623,10 @@ mod imp {
                     )
                 })
             };
+            // Both tickets open: the second's floor has passed the first while its result is still
+            // held at the unit.
+            until("the floor passed the first ticket", || link.kept().0 == 2);
+            gate.open();
             on_its_way.join().unwrap().unwrap();
             let _ = passed.join().unwrap();
             assert_eq!(
@@ -3593,7 +3645,8 @@ mod imp {
         // way, waits for it and ends the connection with the slot it holds.
         #[test]
         fn a_package_result_reported_undelivered_while_on_its_way_ends_the_connection() {
-            let (tx, _unit, _) = connected(slow(Duration::from_millis(100)));
+            let gate = Gate::new();
+            let (tx, unit, _) = connected_within(gated(gate.clone()), LONG);
             let link = package();
             let reading = {
                 let link = Arc::clone(&link);
@@ -3608,8 +3661,15 @@ mod imp {
                     .unwrap()
                 })
             };
-            thread::sleep(Duration::from_millis(30));
-            assert!(link.fail_delivery("request-1"));
+            until("the read at the unit", || package_request_at_unit(&unit));
+            // The report waits for the result, so it is made on a thread of its own; it ends the
+            // connection whether the result lands before it or after.
+            let reported = {
+                let link = Arc::clone(&link);
+                thread::spawn(move || link.fail_delivery("request-1"))
+            };
+            gate.open();
+            assert!(reported.join().unwrap());
             reading.join().unwrap();
             assert_eq!(
                 get(tx.clone(), 2, 0, 0),
@@ -3622,7 +3682,8 @@ mod imp {
         // arrives after the teardown, and the worker waiting behind it still reaches its shutdown.
         #[test]
         fn a_session_let_go_while_a_package_request_is_on_its_way_still_shuts_down() {
-            let (tx, _unit, _) = connected(slow(Duration::from_millis(150)));
+            let gate = Gate::new();
+            let (tx, unit, _) = connected_within(gated(gate.clone()), LONG);
             let link = package();
             let reading = {
                 let link = Arc::clone(&link);
@@ -3636,14 +3697,15 @@ mod imp {
                     )
                 })
             };
-            thread::sleep(Duration::from_millis(30));
+            until("the read at the unit", || package_request_at_unit(&unit));
             let (params, _seen) = subscriber();
             let registering = {
                 let tx = tx.clone();
                 thread::spawn(move || params_subscribe(tx, vec![(1, 0, 0)], params))
             };
-            thread::sleep(Duration::from_millis(30));
             link.tear_down();
+            // The reply comes after the teardown, however late the worker runs.
+            gate.open();
             let (done, closed) = mpsc::channel();
             tx.send(Cmd::Shutdown {
                 done: Some((done, Instant::now() + Duration::from_secs(3))),
@@ -3664,7 +3726,8 @@ mod imp {
         // adopt still ends: the teardown closes the connection outside the worker's queue.
         #[test]
         fn a_session_let_go_behind_an_unadopted_slot_still_shuts_down() {
-            let (tx, _unit, _) = connected(plain);
+            // A deadline the registration cannot reach while it waits behind the slot.
+            let (tx, _unit, _) = connected_within(plain, LONG);
             let link = package();
             link.request(
                 1,
