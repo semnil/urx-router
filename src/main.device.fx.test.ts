@@ -28,6 +28,7 @@ import {
   quiet,
   flowInvokes,
   readFromDevice,
+  deviceWrites,
 } from "./main.device.test-util";
 
 // The park in front of an EFFECT TYPE write.
@@ -334,7 +335,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
     const type = paramRow(t().inspector.compEqType).querySelector<HTMLSelectElement>("select")!;
     type.value = String(COMP_EQ_SSMCS);
     type.dispatchEvent(new Event("change", { bubbles: true }));
-    await vi.waitFor(() => expect(shell.count("vd_set")).toBeGreaterThan(0), { timeout: 25_000 });
+    await vi.waitFor(() => expect(deviceWrites(shell)).toBeGreaterThan(0), { timeout: 25_000 });
     await settled(shell);
 
     expect(
@@ -384,7 +385,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
     const type = paramRow(t().inspector.compEqType).querySelector<HTMLSelectElement>("select")!;
     type.value = String(COMP_EQ_SSMCS);
     type.dispatchEvent(new Event("change", { bubbles: true }));
-    await vi.waitFor(() => expect(shell.count("vd_set")).toBeGreaterThan(0), { timeout: 25_000 });
+    await vi.waitFor(() => expect(deviceWrites(shell)).toBeGreaterThan(0), { timeout: 25_000 });
     await settled(shell);
 
     // The park read the array in front of the converge, so the plan holds what the operator
@@ -562,7 +563,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
     const compEq = paramRow(t().inspector.compEqType).querySelector<HTMLSelectElement>("select")!;
     compEq.value = String(COMP_EQ_SSMCS);
     compEq.dispatchEvent(new Event("change", { bubbles: true }));
-    await vi.waitFor(() => expect(shell.count("vd_set")).toBeGreaterThan(0), { timeout: 20_000 });
+    await vi.waitFor(() => expect(deviceWrites(shell)).toBeGreaterThan(0), { timeout: 20_000 });
 
     const gesture = shell.invokes.length;
     pickType(REVX_ROOM);

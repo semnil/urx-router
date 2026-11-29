@@ -39,6 +39,7 @@ import {
   connectAs,
   diffReadsFail,
   paramRow,
+  deviceWrites,
 } from "./main.device.test-util";
 
 describe("Write to device", () => {
@@ -52,7 +53,7 @@ describe("Write to device", () => {
     await vi.waitFor(() => expect(confirms(shell).length).toBeGreaterThan(0), { timeout: 10_000 });
     await new Promise((r) => setTimeout(r, 200));
     expect(confirms(shell).at(-1)).toBe(t().confirm.reclock(formatRate(0), formatRate(48_000)));
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // The unit lowers its own Track Count to fit a rate it cannot carry and nothing the app
@@ -70,7 +71,7 @@ describe("Write to device", () => {
     // Both halves: the rate question it was already asking, and the cost it was not.
     expect(asked).toContain(t().confirm.reclock(formatRate(0), formatRate(96_000)));
     expect(asked).toContain(t().confirm.trackCountDrop(16, 8));
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // The other half of the same rule, and the one that keeps the warning worth reading: a
@@ -84,7 +85,7 @@ describe("Write to device", () => {
     const asked = confirms(shell).at(-1) ?? "";
     expect(asked).toContain(t().confirm.reclock(formatRate(0), formatRate(96_000)));
     expect(asked).not.toContain("Track Count");
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // The count is read from the unit before the rate question is asked, and a read that
@@ -109,7 +110,7 @@ describe("Write to device", () => {
     );
 
     expect(confirms(shell)).toEqual([]);
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // The unit keeps its own rate control out of reach while the recorder holds a file, and a
@@ -131,7 +132,7 @@ describe("Write to device", () => {
         { timeout: 10_000 },
       );
       expect(confirms(shell)).toEqual([]);
-      expect(shell.count("vd_set")).toBe(0);
+      expect(deviceWrites(shell)).toBe(0);
     },
   );
 
@@ -152,7 +153,7 @@ describe("Write to device", () => {
         { timeout: 10_000 },
       );
       expect(confirms(shell)).toEqual([]);
-      expect(shell.count("vd_set")).toBe(0);
+      expect(deviceWrites(shell)).toBe(0);
     },
   );
 
@@ -174,7 +175,7 @@ describe("Write to device", () => {
       { timeout: 10_000 },
     );
     expect(confirms(shell)).toEqual([]);
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // With Follow USB on, the operator picks: adopting the device's rate writes no rate and
@@ -319,7 +320,7 @@ describe("Write to device", () => {
     chooseRate(96_000);
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
-    expect(shell.count("vd_set")).toBeGreaterThan(10);
+    expect(deviceWrites(shell)).toBeGreaterThan(10);
     expect(readAfterLastWrite(shell)).toBe(true);
   });
 
@@ -356,7 +357,7 @@ describe("Write to device", () => {
 
     // The write itself went out — without this the case would pass over a build that
     // failed before sending anything, which is the state the message denies.
-    expect(shell.count("vd_set")).toBeGreaterThan(10);
+    expect(deviceWrites(shell)).toBeGreaterThan(10);
     expect(errors(shell)).toContain(t().error.trackCountReread(t().error.shell.deviceLost));
     // The write's own verdict survives the dialog. This is the OTHER outcome reaching the
     // same tail — restoring only the cancelled line passes every case but this one.
@@ -442,7 +443,7 @@ describe("Write to device", () => {
     // And exactly one confirm: the decline has to end the flow rather than lead to another
     // question.
     expect(confirms(shell)).toHaveLength(1);
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
     expect(shell.count("vd_set_str")).toBe(0);
   });
 
@@ -461,7 +462,7 @@ describe("Write to device", () => {
     // Refused outright rather than asked: the mismatch arm one line below DOES ask, and a
     // regression that routed the null through it would leave a case counting dialogs green.
     expect(confirms(shell)).toEqual([]);
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
     await invoked(shell, "vd_disconnect");
   });
 
@@ -480,7 +481,7 @@ describe("Write to device", () => {
     // refusal that reported write's failure as compare's would pass a `toContain`.
     expect(errors(shell)).toEqual([t().status.writeError(t().error.modelMismatch("URX22", "URX44V"))]);
     // Refused before anything went out, and the link it opened is let go rather than held.
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
     expect(confirms(shell)).toEqual([]);
     await invoked(shell, "vd_disconnect");
   });
@@ -493,7 +494,7 @@ describe("Write to device", () => {
     await vi.waitFor(() => expect(errors(shell).length).toBeGreaterThan(0), { timeout: 10_000 });
     expect(errors(shell)).toEqual([t().error.deviceSetupRead(t().error.modelMismatch("URX22", "URX44V"))]);
     expect(errors(shell)[0]).not.toMatch(/writ/i);
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
     await invoked(shell, "vd_disconnect");
   });
 
@@ -507,7 +508,7 @@ describe("Write to device", () => {
     const shell = await bootDevice();
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
-    expect(shell.count("vd_set")).toBeGreaterThan(10);
+    expect(deviceWrites(shell)).toBeGreaterThan(10);
 
     // The count comes out of the message so the assertion can pin the whole frame
     // rather than a substring. On the non-converging path (reads answering a flat 0) the
@@ -683,13 +684,14 @@ describe("Write to device", () => {
     // Exactly one: the sweep is asked to stop at the first failure, so the count is the
     // pin on that rather than an incidental number.
     expect(statusText()).toBe(t().status.writeReadFailed(1));
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
 
     // …and the reason is offered as a file, since a packaged build has no console to read
-    // the per-command failures in.
+    // the per-command failures in. The first read is a channel's ON, read through the control
+    // package, so the reason is its failure as the package's record words it.
     await vi.waitFor(() => expect(shell.count("write_text_file")).toBe(1), { timeout: 10_000 });
     const saved = shell.args[shell.invokes.indexOf("write_text_file")];
-    expect(String(saved?.contents ?? "")).toContain("read-refused");
+    expect(String(saved?.contents ?? "")).toContain(`CH_ON: broker-rejected: ${PARAMS.CH_ON.id}:0:0`);
 
     // The only thing it asked. Two regressions hide here otherwise: a read stop that
     // still asked for the change count, and — the one nothing else covers — a read stop
@@ -721,7 +723,7 @@ describe("Write to device", () => {
     expect(shell.count("vd_get_str")).toBeGreaterThan(5); // the sweep did not stop at the first
     expect(statusText()).toBe(t().status.writeReadFailed(shell.count("vd_get_str")));
     expect(shell.count("vd_get")).toBeGreaterThan(100); // the numeric half did run
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
     expect(shell.count("vd_set_str")).toBe(0);
     // Same as the numeric stop above: the report, and nothing else — no change count, and
     // no offer to run again a write whose read would fail the same way.
@@ -774,7 +776,7 @@ describe("Write to device", () => {
     // end the loop rather than lead to the same question again.
     expect(confirms(shell)).toContain(t().confirm.writeRetry(0, notSent));
     expect(confirms(shell).filter((m) => m.includes(RETRY_ASK))).toHaveLength(1);
-    expect(shell.count("vd_set")).toBe(1); // stopped AT the failure, not after it
+    expect(deviceWrites(shell)).toBe(1); // stopped AT the failure, not after it
     expect(shell.count("vd_set_str")).toBe(0); // names are held back while it is stopped
   });
 
@@ -855,7 +857,7 @@ describe("Write to device", () => {
     await invoked(shell, "vd_disconnect");
 
     // Premise: numeric values went out, and no preset did.
-    expect(shell.count("vd_set")).toBeGreaterThan(0);
+    expect(deviceWrites(shell)).toBeGreaterThan(0);
     expect(shell.count("vd_set_str")).toBe(0);
     const sent = countFor(statusText(), (n) => t().status.writeUnconfirmed(n, 1));
     expect(statusText()).toBe(t().status.writeUnconfirmed(sent, 1));
@@ -886,12 +888,12 @@ describe("Write to device", () => {
     }))!;
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
-    const setsAfterFirst = shell.count("vd_set");
+    const setsAfterFirst = deviceWrites(shell);
     arm = true;
     $("btn-write").click();
     await invoked(shell, "vd_disconnect", 2);
 
-    expect(shell.count("vd_set"), "the premise: nothing numeric was left to send").toBe(setsAfterFirst);
+    expect(deviceWrites(shell), "the premise: nothing numeric was left to send").toBe(setsAfterFirst);
     const sent = countFor(statusText(), (n) => t().status.writeUnconfirmed(n, 1));
     expect(sent).toBeGreaterThan(0);
     const md = await savedReport(shell);

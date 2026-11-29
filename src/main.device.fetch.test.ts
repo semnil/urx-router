@@ -59,6 +59,7 @@ import {
   streamingDrawn,
   quiet,
   deviceReads,
+  deviceWriteLog,
 } from "./main.device.test-util";
 
 /** The unit's answer to every read, with Follow USB — the read's first — held until released,
@@ -594,10 +595,7 @@ describe("Fetch from device", () => {
     expect(asked, "the premise: the write asked").toHaveLength(1);
     const stereo = fullLabel(model.nodes.find((n) => n.id === "bus.stereo")!);
     expect(stripsNamed(asked[0])).toEqual(writesColor ? [] : [stereo]);
-    const offSent = shell.invokes.some(
-      (cmd, i) =>
-        cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.CH_COLOR.id && shell.args[i]?.value === COLOR_OFF_INDEX,
-    );
+    const offSent = deviceWriteLog(shell).some((w) => w.paramId === PARAMS.CH_COLOR.id && w.value === COLOR_OFF_INDEX);
     expect(offSent, "Off goes out as the Off index").toBe(true);
   });
 

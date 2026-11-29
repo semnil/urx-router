@@ -6,14 +6,14 @@
 import { OperationContext, readSetting } from "@urx/device-control/operations";
 import { packageTransport } from "../package-transport";
 import { writeErrorOf } from "./device-write";
-import type { InputSettingId, PackageSetting } from "./package-setting";
+import type { PackageSetting, PackageSettingId, PackageValue } from "./package-setting";
 
-/** `readSetting` for an input-stage setting held as data rather than spelled at the call. */
-const readInputSetting = readSetting as unknown as (
+/** `readSetting` for a setting held as data rather than spelled at the call. */
+const readHeldSetting = readSetting as unknown as (
   context: OperationContext,
-  id: InputSettingId,
+  id: PackageSettingId,
   target: PackageSetting["target"],
-) => Promise<{ value: number | boolean }>;
+) => Promise<{ value: PackageValue }>;
 
 /** Reads `setting` from the unit through the control package; `paramId`/`x`/`y` name it in a failure. */
 export async function deviceRead(
@@ -21,10 +21,10 @@ export async function deviceRead(
   paramId: number,
   x: number,
   y: number,
-): Promise<number | boolean> {
+): Promise<PackageValue> {
   const context = new OperationContext(packageTransport(), setting.model);
   try {
-    return (await readInputSetting(context, setting.id, setting.target)).value;
+    return (await readHeldSetting(context, setting.id, setting.target)).value;
   } catch (error) {
     throw writeErrorOf(error, `${paramId}:${x}:${y}`);
   } finally {

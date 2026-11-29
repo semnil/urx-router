@@ -58,7 +58,12 @@ import {
 } from "./translate";
 import { defaultPlan } from "../../models/initial-state";
 import { FX_EFFECT_TYPE_DEFAULT, fxParams } from "./fx-effect";
-import { NODE_NAME_MAX_CHARS, PARAMS, PORT_REF_PARAM_IDS as PORT_REF_PARAMS } from "./params";
+import { NODE_NAME_MAX_CHARS, PARAMS, PORT_REF_PARAM_IDS as PORT_REF_PARAMS, REC_POINT_DEFAULT } from "./params";
+
+/** What the fake unit answers at an address nothing wrote: a port ref's none, a stereo channel's
+ *  Rec Point at PRE FADER (the unit has only PRE EQ and PRE FADER there), and 0 elsewhere. */
+const unwrittenRaw = (id: number): number =>
+  PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : id === PARAMS.REC_POINT_STEREO.id ? REC_POINT_DEFAULT : 0;
 import type { ParamSpec } from "./params";
 import { PORT_REF_NONE } from "./vd";
 import { writeSettle } from "./settle";
@@ -420,7 +425,7 @@ describe("sendConverging", () => {
     const writes = new Map<string, number>();
     vi.mocked(vdGet).mockImplementation((id, x, y) => {
       const k = `${id}:${x}:${y}`;
-      return Promise.resolve(table.has(k) ? table.get(k)! : PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : 0);
+      return Promise.resolve(table.has(k) ? table.get(k)! : unwrittenRaw(id));
     });
     vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
       const k = `${id}:${x}:${y}`;
@@ -1446,7 +1451,7 @@ describe("a failed read at a guessed address", () => {
     void vi
       .mocked(vdGet)
       .mockImplementation((id, _x, yy) =>
-        id === paramId && yy === y ? Promise.reject(new Error("timeout")) : Promise.resolve(0),
+        id === paramId && yy === y ? Promise.reject(new Error("timeout")) : Promise.resolve(unwrittenRaw(id)),
       );
 
   it("names the guess in diffPlan's error, and only there", async () => {
@@ -1582,7 +1587,7 @@ describe("confirmedAddrs", () => {
     vi.mocked(vdGet).mockImplementation((id, x, y) => {
       if (breakAt?.(id, x, y)) return Promise.reject(new Error("read timeout"));
       const k = `${id}:${x}:${y}`;
-      return Promise.resolve(table.has(k) ? table.get(k)! : PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : 0);
+      return Promise.resolve(table.has(k) ? table.get(k)! : unwrittenRaw(id));
     });
     vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
       table.set(`${id}:${x}:${y}`, v);

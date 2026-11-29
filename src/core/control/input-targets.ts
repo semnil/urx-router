@@ -1,8 +1,9 @@
-// The control package's targets for the input stage (K35 "Physical inputs and source gain"): which
-// numbered jack a MIC/LINE input node's side is, and which source token a digital input source
-// node is. The package addresses the input stage by these (`InputTarget`, `SourceTarget`); the plan
-// keeps the values on the holder nodes (plan.ts), so every read or write of the family through the
-// package goes through here.
+// The control package's targets for the router's nodes: which numbered jack a MIC/LINE input node's
+// side is and which source token a digital input source node is, for the input stage (K35
+// "Physical inputs and source gain", `InputTarget`, `SourceTarget`), and which channel number a
+// mixer channel node is, for the channel controls (K35 "Channel identity and basic controls",
+// `ChannelTarget`). The plan keeps the values on its own nodes (plan.ts), so every read or write of
+// these families through the package goes through here.
 
 import type { SourceToken } from "@urx/device-control/catalog";
 
@@ -56,4 +57,13 @@ export function sourceNodeOf(token: SourceToken): string {
   const found = Object.entries(SOURCE_TOKEN).find(([, t]) => t === token);
   if (!found) throw new Error(`no source node for ${token}`);
   return found[0];
+}
+
+/** The control package's channel number of a mixer channel node: n for mono CH n (`ch<n>`), and a
+ *  fixed stereo channel's first number (`ch_<n>_<n+1>`); undefined for any other node. */
+export function channelOf(nodeId: string): number | undefined {
+  const mono = /^ch(\d+)$/.exec(nodeId);
+  if (mono) return Number(mono[1]);
+  const stereo = /^ch_(\d+)_\d+$/.exec(nodeId);
+  return stereo ? Number(stereo[1]) : undefined;
 }

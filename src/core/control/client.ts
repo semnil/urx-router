@@ -8,7 +8,7 @@ import type { Plan } from "../plan";
 import { refusedBeforeSending, vdGet, vdGetStr, vdSet, vdSetStr } from "../platform";
 import { deviceRead } from "./device-read";
 import { deviceWrite } from "./device-write";
-import { rawOf } from "./package-setting";
+import { encodeSetting } from "./package-setting";
 import { PARAMS } from "./params";
 import type { ParamSpec } from "./params";
 import {
@@ -227,7 +227,7 @@ export class RefusedReadingError extends RangeError {
  */
 export async function readAddressOf(command: VdCommand): Promise<number> {
   if (command.setting)
-    return rawOf(command.setting.id, await deviceRead(command.setting, command.paramId, command.x, command.y));
+    return encodeSetting(command.setting, await deviceRead(command.setting, command.paramId, command.x, command.y));
   const value = await vdGet(command.paramId, command.x, command.y);
   const refusal = ssmcsInternalReadRefusal(command.name, value);
   if (refusal !== null) throw new RefusedReadingError(value, refusal);

@@ -130,12 +130,19 @@ const addr = (a: Record<string, unknown>): string => `${a.paramId}/${a.x}/${a.y}
  *  routing — each mono slot its own MIC/LINE jack (22), and the stereo channels AUX IN, USB MAIN
  *  A, B and C by position (209 / 210). All 0 there would be every mono slot and both sides of
  *  every stereo channel on jack 1, which the unit's own panel cannot produce (a mono pair takes
- *  one source together); and the mono channels' HPF frequency (26) answers the factory 80 Hz —
+ *  one source together); the mono channels' HPF frequency (26) answers the factory 80 Hz —
  *  0 is below the 20 Hz the knob stops at, and reads as a frequency the control link cannot
- *  write. Written as the raw values the unit answers rather than taken from the app's encoder. */
+ *  write; and the stereo channels' Rec Point (264) answers the factory PRE FADER, since a stereo
+ *  channel has only PRE EQ and PRE FADER and the control package reads any other raw as an
+ *  invalid response. Written as the raw values the unit answers rather than taken from the app's
+ *  encoder. */
 const UNWRITTEN: Record<string, number> = {
   "705/0/0": 0x80000100,
   "706/0/0": 0x80000101,
+  "264/0/0": 4,
+  "264/0/1": 4,
+  "264/0/2": 4,
+  "264/0/3": 4,
   "26/0/0": 800,
   "26/0/1": 800,
   "26/0/2": 800,

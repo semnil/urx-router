@@ -51,6 +51,7 @@ import {
   wroteToDevice,
   deviceReads,
   lastDeviceRead,
+  deviceWrites,
 } from "./main.device.test-util";
 
 describe("the live session", () => {
@@ -156,11 +157,11 @@ describe("the live session", () => {
     type.value = String(COMP_EQ_SSMCS);
     type.dispatchEvent(new Event("change", { bubbles: true }));
     await new Promise((r) => setTimeout(r, DEBOUNCE_MS * 3));
-    expect(shell.count("vd_set"), "nothing goes out while the session starts").toBe(0);
+    expect(deviceWrites(shell), "nothing goes out while the session starts").toBe(0);
 
     release();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
-    await vi.waitFor(() => expect(shell.count("vd_set")).toBeGreaterThan(0), { timeout: 25_000 });
+    await vi.waitFor(() => expect(deviceWrites(shell)).toBeGreaterThan(0), { timeout: 25_000 });
     await vi.waitFor(() => expect(calls).toBeGreaterThan(1), { timeout: 25_000 });
     await vi.waitFor(() => expect(errors(shell).length).toBeGreaterThan(0), { timeout: 25_000 });
     expect(live().getAttribute("aria-checked")).not.toBe("true");
@@ -246,7 +247,7 @@ describe("the live session", () => {
     }))!;
     $("btn-live").click();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
-    const sets = shell.count("vd_set");
+    const sets = deviceWrites(shell);
     holding = true;
     selectNode("bus.stereo");
     const fader = row(t().inspector.level).querySelector<HTMLInputElement>("input[type=range]")!;
@@ -291,13 +292,13 @@ describe("the live session", () => {
     await vi.waitFor(() => expect(calls).toBe(1), { timeout: 25_000 });
 
     refuse = true;
-    const sets = shell.count("vd_set");
+    const sets = deviceWrites(shell);
     selectNode("bus.stereo");
     const fader = row(t().inspector.level).querySelector<HTMLInputElement>("input[type=range]")!;
     fader.value = String(Number(fader.value) - 3);
     fader.dispatchEvent(new Event("input", { bubbles: true }));
     await new Promise((r) => setTimeout(r, DEBOUNCE_MS * 3));
-    expect(shell.count("vd_set"), "nothing goes out while the session starts").toBe(sets);
+    expect(deviceWrites(shell), "nothing goes out while the session starts").toBe(sets);
     release();
 
     await invoked(shell, "vd_set", sets + 1);

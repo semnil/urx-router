@@ -48,7 +48,7 @@ import { vdGet as vdGetLive, vdGetStr as vdGetStrLive } from "../platform";
 import { deviceRead } from "./device-read";
 import { sourceTokenOf } from "./input-targets";
 import type { SourceToken } from "@urx/device-control/catalog";
-import { decodeInput, rawOf, type PackageSetting } from "./package-setting";
+import { decodeInput, decodeSetting, encodeSetting, type PackageSetting, type PackageValue } from "./package-setting";
 import { silentKey } from "./params";
 import type { SilentFamily } from "./params";
 import {
@@ -154,13 +154,13 @@ export interface ParamSource {
    *  unit with the package's `readSetting` where the source reads the unit. Absent where the
    *  source answers raws of its own (a settings file), which `readSettingFrom` then decodes with
    *  the package's codec. */
-  setting?(setting: PackageSetting, paramId: number, x: number, y: number): Promise<number | boolean>;
+  setting?(setting: PackageSetting, paramId: number, x: number, y: number): Promise<PackageValue>;
 }
 
 /** `raw` of `setting` at its address, decoded with the package's codec; a raw the codec refuses
  *  fails as the package reads one, an invalid response worded as the shell words it. */
-function decodedInput(setting: PackageSetting, raw: number, paramId: number, x: number, y: number): number | boolean {
-  const value = decodeInput(setting.id, raw);
+function decodedInput(setting: PackageSetting, raw: number, paramId: number, x: number, y: number): PackageValue {
+  const value = decodeSetting(setting, raw);
   if (value === undefined) throw new Error(`broker-bad-response: ${paramId}:${x}:${y}`);
   return value;
 }
@@ -173,7 +173,7 @@ async function readSettingFrom(
   paramId: number,
   x: number,
   y: number,
-): Promise<number | boolean> {
+): Promise<PackageValue> {
   if (source.setting) return source.setting(setting, paramId, x, y);
   return decodedInput(setting, await source.get(paramId, x, y), paramId, x, y);
 }
@@ -487,7 +487,7 @@ function sentOverlay(
     // holds what was last sent. No layout head is a package setting, so `heads` answers none.
     setting: async (setting, paramId, x, y) => {
       const value = await readSettingFrom(source, setting, paramId, x, y);
-      const ours = sent?.(paramId, x, y, rawOf(setting.id, value)) ? mine.get(addrKey(paramId, x, y)) : undefined;
+      const ours = sent?.(paramId, x, y, encodeSetting(setting, value)) ? mine.get(addrKey(paramId, x, y)) : undefined;
       return ours === undefined ? value : decodedInput(setting, ours, paramId, x, y);
     },
   };
@@ -928,10 +928,10 @@ async function readPass(
     // The address being read, so a failure names the unverified mapping it rests on.
     let at: [number, number] = [0, 0];
     // The control package's settings, read through it from the unit (`readSettingFrom`).
-    const read = (setting: PackageSetting, paramId: number, y: number): Promise<number | boolean> => (
-      (at = [paramId, y]),
-      readSettingFrom(source, setting, paramId, 0, y)
-    );
+    const read = async (setting: PackageSetting, paramId: number, y: number): Promise<number | boolean> => {
+      at = [paramId, y];
+      return (await readSettingFrom(source, setting, paramId, 0, y)) as number | boolean;
+    };
     try {
       const update: Record<string, number | boolean> = {};
       if (base !== undefined) {

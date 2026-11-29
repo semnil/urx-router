@@ -48,8 +48,17 @@ import {
 import { isFixedConnection, monoPairOf, requiresSource, sendTapWritable } from "../routing";
 import { jackGainRange } from "../input-lock";
 import { SOURCE_GAIN } from "@urx/device-control/catalog";
-import { sourceTokenOf } from "./input-targets";
-import { plannedValue, rawOf, type InputSettingId, type PackageSetting } from "./package-setting";
+import { channelOf, sourceTokenOf } from "./input-targets";
+import {
+  decodeSetting,
+  encodeSetting,
+  plannedValue,
+  rawOf,
+  type ChannelSettingId,
+  type InputSettingId,
+  type PackageSetting,
+  type PackageValue,
+} from "./package-setting";
 import {
   EQ_TYPE_GEQ,
   EQ_TYPE_OPTIONS,
@@ -136,6 +145,10 @@ import {
   centiDbToVd,
   clamp,
   D_GAIN_MAX_DB,
+  LEVEL_MAX_DB as FADER_MAX_DB,
+  LEVEL_MIN_DB as FADER_MIN_DB,
+  PAN_MAX as CHANNEL_PAN_MAX,
+  PAN_MIN as CHANNEL_PAN_MIN,
   D_GAIN_MIN_DB,
   delayTimeToVd,
   DUCKER_DECAY_MAX_MS,
@@ -376,10 +389,53 @@ function viaPackage(
   target: PackageSetting["target"],
   value: number | boolean,
 ): VdCommand {
-  const planned = plannedValue({ model: model.id, id, target }, value);
+  const planned = plannedValue({ model: model.id, id, target }, value) as number | boolean;
   const planValue = typeof planned === "boolean" ? (planned ? 1 : 0) : planned;
   return { ...cmd, planValue, vdValue: rawOf(id, planned), setting: { model: model.id, id, target } };
 }
+
+/**
+ * `cmd` written through the control package as the channel setting `id` of the channel node
+ * `nodeId`, `value` in the package's own terms: its raw value becomes the package's encoding of the
+ * value the package plans for it (a number on its grid, a tie rounding down; a switch or a token as
+ * it is), and a number the package plans becomes its plan value. The router's own bound runs before
+ * this (`value` is in range); a node the package numbers no channel for keeps `cmd` as it is.
+ */
+function viaChannel(
+  cmd: VdCommand,
+  model: DeviceModel,
+  id: ChannelSettingId,
+  nodeId: string,
+  value: PackageValue,
+  side?: "left" | "right",
+): VdCommand {
+  const channel = channelOf(nodeId);
+  if (channel === undefined) return cmd;
+  const setting: PackageSetting = { model: model.id, id, target: side ? { channel, side } : { channel } };
+  const planned = plannedValue(setting, value);
+  const planValue = typeof planned === "number" ? planned : cmd.planValue;
+  return { ...cmd, planValue, vdValue: encodeSetting(setting, planned), setting };
+}
+
+/** `viaChannel` for a command whose raw value the router has already chosen from the setting's own
+ *  menu (an ON, a choice, a Rec Point stage): the value is that raw's, by the package's codec. */
+function viaChannelRaw(
+  cmd: VdCommand,
+  model: DeviceModel,
+  id: ChannelSettingId,
+  nodeId: string,
+  side?: "left" | "right",
+): VdCommand {
+  const channel = channelOf(nodeId);
+  if (channel === undefined) return cmd;
+  const value = decodeSetting({ model: model.id, id, target: side ? { channel, side } : { channel } }, cmd.vdValue);
+  if (value === undefined) throw new Error(`${id} has no value for raw ${cmd.vdValue} on ${nodeId}`);
+  return viaChannel(cmd, model, id, nodeId, value, side);
+}
+
+/** A channel fader level in the package's terms, inside the router's bound: below the lowest real
+ *  level the fader is at -inf, as the router has always sent it. */
+const faderValue = (db: number): PackageValue => (db < FADER_MIN_DB ? "-inf" : clamp(db, FADER_MIN_DB, FADER_MAX_DB));
 
 /** True for a stereo mixer-channel node id (e.g. "ch_5_6"). */
 export function isStereoChannel(nodeId: string): boolean {
@@ -2607,7 +2663,10 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     if (!np) continue;
     const cc = channelControl(model, node.id);
     if (!cc) continue;
-    if (np.on !== undefined) out.push(rawCommand("CH_ON", cc.on, "bool", cc.y, np.on ? 1 : 0));
+    if (np.on !== undefined)
+      out.push(
+        viaChannel(rawCommand("CH_ON", cc.on, "bool", cc.y, np.on ? 1 : 0), model, "channel.on", node.id, !!np.on),
+      );
     if (cc.hasHpf && np.hpf !== undefined) out.push(command("HPF_ON", cc.y, np.hpf ? 1 : 0));
     // Only a stop the link takes: one outside its window is refused, which would stop the
     // whole write, so that value stays in the plan and the address is followed instead.
@@ -2616,7 +2675,11 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     // Polarity invert: one toggle (mono) or two independent L/R (stereo).
     for (const ph of cc.phases) {
       const v = np[ph.key];
-      if (v !== undefined) out.push(rawCommand(ph.name, ph.param, "bool", ph.y, v ? 1 : 0));
+      if (v !== undefined) {
+        const side = ph.side === "L" ? "left" : ph.side === "R" ? "right" : undefined;
+        const cmd = rawCommand(ph.name, ph.param, "bool", ph.y, v ? 1 : 0);
+        out.push(viaChannel(cmd, model, "channel.polarity", node.id, v ? "inverted" : "normal", side));
+      }
     }
     // COMP/EQ type (COMP->EQ vs SSMCS) is a MONO IN channel feature (= mic strip).
     if (cc.hasMicStrip && np.compEqType !== undefined)
@@ -2625,15 +2688,14 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     // stereo 264, resolved by channelControl like fader/on/pan).
     if (np.recPoint !== undefined) {
       const ssmcs = cc.hasMicStrip && (np.compEqType ?? COMP_EQ_COMP_FIRST) === COMP_EQ_SSMCS;
-      out.push(
-        rawCommand(
-          "REC_POINT",
-          cc.recPoint,
-          "enum",
-          cc.y,
-          admitLeaf(recPointRule(!cc.hasMicStrip, ssmcs), np.recPoint),
-        ),
+      const cmd = rawCommand(
+        "REC_POINT",
+        cc.recPoint,
+        "enum",
+        cc.y,
+        admitLeaf(recPointRule(!cc.hasMicStrip, ssmcs), np.recPoint),
       );
+      out.push(viaChannelRaw(cmd, model, "channel.rec-point", node.id));
     }
     // Channel-strip section ON (GATE/COMP/EQ). The active COMP/EQ bank follows the
     // type; polarity per toggle. Stereo channels expose only EQ.
@@ -2707,7 +2769,15 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
       out.push(command("SIGNAL_TYPE", py, np.stereoLink ? 1 : 0));
       out.push(command("SIGNAL_TYPE", sy, np.stereoLink ? 1 : 0));
     }
-    if (np.panBal !== undefined) out.push(command("PAN_BAL", py, boundEnum(np.panBal, PAN_BAL_OPTIONS, PAN_BAL_PAN)));
+    if (np.panBal !== undefined)
+      out.push(
+        viaChannelRaw(
+          command("PAN_BAL", py, boundEnum(np.panBal, PAN_BAL_OPTIONS, PAN_BAL_PAN)),
+          model,
+          "channel.pan-mode",
+          primary,
+        ),
+      );
     own(primary);
   }
 
@@ -2746,11 +2816,19 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     const fromId = parseRef(conn.from).nodeId;
     const cc = channelControl(model, fromId);
     if (cc) {
-      out.push(rawCommand("CH_FADER", cc.fader, "level", cc.y, conn.params?.level ?? SEND_LEVEL_UNNAMED_DB));
-      out.push(rawCommand("CH_PAN", cc.pan, "pan", cc.y, conn.params?.pan ?? 0));
+      // Each value is read right before the command carrying it is built, which is what names the
+      // command's origin (`stampOrigin`).
+      const level = conn.params?.level ?? SEND_LEVEL_UNNAMED_DB;
+      const fader = rawCommand("CH_FADER", cc.fader, "level", cc.y, level);
+      out.push(viaChannel(fader, model, "channel.fader", fromId, faderValue(level)));
+      const pan = conn.params?.pan ?? 0;
+      const panCmd = rawCommand("CH_PAN", cc.pan, "pan", cc.y, pan);
+      out.push(viaChannel(panCmd, model, "channel.pan", fromId, clamp(pan, CHANNEL_PAN_MIN, CHANNEL_PAN_MAX)));
       // → STEREO bus assign ON (post-fader, firmware V1.3). Ships ON; distinct from
       // the channel master CH_ON (emitted above from np.on).
-      out.push(rawCommand("STEREO_ASSIGN_ON", cc.stereoOn, "bool", cc.y, (conn.params?.on ?? true) ? 1 : 0));
+      const assign = conn.params?.on ?? true;
+      const assignCmd = rawCommand("STEREO_ASSIGN_ON", cc.stereoOn, "bool", cc.y, assign ? 1 : 0);
+      out.push(viaChannel(assignCmd, model, "channel.stereo-assign", fromId, assign));
     } else {
       const fxY = fxChannelIndex(fromId);
       const mixL = MIX_FADER_INSTANCES[fromId]?.[0];
@@ -3189,7 +3267,10 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     if (!cc) continue;
     const index = planColorIndex(plan.nodeColors[node.id]);
     if (index === null) continue;
-    for (const inst of cc.instances) out.push(rawCommand(cc.name, cc.param, "raw", inst, index));
+    for (const inst of cc.instances) {
+      const cmd = rawCommand(cc.name, cc.param, "raw", inst, index);
+      out.push(channelOf(node.id) === undefined ? cmd : viaChannelRaw(cmd, model, "channel.color", node.id));
+    }
     own(node.id);
   }
   return out;

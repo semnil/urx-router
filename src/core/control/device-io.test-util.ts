@@ -25,13 +25,13 @@ export async function readThroughVdGet(
   actual: typeof import("./device-read"),
 ): Promise<typeof import("./device-read")> {
   const platform = await import("../platform");
-  const { decodeInput } = await import("./package-setting");
+  const { decodeSetting } = await import("./package-setting");
   const { vi } = await import("vitest");
   return {
     ...actual,
     deviceRead: vi.fn(
       async (setting: Parameters<typeof actual.deviceRead>[0], paramId: number, x: number, y: number) => {
-        const value = decodeInput(setting.id, await platform.vdGet(paramId, x, y));
+        const value = decodeSetting(setting, await platform.vdGet(paramId, x, y));
         if (value === undefined) throw new Error(`broker-bad-response: ${paramId}:${x}:${y}`);
         return value;
       },

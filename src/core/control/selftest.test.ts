@@ -72,6 +72,7 @@ import {
   PORT_REF_PARAM_IDS as PORT_REF_PARAMS,
   COMP_EQ_SSMCS,
   recPointOptionsFor,
+  REC_POINT_DEFAULT,
 } from "./params";
 import { D_GAIN_MIN_DB, hpfFreqLinkWritable, PORT_REF_NONE, VD_LEVEL_OFF } from "./vd";
 import { writeSettle } from "./settle";
@@ -159,6 +160,8 @@ const INSERT_FX_SELECTORS: ReadonlySet<number> = new Set([
 function unwrittenAnswer(id: number): number {
   if (PORT_REF_PARAMS.has(id)) return PORT_REF_NONE;
   if (id === PARAMS.HPF_FREQ.id) return 800;
+  // A stereo channel's Rec Point is PRE EQ or PRE FADER on the unit; 0 is no stage there.
+  if (id === PARAMS.REC_POINT_STEREO.id) return REC_POINT_DEFAULT;
   return INSERT_FX_SELECTORS.has(id) ? denormalizeInsertFx(INSERT_FX_NONE) : 0;
 }
 
@@ -214,7 +217,9 @@ function installPairLinkingDevice(seed: Plan): Map<string, number> {
     PARAMS.SEND_LEVEL.id,
   ];
   const set = (id: number, x: number, y: number, v: number) => table.set(`${id}:${x}:${y}`, v);
-  const get = (id: number, x: number, y: number) => table.get(`${id}:${x}:${y}`) ?? 0;
+  // A stereo channel's Rec Point is PRE EQ or PRE FADER on the unit; 0 is no stage there.
+  const get = (id: number, x: number, y: number) =>
+    table.get(`${id}:${x}:${y}`) ?? (id === PARAMS.REC_POINT_STEREO.id ? REC_POINT_DEFAULT : 0);
   vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
     const partner = partnerY.get(y);
     const linked = partner !== undefined && get(PARAMS.SIGNAL_TYPE.id, 0, y) === 1;
