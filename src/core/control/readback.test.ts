@@ -22,7 +22,7 @@ import { applyDeviceState, applySilentState, applySourceState, formatReadbackRep
 import { readableContestKey } from "../plan-history";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
-import { addrKey, insertFxControl, planToCommands } from "./translate";
+import { addrKey, insertFxControl, MIX_FADER_INSTANCES, planToCommands, sendControl } from "./translate";
 import { insertFxReadableSlots } from "./insert-fx-effect";
 import { unwrittenRaw, unwrittenText } from "./device-io.test-util";
 import { deviceReadHeldName } from "./device-read";
@@ -2549,5 +2549,56 @@ describe("applyDeviceState and the basic channel controls", () => {
     ]);
     // A colour is an annotation: its failure does not mark the channel's body unread.
     expect([...result.unreadNodes]).toEqual([]);
+  });
+});
+
+// The sends and the bus controls are read through the control package as well, strictly: a raw it
+// reads as an invalid response fails the read. A send's or TO ST's failure leaves its source unread
+// (the MIX for TO ST), and a MONITOR's ON or level leaves the whole MONITOR unread.
+describe("applyDeviceState and the sends and bus controls", () => {
+  const read = async (edit: (table: Map<string, number>) => void) => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    const table = deviceTableFor(plan);
+    edit(table);
+    mockVdGetFrom(table);
+    const target = emptyPlan("URX44V");
+    ensureFixedConnections(model, target);
+    return { target, result: await applyDeviceState(model, target) };
+  };
+  const send = sendControl(model, "ch1", "bus.mix1")!;
+  const fxSend = sendControl(model, "bus.fx1", "bus.mix2")!;
+  const fxBusSend = sendControl(model, "ch_5_6", "bus.fx2")!;
+
+  it.each([
+    ["a send's level above +10 dB", send.level[0]!, send.y, 1001, "ch1"],
+    ["a send's ON at a value no switch holds", send.on[0]!, send.y, 2, "ch1"],
+    ["a send's pan past ±63", send.pan[0]!, send.y, 64, "ch1"],
+    ["a send's tap at a value no switch holds", send.tap, send.y, 2, "ch1"],
+    ["an FX channel's send level above +10 dB", fxSend.level[0]!, fxSend.y, 1001, "bus.fx1"],
+    ["a send into an FX bus above +10 dB", fxBusSend.level[0]!, fxBusSend.y, 1001, "ch_5_6"],
+    ["a MIX's TO ST at a value no switch holds", PARAMS.TO_ST.id, MIX_FADER_INSTANCES["bus.mix2"]![0]!, 2, "bus.mix2"],
+    ["a STEREO master fader above +10 dB", PARAMS.STEREO_MASTER_FADER.id, 0, 1001, "bus.stereo"],
+    ["a MIX master fader above +10 dB", PARAMS.OUT_FADER.id, 0, 1001, "bus.mix1"],
+    ["a MIX balance past ±63", PARAMS.OUT_MASTER_BAL.id, 2, 64, "bus.mix2"],
+    ["a MIX master ON at a value no switch holds", PARAMS.OUT_MASTER_ON.id, 0, 2, "bus.mix1"],
+    ["a MIX's BUS Type off its menu", PARAMS.BUS_TYPE.id, 0, 2, "bus.mix1"],
+    ["a MIX's Pan Link at a value no switch holds", PARAMS.PAN_LINK.id, 2, 2, "bus.mix2"],
+    ["an FX return fader above +10 dB", PARAMS.FX_CHANNEL_FADER.id, 0, 1001, "bus.fx1"],
+    ["a MONITOR's ON at a value no switch holds", PARAMS.MONITOR_ON.id, 0, 2, "bus.mon1"],
+    ["a MONITOR's level above +10 dB", PARAMS.MONITOR_LEVEL.id, 1, 1001, "bus.mon2"],
+  ] as const)("fails the read on %s", async (_, paramId, y, raw, node) => {
+    const { result } = await read((t) => t.set(`${paramId}:0:${y}`, raw));
+    expect(result.errors).toEqual([expect.stringContaining(`broker-bad-response: ${paramId}:0:${y}`)]);
+    expect([...result.unreadNodes]).toEqual([node]);
+  });
+
+  // The rest of a MONITOR is not taken behind its refused ON: the read leaves the node as it was.
+  it("takes nothing of a MONITOR whose ON the package refuses", async () => {
+    const { target } = await read((t) => {
+      t.set(`${PARAMS.MONITOR_ON.id}:0:0`, 2);
+      t.set(`${PARAMS.MONITOR_MONO.id}:0:0`, 1);
+    });
+    expect(target.nodeParams["bus.mon1"]?.mono).not.toBe(true);
   });
 });

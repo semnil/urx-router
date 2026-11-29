@@ -48,6 +48,7 @@ import {
   planToCommandOrigins,
   planToFollowOnlyAddrs,
   planToNameWrites,
+  nameSettingAt,
   processingSetting,
   processingSettingAt,
   heldAsAsked,
@@ -1767,7 +1768,8 @@ describe("CH SETTING name", () => {
     plan.nodeNames.ch1 = "Vox";
     plan.nodeNames["bus.stream"] = "Live";
     const writes = planToNameWrites(model, plan);
-    // A mixer channel's name carries the control package's setting it goes out as; a bus's does not.
+    // A mixer channel's name carries the control package's setting it goes out as, and so does a bus's
+    // the package addresses.
     expect(writes).toEqual([
       {
         param: 18,
@@ -1787,8 +1789,8 @@ describe("CH SETTING name", () => {
     ]);
   });
 
-  // The control package refuses a control character in a channel's name, so the router drops them
-  // first and cuts what is left; a bus's name, which goes out on the string path, keeps them.
+  // The control package refuses a control character in a name, so the router drops them first and
+  // cuts what is left, from every name it sends.
   it("sends a name without the control characters the package refuses, then cut", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
@@ -1808,6 +1810,27 @@ describe("CH SETTING name", () => {
     ensureFixedConnections(model, plan);
     plan.nodeNames["bus.osc"] = "Tone"; // not nameable on the device
     expect(planToNameWrites(model, plan)).toEqual([]);
+  });
+
+  // Where a name is read and written through the control package: a mixer channel's at every
+  // address; a bus's at its first, read there and written there except a MIX's, which the router
+  // writes at both addresses itself; nothing at a bus's second address, nor on a node with no name.
+  it("names the package setting at each name address", () => {
+    const name = (nodeId: string, y: number) => nameSettingAt(model, nodeId, y);
+    const bus = (token: string) => ({ model: "URX44V", id: "bus.name", target: { bus: token } });
+    const ch = { model: "URX44V", id: "channel.name", target: { channel: 5 } };
+    expect(name("ch_5_6", 0)).toEqual({ read: ch, write: ch });
+    expect(name("ch1", 0)).toEqual({
+      read: { ...ch, target: { channel: 1 } },
+      write: { ...ch, target: { channel: 1 } },
+    });
+    expect(name("bus.stream", 0)).toEqual({ read: bus("stream"), write: bus("stream") });
+    expect(name("bus.stream", 1)).toBeUndefined();
+    expect(name("bus.fx2", 1)).toEqual({ read: bus("fx-2"), write: bus("fx-2") });
+    expect(name("bus.stereo", 0)).toEqual({ read: bus("stereo"), write: bus("stereo") });
+    expect(name("bus.mix2", 2)).toEqual({ read: bus("mix-2") });
+    expect(name("bus.mix2", 3)).toBeUndefined();
+    expect(name("bus.osc", 0)).toBeUndefined();
   });
 });
 

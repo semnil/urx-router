@@ -1332,6 +1332,32 @@ describe("diffHeldNames", () => {
     expect(moved.writes.map((w) => [w.node, w.y, w.value])).toEqual([["bus.stream", r!.y, "StreamR"]]);
   });
 
+  // A bus's name is read through the control package at its first address and with the string read
+  // at its second; a write back goes through the package where the package writes that name — not a
+  // MIX's, which the router writes at both addresses itself.
+  it("reads a bus's first name address through the package, and writes a MIX's itself", async () => {
+    for (const [node, name] of held) setNode(node, name);
+    vi.mocked(deviceReadHeldName).mockClear();
+    const { held: read } = await readHeldNames(model);
+    const viaPackage = vi.mocked(deviceReadHeldName).mock.calls.map(([setting, param, y]) => [param, y, setting]);
+    const [mixL, mixR] = addrsOf("bus.mix2");
+    const [streamL, streamR] = addrsOf("bus.stream");
+    const at = (a: string) => viaPackage.find(([param, y]) => `${param}:${y}` === a)?.[2];
+    expect(at(mixL!.a)).toEqual({ model: "URX44V", id: "bus.name", target: { bus: "mix-2" } });
+    expect(at(streamL!.a)).toEqual({ model: "URX44V", id: "bus.name", target: { bus: "stream" } });
+    expect(at(mixR!.a), "a bus's second address is read as a string").toBeUndefined();
+    expect(at(streamR!.a)).toBeUndefined();
+    setNode("bus.mix2", "Moved");
+    setNode("bus.stream", "Moved");
+    const back = (await diffHeldNames(model, read)).writes.map((w) => [w.node, w.y, w.setting?.id]);
+    expect(back).toEqual([
+      ["bus.mix2", mixL!.y, undefined],
+      ["bus.mix2", mixR!.y, undefined],
+      ["bus.stream", streamL!.y, "bus.name"],
+      ["bus.stream", streamR!.y, undefined],
+    ]);
+  });
+
   it("names the channel's name it could not read and goes on", async () => {
     for (const [node, name] of held) setNode(node, name);
     vi.mocked(deviceReadHeldName).mockRejectedValueOnce(new Error("timeout"));
