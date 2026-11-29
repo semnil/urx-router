@@ -46,7 +46,7 @@ import {
   vdSetStr,
 } from "../platform";
 import type { ParamUpdate } from "../platform";
-import { deviceRead } from "./device-read";
+import { deviceRead, deviceReadName } from "./device-read";
 import { deviceWrite } from "./device-write";
 import {
   auditUnverified,
@@ -1170,6 +1170,25 @@ describe("runSelfTest", () => {
     expect(nameWrites).toEqual([]);
     expect(strings.get(at("ch1"))).toBe("A\tB");
     expect(report.restored).toBe(true);
+  });
+
+  // Every read of a mixer channel's name in the run goes through the control package — the
+  // second read of the side a strip does not use included, which read it as a raw string.
+  it("reads every channel name through the control package, the unused side's included", async () => {
+    const { at } = heldNamesFixture(false);
+    const before = vi.mocked(deviceReadName).mock.calls.length;
+
+    await runSelfTest(model, 0);
+
+    const [param, y] = at("ch1").split(":").map(Number);
+    const raw = vi.mocked(vdGetStr).mock.calls.filter(([id, , yy]) => id === param && yy === y).length;
+    const viaPackage = vi
+      .mocked(deviceReadName)
+      .mock.calls.slice(before)
+      .filter(([, id, yy]) => id === param && yy === y).length;
+    // The capture, the unused side's read and the restore's two diffs.
+    expect(viaPackage).toBeGreaterThanOrEqual(4);
+    expect(raw).toBe(viaPackage);
   });
 
   it("puts back a moved name as it was held, and counts one it cannot send as not put back", async () => {

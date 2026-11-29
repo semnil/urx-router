@@ -266,6 +266,9 @@ function readers(source: ParamSource): Readers {
 function writeOverlay(source: ParamSource, announced?: ReadonlyMap<number, number>): ParamSource {
   if (!announced?.size) return source;
   return {
+    // What the overlay does not answer is the source's own — the names included, which a
+    // mixer channel's source reads through the control package.
+    ...source,
     get: (paramId, x, y) => {
       const said = announced.get(addrKey(paramId, x, y));
       return said === undefined ? source.get(paramId, x, y) : Promise.resolve(said);
@@ -491,6 +494,8 @@ function sentOverlay(
   const mine = new Map<number, number>();
   if (sent) for (const c of planToCommands(model, plan)) mine.set(cmdAddr(c), c.vdValue);
   return {
+    // What the overlay does not answer is the source's own, the names included.
+    ...source,
     get: async (paramId, x, y) => {
       const addr = addrKey(paramId, x, y);
       const head = heads?.get(addr);

@@ -55,7 +55,7 @@ import type { Plan } from "../plan";
 import { emptyPlan, PHANTOM_KEYS } from "../plan";
 import { canConnect, isStereoLinkedPair, mirrorLinkedPair, partnerChannel } from "../routing";
 import { stoppedByNotificationsLost, vdConnect, vdDisconnect, vdGet, vdGetStr } from "../platform";
-import { deviceRead } from "./device-read";
+import { deviceRead, deviceReadName } from "./device-read";
 import { deviceWrite } from "./device-write";
 import { writesBackAsIs } from "./package-setting";
 import {
@@ -1503,8 +1503,9 @@ async function unusedSideCommands(
     },
     getStr: (paramId, x, y) => vdGetStr(paramId, x, y),
     // The input stage is the unit's own value, read through the control package as every other
-    // read of the unit reads it.
+    // read of the unit reads it, and so is a mixer channel's name.
     setting: (setting, paramId, x, y) => deviceRead(setting, paramId, x, y),
+    name: (setting, paramId, y) => deviceReadName(setting, paramId, y),
   };
   const shadow = emptyPlan(model.id);
   const read = await applySourceState(model, shadow, otherSide, signal);

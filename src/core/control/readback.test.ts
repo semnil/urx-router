@@ -25,6 +25,7 @@ import type { PendingWrites } from "./settle";
 import { addrKey, insertFxControl, planToCommands } from "./translate";
 import { insertFxReadableSlots } from "./insert-fx-effect";
 import { unwrittenRaw } from "./device-io.test-util";
+import { deviceReadName } from "./device-read";
 import { LEVEL_OFF_DB, VD_LEVEL_OFF } from "./vd";
 
 const model = getModel("URX44V");
@@ -951,6 +952,23 @@ describe("applyDeviceState write overlay", () => {
 
     expect(target.nodeParams.ch1.eqOneKnob?.on).toBe(true);
     // Not merely decoded to the same answer — the unit was never asked.
+    expect(wasRead(cmd)).toBe(false);
+  });
+
+  // The overlay answers the announced addresses and nothing else: the rest is the source's own,
+  // a mixer channel's name included, which the unit's source reads through the control package.
+  it("reads a channel's name through the control package behind an announcement", async () => {
+    const source = oneKnobPlan();
+    const cmd = oneKnobCommand(source);
+    mockVdGetFrom(staleTable(source, cmd));
+    vi.mocked(vdGetStr).mockResolvedValue("Vox");
+    const before = vi.mocked(deviceReadName).mock.calls.length;
+
+    const target = emptyPlan("URX44V");
+    await applyDeviceState(model, target, undefined, new Set(["ch1"]), announced(cmd, 1));
+
+    expect(target.nodeNames.ch1).toBe("Vox");
+    expect(vi.mocked(deviceReadName).mock.calls.length - before).toBe(1);
     expect(wasRead(cmd)).toBe(false);
   });
 
