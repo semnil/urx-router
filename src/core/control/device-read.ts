@@ -3,7 +3,7 @@
 // failure worded as `vdGet`'s would be. Only the unit is read this way; the readback's overlays and a
 // settings file answer what they hold, decoded with the package's codec (`decodeSetting`).
 
-import { OperationContext, readSetting } from "@urx/device-control/operations";
+import { OperationContext, operationFailureOf, readSetting } from "@urx/device-control/operations";
 import { packageTransport } from "../package-transport";
 import { writeErrorOf } from "./device-write";
 import {
@@ -13,6 +13,21 @@ import {
   type PackageSettingId,
   type PackageValue,
 } from "./package-setting";
+
+/** A reading the setting at an address refuses: the read reached the unit, and the unit answered with
+ *  a value that setting does not have — a raw the control package reads as an invalid response, or an
+ *  SSMCS internal value outside its set (`ssmcsInternalReadRefusal` in translate.ts). The raw is kept
+ *  where the reader has it. Its message is the reason alone; the command it was read for names the
+ *  setting. */
+export class RefusedReadingError extends RangeError {
+  constructor(
+    readonly value: number | undefined,
+    reason: string,
+  ) {
+    super(reason);
+    this.name = "RefusedReadingError";
+  }
+}
 
 /** `readSetting` for a setting held as data rather than spelled at the call. */
 const readHeldSetting = readSetting as unknown as (
@@ -32,7 +47,11 @@ export async function deviceRead(
   try {
     return (await readHeldSetting(context, setting.id, setting.target)).value;
   } catch (error) {
-    throw writeErrorOf(error, `${paramId}:${x}:${y}`);
+    const failure = writeErrorOf(error, `${paramId}:${x}:${y}`);
+    // The unit's answer, which the setting does not have: a refusal of that reading, not a failed read.
+    throw operationFailureOf(error)?.code === "invalid_response"
+      ? new RefusedReadingError(undefined, failure.message)
+      : failure;
   } finally {
     context.finish();
   }
@@ -43,7 +62,7 @@ export async function deviceRead(
  *  words it. */
 export function decodedRaw(setting: PackageSetting, raw: number, paramId: number, x: number, y: number): PackageValue {
   const value = decodeSetting(setting, raw);
-  if (value === undefined) throw new Error(`broker-bad-response: ${paramId}:${x}:${y}`);
+  if (value === undefined) throw new RefusedReadingError(raw, `broker-bad-response: ${paramId}:${x}:${y}`);
   return value;
 }
 

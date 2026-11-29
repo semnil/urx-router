@@ -1350,7 +1350,10 @@ buses"), and so are a MONITOR's ON and level, from K35's "Outputs and monitoring
   the router's, included. The reads that compare the unit with a plan's commands (`readAddressOf` in `client.ts`:
   Compare with device, the diff a write sends, the re-read after it, the self-test's) read a MIX's colour the same
   way, at its first instance through the package and at its second as the raw checked by the package's rule
-  (`VdCommand.readAs`). A raw the package reads as an invalid response fails the read: a send's leaves its source
+  (`VdCommand.readAs`). At every read of a command's address, a raw the package reads as an invalid response — for
+  any setting the package owns, and for a MIX's colour — is a reading its setting refuses (`RefusedReadingError`),
+  not a read that failed: the self-test keeps it in its report when a later read of that address answers an
+  ordinary value, and its write-back does not send that address again. A raw the package reads as an invalid response fails the read: a send's leaves its source
   unread, a TO ST's the MIX, a bus control's the bus, and a MONITOR's ON or level the whole MONITOR, the values read
   beside them included; a bus's colour, an annotation, fails alone, as a channel's does. A bus's name is read
   through the package at its first address and with the string read at its second (`nameSettingAt` in

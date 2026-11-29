@@ -30,7 +30,9 @@ import {
   comparePlan,
   diffHeldNames,
   diffNames,
+  readAddressOf,
   readHeldNames,
+  RefusedReadingError,
   type HeldName,
   diffPlan,
   dryRun,
@@ -1685,6 +1687,18 @@ describe("a MIX's colour, read as the control package reads it", () => {
     const { entries, errors } = await comparePlan(planToCommands(model, plan));
     expect(errors).toEqual([expect.stringContaining(`broker-bad-response: ${colourAt(y)}`)]);
     expect(entries.some((e) => addrOf(e.command) === colourAt(y))).toBe(false);
+  });
+
+  // A reading the colour's setting refuses, at either instance, as a send's the package reads as an invalid
+  // response is: a caller that reads the address again keeps it rather than taking the next answer.
+  it.each([0, 1])("refuses an index outside the palette at instance %i as a reading its setting refuses", async (y) => {
+    const plan = coloured();
+    unitHolding(plan, { [colourAt(y)]: 11 });
+    const command = planToCommands(model, plan).find((c) => addrOf(c) === colourAt(y))!;
+    await expect(readAddressOf(command)).rejects.toBeInstanceOf(RefusedReadingError);
+    const send = planToCommands(model, plan).find((c) => c.name === "SEND_ON")!;
+    unitHolding(plan, { [addrOf(send)]: 2 });
+    await expect(readAddressOf(send)).rejects.toBeInstanceOf(RefusedReadingError);
   });
 
   it("takes a palette index as a match or a difference at either instance", async () => {

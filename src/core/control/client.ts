@@ -8,6 +8,7 @@ import { nameForUnit, type Plan } from "../plan";
 import { refusedBeforeSending, vdGet, vdGetStr, vdSet } from "../platform";
 import {
   decodedRaw,
+  RefusedReadingError,
   deviceRead,
   deviceReadHeldName,
   deviceReadText,
@@ -219,25 +220,17 @@ export interface DiffOptions {
   held?: Map<number, number>;
 }
 
-/** A reading the setting at an address refuses (`ssmcsInternalReadRefusal`): the read reached
- *  the unit, and the unit answered with a value that setting does not have. Its message is the
- *  reason alone; the command it was read for names the setting. */
-export class RefusedReadingError extends RangeError {
-  constructor(
-    readonly value: number,
-    reason: string,
-  ) {
-    super(reason);
-    this.name = "RefusedReadingError";
-  }
-}
+/** A reading the setting at an address refuses (device-read.ts). */
+export { RefusedReadingError };
 
 /**
  * One read of a command's address, for a pass that compares the unit with what a plan sends or
- * keeps the unit's value to put back. A reading the setting at that address refuses (an SSMCS
- * internal value outside its set) fails the read with a `RefusedReadingError`, as it does on the
- * way into the plan, so no difference, re-send or restore is built from it. A setting the control
- * package owns (the input stage) is read through it and answered as the raw value it stands for.
+ * keeps the unit's value to put back. A reading the setting at that address refuses (a raw the
+ * control package reads as an invalid response, an SSMCS internal value outside its set) fails the
+ * read with a `RefusedReadingError`, as it does on the way into the plan, so no difference, re-send
+ * or restore is built from it. A setting the control package owns is read through it and answered
+ * as the raw value it stands for, and a value the router writes itself and the package reads
+ * (`VdCommand.readAs`) is checked by the package's rule.
  */
 export async function readAddressOf(command: VdCommand): Promise<number> {
   // An SSMCS internal value is read as the unit's raw, so that one outside its set is refused with

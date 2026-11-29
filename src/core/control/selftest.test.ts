@@ -1929,6 +1929,31 @@ describe("runSelfTest and the side of a mic strip the unit is not using", () => 
   });
 });
 
+// A MIX's colour the unit answers outside the palette, at the check of the captured plan against the
+// unit: a reading its setting refuses, which stays in the report when the next read of the address is an
+// ordinary one, and nothing is sent on it.
+describe("runSelfTest and a MIX's colour outside the palette", () => {
+  const MIX1_R = `${PARAMS.MIX_COLOR.id}:0:1`;
+  it("keeps a refused reading from the check of the captured plan", async () => {
+    const plan = populatedPlan();
+    plan.nodeColors["bus.mix1"] = "#e8913a";
+    installMockDevice(plan);
+    const read = vi.mocked(vdGet).getMockImplementation()!;
+    let reads = 0;
+    vi.mocked(vdGet).mockImplementation((id, x, y) =>
+      `${id}:${x}:${y}` === MIX1_R && ++reads === 1 ? Promise.resolve(11) : read(id, x, y),
+    );
+    const report = await runSelfTest(model, 0);
+    expect(reads, "the premise: the address was read again after the refusal").toBeGreaterThan(1);
+    expect(report.errors).toContain(`capture check MIX_COLOR: broker-bad-response: ${MIX1_R}`);
+    const sent = vi
+      .mocked(vdSet)
+      .mock.calls.filter(([id, x, y]) => `${id}:${x}:${y}` === MIX1_R)
+      .map(([, , , v]) => v);
+    expect(sent).not.toContain(11);
+  });
+});
+
 describe("runSelfTest and the ON slot of an insert-FX engine no channel holds", () => {
   const GUITAR_ON = `${ENGINE_GUITAR}:0:1`;
   const SELECTOR = PARAMS.INSERT_FX.id;

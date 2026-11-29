@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as platform from "../platform";
 import { readAddressOf } from "./client";
-import { deviceRead, deviceReadName, deviceReadText } from "./device-read";
+import { deviceRead, deviceReadName, deviceReadText, RefusedReadingError } from "./device-read";
 import { deviceWrite, deviceWriteName, writeErrorOf } from "./device-write";
 import shared from "../package-records.fixture.json";
 import { errorText, t } from "../../i18n";
@@ -188,10 +188,13 @@ describe("deviceRead", () => {
     expect(await deviceRead(phantom, 0, 0, 0)).toBe(true);
   });
 
+  // A refusal of that reading, as a value its setting does not have, which a caller that reads the
+  // address again tells from a read that failed.
   it("fails a reading the package's codec refuses, worded as vdGet's bad response", async () => {
     installShell({ vd_package_request: () => reading("7100"), ...quiet });
     const error = (await deviceRead(gain, 1, 0, 1).catch((e: unknown) => e)) as Error;
     expect(error.message).toBe("broker-bad-response: 1:0:1");
+    expect(error).toBeInstanceOf(RefusedReadingError);
   });
 
   // The record does not say what ended the link, so the words name both ends it could be.
@@ -200,6 +203,7 @@ describe("deviceRead", () => {
     const error = (await deviceRead(gain, 1, 0, 1).catch((e: unknown) => e)) as Error;
     expect(error.message).toBe("device-lost");
     expect(errorText(error)).toBe(t().error.shell.deviceLost);
+    expect(error, "a failed read, not a refused reading").not.toBeInstanceOf(RefusedReadingError);
   });
 
   it("words the unit's failure as vdGet's", async () => {
