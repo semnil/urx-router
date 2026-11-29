@@ -62,23 +62,32 @@ export async function readThroughVdGet(
     const slot = fxContextSlot(target.effect, target.parameter);
     return slot === undefined ? setting : { ...setting, roomSize: await platform.vdGet(paramId, x, slot) };
   };
-  const read = async (setting: Setting, paramId: number, x: number, y: number) => {
+  // A numeric read, with the raw the mocked platform answered for it.
+  const readRaw = async (setting: Setting, paramId: number, x: number, y: number) => {
     if (isEffectParameterSetting(setting.id) && !(await effectHeld(setting)))
       throw new actual.EffectNotHeldError(`effect-mismatch: ${paramId}:${x}:${y}`);
+    const layout = await asTheUnitHoldsIt(setting, paramId, x);
+    const raw = await platform.vdGet(paramId, x, y);
+    const value = decodeSetting(layout, raw);
+    if (value === undefined) throw bad(paramId, x, y);
+    return { value, raw };
+  };
+  const read = async (setting: Setting, paramId: number, x: number, y: number) => {
     if (isText(setting)) {
+      if (isEffectParameterSetting(setting.id) && !(await effectHeld(setting)))
+        throw new actual.EffectNotHeldError(`effect-mismatch: ${paramId}:${x}:${y}`);
       try {
         return valueOfText(setting, await platform.vdGetStr(paramId, x, y));
       } catch {
         throw bad(paramId, x, y);
       }
     }
-    const value = decodeSetting(await asTheUnitHoldsIt(setting, paramId, x), await platform.vdGet(paramId, x, y));
-    if (value === undefined) throw bad(paramId, x, y);
-    return value;
+    return (await readRaw(setting, paramId, x, y)).value;
   };
   return {
     ...actual,
     deviceRead: vi.fn(read),
+    deviceReadRaw: vi.fn(readRaw),
     deviceReadName: vi.fn((_setting: Parameters<typeof actual.deviceReadName>[0], paramId: number, y: number) =>
       platform.vdGetStr(paramId, 0, y),
     ),

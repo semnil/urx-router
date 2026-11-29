@@ -6,12 +6,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as platform from "../platform";
 import { readAddressOf } from "./client";
-import { deviceRead, deviceReadName, deviceReadText, EffectNotHeldError, RefusedReadingError } from "./device-read";
+import {
+  deviceRead,
+  deviceReadName,
+  deviceReadRaw,
+  deviceReadText,
+  EffectNotHeldError,
+  RefusedReadingError,
+} from "./device-read";
 import { OperationFailureError } from "@urx/device-control/operations";
 import { deviceWrite, deviceWriteName, writeErrorOf } from "./device-write";
 import shared from "../package-records.fixture.json";
 import { errorText, t } from "../../i18n";
-import type { PackageSetting } from "./package-setting";
+import { decodeSetting, type PackageSetting } from "./package-setting";
+import type { VdCommand } from "./translate";
 
 type Args = Record<string, unknown>;
 
@@ -216,6 +224,32 @@ describe("an effect parameter the package's check stops", () => {
 const reading = (value: string) => ({ record: { kind: "success", value, evidence: { state: "read" } } });
 
 describe("deviceRead", () => {
+  // REV-X Reverb Time: the package reads the unit's FX type and Room Size before the value, and what a comparison holds
+  // against the plan is the raw the unit answered for the value in that same read, whatever Room Size the plan's
+  // setting carries.
+  it("hands on the raw the unit answered in the same read, under the unit's own Room Size", async () => {
+    const answers: Record<string, string> = { "679:0": "0", "681:12": "31", "681:7": "24" };
+    const shell = installShell({
+      vd_package_request: (a) => reading(answers[`${String(a.paramId)}:${String(a.y)}`] ?? "0"),
+      ...quiet,
+    });
+    const time: PackageSetting = {
+      model: "URX44V",
+      id: "bus.fx.parameter",
+      target: { bus: "fx-1", effect: "rev-x-hall", parameter: "reverb-time" },
+      roomSize: 0,
+    };
+    const { raw, value } = await deviceReadRaw(time, 681, 0, 7);
+    expect(raw).toBe(24);
+    expect(value).toBe(decodeSetting({ ...time, roomSize: 31 }, 24));
+    expect(
+      shell.calls.filter(([cmd]) => cmd === "vd_package_request").map(([, a]) => `${String(a.paramId)}:${String(a.y)}`),
+      "the package read the Room Size in the same read",
+    ).toContain("681:12");
+    const command = { name: "FX_EFFECT_PARAM", paramId: 681, x: 0, y: 7, vdValue: 23, setting: time } as VdCommand;
+    expect(await readAddressOf(command)).toBe(24);
+  });
+
   it("reads a setting the package owns through the package, decoded with its codec", async () => {
     const shell = installShell({ vd_package_request: () => reading("-500"), ...quiet });
     expect(await deviceRead(gain, 1, 0, 1)).toBe(-5);

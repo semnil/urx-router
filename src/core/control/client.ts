@@ -12,13 +12,14 @@ import {
   RefusedReadingError,
   deviceRead,
   deviceReadHeldName,
+  deviceReadRaw,
   deviceReadText,
   sameHeldName,
   type HeldNameValue,
 } from "./device-read";
 import { deviceWrite, deviceWriteName } from "./device-write";
-import { encodeSetting, type PackageSetting } from "./package-setting";
-import { fxContextSlot, fxParameterAt, isEffectParameterSetting } from "./effect-setting";
+import { encodeSetting } from "./package-setting";
+import { fxContextSlot, isEffectParameterSetting } from "./effect-setting";
 import { FX_EFFECT_ARRAY_PARAM, FX_EFFECT_TYPE_PARAM } from "./fx-effect";
 import { PARAMS } from "./params";
 import type { ParamSpec } from "./params";
@@ -242,8 +243,12 @@ export async function readAddressOf(command: VdCommand): Promise<number> {
   // the value the unit answered, which a read through the package words as an invalid response
   // alone; inside its set the raw is the value, as the package's codec has it.
   if (command.setting && !isSsmcsInternal(command.name)) {
-    const value = await deviceRead(command.setting, command.paramId, command.x, command.y);
-    return encodeSetting(await settingAsRead(command.setting, command.paramId, command.x), value);
+    // A value another slot's value lays out (REV-X Reverb Time, by its Room Size) is the unit's raw from the read the
+    // package checked it in: encoded in the plan's layout it is another stop where the layouts differ, or none, and the
+    // unit's layout read again afterwards may have moved in between.
+    if (command.setting.roomSize !== undefined)
+      return (await deviceReadRaw(command.setting, command.paramId, command.x, command.y)).raw;
+    return encodeSetting(command.setting, await deviceRead(command.setting, command.paramId, command.x, command.y));
   }
   // A value the router writes itself and the package reads (a MIX's colour): checked by the package's
   // rule at every instance, so a raw it reads as an invalid response is neither a match nor a difference.
@@ -258,22 +263,6 @@ export async function readAddressOf(command: VdCommand): Promise<number> {
   const refusal = ssmcsInternalReadRefusal(command.name, value);
   if (refusal !== null) throw new RefusedReadingError(value, refusal);
   return value;
-}
-
-/**
- * The setting a value read through the package at `paramId`/`x` is the raw of: `setting` itself, but for a parameter
- * read in another slot's value (REV-X Reverb Time, in its Room Size) the unit's own value of that slot, which the
- * package read the value in, in place of the plan's. Encoded in the plan's, a value of the unit's stop table is a raw
- * of another stop where the tables differ, or of none.
- */
-async function settingAsRead(setting: PackageSetting, paramId: number, x: number): Promise<PackageSetting> {
-  if (setting.roomSize === undefined) return setting;
-  // A setting carries a Room Size only for a parameter another slot lays out (`fxParameterSetting`), which names it.
-  const target = setting.target as { bus: string; effect: string; parameter: string };
-  const slot = fxContextSlot(target.effect, target.parameter)!;
-  const parameter = fxParameterAt(target.effect, slot)!.parameter;
-  const context = { model: setting.model, id: setting.id, target: { ...target, parameter } } as PackageSetting;
-  return { ...setting, roomSize: encodeSetting(context, await deviceRead(context, paramId, x, slot)) };
 }
 
 /** Whether `name` is one of the SSMCS internal settings. */

@@ -4,7 +4,8 @@
 // would be. Only the unit is read this way; the readback's overlays and a settings file answer what
 // they hold, decoded with the package's codec (`decodeSetting`).
 
-import { OperationContext, operationFailureOf, readSetting } from "@urx/device-control/operations";
+import { OperationContext, operationFailureOf, readSetting, validateNumericRead } from "@urx/device-control/operations";
+import type { Transport } from "@urx/device-control/operations";
 import { packageTransport } from "../package-transport";
 import { writeErrorOf } from "./device-write";
 import {
@@ -49,13 +50,56 @@ const readHeldSetting = readSetting as unknown as (
 ) => Promise<{ value: PackageValue }>;
 
 /** Reads `setting` from the unit through the control package; `paramId`/`x`/`y` name it in a failure. */
-export async function deviceRead(
+export function deviceRead(setting: PackageSetting, paramId: number, x: number, y: number): Promise<PackageValue> {
+  return readThrough(packageTransport(), setting, paramId, x, y);
+}
+
+/**
+ * `deviceRead`, and the raw the unit answered at `paramId`/`x`/`y` in that same read: for a value whose raw another
+ * slot's value lays out (REV-X Reverb Time, by its Room Size), the stop as the unit gave it under the layout the
+ * package read it in, which no later read can give back — the layout may have moved since.
+ */
+export async function deviceReadRaw(
+  setting: PackageSetting,
+  paramId: number,
+  x: number,
+  y: number,
+): Promise<{ value: PackageValue; raw: number }> {
+  let raw: number | undefined;
+  const transport = packageTransport();
+  const observed = new Proxy(transport, {
+    get(target, key) {
+      if (key === "getNumeric")
+        return async (...args: Parameters<Transport["getNumeric"]>) => {
+          const record = await target.getNumeric(...args);
+          const [address] = args;
+          const read = validateNumericRead(record);
+          if (
+            read?.kind === "success" &&
+            address.paramId === paramId &&
+            address.x === String(x) &&
+            address.y === String(y)
+          )
+            raw = Number(read.value);
+          return record;
+        };
+      const member = Reflect.get(target, key, target) as unknown;
+      return typeof member === "function" ? member.bind(target) : member;
+    },
+  });
+  const value = await readThrough(observed, setting, paramId, x, y);
+  if (raw === undefined) throw new Error(`no raw answered at ${paramId}:${x}:${y} for ${setting.id}`);
+  return { value, raw };
+}
+
+async function readThrough(
+  transport: Transport,
   setting: PackageSetting,
   paramId: number,
   x: number,
   y: number,
 ): Promise<PackageValue> {
-  const context = new OperationContext(packageTransport(), setting.model);
+  const context = new OperationContext(transport, setting.model);
   try {
     return (await readHeldSetting(context, setting.id, setting.target)).value;
   } catch (error) {

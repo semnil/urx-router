@@ -1096,8 +1096,9 @@ Insert FX のセレクタとその ON (MONO IN のチャンネル、STEREO、MIX
   形を持っている間に読んだエンジンや配列の値も同じ。読む途中でセレクタが動いた後にそうして断られた値は、セレクタが
   動いた読み取りと同じく、本体が今持つセレクタで読み直す (`readWithStableHead`)。本体とプランの命令を比べる読み
   (`readAddressOf`) は、本体がそのエフェクトを持っていないパラメータを違いとして扱い、書き込みはそれをセレクタの
-  後に送る。REV-X の Reverb Time は、パッケージが読んだときの本体の Room Size の刻みの番号として渡す。そのため、
-  本体の Room Size がプランと違っても比較でき、違いは Room Size に出る。
+  後に送る。REV-X の Reverb Time は、パッケージが先に読んだ Room Size で確かめた同じ読み取りで、本体が答えた生の値
+  として渡す (`device-read.ts` の `deviceReadRaw`)。そのため、本体の Room Size がプランと違っても比較でき、違いは
+  Room Size に出る。読んだ後に Room Size が動いても、比べる値は変わらない。
 - **読み込み。** 1 つのエンジンの 2 つの持ち主に、形の違うエフェクトを持たせたプランは断る (`plan-validate.ts` の
   `insertFxLayoutProblems`)。2 つの入力に違う Guitar Amp、出力の Compander と Multi-band compressor の組がそれに当たる。
   本体は両方の選択を書いたとおりに持ち、後に書いた方を動かし、パッケージは両方がある間そのエンジンの値を書かない。

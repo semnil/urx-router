@@ -1918,6 +1918,49 @@ describe("REV-X Reverb Time where the unit's Room Size is not the plan's", () =>
     ]);
   });
 
+  // The unit's Room Size can move straight after Reverb Time is read. The stop held against the plan's is the one the
+  // unit answered in that read, which the package checked under the Room Size it read first; no later reading of the
+  // Room Size takes it back to a stop the unit never answered, or to none.
+  it.each(
+    [0, 1, 2].flatMap((type) =>
+      [
+        [0, 1],
+        [0, 31],
+        [31, 0],
+      ].map(([from, to]) => [type, from!, to!] as const),
+    ),
+  )(
+    "holds type %i's stop the unit answered when its Room Size moves from %i to %i after it",
+    async (type, from, to) => {
+      const moveAfterTime = (table: Map<string, number>): void => {
+        const answer = vi.mocked(vdGet).getMockImplementation()!;
+        let moved = false;
+        vi.mocked(vdGet).mockImplementation(async (id, x, y) => {
+          const raw = await answer(id, x, y);
+          if (`${id}:${x}:${y}` === TIME && !moved) {
+            moved = true;
+            table.set(ROOM, to);
+          }
+          return raw;
+        });
+      };
+      const diffed = setUp(from, 23, from, 24, type);
+      moveAfterTime(diffed.table);
+      const diff = await diffPlan(model, diffed.plan);
+      expect(diff.errors).toEqual([]);
+      expect(diff.diffs.map((d) => [cmdAddr(d.command), d.current])).toEqual([[cmdAddr(at(diffed.plan, TIME)), 24]]);
+
+      const compared = setUp(from, 23, from, 24, type);
+      moveAfterTime(compared.table);
+      const { entries, errors } = await comparePlan([at(compared.plan, ROOM), at(compared.plan, TIME)]);
+      expect(errors).toEqual([]);
+      expect(entries.map((e) => [e.match, e.device])).toEqual([
+        [true, from],
+        [false, 24],
+      ]);
+    },
+  );
+
   it("takes another stop of the unit's as a difference, and writes both to the plan's", async () => {
     const { plan, table } = setUp(0, 23, 31, 30);
     const diff = await diffPlan(model, plan);
