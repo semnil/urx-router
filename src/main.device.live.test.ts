@@ -51,6 +51,9 @@ import {
   wroteToDevice,
   deviceReads,
   lastDeviceRead,
+  deviceWrites,
+  readFromDevice,
+  nameWriteLog,
 } from "./main.device.test-util";
 
 describe("the live session", () => {
@@ -156,11 +159,11 @@ describe("the live session", () => {
     type.value = String(COMP_EQ_SSMCS);
     type.dispatchEvent(new Event("change", { bubbles: true }));
     await new Promise((r) => setTimeout(r, DEBOUNCE_MS * 3));
-    expect(shell.count("vd_set"), "nothing goes out while the session starts").toBe(0);
+    expect(deviceWrites(shell), "nothing goes out while the session starts").toBe(0);
 
     release();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
-    await vi.waitFor(() => expect(shell.count("vd_set")).toBeGreaterThan(0), { timeout: 25_000 });
+    await vi.waitFor(() => expect(deviceWrites(shell)).toBeGreaterThan(0), { timeout: 25_000 });
     await vi.waitFor(() => expect(calls).toBeGreaterThan(1), { timeout: 25_000 });
     await vi.waitFor(() => expect(errors(shell).length).toBeGreaterThan(0), { timeout: 25_000 });
     expect(live().getAttribute("aria-checked")).not.toBe("true");
@@ -246,7 +249,7 @@ describe("the live session", () => {
     }))!;
     $("btn-live").click();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
-    const sets = shell.count("vd_set");
+    const sets = deviceWrites(shell);
     holding = true;
     selectNode("bus.stereo");
     const fader = row(t().inspector.level).querySelector<HTMLInputElement>("input[type=range]")!;
@@ -291,13 +294,13 @@ describe("the live session", () => {
     await vi.waitFor(() => expect(calls).toBe(1), { timeout: 25_000 });
 
     refuse = true;
-    const sets = shell.count("vd_set");
+    const sets = deviceWrites(shell);
     selectNode("bus.stereo");
     const fader = row(t().inspector.level).querySelector<HTMLInputElement>("input[type=range]")!;
     fader.value = String(Number(fader.value) - 3);
     fader.dispatchEvent(new Event("input", { bubbles: true }));
     await new Promise((r) => setTimeout(r, DEBOUNCE_MS * 3));
-    expect(shell.count("vd_set"), "nothing goes out while the session starts").toBe(sets);
+    expect(deviceWrites(shell), "nothing goes out while the session starts").toBe(sets);
     release();
 
     await invoked(shell, "vd_set", sets + 1);
@@ -1167,9 +1170,7 @@ describe("the live session", () => {
       timeout: 25_000,
     });
     expect(
-      shell.args
-        .slice(from)
-        .some((a, i) => shell.invokes[from + i] === "vd_get" && a?.paramId === PARAMS.SIGNAL_TYPE.id),
+      readFromDevice(shell, PARAMS.SIGNAL_TYPE.id, from),
       "the premise: the read asked for the Signal Type first",
     ).toBe(true);
     // The pair-level address, at the primary's index alone — which is the only index the
@@ -1378,6 +1379,81 @@ describe("the live session", () => {
         expect($("inspector").querySelector<HTMLInputElement>('input[type="text"]')?.value).toBe("UnitName");
       },
       { timeout: 25_000, interval: 50 },
+    );
+  });
+});
+
+// The starting read and each reconcile hand Live sync the names as the unit held them, at each
+// address, beside the plan's one name per node: a name goes out once it is edited, and only to an
+// address that holds another, so a name the unit holds in another form — longer than eight
+// characters, a bus's two sides apart — is the unit's until then.
+describe("a name the unit holds in another form than the plan's", () => {
+  const model44 = getModel("URX44V");
+  const ch1 = nameControl(model44, "ch1")!;
+  const mix1 = nameControl(model44, "bus.mix1")!;
+  const unitNames = (names: Record<string, string>) => (a: Record<string, unknown>) =>
+    names[`${a.paramId}:${a.y}`] ?? "";
+  const rename = (node: string, name: string): void => {
+    selectNode(node);
+    const field = row(t().inspector.name).querySelector<HTMLInputElement>('input[type="text"]')!;
+    field.value = name;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  it("is not rewritten by a send for something else", SLOW, async () => {
+    const shell = await bootDevice({
+      vd_get_str: unitNames({
+        [`${ch1.param}:0`]: "123456789",
+        [`${mix1.param}:${mix1.instances[0]}`]: "MixL",
+        [`${mix1.param}:${mix1.instances[1]}`]: "MixR",
+      }),
+    });
+    $("btn-live").click();
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+
+    turnOscOn();
+    await wroteToDevice(shell, 1); // the edit reached the unit
+    await quiet(shell);
+    expect(nameWriteLog(shell)).toEqual([]);
+  });
+
+  // The operator's rename is an edit whatever name it ends on: typed back to the name the plan
+  // shows, it still goes to the side that holds another.
+  it("is sent when renamed to the name the plan already shows", SLOW, async () => {
+    const shell = await bootDevice({
+      vd_get_str: unitNames({
+        [`${mix1.param}:${mix1.instances[0]}`]: "Main",
+        [`${mix1.param}:${mix1.instances[1]}`]: "MixR",
+      }),
+    });
+    $("btn-live").click();
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+
+    rename("bus.mix1", "Main");
+    await vi.waitFor(
+      () => expect(nameWriteLog(shell)).toEqual([{ paramId: mix1.param, y: mix1.instances[1], value: "Main" }]),
+      { timeout: 25_000 },
+    );
+  });
+
+  it("is sent once it is edited, to each address that holds another", SLOW, async () => {
+    const shell = await bootDevice({
+      vd_get_str: unitNames({
+        [`${mix1.param}:${mix1.instances[0]}`]: "Main",
+        [`${mix1.param}:${mix1.instances[1]}`]: "MixR",
+      }),
+    });
+    $("btn-live").click();
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+
+    rename("bus.mix1", "Bus");
+    await vi.waitFor(
+      () =>
+        expect(nameWriteLog(shell)).toEqual([
+          { paramId: mix1.param, y: mix1.instances[0], value: "Bus" },
+          { paramId: mix1.param, y: mix1.instances[1], value: "Bus" },
+        ]),
+      { timeout: 25_000 },
     );
   });
 });

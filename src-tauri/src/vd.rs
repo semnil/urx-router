@@ -3139,9 +3139,29 @@ mod imp {
             let outbox = OUTBOX.with(|current| current.borrow().clone()).unwrap();
             let first = FETCHED.with(|next| next.get());
             // Past the cap by more than a batch: at least one batch waits for the page, and the
-            // lock is received behind it.
-            for value in 0..(super::super::OUTBOX_UPDATES as i64 + 192) {
-                unit.push(json!({ "method": "notify", "uri": "/vd/meters/115:0", "data": { "current_value": value } }));
+            // lock is received behind it. Paced: the transport's own queue of undelivered
+            // notifications is bounded, and an overflow of it ends the connection — which a flood
+            // sent faster than the outbox takes it reaches on a slow runner — so each chunk is in
+            // the outbox before the next goes, until the outbox is past its cap and the delivery
+            // waits for the page.
+            let cap = super::super::OUTBOX_UPDATES;
+            let total = cap as i64 + 192;
+            let mut sent = 0;
+            while sent < total {
+                let next = (sent + 128).min(total);
+                for value in sent..next {
+                    unit.push(json!({ "method": "notify", "uri": "/vd/meters/115:0", "data": { "current_value": value } }));
+                }
+                sent = next;
+                let until = Instant::now() + Duration::from_secs(5);
+                loop {
+                    let records = outbox.state.lock().unwrap().records;
+                    if records >= sent as usize || records > cap {
+                        break;
+                    }
+                    assert!(Instant::now() < until, "the outbox takes each chunk");
+                    thread::sleep(Duration::from_millis(1));
+                }
             }
             unit.push(json!({
                 "method": "notify",

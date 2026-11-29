@@ -65,7 +65,7 @@ const DELAY_SLOTS = [6, 7, 8, 9, 10, 4, 3, 11];
 const REVX_ONLY = REVX_SLOTS.filter((s) => !DELAY_SLOTS.includes(s)).sort((a, b) => a - b);
 const DELAY_ONLY = DELAY_SLOTS.filter((s) => !REVX_SLOTS.includes(s)).sort((a, b) => a - b);
 
-/** PAN/BAL mode (891) on the pair's primary; Signal Type (23) at both indices. */
+/** PAN/BAL mode (891) and Signal Type (23), each written once, on the pair's primary. */
 const PAN_BAL = "891:0:0";
 const CH1_PAN = "141:0:0";
 const CH2_PAN = "141:0:1";

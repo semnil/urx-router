@@ -55,7 +55,7 @@ import type { Plan } from "../plan";
 import { emptyPlan, PHANTOM_KEYS } from "../plan";
 import { canConnect, isStereoLinkedPair, mirrorLinkedPair, partnerChannel } from "../routing";
 import { stoppedByNotificationsLost, vdConnect, vdDisconnect, vdGet, vdGetStr } from "../platform";
-import { deviceRead } from "./device-read";
+import { deviceRead, deviceReadHeldName, type HeldNameValue } from "./device-read";
 import { deviceWrite } from "./device-write";
 import { writesBackAsIs } from "./package-setting";
 import {
@@ -77,7 +77,10 @@ import {
 import type { ParamSpec } from "./params";
 import {
   ClipSafeHold,
+  diffHeldNames,
   diffNames,
+  readHeldNames,
+  type HeldName,
   diffPlan,
   reachedAndFailed,
   readAddressOf,
@@ -351,6 +354,9 @@ export interface PendingRestore {
   readonly unrestorable: ReadonlyMap<number, VdCommand>;
   readonly writeBack: ReadonlyMap<number, VdCommand>;
   readonly preSweep: ReadonlyMap<number, number>;
+  /** The node names as the unit held them before the sweep, at each of their addresses: what the
+   *  restore puts back. */
+  readonly heldNames: readonly HeldName[];
 }
 
 // What the restore emits, named once: the diagnostic below asks "which addresses will
@@ -973,8 +979,16 @@ export async function runSelfTest(
     // COMP/EQ type refills the side that comes into use, and a STEREO-linked pair copies one
     // member's values onto the other's unused side. Read here, before anything is perturbed,
     // and written back after the restore like the rest of this set.
-    const unused = await phaseStep(unusedSideCommands(model, captured, cap.unreadNodes, signal));
-    if (!unused) return report; // cancelled during the read of the other side
+    // And the node names, each at its own address — a bus's name has two, and the capture read
+    // the first — read in the same step: what the restore compares with and puts back.
+    const before = await phaseStep(
+      (async () => ({
+        unused: await unusedSideCommands(model, captured, cap.unreadNodes, signal),
+        startNames: await readHeldNames(model, signal),
+      }))(),
+    );
+    if (!before) return report; // cancelled during the read of the other side or of the names
+    const { unused, startNames } = before;
     if (unused.unread.length) {
       // What each of those reads failed on, the setting and the value it answered among them.
       report.errors.push(...unused.errors.map((line) => `unused-side read ${line}`));
@@ -988,6 +1002,16 @@ export async function runSelfTest(
     for (const command of unused.commands) {
       if (!writeBack.has(cmdAddr(command))) writeBack.set(cmdAddr(command), command);
       report.diag.unusedSide.push(`${command.name} ${formatAddrKey(cmdAddr(command))}`);
+    }
+    // A name that could not be read is one the restore could neither confirm nor put back.
+    if (startNames.errors.length) {
+      report.errors.push(...startNames.errors.map((line) => `start name read ${line}`));
+      report.errors.push(
+        `refusing to sweep: ${startNames.errors.length} name(s) the restore would put back could not be read first`,
+      );
+      report.phase = "refused";
+      report.refusal = "unreadable";
+      return report;
     }
     // And slot 1 of an insert-FX engine no channel holds. Slot 1 is the engine's ON: while a
     // channel holds the engine it follows that channel's INS FX ON, which the restore writes.
@@ -1049,7 +1073,7 @@ export async function runSelfTest(
       report.refusal = "inputGainUnwritable";
       return report;
     }
-    pending = { model: model.id, original, captured, unrestorable, writeBack, preSweep };
+    pending = { model: model.id, original, captured, unrestorable, writeBack, preSweep, heldNames: startNames.held };
 
     // 2. Sweep: each pass writes a silent perturbed plan (converging, so params
     // the device resets as a side effect of a mode change are re-sent) and the
@@ -1275,7 +1299,7 @@ async function restoreCaptured(
   report: SelfTestReport,
   phaseStep: PhaseStep,
 ): Promise<void> {
-  const { original, captured, unrestorable } = pending;
+  const { original, captured, unrestorable, heldNames } = pending;
   const writeBack = new Map(pending.writeBack);
   const preSweep = new Map(pending.preSweep);
   report.phase = "restore";
@@ -1393,25 +1417,41 @@ async function restoreCaptured(
     report.restoreResidual += unsent;
     // The string half: what the converge cannot write, verified the way it verifies its
     // own. A name the first read could not see is counted too, since nothing put it back.
+    // The node names are the ones the capture read, compared exactly with what the unit holds:
+    // each is put back as it was or counted as not put back, never replaced with the form this
+    // app sends. The presets are the plan's, verified as the converge's own.
     if (!presetRefused) {
-      const names = await phaseStep(diffNames(model, original, signal));
+      const names = await phaseStep(diffHeldNames(model, heldNames, signal));
       if (!names) return;
-      const renamed = await phaseStep(
-        sendNames(
-          names.writes.filter((w) => w.name === undefined),
-          signal,
-        ),
-      );
+      const renamed = await phaseStep(sendNames(names.writes, signal));
       if (!renamed) return;
       report.errors.push(...nameFailureLines(renamed));
     }
-    const namesAfter = await phaseStep(diffNames(model, original, signal));
-    if (!namesAfter) return;
-    report.errors.push(...namesAfter.errors.map((e) => `restore name verify: ${e}`));
+    const after = await phaseStep(
+      (async () => ({
+        names: await diffHeldNames(model, heldNames, signal),
+        presets: await diffNames(model, { ...original, nodeNames: {} }, signal),
+      }))(),
+    );
+    if (!after) return;
+    const { names: namesAfter, presets: presetsAfter } = after;
+    const verifyErrors = [...namesAfter.errors, ...presetsAfter.errors];
+    report.errors.push(...verifyErrors.map((e) => `restore name verify: ${e}`));
+    const held = (name: HeldNameValue): string =>
+      typeof name === "string" ? JSON.stringify(name) : `the unit's preset name ${name.preset}`;
     for (const w of namesAfter.writes)
       report.errors.push(`restore ${w.param}:0:${w.y}: still differs from ${JSON.stringify(w.value)}`);
+    for (const { write: w, held: was } of namesAfter.unwritable)
+      report.errors.push(`restore ${w.param}:0:${w.y}: still differs from ${held(was)}, which this app cannot send`);
+    for (const w of presetsAfter.writes)
+      report.errors.push(`restore ${w.param}:0:${w.y}: still differs from ${JSON.stringify(w.value)}`);
     report.restoreResidual +=
-      presets.readErrors.length + presets.unconfirmed.length + namesAfter.errors.length + namesAfter.writes.length;
+      presets.readErrors.length +
+      presets.unconfirmed.length +
+      verifyErrors.length +
+      namesAfter.writes.length +
+      namesAfter.unwritable.length +
+      presetsAfter.writes.length;
     report.restored = report.restoreResidual === 0;
     report.phase = "done";
   }
@@ -1486,8 +1526,9 @@ async function unusedSideCommands(
     },
     getStr: (paramId, x, y) => vdGetStr(paramId, x, y),
     // The input stage is the unit's own value, read through the control package as every other
-    // read of the unit reads it.
+    // read of the unit reads it, and so is a mixer channel's name.
     setting: (setting, paramId, x, y) => deviceRead(setting, paramId, x, y),
+    name: (setting, paramId, y) => deviceReadHeldName(setting, paramId, y),
   };
   const shadow = emptyPlan(model.id);
   const read = await applySourceState(model, shadow, otherSide, signal);

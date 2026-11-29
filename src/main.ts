@@ -10,6 +10,9 @@ import {
 } from "./core/control/fx-effect";
 import { takeFxReseeds } from "./app/fx-reseed";
 import type { DeviceModel, ModelId } from "./models/types";
+import { deviceRead } from "./core/control/device-read";
+import { channelOf } from "./core/control/input-targets";
+import { decodeSetting, type PackageSetting } from "./core/control/package-setting";
 import { parseRef, ref } from "./models/types";
 import {
   alignLinkedSendPans,
@@ -63,6 +66,7 @@ import {
   patchContestNames,
   patchTouch,
   type PlanPatch,
+  nodeOfNameContest,
 } from "./core/plan-history";
 import { formatRate, rateConstraints, SAMPLE_RATES, trackCountDrop } from "./core/constraints";
 import {
@@ -1620,12 +1624,22 @@ function observeLinkNotify(p: ParamUpdate): void {
   const node = recallSafeRows(model).find((r) => r.kind === "mono" && r.y === p.y)?.node;
   const primary = node === undefined ? null : pairPrimary(model, node);
   if (primary === null) return;
+  // Decoded as the control package reads the link: a raw it refuses is no link announced.
+  const linked = decodeSetting(linkSetting(model, primary), p.value);
+  if (linked === undefined) return;
   linkHeard.set(primary, (linkHeard.get(primary) ?? 0) + 1);
   // The unit announces a value that changed, so a link announced on is one it has just made, whatever
   // the session last learned; it announces both channels, and the first one's copies.
-  takeLink(primary, p.value !== 0, node === primary);
+  takeLink(primary, linked === true, node === primary);
   simView?.unitStateChanged();
 }
+
+/** A mono pair's stereo link as the control package reads and writes it, at the pair's primary. */
+const linkSetting = (model: DeviceModel, primary: string): PackageSetting => ({
+  model: model.id,
+  id: "channel.stereo-link",
+  target: { channel: channelOf(primary)! },
+});
 
 /** Put each pair's first RECALL SAFE row on its second, by the pair's primary (`withLinkCopies`), and
  *  hold the second row's [Safe] and selection over a read, which answers what the row held before. */
@@ -1795,7 +1809,7 @@ async function readRecallLinks(): Promise<void> {
       if (unitLinks !== session || recallGen !== gen) return;
       const y = recallSafeRows(model).find((r) => r.node === primary)?.y;
       if (y === undefined) continue;
-      const on = (await vdGet(PARAMS.SIGNAL_TYPE.id, 0, y)) !== 0;
+      const on = (await deviceRead(linkSetting(model, primary), PARAMS.SIGNAL_TYPE.id, 0, y)) === true;
       if (unitLinks === session && recallGen === gen && linkHeard.get(primary) === heard.get(primary))
         takeLink(primary, on, false);
     }
@@ -2841,10 +2855,10 @@ const follow =
             const trimmed = normalizeNodeName(value);
             if (trimmed) plan.nodeNames[node] = trimmed;
             else delete plan.nodeNames[node];
-            // The snapshot takes the device's OWN value, not the normalized one: the two
-            // agreeing is what stops a flush from writing the operator's board edit
-            // back off the board, and where they disagree the next flush is what
-            // settles the device on the bounded name.
+            // The snapshot takes the device's OWN value, not the normalized one, and the
+            // plan's name the unit just gave it: the two agreeing is what stops a flush from
+            // writing the operator's board edit back off the board, and a name the unit
+            // holds in another form than the plan's stays the unit's until it is edited.
             live?.noteDirectName(paramId, y, value);
             return true;
           });
@@ -2904,7 +2918,7 @@ async function reconcileNodesNow(nodeIds: ReadonlySet<string>, edits?: PlanWrite
   // Ahead of the re-base and the reflect: an incomplete read merged nothing, and
   // the session it belongs to ends at this throw.
   assertReadComplete(merged, "device-follow scoped readback issues:");
-  live?.resync(merged.deviceView, since, nodeIds);
+  live?.resync(merged.deviceView, since, nodeIds, merged);
   followAuthor(merged.devicePatch);
   followFull = true;
   requestReflect();
@@ -2949,7 +2963,7 @@ async function reconcileAllNow(edits?: PlanWriteWatch): Promise<void> {
   // Ahead of the re-base and the reflect, as in the scoped reconcile above.
   assertReadComplete(merged, "device-follow readback issues:");
   plan.unreadNodes = merged.unreadNodes;
-  live?.resync(merged.deviceView, since);
+  live?.resync(merged.deviceView, since, undefined, merged);
   followAuthor(merged.devicePatch);
   followFull = true;
   requestReflect();
@@ -3616,6 +3630,7 @@ const inspectorActions = {
     const stored = normalizeNodeName(name);
     if (stored) plan.nodeNames[id] = stored;
     else delete plan.nodeNames[id];
+    live?.noteNameEdit(id, stored);
     markChanged();
     graph.repaintNodes();
   },
@@ -5215,7 +5230,16 @@ planHistory = new PlanHistory({
   reflect: (touch) => reflectHistory(touch),
   labelOf: (id) => graph.labelOf(id),
   onStatus: (msg) => setStatus(msg),
-  onAuthored: (names) => markAuthored(plan, names, seededDefaults),
+  onAuthored: (names) => {
+    markAuthored(plan, names, seededDefaults);
+    // A name an undo or redo moves is the operator's edit for Live sync as a rename is. The hook
+    // runs just before the step is applied (ui/history.ts), so the name it ends on is read after.
+    const renamed = names.flatMap((name) => nodeOfNameContest(name) ?? []);
+    if (renamed.length)
+      queueMicrotask(() => {
+        for (const node of renamed) live?.noteNameEdit(node, plan.nodeNames[node]);
+      });
+  },
   // A device read merges into `plan` across many awaits and re-bases the live snapshot
   // from its own copy, and a file flow can replace the plan outright: patching under
   // either acts on a premise that is still moving. Every read that RE-AUTHORS the plan
@@ -6540,7 +6564,7 @@ if (!DEMO) {
         liveStarting = true;
         // The copy the starting read ran against: without it an edit made during the
         // multi-second read is snapshotted as a value the device was already given.
-        live.begin(merged.deviceView);
+        live.begin(merged.deviceView, merged);
         // Nothing is sent until the lock has been read again behind the notify registration
         // (below): a lock that arrived between the starting read and the registration announced
         // itself to nobody.

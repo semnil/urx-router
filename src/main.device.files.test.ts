@@ -38,6 +38,8 @@ import {
   paramRow,
   selectNode,
   turnOscOn,
+  deviceWrites,
+  nameWriteLog,
 } from "./main.device.test-util";
 
 // The experimental `.urxf` import: the unit's own microSD settings file read onto the plan
@@ -178,8 +180,8 @@ describe("importing a settings file", () => {
     expect(flagged.length).toBeGreaterThan(0);
 
     // Nothing was sent anywhere: the file is the source, and no link is opened at all.
-    expect(shell.count("vd_set")).toBe(0);
-    expect(shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
+    expect(nameWriteLog(shell).length).toBe(0);
     expect(shell.count("vd_connect")).toBe(0);
   });
 
@@ -239,7 +241,7 @@ describe("importing a settings file", () => {
     const saved = shell.args[shell.invokes.indexOf("write_text_file")] as { contents: string };
     const { nodeParams } = JSON.parse(saved.contents);
     expect(nodeParams["in.micline_3_4"]).toMatchObject({ phantomL: true, hiZL: true, phantomR: false, hiZR: false });
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // A file holding MIX 1's Pan Link on with CH 1's send into it at R40 and CH 1 at R20. The import
@@ -297,7 +299,7 @@ describe("importing a settings file", () => {
     expect(nodeParams["bus.mix1"]?.panLink).toBe(true);
     expect(pan("bus.stereo:in")).toBe(20);
     expect(pan("bus.mix1:in")).toBe(40);
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // The file names no model — its header reads "URX" for every variant — so the operator

@@ -1,7 +1,16 @@
 import { test, expect, type Page } from "./fixtures";
 import { faceplate, stereoTie } from "./graph-helpers";
 import { screenBox } from "./dyn-helpers";
-import { LIVE_COMMANDS, notifyBurst, notifyParam, setDeviceValue, stubTauriDevice } from "./tauri-stub";
+import {
+  LIVE_COMMANDS,
+  deviceValueOf,
+  notifyBurst,
+  notifyParam,
+  setDeviceValue,
+  stubTauriDevice,
+  writesOf,
+} from "./tauri-stub";
+import { chooseOption } from "./choose-option";
 import { PARAMS } from "../src/core/control/params";
 
 // A STEREO link the app did not make. Signal Type is moved on the unit's own panel;
@@ -150,3 +159,17 @@ const BURST: ReadonlyArray<[number, number, number]> = [
   [PARAMS.HA_GAIN.id, 0, 300],
   [SIGNAL_TYPE, 0, 1],
 ];
+
+// The app links a pair with one write at its primary, through the control package: the unit sets the
+// partner's link with it, so the partner's address is never written.
+test("linking a pair in Live sync writes Signal Type once, at the primary", async ({ page }) => {
+  await page.click("#btn-device");
+  await page.click("#btn-live");
+  await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+  await node(page, "ch1").click();
+  const signalType = page.locator("#inspector .param", { hasText: "Signal Type" }).locator("select");
+  await chooseOption(signalType, "1"); // STEREO
+  await expect.poll(() => deviceValueOf(page, SIGNAL_TYPE, 0), { timeout: 30_000 }).toBe(1);
+  expect((await writesOf(page)).filter(([id]) => id === SIGNAL_TYPE)).toEqual([[SIGNAL_TYPE, 1]]);
+  expect(await deviceValueOf(page, SIGNAL_TYPE, 1), "the partner's address is not written").toBeUndefined();
+});

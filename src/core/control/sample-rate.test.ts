@@ -22,7 +22,7 @@ vi.mock("../platform", () => ({
 }));
 
 import { vdGet, vdGetStr } from "../platform";
-import { PARAMS } from "./params";
+import { PARAMS, REC_POINT_DEFAULT } from "./params";
 import { planToCommands } from "./translate";
 import { applyDeviceState } from "./readback";
 import { perturbedPlan } from "./selftest";
@@ -33,7 +33,13 @@ const SAMPLE_RATE_ID = PARAMS.SAMPLE_RATE.id;
 /** What an address this file does not set answers: 0, except STREAMING's source, whose list
  *  on the unit offers no value that reads as 0 and which starts on STEREO. */
 const unset = (paramId: number): number =>
-  paramId === PARAMS.STREAM_SRC_L.id ? 0x80000100 : paramId === PARAMS.STREAM_SRC_R.id ? 0x80000101 : 0;
+  paramId === PARAMS.STREAM_SRC_L.id
+    ? 0x80000100
+    : paramId === PARAMS.STREAM_SRC_R.id
+      ? 0x80000101
+      : paramId === PARAMS.REC_POINT_STEREO.id
+        ? REC_POINT_DEFAULT
+        : 0;
 
 beforeEach(() => {
   vi.mocked(vdGet).mockReset();

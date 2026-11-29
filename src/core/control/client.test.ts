@@ -28,7 +28,10 @@ import {
   newConfirmLedger,
   compareNames,
   comparePlan,
+  diffHeldNames,
   diffNames,
+  readHeldNames,
+  type HeldName,
   diffPlan,
   dryRun,
   formatCompareReport,
@@ -53,15 +56,23 @@ import {
   cmdAddr,
   planToCommands,
   planToNameWrites,
+  nameControl,
   sendControl,
+  type NameWrite,
   type VdCommand,
 } from "./translate";
 import { defaultPlan } from "../../models/initial-state";
 import { FX_EFFECT_TYPE_DEFAULT, fxParams } from "./fx-effect";
-import { NODE_NAME_MAX_CHARS, PARAMS, PORT_REF_PARAM_IDS as PORT_REF_PARAMS } from "./params";
+import { NODE_NAME_MAX_CHARS, PARAMS, PORT_REF_PARAM_IDS as PORT_REF_PARAMS, REC_POINT_DEFAULT } from "./params";
+
+/** What the fake unit answers at an address nothing wrote: a port ref's none, a stereo channel's
+ *  Rec Point at PRE FADER (the unit has only PRE EQ and PRE FADER there), and 0 elsewhere. */
+const unwrittenRaw = (id: number): number =>
+  PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : id === PARAMS.REC_POINT_STEREO.id ? REC_POINT_DEFAULT : 0;
 import type { ParamSpec } from "./params";
 import { PORT_REF_NONE } from "./vd";
 import { writeSettle } from "./settle";
+import { deviceReadHeldName, type HeldNameValue } from "./device-read";
 
 const model = getModel("URX44V");
 
@@ -420,7 +431,7 @@ describe("sendConverging", () => {
     const writes = new Map<string, number>();
     vi.mocked(vdGet).mockImplementation((id, x, y) => {
       const k = `${id}:${x}:${y}`;
-      return Promise.resolve(table.has(k) ? table.get(k)! : PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : 0);
+      return Promise.resolve(table.has(k) ? table.get(k)! : unwrittenRaw(id));
     });
     vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
       const k = `${id}:${x}:${y}`;
@@ -1200,6 +1211,133 @@ describe("diffNames", () => {
   });
 });
 
+// What a restore puts back is the name the unit held, which is not always one this app can send: a
+// channel's goes without the control characters the package refuses, every name is cut to the
+// unit's eight characters with its trailing blanks dropped, and a preset is no string at all. The
+// unit keeps a name exactly as written, so the comparison is exact and so is the test of whether
+// a write can put the name back.
+describe("diffHeldNames", () => {
+  const held = new Map<string, HeldNameValue>([
+    ["ch1", "A\tB"],
+    ["ch2", "Vox"],
+    ["ch3", "ABCDEFGHIJ"],
+    ["ch4", "Vox\t"],
+    ["bus.mix1", "   "],
+    ["bus.mix2", ""],
+    ["ch_5_6", { preset: "3" }],
+  ]);
+  // The fake holds a name per address; a node's addresses all take its one name unless a case sets
+  // one of them apart. A preset reads as null through the package; the raw string read has no such
+  // answer.
+  const device = new Map<string, HeldNameValue>();
+  const addrsOf = (node: string): { a: string; y: number }[] => {
+    const nc = nameControl(model, node)!;
+    return nc.instances.map((y) => ({ a: `${nc.param}:${y}`, y }));
+  };
+  const setNode = (node: string, name: HeldNameValue): void => {
+    for (const { a } of addrsOf(node)) device.set(a, name);
+  };
+  const entries = (names: ReadonlyMap<string, HeldNameValue>): HeldName[] =>
+    [...names].flatMap(([node, name]) => addrsOf(node).map(({ y }) => ({ node, y, held: name })));
+  beforeEach(() => {
+    device.clear();
+    vi.mocked(vdGetStr).mockImplementation((param, _x, y) => {
+      const name = device.get(`${param}:${y}`);
+      return Promise.resolve(typeof name === "string" ? name : "");
+    });
+    vi.mocked(deviceReadHeldName).mockImplementation((_setting, param, y) => {
+      const a = `${param}:${y}`;
+      return Promise.resolve(device.has(a) ? device.get(a)! : "");
+    });
+  });
+  const nodesOf = (writes: readonly NameWrite[]): string[] => [...new Set(writes.map((w) => w.node!))];
+
+  it("puts nothing back where the unit still holds each name exactly", async () => {
+    for (const [node, name] of held) setNode(node, name);
+    expect(await diffHeldNames(model, entries(held))).toEqual({ writes: [], errors: [], unwritable: [] });
+  });
+
+  it("writes back the names this app sends as they were, and leaves out the rest", async () => {
+    for (const node of held.keys()) setNode(node, "Moved");
+    const r = await diffHeldNames(model, entries(held));
+    expect(r.errors).toEqual([]);
+    expect(nodesOf(r.writes)).toEqual(["ch2", "bus.mix2"]);
+    expect(r.writes.every((w) => w.value === held.get(w.node!))).toBe(true);
+    expect(nodesOf(r.unwritable.map((u) => u.write))).toEqual(["ch1", "ch3", "ch4", "bus.mix1", "ch_5_6"]);
+    expect(r.unwritable.map((u) => u.held)).toContainEqual({ preset: "3" });
+  });
+
+  // A preset is compared by its number: another preset is not the one that was there, and this app
+  // writes no preset back.
+  it("tells one preset from another", async () => {
+    for (const [node, name] of held) setNode(node, name);
+    expect((await diffHeldNames(model, entries(held))).unwritable).toEqual([]);
+    setNode("ch_5_6", { preset: "4" });
+    const r = await diffHeldNames(model, entries(held));
+    expect(r.writes).toEqual([]);
+    expect(r.unwritable.map((u) => [u.write.node, u.held])).toEqual([["ch_5_6", { preset: "3" }]]);
+  });
+
+  // A blank that went, or a trailing tab, is a difference: the unit does not pad names.
+  it("tells a lost trailing blank from the name it ended", async () => {
+    for (const [node, name] of held) setNode(node, name);
+    setNode("ch4", "Vox");
+    setNode("bus.mix1", "");
+    const r = await diffHeldNames(model, entries(held));
+    expect(nodesOf(r.unwritable.map((u) => u.write))).toEqual(["ch4", "bus.mix1"]);
+    expect(r.writes).toEqual([]);
+  });
+
+  // A bus's name has two addresses, and the unit can hold a different name at each: each is read and
+  // compared with what it held itself, never with the other's.
+  it("reads and compares each address of a name on its own", async () => {
+    const [l, r] = addrsOf("bus.stream");
+    device.set(l!.a, "");
+    device.set(r!.a, "StreamR");
+    const { held: read, errors } = await readHeldNames(model);
+    expect(errors).toEqual([]);
+    expect(read.filter((h) => h.node === "bus.stream").map((h) => h.held)).toEqual(["", "StreamR"]);
+    expect(await diffHeldNames(model, read)).toEqual({ writes: [], errors: [], unwritable: [] });
+    device.set(r!.a, "Moved");
+    const moved = await diffHeldNames(model, read);
+    expect(moved.writes.map((w) => [w.node, w.y, w.value])).toEqual([["bus.stream", r!.y, "StreamR"]]);
+  });
+
+  it("names the channel's name it could not read and goes on", async () => {
+    for (const [node, name] of held) setNode(node, name);
+    vi.mocked(deviceReadHeldName).mockRejectedValueOnce(new Error("timeout"));
+    const r = await diffHeldNames(model, entries(held));
+    expect(r.errors).toHaveLength(1);
+    expect(r.errors[0]).toMatch(/^name \d+:\d+: timeout$/);
+  });
+
+  it("names a name it could not read before the sweep", async () => {
+    vi.mocked(vdGetStr).mockRejectedValueOnce(new Error("timeout"));
+    const { held: read, errors } = await readHeldNames(model);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/^name \d+:\d+: timeout$/);
+    expect(read.length).toBeGreaterThan(0);
+  });
+
+  // A rejection that is no Error is still worded, in both reads.
+  it("words a rejection that is no Error as a string", async () => {
+    vi.mocked(vdGetStr).mockRejectedValueOnce("link-down");
+    expect((await readHeldNames(model)).errors).toEqual([expect.stringMatching(/: link-down$/)]);
+    for (const [node, name] of held) setNode(node, name);
+    vi.mocked(deviceReadHeldName).mockRejectedValueOnce("link-down");
+    expect((await diffHeldNames(model, entries(held))).errors).toEqual([expect.stringMatching(/: link-down$/)]);
+  });
+
+  // An address the model gives no name is no name to put back.
+  it("passes over a held entry for a node with no name", async () => {
+    expect(await diffHeldNames(model, [{ node: "in.micline_1_2", y: 0, held: "X" }])).toEqual({
+      writes: [],
+      errors: [],
+      unwritable: [],
+    });
+  });
+});
+
 describe("sendNames", () => {
   // Each name's outcome is told as it lands, so a stop thrown between two names still says what
   // went out; a name a stop held throws the stop rather than failing.
@@ -1446,7 +1584,7 @@ describe("a failed read at a guessed address", () => {
     void vi
       .mocked(vdGet)
       .mockImplementation((id, _x, yy) =>
-        id === paramId && yy === y ? Promise.reject(new Error("timeout")) : Promise.resolve(0),
+        id === paramId && yy === y ? Promise.reject(new Error("timeout")) : Promise.resolve(unwrittenRaw(id)),
       );
 
   it("names the guess in diffPlan's error, and only there", async () => {
@@ -1582,7 +1720,7 @@ describe("confirmedAddrs", () => {
     vi.mocked(vdGet).mockImplementation((id, x, y) => {
       if (breakAt?.(id, x, y)) return Promise.reject(new Error("read timeout"));
       const k = `${id}:${x}:${y}`;
-      return Promise.resolve(table.has(k) ? table.get(k)! : PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : 0);
+      return Promise.resolve(table.has(k) ? table.get(k)! : unwrittenRaw(id));
     });
     vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
       table.set(`${id}:${x}:${y}`, v);

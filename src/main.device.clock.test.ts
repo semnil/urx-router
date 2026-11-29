@@ -40,6 +40,8 @@ import {
   oscOn,
   turnOscOn,
   COMPANDER_H,
+  deviceWrites,
+  deviceReadAt,
 } from "./main.device.test-util";
 
 describe("the Follow USB badge", () => {
@@ -60,7 +62,7 @@ describe("the Follow USB badge", () => {
     await invoked(shell, "vd_disconnect");
     expect(badge().dataset.state).toBe("off");
     expect(badge().getAttribute("aria-pressed")).toBe("false");
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // A file that opens a plan of ANOTHER model switches the model as the picker does, and the
@@ -100,7 +102,7 @@ describe("the Follow USB badge", () => {
     expect(errors(shell)[0]).toBe(t().error.followUsbRead(t().error.shell.brokerTimeout("value at 848:0:0")));
     expect(errors(shell)[0]).not.toContain(t().status.writeError("").trim());
     expect(badge().dataset.state).toBe("unknown");
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // Turning it ON hands the clock back to the USB host, which re-clocks the hardware
@@ -300,9 +302,13 @@ describe("the Follow USB badge", () => {
     selectNode(id);
     return insertFxSection()!.querySelector("select")!.value;
   };
-  /** The parameter ids of every `vd_get` from ledger position `from` on, in order. */
+  /** The parameter ids of every parameter read from ledger position `from` on, in order, whichever
+   *  way it went (`deviceReadAt`). */
   const readsFrom = (shell: TauriShell, from: number): unknown[] =>
-    shell.invokes.flatMap((cmd, i) => (i >= from && cmd === "vd_get" ? [shell.args[i]?.paramId] : []));
+    shell.invokes.flatMap((_, i) => {
+      const read = i >= from ? deviceReadAt(shell, i) : null;
+      return read ? [read.paramId] : [];
+    });
   /** The flow has ended one way or the other: a session came up, or the link was handed
    *  back. The rate picker locks for exactly as long as something holds the link. */
   const settled = async (): Promise<void> =>
@@ -627,7 +633,7 @@ describe("the sample rate a write happens at", () => {
   async function askedToChoose(shell: TauriShell): Promise<void> {
     $("btn-write").click();
     await vi.waitFor(() => expect(modal().hidden).toBe(false), { timeout: 15_000 });
-    expect(shell.count("vd_set")).toBe(0); // nothing goes out before the rate is settled
+    expect(deviceWrites(shell)).toBe(0); // nothing goes out before the rate is settled
   }
 
   // The rate is the one plan value the device can accept and then undo on its own: with
@@ -642,7 +648,7 @@ describe("the sample rate a write happens at", () => {
     $("rate-choice-cancel").click();
     await vi.waitFor(() => expect(statusText()).toBe(t().status.canceled), { timeout: 10_000 });
     expect(modal().hidden).toBe(true);
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
     expect(followUsbWrites(shell)).toEqual([]);
   });
 
@@ -658,7 +664,7 @@ describe("the sample rate a write happens at", () => {
     expect(localStorage.getItem("urx-rate")).toBe("96000");
     // …and the write went ahead at the adopted rate rather than stopping at the choice.
     await invoked(shell, "vd_disconnect");
-    expect(shell.count("vd_set")).toBeGreaterThan(10);
+    expect(deviceWrites(shell)).toBeGreaterThan(10);
     expect(followUsbWrites(shell)).toEqual([]); // adopting does not touch the policy
   });
 
@@ -750,7 +756,7 @@ describe("the sample rate a write happens at", () => {
     $("rate-choice-release").click();
     await invoked(shell, "vd_disconnect");
     await new Promise((r) => setTimeout(r, 100));
-    expect(shell.count("vd_set")).toBe(1); // the refused policy write, and nothing after it
+    expect(deviceWrites(shell)).toBe(1); // the refused policy write, and nothing after it
     // The write that was refused was the POLICY one, and the failure reached the operator.
     // Aborting in silence is the other way this ends, and it looks the same from the
     // counts: nothing on screen, nothing on the wire.
@@ -794,7 +800,7 @@ describe("the sample rate a write happens at", () => {
     await vi.waitFor(() => expect(errors(shell).length).toBeGreaterThan(0), { timeout: 10_000 });
     await new Promise((r) => setTimeout(r, 100));
     expect(modal().hidden).toBe(true); // fail-closed, not "ask the operator instead"
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
     // Reported as the clock read failing, rather than as whatever the flow hit next: the
     // three-way staying down and no writes going out are equally true of a flow that fell
     // over somewhere else entirely.

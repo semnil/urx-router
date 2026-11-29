@@ -28,6 +28,7 @@ import {
   connectAs,
   deviceReads,
   deviceWrites,
+  nameWriteLog,
 } from "./main.device.test-util";
 
 describe("Compare with device", () => {
@@ -48,8 +49,8 @@ describe("Compare with device", () => {
     await invoked(shell, "vd_disconnect");
 
     expect(shell.count("vd_get")).toBeGreaterThan(100);
-    expect(shell.count("vd_set")).toBe(0);
-    expect(shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
+    expect(nameWriteLog(shell).length).toBe(0);
     expect(statusText()).not.toBe(t().status.compareConnecting);
   });
 
@@ -74,7 +75,7 @@ describe("Compare with device", () => {
     expect($("load-report").textContent).toContain(
       `HA_GAIN @ ${PARAMS.HA_GAIN.id}:0:2 — plan ${gainToVd(20)}, device ${gainToVd(10)}`,
     );
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // The report is built while connected and shown after the disconnect, so an
@@ -139,7 +140,7 @@ describe("Compare with device", () => {
     await vi.waitFor(() => expect(btn.textContent).toBe(t().toolbar.compareCancel), { timeout: 10_000 });
     btn.click(); // cancel
     await vi.waitFor(() => expect(btn.textContent).toBe(t().toolbar.compare), { timeout: 15_000 });
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 });
 
@@ -185,7 +186,7 @@ describe("the device self-test", () => {
       expect(log.lines.some((l) => l.startsWith("[self-test] PASS"))).toBe(true);
       // The count in the frame is what the run says it wrote; this is that the writes
       // reached the wire. A PASS reported over an empty sweep would satisfy the first.
-      expect(shell.count("vd_set")).toBeGreaterThan(10);
+      expect(deviceWrites(shell)).toBeGreaterThan(10);
       // The link is let go: a diagnostic that kept it would lock every other device
       // action for the rest of the launch.
       expect($<HTMLButtonElement>("btn-fetch").disabled).toBe(false);
@@ -200,7 +201,7 @@ describe("the device self-test", () => {
     btn.click();
     await vi.waitFor(() => expect(dialogs(shell).length).toBeGreaterThan(0), { timeout: 10_000 });
     await new Promise((r) => setTimeout(r, 100));
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
     expect(btn.textContent).toBe(t().toolbar.selfTest); // the run never started
     // It ASKED. A run that threw on its way to the confirm would report an error dialog,
     // write nothing and leave the label alone — the two assertions above cannot separate
@@ -251,7 +252,7 @@ describe("the device self-test", () => {
     btn.click();
     release();
     await vi.waitFor(() => expect(statusText()).toBe(t().status.selfTestCancelledUntouched), { timeout: 25_000 });
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
     expect(btn.textContent).toBe(t().toolbar.selfTest);
   });
 
@@ -264,7 +265,7 @@ describe("the device self-test", () => {
     await vi.waitFor(() => expect(statusText()).toBe(t().status.selfTestModelMismatch("URX22", "URX44V")), {
       timeout: 25_000,
     });
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
     expect(deviceReads(shell)).toBe(0);
   });
 
@@ -288,7 +289,7 @@ describe("the device self-test", () => {
     btn.click();
     await vi.waitFor(() => expect(statusText()).toBe(t().status.selfTestRefusedHead), { timeout: 25_000 });
     expect(failed, "the premise: the capture's read of the fader failed").toBe(true);
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // An address the capture could not read and the sweep could not read first either has no
@@ -305,7 +306,7 @@ describe("the device self-test", () => {
     const btn = await selfTestBtn();
     btn.click();
     await vi.waitFor(() => expect(statusText()).toBe(t().status.selfTestRefused), { timeout: 25_000 });
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // A unit whose own knob put a channel's HPF frequency outside the 40 … 120 Hz the control link
@@ -321,7 +322,7 @@ describe("the device self-test", () => {
     const btn = await selfTestBtn();
     btn.click();
     await vi.waitFor(() => expect(statusText()).toBe(t().status.selfTestRefusedHpfFreq), { timeout: 25_000 });
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
   });
 
   // A unit holding an input gain between whole dB, which the app writes in whole dB: the run could
@@ -428,7 +429,7 @@ describe("the device self-test", () => {
       await vi.waitFor(() => expect(statusText()).toMatch(/^prepare-modified: wrote \d+, residual \d+$/), {
         timeout: 25_000,
       });
-      expect(shell.count("vd_set")).toBeGreaterThan(10);
+      expect(deviceWrites(shell)).toBeGreaterThan(10);
       expect(log.lines.some((l) => l.startsWith("[prepare-modified] DONE"))).toBe(true);
       expect($<HTMLButtonElement>("btn-fetch").disabled).toBe(false);
     } finally {

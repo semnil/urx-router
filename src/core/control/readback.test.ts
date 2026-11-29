@@ -15,15 +15,7 @@ vi.mock("./device-read", async (importOriginal) =>
 vi.mock("../platform", () => ({ vdGet: vi.fn(), vdGetStr: vi.fn() }));
 
 import { vdGet, vdGetStr } from "../platform";
-import {
-  COLOR_OFF,
-  COLOR_PALETTE,
-  D_GAIN_SOURCES,
-  MIC_LINE_JACK_BASE,
-  PARAMS,
-  PORT_REF_PARAM_IDS as PORT_REF_PARAMS,
-  silentKey,
-} from "./params";
+import { COLOR_OFF, COLOR_PALETTE, D_GAIN_SOURCES, MIC_LINE_JACK_BASE, PARAMS, silentKey } from "./params";
 import { fxEffectTypes, fxParams } from "./fx-effect";
 import { defaultPlan } from "../../models/initial-state";
 import { applyDeviceState, applySilentState, applySourceState, formatReadbackReport, heldByHold } from "./readback";
@@ -32,15 +24,11 @@ import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
 import { addrKey, insertFxControl, planToCommands } from "./translate";
 import { insertFxReadableSlots } from "./insert-fx-effect";
+import { unwrittenRaw } from "./device-io.test-util";
+import { deviceReadHeldName } from "./device-read";
+import { LEVEL_OFF_DB, VD_LEVEL_OFF } from "./vd";
 
 const model = getModel("URX44V");
-
-// param_ids whose encoding is a port-ref (the catalog's canonical set). An address
-// the emit pass never wrote must read back as the broker's "nothing selected"
-// sentinel (0xffffffff), so the readback decodes it to null and leaves/clears the
-// wire instead of decoding raw 0 into a real port (which would wrongly fabricate a
-// routing wire — the stereo-source 209/210 and SD-rec 736 among them).
-const PORT_REF_NONE = 0xffffffff;
 
 // Build the device's "current state" table from what emit would write for a plan,
 // so vdGet returns exactly the values planToCommands produced. This is the heart
@@ -56,7 +44,7 @@ function mockVdGetFrom(table: Map<string, number>): void {
   vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
     const hit = table.get(`${paramId}:${x}:${y}`);
     if (hit !== undefined) return Promise.resolve(hit);
-    return Promise.resolve(PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0);
+    return Promise.resolve(unwrittenRaw(paramId));
   });
 }
 
@@ -334,7 +322,7 @@ describe("applyDeviceState round-trip", () => {
       if (paramId === PARAMS.HI_Z.id) return Promise.resolve(y === 2 ? 1 : 0);
       if (paramId === 12) return Promise.resolve(100 * (3 + y));
       if (Object.values(D_GAIN_SOURCES).some((a) => a.id === paramId)) return Promise.resolve(paramId * 100);
-      return Promise.resolve(PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0);
+      return Promise.resolve(unwrittenRaw(paramId));
     });
     const target = emptyPlan("URX44V");
     const result = await applyDeviceState(model, target);
@@ -385,9 +373,7 @@ describe("applyDeviceState round-trip", () => {
   it("names the guess a failed input-stage read rests on", async () => {
     const m44 = getModel("URX44");
     vi.mocked(vdGet).mockImplementation((id: number, _x: number, y: number) =>
-      id === PARAMS.HA_GAIN.id && y === 1
-        ? Promise.reject(new Error("timeout"))
-        : Promise.resolve(PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : 0),
+      id === PARAMS.HA_GAIN.id && y === 1 ? Promise.reject(new Error("timeout")) : Promise.resolve(unwrittenRaw(id)),
     );
     const result = await applyDeviceState(m44, emptyPlan("URX44"));
     const label = m44.nodes.find((n) => n.id === "in.micline_1_2")!.label;
@@ -838,7 +824,7 @@ describe("applyDeviceState and STREAMING's source list", () => {
       vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
         if (paramId === id) return Promise.reject(new Error("read timeout"));
         const hit = table.get(`${paramId}:${x}:${y}`);
-        return Promise.resolve(hit ?? (PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0));
+        return Promise.resolve(hit ?? unwrittenRaw(paramId));
       });
     };
     failing(PARAMS.STREAM_SRC_R.id);
@@ -966,6 +952,23 @@ describe("applyDeviceState write overlay", () => {
 
     expect(target.nodeParams.ch1.eqOneKnob?.on).toBe(true);
     // Not merely decoded to the same answer — the unit was never asked.
+    expect(wasRead(cmd)).toBe(false);
+  });
+
+  // The overlay answers the announced addresses and nothing else: the rest is the source's own,
+  // a mixer channel's name included, which the unit's source reads through the control package.
+  it("reads a channel's name through the control package behind an announcement", async () => {
+    const source = oneKnobPlan();
+    const cmd = oneKnobCommand(source);
+    mockVdGetFrom(staleTable(source, cmd));
+    vi.mocked(vdGetStr).mockResolvedValue("Vox");
+    const before = vi.mocked(deviceReadHeldName).mock.calls.length;
+
+    const target = emptyPlan("URX44V");
+    await applyDeviceState(model, target, undefined, new Set(["ch1"]), announced(cmd, 1));
+
+    expect(target.nodeNames.ch1).toBe("Vox");
+    expect(vi.mocked(deviceReadHeldName).mock.calls.length - before).toBe(1);
     expect(wasRead(cmd)).toBe(false);
   });
 
@@ -1221,7 +1224,7 @@ describe("applyDeviceState write overlay", () => {
         for (const k of [...table.keys()]) if (k.startsWith("693:")) table.set(k, 222);
       }
       const hit = table.get(`${paramId}:${x}:${y}`);
-      return Promise.resolve(hit ?? (PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0));
+      return Promise.resolve(hit ?? unwrittenRaw(paramId));
     });
 
     const r = await read(plan, announced(selector, 1792));
@@ -1361,7 +1364,7 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
       const table = deviceTableFor(richPlan());
       const hit = table.get(`${paramId}:${_x}:${_y}`);
       if (hit !== undefined) return Promise.resolve(hit);
-      return Promise.resolve(PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0);
+      return Promise.resolve(unwrittenRaw(paramId));
     });
 
     const target = emptyPlan("URX44V");
@@ -1389,7 +1392,7 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
       const table = deviceTableFor(richPlan());
       const hit = table.get(`${paramId}:${_x}:${y}`);
       if (hit !== undefined) return Promise.resolve(hit);
-      return Promise.resolve(PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0);
+      return Promise.resolve(unwrittenRaw(paramId));
     });
 
     const target = emptyPlan("URX44V");
@@ -1415,7 +1418,7 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
       const table = deviceTableFor(richPlan());
       const hit = table.get(`${paramId}:${_x}:${y}`);
       if (hit !== undefined) return Promise.resolve(hit);
-      return Promise.resolve(PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0);
+      return Promise.resolve(unwrittenRaw(paramId));
     });
 
     const target = emptyPlan("URX44V");
@@ -1537,6 +1540,37 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
     const target = emptyPlan("URX44V");
     await applyDeviceState(model, target);
     expect(target.nodeColors.ch1).toBe(COLOR_OFF);
+  });
+
+  // The plan holds a name under its bound; what the unit held is kept beside it, by address and
+  // exactly, for Live sync's record — blank names and a preset included, and both addresses of a
+  // bus's name, the second of which the plan never reads.
+  it("keeps every name it read as the unit held it, by address, beside the plan's bounded copy", async () => {
+    mockVdGetFrom(new Map());
+    const held: Record<string, string> = { "18:0": "12345678901", "18:1": "   ", "18:2": "Vox\t", "584:1": "MixR" };
+    vi.mocked(vdGetStr).mockImplementation((paramId: number, _x: number, y: number) =>
+      Promise.resolve(held[`${paramId}:${y}`] ?? ""),
+    );
+    vi.mocked(deviceReadHeldName).mockImplementationOnce(async (_setting, paramId, y) =>
+      paramId === 18 && y === 0 ? { preset: "3" } : (held[`${paramId}:${y}`] ?? ""),
+    );
+
+    const plan = emptyPlan("URX44V");
+    const r = await applyDeviceState(model, plan);
+
+    expect(r.heldNames?.get("18:0")).toEqual({ preset: "3" });
+    expect(r.heldNames?.get("18:1")).toBe("   ");
+    expect(r.heldNames?.get("18:2")).toBe("Vox\t");
+    expect(r.heldNames?.get("584:0")).toBe("");
+    expect(r.heldNames?.get("584:1")).toBe("MixR");
+    expect(plan.nodeNames.ch1).toBeUndefined();
+    expect(plan.nodeNames.ch2).toBeUndefined();
+    expect(plan.nodeNames.ch3).toBe("Vox");
+    expect(plan.nodeNames["bus.mix1"]).toBeUndefined();
+    // Each address with the name ordering's tick just before it was asked, in the order asked.
+    const ticks = [...(r.heldNameTicks ?? new Map()).entries()];
+    expect(ticks.map(([k]) => k)).toEqual([...r.heldNames!.keys()]);
+    expect(ticks.every(([, t], i) => i === 0 || t > ticks[i - 1]![1])).toBe(true);
   });
 
   // A name arrives bounded, like one typed into the app. The unit's own screen takes
@@ -1714,7 +1748,7 @@ describe("applySilentState", () => {
     const table = deviceTableFor(plan);
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       seen.push(`${paramId}:${x}:${y}`);
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     await applySilentState(model, plan, undefined, undefined, undefined, scope);
     return seen;
@@ -2029,7 +2063,7 @@ describe("applySilentState", () => {
         flips--;
         table.set("679:0:0", delay.value); // the panel, mid-read
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await applySilentState(model, plan);
 
@@ -2069,7 +2103,7 @@ describe("applySilentState", () => {
         returned = true;
         for (const [k, v] of snapshot) if (k.startsWith("679:") || k.startsWith("681:")) table.set(k, v);
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const plan = structuredClone(sentPlan);
     const r = await applySilentState(model, plan, undefined, undefined, sent);
@@ -2093,7 +2127,7 @@ describe("applySilentState", () => {
     // so neither attempt's values belong to the type the one behind them ended on.
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       if (paramId === 679) return Promise.resolve(types[i++ % types.length]);
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await applySilentState(model, plan);
 
@@ -2122,7 +2156,7 @@ describe("applySilentState", () => {
         flips--;
         table.set("679:0:0", delay.value); // the panel, inside the first attempt
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await applySilentState(model, plan);
 
@@ -2144,7 +2178,7 @@ describe("applySilentState", () => {
     let i = 0;
     vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       if (paramId === 679) return Promise.resolve(types[i++ % types.length]);
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await applySilentState(model, plan);
 
@@ -2229,7 +2263,7 @@ describe("applySilentState", () => {
         contaminated--;
         return Promise.resolve(DURING);
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await read(plan);
 
@@ -2261,7 +2295,7 @@ describe("applySilentState", () => {
         arrayReads++;
         if (arrayReads > perPass && arrayReads <= perPass * 2) return Promise.resolve(DURING);
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await read(plan);
 
@@ -2289,7 +2323,7 @@ describe("applySilentState", () => {
         contaminated--;
         return Promise.resolve(DURING);
       }
-      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId));
     });
     const r = await read(plan);
 
@@ -2389,7 +2423,7 @@ describe("applySilentState", () => {
     const table = deviceTableFor(plan);
     vi.mocked(vdGet).mockImplementation((id: number, x: number, y: number) => {
       if (id === paramId && (instance === null || y === instance)) throw new Error("device-lost");
-      return Promise.resolve(table.get(`${id}:${x}:${y}`) ?? 0);
+      return Promise.resolve(table.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id));
     });
 
     const r = await applySilentState(model, plan);
@@ -2414,8 +2448,7 @@ describe("applySourceState and the input stage", () => {
     const table = deviceTableFor(plan);
     table.set(`${PARAMS.HA_GAIN.id}:0:0`, 7100);
     const source = {
-      get: async (paramId: number, x: number, y: number) =>
-        table.get(`${paramId}:${x}:${y}`) ?? (PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0),
+      get: async (paramId: number, x: number, y: number) => table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId),
       getStr: async () => "",
     };
 
@@ -2423,5 +2456,49 @@ describe("applySourceState and the input stage", () => {
 
     expect(result.unreadNodes.has("in.micline_1_2")).toBe(true);
     expect(result.errors.join("\n")).toContain(`broker-bad-response: ${PARAMS.HA_GAIN.id}:0:0`);
+  });
+});
+
+// The basic channel controls are read through the control package, whose codec is strict: a raw it
+// reads as an invalid response fails that channel's read, where the router clamped, defaulted or
+// cleared it.
+describe("applyDeviceState and the basic channel controls", () => {
+  const read = async (edit: (table: Map<string, number>) => void) => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    const table = deviceTableFor(plan);
+    edit(table);
+    mockVdGetFrom(table);
+    const target = emptyPlan("URX44V");
+    return { target, result: await applyDeviceState(model, target) };
+  };
+
+  it.each([
+    ["a stereo channel's Rec Point at a stage it has no such", PARAMS.REC_POINT_STEREO.id, 0, 0, "ch_5_6"],
+    ["a channel's ON at a value no switch holds", PARAMS.CH_ON.id, 1, 2, "ch2"],
+    ["a fader above +10 dB", PARAMS.CH_FADER.id, 0, 1001, "ch1"],
+    ["a pan past ±63", PARAMS.CH_PAN.id, 2, 64, "ch3"],
+    ["a polarity at a value no switch holds", PARAMS.PHASE.id, 3, 2, "ch4"],
+  ])("fails the channel's read on %s", async (_, paramId, y, raw, node) => {
+    const { result } = await read((t) => t.set(`${paramId}:0:${y}`, raw));
+    expect(result.errors).toEqual([expect.stringContaining(`broker-bad-response: ${paramId}:0:${y}`)]);
+    expect([...result.unreadNodes]).toEqual([node]);
+  });
+
+  it("reads a fader at -inf as the -inf notch", async () => {
+    const { target, result } = await read((t) => t.set(`${PARAMS.CH_FADER.id}:0:0`, VD_LEVEL_OFF));
+    expect(result.errors).toEqual([]);
+    const main = target.connections.find((c) => c.from === "ch1:out" && c.to === "bus.stereo:in");
+    expect(main?.params?.level).toBe(LEVEL_OFF_DB);
+  });
+
+  it("fails a channel's colour read on an index outside the palette, and clears a bus's", async () => {
+    const { result } = await read((t) => {
+      t.set(`${PARAMS.CH_COLOR.id}:0:1`, 11);
+      t.set(`${PARAMS.MIX_COLOR.id}:0:0`, 11);
+    });
+    expect(result.errors).toEqual([expect.stringContaining(`broker-bad-response: ${PARAMS.CH_COLOR.id}:0:1`)]);
+    // A colour is an annotation: its failure does not mark the channel's body unread.
+    expect([...result.unreadNodes]).toEqual([]);
   });
 });

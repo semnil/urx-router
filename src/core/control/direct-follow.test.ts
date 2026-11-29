@@ -24,6 +24,7 @@ import { applyDirect } from "./readback";
 import { planToCommands } from "./translate";
 import type { ParamName, ParamSpec } from "./params";
 import { PARAMS } from "./params";
+import { LEVEL_OFF_DB, VD_LEVEL_OFF } from "./vd";
 
 const model = getModel("URX44V");
 
@@ -124,6 +125,16 @@ describe("emit ∘ applyDirect fixed point (direct follow reflects a device edit
   });
 });
 
+// A channel's basic controls are decoded with the control package's channel number, which only a
+// mixer channel has: on any other node the announcement is not applied directly, and the node's
+// own read takes it.
+describe("a basic channel control announced on a node that is no mixer channel", () => {
+  it("is not applied directly", () => {
+    for (const name of ["CH_FADER", "CH_PAN", "CH_ON"] as const)
+      expect(applyDirect(base(), "bus.mix1", name, 0), name).toBe(false);
+  });
+});
+
 describe("Pan Link turned off on the unit", () => {
   // The unit leaves every send pan into the MIX where Pan Link held it — at its source's pan —
   // and announces none of it, so the notify for the switch is what carries the send pans into
@@ -211,5 +222,43 @@ describe("applyDirect and the input stage", () => {
     expect(plan.nodeParams["in.micline_1_2"]?.gainL).toBeUndefined();
     expect(applyDirect(plan, "in.micline_1_2", "HA_GAIN", -750, 0)).toBe(true);
     expect(plan.nodeParams["in.micline_1_2"]?.gainL).toBe(-7.5);
+  });
+});
+
+// A mixer channel's fader, pan, ON and STEREO assignment are decoded the same way, and an FX
+// channel's, which the package does not take, as before.
+describe("applyDirect and the basic channel controls", () => {
+  const mainOf = (plan: Plan, node: string) =>
+    plan.connections.find((c) => c.from === `${node}:out` && c.to === "bus.stereo:in");
+
+  it("takes no channel value from a notify whose raw the package's codec refuses", () => {
+    const plan = emptyPlan(model.id);
+    ensureFixedConnections(model, plan);
+    expect(applyDirect(plan, "ch1", "CH_FADER", 1001)).toBe(false);
+    expect(applyDirect(plan, "ch1", "CH_PAN", 64)).toBe(false);
+    expect(applyDirect(plan, "ch1", "CH_ON", 2)).toBe(false);
+    expect(applyDirect(plan, "ch1", "STEREO_ASSIGN_ON", 2)).toBe(false);
+    expect(mainOf(plan, "ch1")?.params?.level).toBeUndefined();
+    expect(plan.nodeParams.ch1?.on).toBeUndefined();
+  });
+
+  it("takes one the codec reads, -inf as the -inf notch", () => {
+    const plan = emptyPlan(model.id);
+    ensureFixedConnections(model, plan);
+    expect(applyDirect(plan, "ch1", "CH_FADER", VD_LEVEL_OFF)).toBe(true);
+    expect(mainOf(plan, "ch1")?.params?.level).toBe(LEVEL_OFF_DB);
+    expect(applyDirect(plan, "ch_5_6", "CH_PAN", -63)).toBe(true);
+    expect(mainOf(plan, "ch_5_6")?.params?.pan).toBe(-63);
+    expect(applyDirect(plan, "ch1", "CH_ON", 0)).toBe(true);
+    expect(plan.nodeParams.ch1?.on).toBe(false);
+    expect(applyDirect(plan, "ch1", "STEREO_ASSIGN_ON", 1)).toBe(true);
+    expect(mainOf(plan, "ch1")?.params?.on).toBe(true);
+  });
+
+  it("still takes an FX channel's STEREO assignment as the router decodes it", () => {
+    const plan = emptyPlan(model.id);
+    ensureFixedConnections(model, plan);
+    expect(applyDirect(plan, "bus.fx1", "STEREO_ASSIGN_ON", 0)).toBe(true);
+    expect(mainOf(plan, "bus.fx1")?.params?.on).toBe(false);
   });
 });

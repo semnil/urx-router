@@ -157,8 +157,18 @@ test.beforeEach(async ({ page }) => {
       // about its address would be measuring the stub. Seed the factory value (4 =
       // PRE FADER) and let a case that cares about another stage set it for itself.
       // STREAMING's source (705 / 706) likewise: 0 is a channel's slot, which its list does
-      // not offer, so it starts on the factory STEREO as tagged port refs.
-      mem: { "137:0:0": 4, "705:0:0": 0x80000100, "706:0:0": 0x80000101 },
+      // not offer, so it starts on the factory STEREO as tagged port refs. And the stereo
+      // channels' Rec Point (264): a stereo channel has only PRE EQ and PRE FADER, and the
+      // control package reads 0 there as an invalid response, so they start on PRE FADER.
+      mem: {
+        "137:0:0": 4,
+        "264:0:0": 4,
+        "264:0:1": 4,
+        "264:0:2": 4,
+        "264:0:3": 4,
+        "705:0:0": 0x80000100,
+        "706:0:0": 0x80000101,
+      },
       gets: 0,
       subscribes: 0,
       unsubscribes: 0,

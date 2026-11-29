@@ -41,6 +41,7 @@ import {
   pickFxType,
   undoEdit,
   quiet,
+  deviceWrites,
 } from "./main.device.test-util";
 
 // A raw the unit holds and this app cannot write. The load path repairs a document, so the way
@@ -239,7 +240,7 @@ describe("a value the unit holds and the app cannot write", () => {
     await invoked(shell, "vd_disconnect", 2);
     // The positive control: without a write there is no converge to finish, and the case would
     // be measuring a cancel taken before anything went out.
-    expect(shell.count("vd_set")).toBeGreaterThan(10);
+    expect(deviceWrites(shell)).toBeGreaterThan(10);
     await vi.waitFor(() => expect(statusText()).toBe(t().status.canceled + ` — ${t().status.paramsBounded(1)}`));
     expect(shownLpf()).toBe(lpf.format!(lpf.rawMin!, {}));
   });
@@ -506,7 +507,7 @@ describe("a value the unit holds and the app cannot write", () => {
     await invoked(shell, "vd_disconnect");
 
     // The positive control: the write went out, so the recorder tail ran and its read failed.
-    expect(shell.count("vd_set")).toBeGreaterThan(10);
+    expect(deviceWrites(shell)).toBeGreaterThan(10);
     const message = t().error.trackCountReread(t().error.shell.deviceLost);
     // The failure in a box of its own, and the line still saying what the write achieved.
     await vi.waitFor(() => expect($("error-box-modal").hidden).toBe(false));
@@ -544,7 +545,7 @@ describe("a value the unit holds and the app cannot write", () => {
     chooseRate(96_000);
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
-    expect(shell.count("vd_set")).toBeGreaterThan(10);
+    expect(deviceWrites(shell)).toBeGreaterThan(10);
 
     // Something newer on the line — holding a node traces its signal path and reports it —
     // and only then does the dialog give up. Waited for by the line CHANGING rather than by
@@ -645,12 +646,12 @@ describe("a value the unit holds and the app cannot write", () => {
     await invoked(shell, "vd_disconnect");
     expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
 
-    const sets = shell.count("vd_set");
+    const sets = deviceWrites(shell);
     $("btn-write").click();
     await invoked(shell, "vd_disconnect", 2);
     // The positive control. Without it the case passes on a write that never happened — with
     // `total === 0` forced, it goes green in a tenth of the time and asserts nothing.
-    expect(shell.count("vd_set")).toBeGreaterThan(sets);
+    expect(deviceWrites(shell)).toBeGreaterThan(sets);
     expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
     // The line the write ended on, named rather than denied: a `not` alone is satisfied by any
     // other line and by no line at all. One residual — the single address this case makes the
@@ -751,7 +752,7 @@ describe("a value the unit holds and the app cannot write", () => {
     expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
 
     // An unrelated control on an unrelated node, driven the way the operator drives it.
-    const sets = shell.count("vd_set");
+    const sets = deviceWrites(shell);
     pressNode("bus.stereo");
     const fader = paramRow(t().inspector.level).querySelector<HTMLInputElement>("input[type=range]")!;
     fader.value = String(Number(fader.value) - 3);
@@ -759,7 +760,7 @@ describe("a value the unit holds and the app cannot write", () => {
     fader.dispatchEvent(new Event("change", { bubbles: true }));
 
     // The flush happened — without this the case would pass on nothing having been sent at all.
-    await vi.waitFor(() => expect(shell.count("vd_set")).toBeGreaterThan(sets), { timeout: 20_000 });
+    await vi.waitFor(() => expect(deviceWrites(shell)).toBeGreaterThan(sets), { timeout: 20_000 });
     await new Promise((r) => setTimeout(r, 200));
     expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
   });
@@ -803,13 +804,13 @@ describe("a value the unit holds and the app cannot write", () => {
     await vi.waitFor(() => expect($<HTMLSelectElement>("rate-picker").disabled).toBe(false), { timeout: 20_000 });
     $("btn-live").click();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 20_000 });
-    const sets = shell.count("vd_set");
+    const sets = deviceWrites(shell);
     pressNode("bus.stereo");
     const fader = paramRow(t().inspector.level).querySelector<HTMLInputElement>("input[type=range]")!;
     fader.value = String(Number(fader.value) - 3);
     fader.dispatchEvent(new Event("input", { bubbles: true }));
     fader.dispatchEvent(new Event("change", { bubbles: true }));
-    await vi.waitFor(() => expect(shell.count("vd_set")).toBeGreaterThan(sets), { timeout: 20_000 });
+    await vi.waitFor(() => expect(deviceWrites(shell)).toBeGreaterThan(sets), { timeout: 20_000 });
     // The line that flush wrote is its own count, led by nothing it took back.
     await vi.waitFor(() => expect(syncCountFor(statusText(), t().status.liveSynced)).toBeGreaterThan(0), {
       timeout: 20_000,
@@ -827,14 +828,14 @@ describe("a value the unit holds and the app cannot write", () => {
     await vi.waitFor(() => expect(shell.count("vd_params_subscribe")).toBe(1), { timeout: 20_000 });
     expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
 
-    const sets = shell.count("vd_set");
+    const sets = deviceWrites(shell);
     pressNode("bus.fx1");
     const sel = paramRow(t().inspector.fxEffect.effectType).querySelector("select")!;
     sel.value = "1";
     sel.dispatchEvent(new Event("input", { bubbles: true }));
     sel.dispatchEvent(new Event("change", { bubbles: true }));
 
-    await vi.waitFor(() => expect(shell.count("vd_set")).toBeGreaterThan(sets), { timeout: 20_000 });
+    await vi.waitFor(() => expect(deviceWrites(shell)).toBeGreaterThan(sets), { timeout: 20_000 });
     await new Promise((r) => setTimeout(r, 300));
     expect(shownLpf()).toBe(lpf.format!(BELOW, {}));
   });

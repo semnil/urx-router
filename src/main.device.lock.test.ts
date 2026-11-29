@@ -39,6 +39,7 @@ import {
   WRITE_ASK,
   deviceWriteLog,
   deviceWrites,
+  nameWriteLog,
 } from "./main.device.test-util";
 
 const LOCK = `${PARAMS.CONSOLE_LOCK.id}/0/0`;
@@ -569,7 +570,7 @@ describe("Console Lock and a write outside a session", () => {
     await invoked(shell, "vd_disconnect");
     expect(errors(shell)).toEqual([t().error.consoleLocked]);
     expect(confirms(shell).filter((m) => m.includes(WRITE_ASK))).toEqual([]);
-    expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell) + nameWriteLog(shell).length).toBe(0);
     // The registration it made to watch for the lock is let go with the connection.
     expect(shell.count("vd_params_unsubscribe")).toBe(1);
   });
@@ -589,8 +590,8 @@ describe("Console Lock and a write outside a session", () => {
     box.shell = shell;
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
-    expect(shell.count("vd_set"), "nothing after the write on the wire").toBe(3);
-    expect(shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell), "nothing after the write on the wire").toBe(3);
+    expect(nameWriteLog(shell).length).toBe(0);
     expect(statusText()).toBe(t().status.writeLocked(3));
     expect(errors(shell)).toEqual([]);
   });
@@ -612,8 +613,8 @@ describe("Console Lock and a write outside a session", () => {
     box.shell = shell;
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
-    expect(shell.count("vd_set"), "nothing after the write on the wire").toBe(3);
-    expect(shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell), "nothing after the write on the wire").toBe(3);
+    expect(nameWriteLog(shell).length).toBe(0);
     expect(statusText()).toBe(t().status.writeLost(3));
     expect(confirms(shell), "no retry is offered").toHaveLength(1);
     expect(errors(shell)).toEqual([]);
@@ -635,7 +636,7 @@ describe("Console Lock and a write outside a session", () => {
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
     expect(statusText(), "nothing sent yet").toBe(t().status.writeLost(0));
-    expect(shell.count("vd_set")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
     expect(errors(shell)).toEqual([]);
   });
 
@@ -659,7 +660,7 @@ describe("Console Lock and a write outside a session", () => {
       $("btn-write").click();
       await invoked(shell, "vd_disconnect");
       expect(statusText()).toBe(stop === "lock" ? t().status.writeLocked(0) : t().status.writeLost(0));
-      expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
+      expect(deviceWrites(shell) + nameWriteLog(shell).length).toBe(0);
     },
   );
 
@@ -680,7 +681,7 @@ describe("Console Lock and a write outside a session", () => {
     expect(names, "the premise: the names were being read").toBeGreaterThanOrEqual(3);
     expect(confirms(shell), "no write is offered").toEqual([]);
     expect(statusText()).toBe(t().status.writeLost(0));
-    expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell) + nameWriteLog(shell).length).toBe(0);
   });
 
   // The shell holds a write once the unit has announced Console Lock, before the page has taken
@@ -738,10 +739,10 @@ describe("Console Lock and a write outside a session", () => {
       }
       box.names = 0;
       box.at = at;
-      const setsBefore = shell.count("vd_set");
+      const setsBefore = deviceWrites(shell);
       $("btn-write").click();
       await invoked(shell, "vd_disconnect", 2);
-      expect(shell.count("vd_set"), "the premise: only the names differ").toBe(setsBefore);
+      expect(deviceWrites(shell), "the premise: only the names differ").toBe(setsBefore);
       expect(box.names, "nothing after the loss").toBe(at);
       expect(statusText()).toBe(t().status.writeLost(at));
       expect(errors(shell)).toEqual([]);
@@ -768,7 +769,7 @@ describe("Console Lock and a write outside a session", () => {
     await invoked(shell, "vd_disconnect");
     expect(confirms(shell), "not even the firmware question").toEqual([]);
     expect(statusText()).toBe(LOST_BEFORE_COUNT);
-    expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell) + nameWriteLog(shell).length).toBe(0);
     expect(errors(shell)).toEqual([]);
   });
 
@@ -820,7 +821,7 @@ describe("Console Lock and a write outside a session", () => {
     expect(statusText()).toBe(stop === "lock" ? t().status.consoleLockedStopped : LOST_BEFORE_COUNT);
     expect(errors(shell), "neither the failure nor a lock at the start in the stop's place").toEqual([]);
     expect(confirms(shell)).toEqual([]);
-    expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell) + nameWriteLog(shell).length).toBe(0);
   });
 
   // The other writes outside a session end the same way on a stop heard while their watch registers,
@@ -922,7 +923,7 @@ describe("Console Lock and a write outside a session", () => {
       // so the line says what it sent.
       if (question === "firmware") expect(statusText()).toBe(LOST_BEFORE_COUNT);
       else expect(statusText()).toBe(t().status.writeLost(0));
-      expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
+      expect(deviceWrites(shell) + nameWriteLog(shell).length).toBe(0);
       expect(errors(shell)).toEqual([]);
     },
   );
@@ -948,7 +949,7 @@ describe("Console Lock and a write outside a session", () => {
     expect(failed, "the premise: the question failed after the loss").toBe(true);
     expect(statusText()).toBe(t().status.writeLost(0));
     expect(errors(shell), "the failure is not raised in the stop's place").toEqual([]);
-    expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell) + nameWriteLog(shell).length).toBe(0);
   });
 
   it("leaves the plan's rate when the notifications are lost while Write to device asks which rate", SLOW, async () => {
@@ -963,7 +964,7 @@ describe("Console Lock and a write outside a session", () => {
     await invoked(shell, "vd_disconnect");
     expect($<HTMLSelectElement>("rate-picker").value, "the plan keeps its rate").toBe(rate);
     expect(statusText()).toBe(t().status.writeLost(0));
-    expect(deviceWrites(shell) + shell.count("vd_set_str")).toBe(0);
+    expect(deviceWrites(shell) + nameWriteLog(shell).length).toBe(0);
     expect(errors(shell)).toEqual([]);
   });
 
@@ -1026,7 +1027,7 @@ describe("Console Lock and a write outside a session", () => {
     ).length;
     expect(presets, "the premise: the presets went out").toBe(3);
     expect(box.renamed, "the premise: a name went out").toBe(true);
-    const took = shell.count("vd_set") + shell.count("vd_set_str");
+    const took = deviceWrites(shell) + nameWriteLog(shell).length;
     expect(statusText()).toBe(t().status.writeLost(took));
     expect(errors(shell)).toEqual([]);
   });
@@ -1080,7 +1081,7 @@ describe("Console Lock and a write outside a session", () => {
       $("rate-choice-release").click();
       await invoked(shell, "vd_disconnect");
       expect(writesTo(shell, PARAMS.FOLLOW_USB.id), "the premise: the release went out").toEqual([0]);
-      expect(shell.count("vd_set") + shell.count("vd_set_str"), "nothing after it").toBe(1);
+      expect(deviceWrites(shell) + nameWriteLog(shell).length, "nothing after it").toBe(1);
       expect(statusText()).toBe(stop === "lock" ? t().status.writeLocked(1) : t().status.writeLost(1));
       expect(errors(shell)).toEqual([]);
     },
@@ -1171,10 +1172,10 @@ describe("Console Lock and the self-test", () => {
     await vi.waitFor(() => expect(statusText()).toBe(t().status.selfTestLocked), { timeout: 25_000 });
     await vi.waitFor(() => expect(restore.hidden).toBe(false), { timeout: 10_000 });
     // A new run would capture the state the stopped one left as the one to restore.
-    const sets = shell.count("vd_set");
+    const sets = deviceWrites(shell);
     run.click();
     await vi.waitFor(() => expect(statusText()).toBe(t().status.selfTestRestorePending), { timeout: 10_000 });
-    expect(shell.count("vd_set")).toBe(sets);
+    expect(deviceWrites(shell)).toBe(sets);
 
     // A restore that cannot connect, and one whose writes are refused, keep it.
     box.lockAt = -1;

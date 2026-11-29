@@ -130,12 +130,19 @@ const addr = (a: Record<string, unknown>): string => `${a.paramId}/${a.x}/${a.y}
  *  routing — each mono slot its own MIC/LINE jack (22), and the stereo channels AUX IN, USB MAIN
  *  A, B and C by position (209 / 210). All 0 there would be every mono slot and both sides of
  *  every stereo channel on jack 1, which the unit's own panel cannot produce (a mono pair takes
- *  one source together); and the mono channels' HPF frequency (26) answers the factory 80 Hz —
+ *  one source together); the mono channels' HPF frequency (26) answers the factory 80 Hz —
  *  0 is below the 20 Hz the knob stops at, and reads as a frequency the control link cannot
- *  write. Written as the raw values the unit answers rather than taken from the app's encoder. */
+ *  write; and the stereo channels' Rec Point (264) answers the factory PRE FADER, since a stereo
+ *  channel has only PRE EQ and PRE FADER and the control package reads any other raw as an
+ *  invalid response. Written as the raw values the unit answers rather than taken from the app's
+ *  encoder. */
 const UNWRITTEN: Record<string, number> = {
   "705/0/0": 0x80000100,
   "706/0/0": 0x80000101,
+  "264/0/0": 4,
+  "264/0/1": 4,
+  "264/0/2": 4,
+  "264/0/3": 4,
   "26/0/0": 800,
   "26/0/1": 800,
   "26/0/2": 800,
@@ -312,6 +319,9 @@ function packageFailureOf(error: unknown): Record<string, unknown> {
   };
 }
 
+/** Marks a `vd_package_request` built here, which a shell rebinds to its own table (`tauriShell`). */
+const PACKAGE_CALLS = Symbol("package calls");
+
 /** The control package's commands, answered from the table `of` returns: a request is that table's
  *  `vd_set` or `vd_get` at the same address, as the shell's K34 record; every other call succeeds. */
 function packageCommands(of: () => Record<string, unknown>): Record<string, unknown> {
@@ -320,22 +330,36 @@ function packageCommands(of: () => Record<string, unknown>): Record<string, unkn
     return typeof answer === "function" ? (answer as (a: Record<string, unknown>) => unknown)(args) : answer;
   };
   return {
-    vd_package_request: async (a: Record<string, unknown>) => {
-      const address = { paramId: a.paramId, x: Number(a.x), y: Number(a.y) };
-      try {
-        if (a.method === "setNumeric") {
-          await call("vd_set", { ...address, value: Number(a.value) });
-          return { record: { kind: "success", value: null, evidence: { state: "accepted" } } };
+    vd_package_request: Object.assign(
+      async (a: Record<string, unknown>) => {
+        const address = { paramId: a.paramId, x: Number(a.x), y: Number(a.y) };
+        try {
+          if (a.method === "setNumeric") {
+            await call("vd_set", { ...address, value: Number(a.value) });
+            return { record: { kind: "success", value: null, evidence: { state: "accepted" } } };
+          }
+          if (a.method === "getNumeric") {
+            const value = await call("vd_get", address);
+            return { record: { kind: "success", value: String(value), evidence: { state: "read" } } };
+          }
+          // A channel's name: the string the unit holds, as text.
+          if (a.method === "setText") {
+            await call("vd_set_str", { ...address, value: String(a.value) });
+            return { record: { kind: "success", value: null, evidence: { state: "accepted" } } };
+          }
+          if (a.method === "getName") {
+            const text = await call("vd_get_str", address);
+            return {
+              record: { kind: "success", value: { kind: "text", value: String(text) }, evidence: { state: "read" } },
+            };
+          }
+        } catch (error) {
+          return { record: packageFailureOf(error) };
         }
-        if (a.method === "getNumeric") {
-          const value = await call("vd_get", address);
-          return { record: { kind: "success", value: String(value), evidence: { state: "read" } } };
-        }
-      } catch (error) {
-        return { record: packageFailureOf(error) };
-      }
-      throw new Error(`this stub answers no package ${String(a.method)}`);
-    },
+        throw new Error(`this stub answers no package ${String(a.method)}`);
+      },
+      { [PACKAGE_CALLS]: true },
+    ),
     vd_package_adopt: true,
     vd_package_fail_delivery: true,
     vd_package_terminate: true,
@@ -392,6 +416,11 @@ let epoch = 0;
  */
 export function tauriShell(commands: Record<string, unknown> = {}): TauriShell {
   const table: Record<string, unknown> = { ...BASE_COMMANDS, ...commands };
+  // The control package's requests answer from this shell's own vd_get / vd_set, so an answer a
+  // case sets while it runs (`answer`) reaches a package read or write as it reaches a direct one.
+  const request = table.vd_package_request as Record<symbol, unknown> | undefined;
+  if (typeof request === "function" && request[PACKAGE_CALLS])
+    table.vd_package_request = packageCommands(() => table).vd_package_request;
   const guard = (commands as Record<symbol, unknown>)[GUARD] as ((v: unknown) => unknown) | undefined;
   const once = new Map<string, unknown>();
   const invokes: string[] = [];

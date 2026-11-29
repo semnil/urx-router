@@ -50,7 +50,7 @@ import { chooseOption } from "../choose-option";
 // is a timing verdict — every assertion is about which IPC happened, in what order,
 // and against which registered address set.
 
-/** SIGNAL_TYPE (23) is written to BOTH channels of the MONO IN pair. */
+/** SIGNAL_TYPE (23) is written once, at the MONO IN pair's primary; the partner's index is the unit's to set. */
 const CH1_SIGNAL_TYPE = "23:0:0";
 const CH2_SIGNAL_TYPE = "23:0:1";
 /** PAN_BAL (891) lives on the pair's PRIMARY channel alone. */
@@ -118,9 +118,10 @@ test.describe("T2b shape-change", () => {
   // shape-signal-type-pair-link. The only parameter whose write resets an entire
   // OTHER node on the device — and, mirroring that, the only plan edit whose funnel
   // re-authors a second node's whole nodeParams record. Both halves are measured: the
-  // wire (SIGNAL_TYPE at two indices, the partner's own addresses re-sent) and the
-  // ledger (who wrote nodeParams[ch2]).
-  test("Signal Type STEREO writes both pair indices and re-authors the partner node", async ({ page }) => {
+  // wire (SIGNAL_TYPE once, at the primary's index — the unit sets the partner's link with
+  // that one write — and the partner's own addresses re-sent) and the ledger (who wrote
+  // nodeParams[ch2]).
+  test("Signal Type STEREO writes the primary's index once and re-authors the partner node", async ({ page }) => {
     expect(await hasProbe(page)).toBe(true);
     await goLive(page);
     await setLatency(page, { get: 1, set: 5 });
@@ -179,10 +180,10 @@ test.describe("T2b shape-change", () => {
     );
     console.log(`undo depth ${depthBefore.undo} → ${depthAfter.undo}`);
 
-    // Both indices of the pair carry the link — the plan key lives on the primary,
-    // the device address does not.
+    // The link goes out once, at the primary's index, where the plan key lives too: the
+    // unit links the whole pair from that one write, so the partner's index is not written.
     expect(byAddr.get(CH1_SIGNAL_TYPE)).toBe(1);
-    expect(byAddr.get(CH2_SIGNAL_TYPE)).toBe(1);
+    expect(byAddr.has(CH2_SIGNAL_TYPE)).toBe(false);
     // PAN / BAL is written at the PRIMARY index only: applyPairTransition set BAL as
     // part of the same funnel call, before markChanged.
     expect(byAddr.get(CH1_PAN_BAL)).toBe(1);
@@ -262,9 +263,9 @@ test.describe("T2b shape-change", () => {
     );
 
     // The whole bank of consequences reverts as one, and the revert is itself a device
-    // write at both indices.
+    // write, at the primary's index alone.
     expect(undoWrites.get(CH1_SIGNAL_TYPE)).toBe(0);
-    expect(undoWrites.get(CH2_SIGNAL_TYPE)).toBe(0);
+    expect(undoWrites.has(CH2_SIGNAL_TYPE)).toBe(false);
     expect(ch2After).toBe(ch2Before);
   });
 

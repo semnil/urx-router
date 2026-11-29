@@ -444,18 +444,24 @@ carries a one-line map of the same directories and points here.
       to the app's own write from a selection made on the panel. `main.ts` reads the selection at a Live-sync
       start, takes its notifies through the follow `intercept`, and writes it from `switchSide`
     - `device-write.ts` the one funnel every parameter write goes through (`sendCommands`, Live sync's
-      flush): a command the control package owns (`VdCommand.setting`, the input stage) is written with
+      flush): a command the control package owns (`VdCommand.setting`: the input stage and the basic
+      channel controls, "The basic channel controls: through the control package") is written with
       the package's `writeSetting` over the shell's transport after the page's own holds, its failure
       worded and marked as `vdSet`'s; every other goes out as `vdSet`. The self-test's write-back
-      goes through it too. `device-read.ts` is the read beside it: the readback, and the converge's
-      reading of a command's address (`readAddressOf`), read an input-stage setting from the unit with
-      the package's `readSetting`, its failure worded as `vdGet`'s, while the readback's overlays and a
-      settings file answer what they hold.
+      goes through it too, and a channel's name goes through `deviceWriteName` beside it (every other
+      name and preset as `vdSetStr`). `device-read.ts` is the read beside it: the readback, and the
+      converge's reading of a command's address (`readAddressOf`), read a package setting from the unit
+      with the package's `readSetting` (a channel's name with `deviceReadName`), its failure worded as
+      `vdGet`'s, while the readback's overlays and a settings file answer what they hold.
       `package-setting.ts` is the setting a command carries and the package's codec for the raw value
-      kept beside it, which a settings file's raw reading is decoded with
-    - `input-targets.ts` the control package's targets for the input stage: the numbered jack of a
-      MIC/LINE input node's side, and the source token of a digital input source node. The plan keeps the
-      values on those nodes; the package addresses them by jack and token
+      kept beside it, which a settings file's raw reading is decoded with: the package's own decoder, and
+      an encoder from the setting's rule checked against it
+    - `input-targets.ts` the control package's targets for the router's nodes: the numbered jack of a
+      MIC/LINE input node's side and the source token of a digital input source node, for the input stage,
+      and the channel number of a mixer channel node, for the channel controls. The plan keeps the values on
+      those nodes; the package addresses them by jack, token and channel number
+    - `name-clock.ts` one ordering for the names the unit announces and the names a read asks for, so Live
+      sync's capture can tell at an address which came last
     - `sends-target.ts` HOME's [Sends] destination, the destination the unit's side menu shows: the
       packed encode / decode (STEREO, FX 1, FX 2, MIX 1, MIX 2) and its read and write.
       `encodeSendsTarget` answers nothing for FX 2 above 96 kHz, a value the unit takes over the link
@@ -1246,6 +1252,47 @@ channel applies the input stage of the jack or source it reads. The plan keeps t
   writes, but a pass that selects the effect and releases it again leaves the engine held by nothing, and the
   release does not always turn slot 1 off. Writing it with nothing holding the engine is confirmed on the URX44V
   only, so the other models do not write it.
+
+### The basic channel controls: through the control package
+
+A channel's ON, fader, pan, polarity, colour, Rec Point, name and STEREO assignment, and a mono pair's Signal
+Type and PAN/BAL, are written and read through urx-device's control package (K35 "Channel identity and basic
+controls"), as the input stage is:
+
+- **Write.** Each of these commands carries its package setting (`VdCommand.setting`; a name's
+  `NameWrite.setting`), addressed by the channel number the package names a mixer channel node with (`channelOf`
+  in `input-targets.ts`), and goes out with the package's `writeSetting` (`device-write.ts`). The router bounds a
+  value first — a fader below its lowest level is -∞ and one above +10 dB is +10 dB, a pan is held to ±63, a Rec
+  Point or a PAN/BAL off the channel's menu takes the router's default, and a name loses the control characters the
+  package refuses (the C0 controls, tab, newline and carriage return included, DEL and the C1 controls) and is then
+  cut to the unit's eight characters with its trailing spaces dropped (`channelNameForUnit` in `plan.ts`) — and the
+  package decides the rest: a fader on its 0.01 dB grid and a
+  pan on whole steps, a tie rounding down. A mono pair's Signal Type is written once, at the pair's primary: that
+  one write links or unlinks the whole pair, the unit setting the partner's with it (measured on the URX44V's two
+  pairs and the URX22's; the URX44 is taken to behave as the URX44V). A bus's colour and name still go out as
+  `vdSet` and `vdSetStr`.
+- **Read.** The readback reads these with the package's `readSetting`, and decodes a settings file's raw and an
+  announced one with the package's codec (`device-read.ts`, `package-setting.ts`): a raw the package reads as an
+  invalid response — a value outside the setting's range, or a choice the channel does not offer — fails the read,
+  and the channel is one the read could not take (the board's "?"). A follow that cannot decode an announced value
+  leaves it to the channel's read. A name the unit holds as a preset reads as no name of the plan's own.
+- **A name the unit holds in another form.** The unit can hold a name this app does not send as it is — one with a
+  control character in it, longer than eight characters, ending in a blank, or a preset — and keeps a name exactly
+  as it was written, trailing blanks included. A read of the unit keeps every name it took as the unit held it, at
+  each of its addresses (a bus's name has two), beside the plan's bounded copy (`ReadbackResult.heldNames`; a preset
+  with its number). The self-test reads every node name before
+  the sweep at each of its own addresses — a bus's name has two, and a plan's read takes the first — and refuses
+  to sweep if one cannot be read; its restore compares each of those names exactly, blank ones included, puts back
+  one this app sends as it was, and counts any other as not put back rather than replacing it with the form this
+  app sends; a preset changed to another preset is not put back. Live sync keeps, at each name address, the unit's
+  value and the name the plan held for the node when that value was last confirmed — by the session's start, a read
+  that took names, a rename the unit announced, or its own write — and sends a name only once the plan's name has
+  been edited since, and only to the addresses whose value differs; the operator's rename (in the inspector, or an
+  undo or redo that moves a name) is told to it directly with the name it gave, and stays an edit until every address
+  holds it, whatever name that is, for as long as the plan holds it: a cleared name, or a rename the unit announces
+  or a read brings in its place, ends it. A name the unit holds in another form is the
+  unit's until then: a bus's two sides apart, a control character, a name longer than eight characters. A rename the
+  unit announces after a read asked for that name is kept over the read's answer, and one announced before it is not.
 
 ## Localization (i18n)
 

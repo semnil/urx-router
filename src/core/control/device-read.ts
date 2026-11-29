@@ -6,14 +6,14 @@
 import { OperationContext, readSetting } from "@urx/device-control/operations";
 import { packageTransport } from "../package-transport";
 import { writeErrorOf } from "./device-write";
-import type { InputSettingId, PackageSetting } from "./package-setting";
+import type { PackageSetting, PackageSettingId, PackageValue } from "./package-setting";
 
-/** `readSetting` for an input-stage setting held as data rather than spelled at the call. */
-const readInputSetting = readSetting as unknown as (
+/** `readSetting` for a setting held as data rather than spelled at the call. */
+const readHeldSetting = readSetting as unknown as (
   context: OperationContext,
-  id: InputSettingId,
+  id: PackageSettingId,
   target: PackageSetting["target"],
-) => Promise<{ value: number | boolean }>;
+) => Promise<{ value: PackageValue }>;
 
 /** Reads `setting` from the unit through the control package; `paramId`/`x`/`y` name it in a failure. */
 export async function deviceRead(
@@ -21,13 +21,53 @@ export async function deviceRead(
   paramId: number,
   x: number,
   y: number,
-): Promise<number | boolean> {
+): Promise<PackageValue> {
   const context = new OperationContext(packageTransport(), setting.model);
   try {
-    return (await readInputSetting(context, setting.id, setting.target)).value;
+    return (await readHeldSetting(context, setting.id, setting.target)).value;
   } catch (error) {
     throw writeErrorOf(error, `${paramId}:${x}:${y}`);
   } finally {
     context.finish();
   }
+}
+
+/** `readSetting` of a channel's name, whose value is its text or a preset's index. */
+const readHeldName = readSetting as unknown as (
+  context: OperationContext,
+  id: PackageSettingId,
+  target: PackageSetting["target"],
+) => Promise<{ value: { kind: "text"; text: string } | { kind: "preset"; presetIndex: string } }>;
+
+/** A channel's name the unit gives as one of its presets: the preset's index as the package reads it. */
+export interface PresetName {
+  readonly preset: string;
+}
+
+/** A name as the unit holds it: its text exactly, or the preset it names a channel with. */
+export type HeldNameValue = string | PresetName;
+
+/** Whether two names as the unit holds them are the same: the same text, or the same preset. */
+export const sameHeldName = (a: HeldNameValue, b: HeldNameValue): boolean =>
+  typeof a === "string" || typeof b === "string" ? a === b : a.preset === b.preset;
+
+/** Reads a channel's name from the unit through the control package as the unit holds it: its text,
+ *  or the preset it names the channel with; `param`/`y` name it in a failure. */
+export async function deviceReadHeldName(setting: PackageSetting, param: number, y: number): Promise<HeldNameValue> {
+  const context = new OperationContext(packageTransport(), setting.model);
+  try {
+    const { value } = await readHeldName(context, setting.id, setting.target);
+    return value.kind === "text" ? value.text : { preset: value.presetIndex };
+  } catch (error) {
+    throw writeErrorOf(error, `${param}:0:${y}`);
+  } finally {
+    context.finish();
+  }
+}
+
+/** Reads a channel's name from the unit through the control package: its text, or "" where the unit
+ *  names the channel with a preset (no name of the plan's own); `param`/`y` name it in a failure. */
+export async function deviceReadName(setting: PackageSetting, param: number, y: number): Promise<string> {
+  const held = await deviceReadHeldName(setting, param, y);
+  return typeof held === "string" ? held : "";
 }

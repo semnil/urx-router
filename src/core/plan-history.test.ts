@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { applyPatch, clonePlanState, diffPlans, invertPatch, patchTouch, PlanHistoryStack } from "./plan-history";
+import {
+  applyPatch,
+  clonePlanState,
+  diffPlans,
+  invertPatch,
+  nodeOfNameContest,
+  patchContestNames,
+  patchTouch,
+  PlanHistoryStack,
+} from "./plan-history";
 import { emptyPlan } from "./plan";
 import type { Plan } from "./plan";
 import { defaultPlan } from "../models/initial-state";
@@ -743,5 +752,36 @@ describe("PlanHistoryStack.takeBackRate", () => {
     history.takeBackRate(unitAt(plan, 44100));
     expect(history.record(plan)).toBeNull();
     expect(history.depth()).toEqual({ undo: 1, redo: 0 });
+  });
+});
+
+// The node a name's contest name names, for a caller that tells a rename apart from other keys.
+describe("nodeOfNameContest", () => {
+  it("names the node of a name's contest name and nothing else", () => {
+    expect(
+      nodeOfNameContest(
+        patchContestNames([
+          {
+            field: "nodeNames",
+            key: "bus.mix1",
+            before: { present: true, value: "A" },
+            after: { present: true, value: "B" },
+          },
+        ])[0]!,
+      ),
+    ).toBe("bus.mix1");
+    expect(
+      nodeOfNameContest(
+        patchContestNames([
+          {
+            field: "nodeColors",
+            key: "ch1",
+            before: { present: true, value: "#111" },
+            after: { present: true, value: "#222" },
+          },
+        ])[0]!,
+      ),
+    ).toBeUndefined();
+    expect(nodeOfNameContest("nodeNames")).toBeUndefined();
   });
 });

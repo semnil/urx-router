@@ -46,7 +46,7 @@ import {
   vdSetStr,
 } from "../platform";
 import type { ParamUpdate } from "../platform";
-import { deviceRead } from "./device-read";
+import { deviceRead, deviceReadHeldName, deviceReadName, type HeldNameValue } from "./device-read";
 import { deviceWrite } from "./device-write";
 import {
   auditUnverified,
@@ -54,6 +54,7 @@ import {
   eqOneKnob,
   inputEq,
   insertFxControl,
+  nameControl,
   planToCommands,
   selectableInputIds,
   UNVERIFIED_MAPPINGS,
@@ -72,6 +73,7 @@ import {
   PORT_REF_PARAM_IDS as PORT_REF_PARAMS,
   COMP_EQ_SSMCS,
   recPointOptionsFor,
+  REC_POINT_DEFAULT,
 } from "./params";
 import { D_GAIN_MIN_DB, hpfFreqLinkWritable, PORT_REF_NONE, VD_LEVEL_OFF } from "./vd";
 import { writeSettle } from "./settle";
@@ -87,6 +89,7 @@ import {
   PASSES,
   perturbedPlan,
   restoreSelfTest,
+  type PendingRestore,
   runSelfTest,
   stereoLinkedPass,
   summarizeVerdicts,
@@ -159,6 +162,8 @@ const INSERT_FX_SELECTORS: ReadonlySet<number> = new Set([
 function unwrittenAnswer(id: number): number {
   if (PORT_REF_PARAMS.has(id)) return PORT_REF_NONE;
   if (id === PARAMS.HPF_FREQ.id) return 800;
+  // A stereo channel's Rec Point is PRE EQ or PRE FADER on the unit; 0 is no stage there.
+  if (id === PARAMS.REC_POINT_STEREO.id) return REC_POINT_DEFAULT;
   return INSERT_FX_SELECTORS.has(id) ? denormalizeInsertFx(INSERT_FX_NONE) : 0;
 }
 
@@ -214,7 +219,9 @@ function installPairLinkingDevice(seed: Plan): Map<string, number> {
     PARAMS.SEND_LEVEL.id,
   ];
   const set = (id: number, x: number, y: number, v: number) => table.set(`${id}:${x}:${y}`, v);
-  const get = (id: number, x: number, y: number) => table.get(`${id}:${x}:${y}`) ?? 0;
+  // A stereo channel's Rec Point is PRE EQ or PRE FADER on the unit; 0 is no stage there.
+  const get = (id: number, x: number, y: number) =>
+    table.get(`${id}:${x}:${y}`) ?? (id === PARAMS.REC_POINT_STEREO.id ? REC_POINT_DEFAULT : 0);
   vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
     const partner = partnerY.get(y);
     const linked = partner !== undefined && get(PARAMS.SIGNAL_TYPE.id, 0, y) === 1;
@@ -1121,6 +1128,182 @@ describe("runSelfTest", () => {
     expect(table.size).toBeGreaterThan(0);
     expect(strings.get("91:1")).toBe("0024");
     expect(report.restored).toBe(true);
+  });
+
+  // The restore puts back the names the unit held, not the form this app sends: a channel's goes
+  // without the control characters the package refuses, so a name holding one was replaced with
+  // its stripped form — on a name nothing in the run had moved — under a verdict that said the
+  // unit was restored.
+  // `start` is what the unit holds when the run begins, `moved` what linking a pair leaves there; a
+  // `{ preset }` is a channel the unit names with a preset, which only the package's read can tell.
+  function heldNamesFixture(start: Record<string, HeldNameValue>, moved: Record<string, HeldNameValue> = {}) {
+    installMockDevice(populatedPlan());
+    const at = (id: string): string => {
+      const nc = nameControl(model, id)!;
+      return `${nc.param}:${nc.instances[0]}`;
+    };
+    const strings = new Map<string, HeldNameValue>(Object.entries(start).map(([id, name]) => [at(id), name]));
+    const nameWrites: string[] = [];
+    vi.mocked(vdGetStr).mockImplementation((id, _x, y) => {
+      const name = strings.get(`${id}:${y}`);
+      return Promise.resolve(typeof name === "string" ? name : "");
+    });
+    vi.mocked(deviceReadHeldName).mockImplementation((_setting, id, y) => {
+      const k = `${id}:${y}`;
+      return Promise.resolve(strings.has(k) ? strings.get(k)! : "");
+    });
+    vi.mocked(vdSetStr).mockImplementation((id, _x, y, v) => {
+      nameWrites.push(`${id}:${y}=${JSON.stringify(v)}`);
+      strings.set(`${id}:${y}`, v);
+      return Promise.resolve();
+    });
+    const inner = vi.mocked(vdSet).getMockImplementation()!;
+    vi.mocked(vdSet).mockImplementation(async (id, x, y, v) => {
+      await inner(id, x, y, v);
+      if (id === PARAMS.SIGNAL_TYPE.id && v === 1)
+        for (const [node, name] of Object.entries(moved)) strings.set(at(node), name);
+    });
+    return { strings, nameWrites, at };
+  }
+  const CONTROL_CHAR_START = { ch1: "A\tB", ch3: "Vox" };
+  const restoreLine = (at: string, held: string): string =>
+    `restore ${at.replace(":", ":0:")}: still differs from ${held}, which this app cannot send`;
+
+  it("leaves a held name nothing moved as the unit holds it", async () => {
+    const { strings, nameWrites, at } = heldNamesFixture(CONTROL_CHAR_START);
+
+    const report = await runSelfTest(model, 0);
+
+    expect(nameWrites).toEqual([]);
+    expect(strings.get(at("ch1"))).toBe("A\tB");
+    expect(report.restored).toBe(true);
+  });
+
+  // Every read of a mixer channel's name in the run goes through the control package — the
+  // second read of the side a strip does not use included, which read it as a raw string.
+  it("reads every channel name through the control package, the unused side's included", async () => {
+    const { at } = heldNamesFixture(CONTROL_CHAR_START);
+    const before = [deviceReadName, deviceReadHeldName].map((f) => vi.mocked(f).mock.calls.length);
+
+    await runSelfTest(model, 0);
+
+    const [param, y] = at("ch1").split(":").map(Number);
+    const here = ([, id, yy]: readonly unknown[]): boolean => id === param && yy === y;
+    const [asText, asHeld] = [deviceReadName, deviceReadHeldName].map(
+      (f, i) => vi.mocked(f).mock.calls.slice(before[i]).filter(here).length,
+    );
+    // The capture, the unused side's read and the restore's two comparisons read it as the unit
+    // holds it.
+    expect(asHeld).toBeGreaterThanOrEqual(4);
+    // The fake's held read answers on its own; its text read is the one that goes through the raw
+    // string read. Any other raw read of the address is one around the package.
+    const raw = vi.mocked(vdGetStr).mock.calls.filter(([id, , yy]) => id === param && yy === y).length;
+    expect(raw).toBe(asText);
+  });
+
+  it("puts back a moved name as it was held, and counts one it cannot send as not put back", async () => {
+    const { strings, nameWrites, at } = heldNamesFixture(CONTROL_CHAR_START, { ch1: "moved", ch3: "moved" });
+
+    const report = await runSelfTest(model, 0);
+
+    // Premise: the sweep moved both.
+    expect(vi.mocked(vdSet).mock.calls.some(([id, , , v]) => id === PARAMS.SIGNAL_TYPE.id && v === 1)).toBe(true);
+    // The one this app can send as it was goes back; the one it cannot is not replaced with another.
+    expect(strings.get(at("ch3"))).toBe("Vox");
+    expect(nameWrites).toEqual([`${at("ch3")}="Vox"`]);
+    expect(strings.get(at("ch1"))).toBe("moved");
+    expect(report.restored).toBe(false);
+    expect(report.errors).toContain(restoreLine(at("ch1"), '"A\\tB"'));
+  });
+
+  // Every name the capture read is compared, the blank ones included — the plan holds those as no
+  // name, so a comparison built from the plan left them out — and exactly: a blank or a tab that
+  // went is a difference, since the unit keeps a name as written. Only a name this app sends as it
+  // was goes back; a preset is none.
+  it("compares every name the capture read exactly, blank and preset ones included", async () => {
+    const { strings, nameWrites, at } = heldNamesFixture(
+      { ch1: "", ch2: "   ", ch3: "        X", ch4: "Vox\t", ch_5_6: { preset: "3" }, ch_7_8: { preset: "5" } },
+      { ch1: "Moved", ch2: "Moved", ch3: "Moved", ch4: "Vox", ch_5_6: "Moved", ch_7_8: { preset: "6" } },
+    );
+
+    const report = await runSelfTest(model, 0);
+
+    expect(nameWrites).toEqual([`${at("ch1")}=""`]);
+    expect(strings.get(at("ch1"))).toBe("");
+    expect(report.restored).toBe(false);
+    for (const [id, held] of [
+      ["ch2", '"   "'],
+      ["ch3", '"        X"'],
+      ["ch4", '"Vox\\t"'],
+      ["ch_5_6", "the unit's preset name 3"],
+      ["ch_7_8", "the unit's preset name 5"],
+    ] as const)
+      expect(report.errors, id).toContain(restoreLine(at(id), held));
+  });
+
+  // A bus's name has two addresses; the capture reads the first. The restore compares each with
+  // what that address held before the sweep, so a right side the run never moved is left alone
+  // rather than given the left side's name.
+  it("leaves alone a bus's right-side name the run did not move", async () => {
+    const { strings, nameWrites } = heldNamesFixture({});
+    const r = (node: string): string => {
+      const nc = nameControl(model, node)!;
+      return `${nc.param}:${nc.instances[1]}`;
+    };
+    strings.set(r("bus.mix1"), "MixR");
+    strings.set(r("bus.stream"), "StreamR");
+
+    const report = await runSelfTest(model, 0);
+
+    expect(nameWrites).toEqual([]);
+    expect(strings.get(r("bus.mix1"))).toBe("MixR");
+    expect(strings.get(r("bus.stream"))).toBe("StreamR");
+    expect(report.restored).toBe(true);
+  });
+
+  it("refuses to sweep when a name it would put back cannot be read first", async () => {
+    const { at } = heldNamesFixture(CONTROL_CHAR_START);
+    const real = vi.mocked(vdGetStr).getMockImplementation()!;
+    const nc = nameControl(model, "bus.mix1")!;
+    let reads = 0;
+    vi.mocked(vdGetStr).mockImplementation((id, x, y) =>
+      // The capture's read of the right side passes; every read of it after that fails.
+      id === nc.param && y === nc.instances[1] && ++reads >= 2 ? Promise.reject(new Error("timeout")) : real(id, x, y),
+    );
+
+    const report = await runSelfTest(model, 0);
+
+    expect(at("ch1")).toBeDefined();
+    expect(report.refusal).toBe("unreadable");
+    expect(report.errors).toContain(`start name read name ${nc.param}:${nc.instances[1]}: timeout`);
+    expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
+  });
+
+  // A restore taken after the run — an interrupted one's — puts back the same names: what the
+  // capture held travels with what the restore needs.
+  it("puts back the held names in a restore taken after the run", async () => {
+    const { strings, nameWrites, at } = heldNamesFixture(CONTROL_CHAR_START);
+    const kept: PendingRestore = {
+      model: model.id,
+      original: { ...populatedPlan(), nodeNames: { ch1: "A\tB", ch3: "Vox" } },
+      captured: new Map(),
+      unrestorable: new Map(),
+      writeBack: new Map(),
+      preSweep: new Map(),
+      heldNames: [
+        { node: "ch1", y: 0, held: "A\tB" },
+        { node: "ch3", y: 2, held: "Vox" },
+      ],
+    };
+    strings.set(at("ch1"), "moved");
+    strings.set(at("ch3"), "moved");
+
+    const restore = await restoreSelfTest(model, kept, 0);
+
+    expect(nameWrites).toEqual([`${at("ch3")}="Vox"`]);
+    expect(strings.get(at("ch1"))).toBe("moved");
+    expect(restore.restored).toBe(false);
+    expect(restore.errors).toContain(restoreLine(at("ch1"), '"A\\tB"'));
   });
 
   // Two presets the sweep moved (CH1's and CH2's), with the restore's writes recorded in order.
