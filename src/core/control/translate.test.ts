@@ -478,11 +478,9 @@ describe("planToCommands", () => {
     const st = cmds.find((c) => c.name === "STEREO_MASTER_BAL");
     expect(st!.vdValue).toBe(-20);
     expect(uri(st!)).toBe("/vd/parameters/583:0:0?operation=value");
+    expect(st!.setting).toEqual({ model: "URX44V", id: "bus.balance", target: { bus: "stereo" } });
     const mix = cmds.filter((c) => c.name === "OUT_MASTER_BAL");
-    expect(mix.map((c) => `${uri(c)}=${c.vdValue}`)).toEqual([
-      "/vd/parameters/676:0:0?operation=value=30",
-      "/vd/parameters/676:0:1?operation=value=30",
-    ]);
+    expect(mix.map((c) => `${uri(c)}=${c.vdValue}`)).toEqual(["/vd/parameters/676:0:0?operation=value=30"]);
   });
 
   it("emits the MIX → STEREO TO ST switch at the MIX L instance", () => {
@@ -525,10 +523,11 @@ describe("planToCommands", () => {
         .map((c) => `${c.paramId}:${c.y}`);
     const into = (mix: "bus.mix1" | "bus.mix2"): string[] =>
       ["ch1", "ch_5_6", "bus.fx1"].flatMap((src) => {
+        // Each send pan goes out once, at the send's L slot.
         const sc = sendControl(model, src, mix)!;
-        return sc.pan.map((p) => `${p}:${sc.y}`);
+        return [`${sc.pan[0]}:${sc.y}`];
       });
-    expect(into("bus.mix1").length).toBe(6);
+    expect(into("bus.mix1").length).toBe(3);
     for (const a of into("bus.mix1")) expect(sendPans()).not.toContain(a);
     for (const a of into("bus.mix2")) expect(sendPans()).toContain(a);
     // The same plan with the link off writes them: the gate is the switch, not the route.
@@ -557,7 +556,8 @@ describe("planToCommands", () => {
     ]) {
       const types = indices(["BUS_TYPE"], ys);
       const links = indices(["PAN_LINK"], ys);
-      expect(types).toHaveLength(2);
+      // Once each, at the MIX's L instance: the unit moves the R one with BUS Type.
+      expect(types).toHaveLength(1);
       expect(links).toHaveLength(1);
       expect(Math.max(...types)).toBeLessThan(links[0]);
       expect(links[0]).toBeLessThan(Math.min(...pans));
@@ -623,7 +623,7 @@ describe("planToCommands", () => {
     expect(planToNameWrites(model, plan).filter((w) => w.param === 91)).toEqual([]);
   });
 
-  it("emits a mono CH → MIX send on both L/R instances with tap", () => {
+  it("emits a mono CH → MIX send once, at its L slot, with its tap", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
     // CH → MIX is a fixed (always-wired) send; set its params on the seeded wire.
@@ -633,17 +633,18 @@ describe("planToCommands", () => {
     // The send param ids are shared across channels (y selects ch1 = y0), so scope
     // to y0 to isolate ch1 from the other channels' also-seeded MIX1 sends.
     const lvl = cmds.filter((c) => c.name === "SEND_LEVEL" && c.y === 0 && [146, 152].includes(c.paramId));
-    // MIX1 mono = base 146: level at 146 and 152 (L/R), both 5 dB = 500.
-    expect(lvl.map((c) => uri(c))).toEqual([
-      "/vd/parameters/146:0:0?operation=value",
-      "/vd/parameters/152:0:0?operation=value",
-    ]);
-    expect(lvl.every((c) => c.vdValue === 500)).toBe(true);
-    // This send's ON params (base 146 → 148 / 154 at ch1's y0) are on; the param
-    // id is the send type and y selects the channel, so scope to y0.
+    // MIX1 mono = base 146: level at 146 alone, 5 dB = 500, through the control package; the unit
+    // moves the R slot (152) with it.
+    expect(lvl.map((c) => [uri(c), c.vdValue])).toEqual([["/vd/parameters/146:0:0?operation=value", 500]]);
+    expect(lvl[0]!.setting).toEqual({
+      model: "URX44V",
+      id: "send.level",
+      target: { source: "channel-1", destination: "mix-1" },
+    });
+    // This send's ON param (base 146 → 148 at ch1's y0) is on; the param id is the send type and y
+    // selects the channel, so scope to y0.
     const on = cmds.filter((c) => c.name === "SEND_ON" && c.y === 0 && [148, 154].includes(c.paramId));
-    expect(on).toHaveLength(2);
-    expect(on.every((c) => c.vdValue === 1)).toBe(true);
+    expect(on.map((c) => [c.paramId, c.vdValue])).toEqual([[148, 1]]);
     const tap = cmds.find((c) => c.name === "SEND_TAP");
     // PRE = 1, single param at base+5 = 151.
     expect(tap!.vdValue).toBe(1);
@@ -660,11 +661,10 @@ describe("planToCommands", () => {
     const cmds = planToCommands(model, plan).filter(
       (c) => c.name === "SEND_LEVEL" && c.y === 0 && [285, 291].includes(c.paramId),
     );
-    // Stereo MIX2 = base 273 + 12 = 285: level at 285 and 291, stereo index y0.
-    expect(cmds.map((c) => uri(c))).toEqual([
-      "/vd/parameters/285:0:0?operation=value",
-      "/vd/parameters/291:0:0?operation=value",
-    ]);
+    // Stereo MIX2 = base 273 + 12 = 285: level at 285 alone (the unit moves 291 with it), stereo
+    // index y0, named by the channel's first number.
+    expect(cmds.map((c) => uri(c))).toEqual(["/vd/parameters/285:0:0?operation=value"]);
+    expect(cmds[0]!.setting?.target).toEqual({ source: "channel-5", destination: "mix-2" });
   });
 
   it("emits a CH → FX send as a single mono level/on, no pan, and no tap (read-only)", () => {
@@ -691,7 +691,7 @@ describe("planToCommands", () => {
     expect(cmds.some((c) => c.name === "SEND_PAN" && [195, 197].includes(c.paramId))).toBe(false);
   });
 
-  it("emits an FX channel → MIX send on both linked L/R slots with a single tap", () => {
+  it("emits an FX channel → MIX send once, at its L slot, with a single tap", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
     // FX1 → MIX1 is a fixed (always-wired) send; set its params on the seeded wire.
@@ -701,15 +701,14 @@ describe("planToCommands", () => {
     const conn = plan.connections.find((c) => c.from === "bus.fx1:out" && c.to === "bus.mix1:in")!;
     conn.params = { level: -22.4, pan: -11, tap: "pre", on: true };
     const cmds = planToCommands(model, plan);
+    // Once, at the L slot, through the control package: the unit moves the R slot with it.
     const lvl = cmds.filter((c) => c.name === "SEND_LEVEL" && c.y === 0 && [343, 348].includes(c.paramId));
-    expect(lvl).toHaveLength(2);
-    expect(lvl.every((c) => c.vdValue === -2240)).toBe(true);
+    expect(lvl.map((c) => [c.paramId, c.vdValue, c.setting?.id])).toEqual([[343, -2240, "send.level"]]);
+    expect(lvl[0]!.setting?.target).toEqual({ source: "fx-1", destination: "mix-1" });
     const bal = cmds.filter((c) => c.name === "SEND_PAN" && c.y === 0 && [344, 349].includes(c.paramId));
-    expect(bal).toHaveLength(2);
-    expect(bal.every((c) => c.vdValue === -11)).toBe(true);
-    expect(
-      cmds.filter((c) => c.name === "SEND_ON" && c.y === 0 && [345, 350].includes(c.paramId) && c.vdValue === 1),
-    ).toHaveLength(2);
+    expect(bal.map((c) => [c.paramId, c.vdValue])).toEqual([[344, -11]]);
+    const on = cmds.filter((c) => c.name === "SEND_ON" && c.y === 0 && [345, 350].includes(c.paramId));
+    expect(on.map((c) => [c.paramId, c.vdValue])).toEqual([[345, 1]]);
     // Tap is written once on the L slot (342); the device links the R slot.
     const tap = cmds.filter((c) => c.name === "SEND_TAP" && c.y === 0 && [342, 347].includes(c.paramId));
     expect(tap).toHaveLength(1);
@@ -725,8 +724,7 @@ describe("planToCommands", () => {
     const cmds = planToCommands(model, plan);
     // FX1 → MIX1 ON params 345 / 350 at y0 are off; the wire stays (fixed).
     const on = cmds.filter((c) => c.name === "SEND_ON" && c.y === 0 && [345, 350].includes(c.paramId));
-    expect(on).toHaveLength(2);
-    expect(on.every((c) => c.vdValue === 0)).toBe(true);
+    expect(on.map((c) => [c.paramId, c.vdValue])).toEqual([[345, 0]]);
   });
 
   it("emits the FX channel → STEREO main path as FX_CHANNEL_FADER / BAL", () => {
@@ -1128,17 +1126,15 @@ describe("planToCommands", () => {
     expect(uri(fader[0])).toBe("/vd/parameters/581:0:0?operation=value");
   });
 
-  it("emits the MIX output fader on both L/R instances", () => {
+  it("emits the MIX output fader once, at its L instance, through the control package", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
     plan.nodeParams["bus.mix2"] = { level: 1.2 };
     const cmds = planToCommands(model, plan).filter((c) => c.name === "OUT_FADER");
-    // MIX2 = param 674 at y2 and y3 (linked), 1.2 dB = 120.
-    expect(cmds.map((c) => uri(c))).toEqual([
-      "/vd/parameters/674:0:2?operation=value",
-      "/vd/parameters/674:0:3?operation=value",
+    // MIX2 = param 674 at y2; the unit moves y3 with it. 1.2 dB = 120.
+    expect(cmds.map((c) => [uri(c), c.vdValue, c.setting])).toEqual([
+      ["/vd/parameters/674:0:2?operation=value", 120, { model: "URX44V", id: "bus.fader", target: { bus: "mix-2" } }],
     ]);
-    expect(cmds.every((c) => c.vdValue === 120)).toBe(true);
   });
 
   it("emits MONITOR_LEVEL for the monitor buses", () => {
@@ -1700,7 +1696,7 @@ describe("CH SETTING color", () => {
     expect(stereo[0]).toMatchObject({ paramId: 496, y: 0, vdValue: 6 });
   });
 
-  it("emits FX color on a single slot (335) and STREAMING on its L/R pair (704)", () => {
+  it("emits FX color on a single slot (335) and STREAMING once, at its L instance (704)", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
     plan.nodeColors["bus.fx1"] = COLOR_PALETTE[2].hex; // Yellow = 2
@@ -1712,9 +1708,9 @@ describe("CH SETTING color", () => {
       expect.objectContaining({ paramId: 335, y: 0, vdValue: 2 }),
       expect.objectContaining({ paramId: 335, y: 1, vdValue: 3 }),
     ]);
+    // STREAMING once, at its L instance, through the control package: the unit moves the R one.
     const stream = cmds.filter((c) => c.name === "STREAM_COLOR");
-    expect(stream.map((c) => c.y)).toEqual([0, 1]);
-    expect(stream.every((c) => c.paramId === 704 && c.vdValue === 1)).toBe(true);
+    expect(stream.map((c) => [c.paramId, c.y, c.vdValue, c.setting?.id])).toEqual([[704, 0, 1, "bus.color"]]);
   });
 
   // The unit's Off is palette index 10 on every colour param: written as itself, never left to
@@ -1765,7 +1761,7 @@ describe("CH SETTING name", () => {
     expect(nameControl(model, "bus.osc")).toBeNull();
   });
 
-  it("emits a name write per linked instance, only for named nodes", () => {
+  it("emits a name write per instance the router writes, only for named nodes", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
     plan.nodeNames.ch1 = "Vox";
@@ -1780,21 +1776,31 @@ describe("CH SETTING name", () => {
         node: "ch1",
         setting: { model: "URX44V", id: "channel.name", target: { channel: 1 } },
       },
-      { param: 702, y: 0, value: "Live", node: "bus.stream" },
-      { param: 702, y: 1, value: "Live", node: "bus.stream" },
+      // Once, at STREAMING's L instance, through the control package: the unit moves the R one.
+      {
+        param: 702,
+        y: 0,
+        value: "Live",
+        node: "bus.stream",
+        setting: { model: "URX44V", id: "bus.name", target: { bus: "stream" } },
+      },
     ]);
   });
 
   // The control package refuses a control character in a channel's name, so the router drops them
   // first and cuts what is left; a bus's name, which goes out on the string path, keeps them.
-  it("sends a channel's name without the control characters the package refuses, then cut", () => {
+  it("sends a name without the control characters the package refuses, then cut", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
     plan.nodeNames.ch1 = "Vo\tcal\u007f \u0085Lead";
     plan.nodeNames["bus.mix1"] = "Mix\tA";
     const writes = planToNameWrites(model, plan);
     expect(writes.find((w) => w.node === "ch1")?.value).toBe("Vocal Le");
-    expect(writes.find((w) => w.node === "bus.mix1")?.value).toBe("Mix\tA");
+    // Every bus name loses them too, a MIX's written by the router at both instances included.
+    expect(writes.filter((w) => w.node === "bus.mix1").map((w) => [w.y, w.value, w.setting])).toEqual([
+      [0, "MixA", undefined],
+      [1, "MixA", undefined],
+    ]);
   });
 
   it("does not write names for unnamed or non-nameable nodes", () => {

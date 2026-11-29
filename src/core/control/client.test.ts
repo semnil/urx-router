@@ -577,6 +577,8 @@ describe("sendConverging", () => {
         table.set(chPan, v);
         for (const s of sendPans) table.set(s, v);
       }
+      // A send pan written at its L slot moves the R slot on the unit, linked or not.
+      if (k === sendPans[0]) table.set(sendPans[1]!, v);
       if (k === chPan || (linked && sendPans.includes(k))) chPanTrail.push(table.get(chPan)!);
     });
     return { table, chPan, sendPans, chPanTrail };

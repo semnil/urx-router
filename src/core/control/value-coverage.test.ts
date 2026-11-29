@@ -360,12 +360,12 @@ describe("Rec Point / BUS Type / OSC Burst round-trip", () => {
     }
   });
 
-  it("BUS Type — VARI / FIXED write both MIX L/R instances and round-trip (param 587)", async () => {
+  it("BUS Type — VARI / FIXED write once, at the MIX's L instance, and round-trip (param 587)", async () => {
     for (const opt of BUS_TYPE_OPTIONS) {
       const plan = base();
       plan.nodeParams["bus.mix1"] = { busType: opt.value };
       const cmds = planToCommands(model, plan).filter((c) => c.name === "BUS_TYPE");
-      expect(cmds.map((c) => c.y).sort()).toEqual([0, 1]);
+      expect(cmds.map((c) => c.y)).toEqual([0]);
       expect(cmds.every((c) => c.vdValue === opt.value)).toBe(true);
       const back = await roundTrip(plan);
       expect(back.nodeParams["bus.mix1"]?.busType).toBe(opt.value);

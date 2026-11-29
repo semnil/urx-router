@@ -57,7 +57,7 @@ export async function readThroughVdGet(
       platform.vdGetStr(paramId, 0, y),
     ),
     deviceReadText: vi.fn(async (setting: Setting, paramId: number, y: number) =>
-      setting.id === "channel.name"
+      setting.id === "channel.name" || setting.id === "bus.name"
         ? platform.vdGetStr(paramId, 0, y)
         : textOfSetting(setting, await read(setting, paramId, 0, y)),
     ),
