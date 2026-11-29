@@ -242,6 +242,8 @@ Reason codes:
      (`[insertFxPair] ch1 / ch2: <keys>`). Give both members the same `insertFx`,
      `insertFxOn` and `insertFxParams`, or leave all three out on both — an effect
      on one member alone disagrees, since the other is filled with No Effect.
+     Engine values are compared as the unit takes them: a compander's are written
+     on their step, so two values that reach the unit as one agree.
    - `insertFxLayout` — two nodes select effects that lay one device-wide slot out
      differently: two different guitar amps on two MONO IN channels, or a compander
      beside the Multi-Band Compressor on the outputs; the row names each node and

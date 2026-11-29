@@ -1006,6 +1006,62 @@ describe.skipIf(!python)("plan_tool.py (CPython) agrees with the app's loader", 
     }
   }
 
+  // A pair's engine values compared as the unit takes them. The control package plans a compander's on its write
+  // step, a tie going to the lower one (`viaPackageRaw` in translate.ts), so a value and one up to a half step above
+  // it, or less than a half step below it, reach the unit as one and the pair agrees; one raw further either way is
+  // the next step, and the pair disagrees. Over every model, each of its linked pairs, both companders and every slot
+  // the bundled data gives a step, the app and the tool answer each document alike.
+  {
+    const DATA = JSON.parse(readFileSync(join(ROOT, ".claude/skills/urx-routing-planner/scripts/models.json"), "utf8"));
+    for (const modelId of MODEL_IDS) {
+      for (const [primary, partner] of getModel(modelId).channelPairs) {
+        for (const selector of [1793, 1794]) {
+          it(`agrees about ${modelId} ${primary}/${partner} ${selector} values within and past a half write step`, () => {
+            const stepped = DATA[modelId].insertFxParamSpace[String(selector)].slots.filter(
+              (s) => s.step !== undefined,
+            );
+            expect(stepped.length, "the companders' slots carry steps").toBeGreaterThan(0);
+            for (const s of stepped) {
+              // On the grid, with a whole step inside the range on either side.
+              const base = s.rawMin + s.step;
+              const half = s.step >> 1;
+              for (const [other, same] of [
+                [base, true],
+                [base + half, true],
+                [base + half + 1, false],
+                [base - half + 1, true],
+                [base - half, false],
+              ]) {
+                const plan = {
+                  format: "urx-router-plan",
+                  version: 3,
+                  modelId,
+                  connections: [],
+                  nodeParams: {
+                    [primary]: {
+                      stereoLink: true,
+                      insertFx: selector,
+                      insertFxParams: { [`compander:${s.slot}`]: base },
+                    },
+                    [partner]: { insertFx: selector, insertFxParams: { [`compander:${s.slot}`]: other } },
+                  },
+                };
+                const file = join(dir, "plan.json");
+                writeFileSync(file, JSON.stringify(plan));
+                const r = runTool("validate", file);
+                const loaded = deserialize(JSON.stringify(plan));
+                expect(loaded).not.toBeNull();
+                const at = `slot ${s.slot}: ${base} / ${other}`;
+                expect(insertFxPairProblems(getModel(modelId), loaded).length === 0, `the app, ${at}`).toBe(same);
+                expect(r.status === 0, `the tool, ${at}\n${r.stdout}`).toBe(same);
+              }
+            }
+          });
+        }
+      }
+    }
+  }
+
   // `insertFxParams` that is not a map at all, partitioned over the JSON types it could be.
   // The loader drops the whole field, and the author has to be told at THAT path — reporting
   // its slots says nothing about a document whose map was a string, and an array reaches the

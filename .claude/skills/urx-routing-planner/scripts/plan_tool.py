@@ -1055,6 +1055,16 @@ def insert_fx_pair_params(node_params, node_id, selector, param_space):
             return None
         return min(max(js_round(value), spec.get("rawMin")), spec.get("rawMax"))
 
+    def written(raw, spec):
+        # The raw the unit takes for a sent one: the control package plans an engine value on
+        # its write step, the nearest multiple of `step` with a tie going to the lower one
+        # (`viaPackageRaw`), where the bundled data gives the slot one.
+        step = spec.get("step")
+        if raw is None or not isinstance(step, int) or step <= 1:
+            return raw
+        steps, rest = divmod(raw, step)
+        return step * (steps + (1 if rest * 2 > step else 0))
+
     driven = set()
     gate_spec = space.get("driven")
     if isinstance(gate_spec, dict):
@@ -1079,7 +1089,7 @@ def insert_fx_pair_params(node_params, node_id, selector, param_space):
             value = spec.get("def")
         # `Number.isFinite` in the app, which a boolean is not — and `is_number` already
         # draws that line for the same reason, so it is asked rather than re-stated.
-        raw = sent(value, spec)
+        raw = written(sent(value, spec), spec)
         if raw is None:
             continue
         name = "INSERT_FX_DRIVER" if spec.get("driver") else "INSERT_FX_EFFECT"

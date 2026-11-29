@@ -321,7 +321,10 @@ or inside a group — is written `true` / `false`: a number there loads converte
   Signal Type is stereo"), and the pair holds one effect between its two channels.
   The unit keeps ONE selector, one bypass and one engine for such a pair, so
   **`insertFx`, `insertFxOn` and `insertFxParams` must all three match across the two
-  members** — author them on both or on neither. Omitting one side is not "on
+  members** — author them on both or on neither. The engine values match as the unit takes
+  them: a compander's are written on their step (the nearest step, a tie going to the lower
+  one; the slot's `step` in `models.json`), so two values that reach the unit
+  as one match. Omitting one side is not "on
   neither": the app compares the pair as the fill leaves it, which gives the absent
   member the factory value (No Effect), so the two members disagree. A pair that
   disagrees describes no state the unit can be in, so the app REFUSES the document —
