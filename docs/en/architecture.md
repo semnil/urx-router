@@ -1321,7 +1321,8 @@ Spot preset, and a stereo channel's ducker — is written and read through the c
   a dB, an input gain between whole dB — is the plan's own value in a plan read off that unit, which the package
   would send on its step. The command carries the value exactly beside the one it sends (`VdCommand.exact`), and
   Live sync, Write to device and Compare with device take the unit as holding what the plan asks when it holds
-  either (`heldAsAsked` in `translate.ts`; Live sync records the unit's value exactly, `heldRawOf`): left as it
+  either (`heldAsAsked` in `translate.ts`; Live sync records the unit's value exactly, `heldRawOf`, and after a
+  converge what its reads found there, `ConfirmLedger.held`): left as it
   is, nothing goes out there; edited, the step the operator chose goes out, the step the package rounds the
   unit's value to included.
 - **Self-test.** A unit holding a processing value between the package's steps makes the run decline before its

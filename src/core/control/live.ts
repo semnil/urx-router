@@ -937,8 +937,12 @@ export class LiveSync {
       unread,
       readNames = true,
       read,
+      found,
     }: {
       unread?: ReadonlySet<number>;
+      /** What a converge's reads found the unit holding where the plan's value has two forms
+       *  (`ConfirmLedger.held`): the view, the converge's own copy, says only the plan's. */
+      found?: ReadonlyMap<number, number>;
       /** The names the read took as the unit held them, by address, before the plan's bound cut or
        *  trimmed them, and the name ordering's tick when it asked for each. */
       read?: NamesRead;
@@ -995,6 +999,7 @@ export class LiveSync {
       const known = !covered(c.node) ? prior?.get(k) : device ? viewed && heldRawOf(viewed) : c.vdValue;
       if (known !== undefined) this.snapshot.set(k, known);
     }
+    for (const [k, v] of found ?? []) if (this.snapshot.has(k)) this.snapshot.set(k, v);
     for (const [k, v] of kept) if (v !== undefined && this.snapshot.has(k)) this.snapshot.set(k, v);
     this.rebuildFollowSet(model, plan, scope, commands);
     // A node's name as the unit holds it: what the read took, which is not always the form this app
@@ -1724,6 +1729,7 @@ export class LiveSync {
         }
         this.capture(converged, since, undefined, {
           unread: new Set([...ownOns, ...unsentHeads.keys()]),
+          found: r.ledger.held,
           // The converge reads no name: what the name loop sent is already in the record.
           readNames: false,
         });

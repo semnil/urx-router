@@ -153,6 +153,57 @@ describe("LiveSync on a unit holding a value between the package's steps", () =>
     }
   }
 
+  // After a converge, as after a read: the converge's reads say which of the two forms the unit
+  // holds, which the copy it sent from does not. A unit that already holds the step chosen next
+  // takes no write; one still holding the plan's value between the steps takes the step.
+  for (const [key, name] of [
+    ["threshold", "DUCKER_THRESHOLD"],
+    ["range", "DUCKER_RANGE"],
+  ] as const) {
+    it.each([
+      [-40.5, [-4100]],
+      [-39, []],
+      [-41, []],
+    ])(
+      `${key} held at -40.5 in the plan and %d on the unit, set to -41 after a converge, sends %j`,
+      async (start, sent) => {
+        const plan = basePlan();
+        const at = (v: number): void => {
+          plan.nodeParams[ducker.id] = {
+            ...plan.nodeParams[ducker.id],
+            ducker: { ...plan.nodeParams[ducker.id]?.ducker, [key]: v },
+          };
+        };
+        at(-40.5);
+        const cmd = planToCommands(model, plan).find((c) => c.name === name && c.node === ducker.id)!;
+        // A unit that keeps what it is sent, holding the plan but at `start` on the ducker.
+        const addr = (id: number, x: number, y: number): string => `${id}:${x}:${y}`;
+        const table = new Map(planToCommands(model, plan).map((c) => [addr(c.paramId, c.x, c.y), c.vdValue]));
+        table.set(addr(cmd.paramId, cmd.x, cmd.y), Math.round(start * 100));
+        vi.mocked(vdSet).mockImplementation((id, x, y, v) => (table.set(addr(id, x, y), v), Promise.resolve()));
+        vi.mocked(vdGet).mockImplementation((id, x, y) =>
+          Promise.resolve(table.get(addr(id, x, y)) ?? unwrittenRaw(id)),
+        );
+        const live = liveFor(plan);
+        live.begin();
+        setCh1CompEqType(plan, 1);
+        live.schedule();
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+        await vi.advanceTimersByTimeAsync(CONVERGE_TO_CAP_MS);
+        vi.mocked(vdSet).mockClear();
+        at(-41);
+        live.schedule();
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+        const writes = vi
+          .mocked(vdSet)
+          .mock.calls.filter(([id, x, y]) => id === cmd.paramId && x === cmd.x && y === cmd.y);
+        expect(writes.map((w) => w[3])).toEqual(sent);
+        expect(table.get(addr(cmd.paramId, cmd.x, cmd.y))).toBe(-4100);
+        live.end();
+      },
+    );
+  }
+
   it("sends an A.Gain the unit holds between whole dB only once it is edited", async () => {
     const plan = basePlan();
     setExclusiveConnection(plan, "in.micline_1_2:out", "ch1:in", "source");
