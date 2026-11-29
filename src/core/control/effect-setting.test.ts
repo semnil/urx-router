@@ -9,12 +9,15 @@ import { dryRunSetting, OperationContext, readSetting } from "@urx/device-contro
 import {
   decodeParameter,
   encodeParameter,
+  fxContextSlot,
   fxEffectOf,
   fxParameterAt,
+  insertEffectLayout,
   insertEffectOf,
   insertParameterAt,
   parameterWritesBackAsIs,
   plannedParameter,
+  ruleOf,
   type EffectParameterTarget,
   type InsertDomain,
 } from "./effect-setting";
@@ -47,7 +50,8 @@ function unitWith(raws: Record<string, string>) {
 type Rule = ValueRule | ContextStopsRule;
 
 /** Raws that sample `rule`: every raw of a small window, the ends and a spread of a large one, and the raw past
- *  each end. */
+ *  each end — and a sentinel's raws and a selector's No Effect wherever a rule has them, which effect-setting.ts reads
+ *  for no effect parameter, so a rule that gains one is told apart here. */
 function rawsOf(rule: Rule, stops?: readonly number[]): number[] {
   const window = (low: number, high: number): number[] => {
     if (high - low <= 300) return Array.from({ length: high - low + 3 }, (_, i) => low - 1 + i);
@@ -60,12 +64,23 @@ function rawsOf(rule: Rule, stops?: readonly number[]): number[] {
     case "choice":
       return window(0, rule.choices.length - 1);
     case "selector":
-      return [0, ...rule.choices.map((c) => Number(c.raw)), Number(rule.choices[rule.choices.length - 1]!.raw) + 1];
+      return [
+        0,
+        ...(rule.none ? [Number(rule.none.raw)] : []),
+        ...rule.choices.map((c) => Number(c.raw)),
+        Number(rule.choices[rule.choices.length - 1]!.raw) + 1,
+      ];
     case "numeric-set":
       return window(0, 127);
     case "grid": {
       const offset = rule.offset ?? 0;
-      return window(Math.round(rule.min * rule.scale) + offset, Math.round(rule.max * rule.scale) + offset);
+      const sentinel = rule.sentinel ? [Number(rule.sentinel.raw), ...(rule.sentinel.reads ?? []).map(Number)] : [];
+      return [
+        ...new Set([
+          ...sentinel,
+          ...window(Math.round(rule.min * rule.scale) + offset, Math.round(rule.max * rule.scale) + offset),
+        ]),
+      ];
     }
     case "stops": {
       const sentinel = rule.sentinel ? [Number(rule.sentinel.raw), ...(rule.sentinel.reads ?? []).map(Number)] : [];
@@ -363,5 +378,93 @@ describe("the unwritten effect raws the fakes answer", () => {
         if (decodeParameter(target, 0) === undefined) expect(held, `${array}:0:${d.slot}`).not.toBeUndefined();
       }
     }
+  });
+});
+
+// What the codec refuses: an effect, parameter or slot no rule names, a raw that is no whole number or that a Reverb
+// Time read in no Room Size has, and a value of another kind than the parameter's, off its grid or stops, or past its
+// range. The package refuses each of these the same way; these are the router's own answers to them.
+describe("what the codec refuses", () => {
+  const input = (effect: string, parameter: string): EffectParameterTarget => ({
+    id: "channel.insert-fx.parameter",
+    effect,
+    parameter,
+  });
+  const threshold = input("compander-h", "threshold");
+  const output = input("clean", "output");
+  const reverbTime = (roomSize?: number): EffectParameterTarget => ({
+    id: "bus.fx.parameter",
+    effect: "rev-x-hall",
+    parameter: "reverb-time",
+    ...(roomSize === undefined ? {} : { roomSize }),
+  });
+
+  it("names no parameter for an effect or a slot no rule has", () => {
+    expect(insertParameterAt("input", "no-such-effect", 6)).toBeUndefined();
+    expect(insertParameterAt("output", "compander-h", 999)).toBeUndefined();
+    expect(fxParameterAt("no-such-effect", 7)).toBeUndefined();
+    expect(fxParameterAt("rev-x-hall", 999)).toBeUndefined();
+    expect(insertEffectLayout("input", "none")).toBeUndefined();
+    expect(fxContextSlot("rev-x-hall", "room-size")).toBeUndefined();
+  });
+
+  it("decodes no raw of a parameter no rule has, no raw that is not a whole number, and no Reverb Time in no Room Size", () => {
+    expect(decodeParameter(input("compander-h", "no-such-parameter"), 0)).toBeUndefined();
+    expect(decodeParameter(threshold, -1000.5)).toBeUndefined();
+    expect(decodeParameter(threshold, Number.NaN)).toBeUndefined();
+    expect(decodeParameter(reverbTime(), 23)).toBeUndefined();
+    expect(decodeParameter(reverbTime(999), 23)).toBeUndefined();
+    expect(decodeParameter(reverbTime(31), 23)).not.toBeUndefined();
+  });
+
+  it("encodes no value of another kind, off the grid or the stops, or of a parameter no rule has", () => {
+    const stop = decodeParameter(output, (ruleOf(output) as { ordinal: number }).ordinal) as number;
+    const refused: [EffectParameterTarget, unknown][] = [
+      [input("compander-h", "no-such-parameter"), 0],
+      [input("clean", "gate"), "on"],
+      [input("clean", "mic-position"), "nowhere"],
+      [input("clean", "speaker-type"), "no-such-cabinet"],
+      [input("pitch-fix", "limit-low"), 200],
+      [input("pitch-fix", "limit-low"), "C4"],
+      [threshold, "loud"],
+      [threshold, -10.123],
+      [output, "loud"],
+      [output, stop + 0.001],
+      [reverbTime(31), "long"],
+      [reverbTime(31), 0.0001],
+      [reverbTime(), 1],
+    ];
+    for (const [target, value] of refused)
+      expect(() => encodeParameter(target, value as never), `${target.parameter} ${String(value)}`).toThrow(
+        "has no raw value",
+      );
+    expect(encodeParameter(output, stop)).toBe((ruleOf(output) as { ordinal: number }).ordinal);
+  });
+
+  it("plans no value of another kind, past the range, or of a parameter no rule has", () => {
+    const rule = ruleOf(output) as { stops: readonly number[]; scale: number };
+    const first = (rule.stops[0] as number) / rule.scale;
+    const last = (rule.stops[rule.stops.length - 1] as number) / rule.scale;
+    const refused: [EffectParameterTarget, unknown][] = [
+      [input("compander-h", "no-such-parameter"), 0],
+      [threshold, "loud"],
+      [threshold, -60],
+      [threshold, 1],
+      [output, "loud"],
+      [output, first - 1],
+      [output, last + 1],
+      [reverbTime(), 1],
+      [input("clean", "mic-position"), "nowhere"],
+      [input("clean", "gate"), 1],
+    ];
+    for (const [target, value] of refused)
+      expect(() => plannedParameter(target, value as never), `${target.parameter} ${String(value)}`).toThrow("refuses");
+    expect(plannedParameter(output, first)).toBe(first);
+    expect(plannedParameter(input("clean", "gate"), true)).toBe(true);
+  });
+
+  it("does not take a raw the parameter does not read as one it writes back as it is", () => {
+    expect(parameterWritesBackAsIs(threshold, 5)).toBe(false);
+    expect(parameterWritesBackAsIs(input("compander-h", "no-such-parameter"), 0)).toBe(false);
   });
 });

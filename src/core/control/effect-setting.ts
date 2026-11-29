@@ -132,28 +132,26 @@ function contextStops(rule: ContextStopsRule, target: EffectParameterTarget): re
 export type ParameterValue = number | boolean | string;
 
 /** The value raw `raw` of `target` decodes to by the package's codec, undefined for a raw the package reads as an
- *  invalid response. Mirrors the package's `codecOf` for every rule kind the effect parameters use. */
+ *  invalid response. Mirrors the package's `codecOf` for the rules the effect parameters have — a switch that is on at
+ *  raw 1, a selector with no No Effect, a grid with no sentinel, stops counted from an ordinal with no read or write
+ *  range of their own — and effect-setting.test.ts holds every raw of every parameter to the package's own read, so a
+ *  rule of another shape fails there rather than reading here. */
 export function decodeParameter(target: EffectParameterTarget, raw: number): ParameterValue | undefined {
   const rule = ruleOf(target);
   if (rule === undefined || !Number.isSafeInteger(raw)) return undefined;
   const text = String(raw);
   switch (rule.kind) {
     case "switch":
-      if (rule.on === "0") return raw === 0 ? true : raw === 1 ? false : undefined;
       return raw === 1 ? true : raw === 0 ? false : undefined;
     case "choice": {
       const index = decodeInteger(text, 0, rule.choices.length - 1);
       return index === undefined ? undefined : rule.choices[index];
     }
     case "selector":
-      return raw === Number(rule.none?.raw) && rule.none
-        ? rule.none.value
-        : rule.choices.find((choice) => choice.raw === text)?.token;
+      return rule.choices.find((choice) => choice.raw === text)?.token;
     case "numeric-set":
       return raw >= 0 && rule.values.includes(raw) ? raw : undefined;
     case "grid": {
-      if (rule.sentinel && (text === rule.sentinel.raw || rule.sentinel.reads?.includes(text)))
-        return rule.sentinel.value;
       const offset = rule.offset ?? 0;
       const value = decodeInteger(
         text,
@@ -165,14 +163,9 @@ export function decodeParameter(target: EffectParameterTarget, raw: number): Par
     case "stops": {
       if (rule.sentinel && (text === rule.sentinel.raw || rule.sentinel.reads?.includes(text)))
         return rule.sentinel.value;
-      if (rule.ordinal !== undefined) {
-        const index = decodeInteger(text, rule.ordinal, rule.ordinal + rule.stops.length - 1);
-        return index === undefined ? undefined : (rule.stops[index - rule.ordinal] as number) / rule.scale;
-      }
-      const first = rule.stops[0] as number;
-      const last = rule.stops[rule.stops.length - 1] as number;
-      const value = decodeInteger(text, rule.read?.min ?? first, rule.read?.max ?? last);
-      return value === undefined ? undefined : value / rule.scale;
+      const ordinal = rule.ordinal as number;
+      const index = decodeInteger(text, ordinal, ordinal + rule.stops.length - 1);
+      return index === undefined ? undefined : (rule.stops[index - ordinal] as number) / rule.scale;
     }
     case "context-stops": {
       const stops = contextStops(rule, target);
@@ -196,22 +189,19 @@ function rawOfExact(target: EffectParameterTarget, rule: ParameterRule, value: P
       const index = rule.choices.indexOf(String(value));
       return index < 0 ? undefined : index;
     }
-    case "selector":
-      if (rule.none && value === rule.none.value) return Number(rule.none.raw);
-      return ((raw) => (raw === undefined ? undefined : Number(raw)))(
-        rule.choices.find((choice) => choice.token === value)?.raw,
-      );
+    case "selector": {
+      const raw = rule.choices.find((choice) => choice.token === value)?.raw;
+      return raw === undefined ? undefined : Number(raw);
+    }
     case "numeric-set":
       return typeof value === "number" && rule.values.includes(value) ? value : undefined;
     case "grid":
-      if (rule.sentinel && value === rule.sentinel.value) return Number(rule.sentinel.raw);
       return typeof value === "number" ? Math.round(value * rule.scale + (rule.offset ?? 0)) : undefined;
     case "stops": {
       if (rule.sentinel && value === rule.sentinel.value) return Number(rule.sentinel.raw);
       if (typeof value !== "number") return undefined;
-      if (rule.ordinal === undefined) return Math.round(value * rule.scale);
       const index = rule.stops.findIndex((stop) => stop / rule.scale === value);
-      return index < 0 ? undefined : index + rule.ordinal;
+      return index < 0 ? undefined : index + (rule.ordinal as number);
     }
     case "context-stops": {
       const stops = contextStops(rule, target);
@@ -243,7 +233,6 @@ export function plannedParameter(target: EffectParameterTarget, value: Parameter
   };
   if (rule === undefined) return refuse();
   if (rule.kind === "grid") {
-    if (rule.sentinel && value === rule.sentinel.value) return value;
     if (typeof value !== "number") return refuse();
     const perUnit = rule.step === undefined ? rule.scale : 1 / rule.step;
     return planOnGrid(value, rule.min, rule.max, perUnit) ?? refuse();
@@ -253,9 +242,8 @@ export function plannedParameter(target: EffectParameterTarget, value: Parameter
     if (typeof value !== "number") return refuse();
     const stops = rule.kind === "stops" ? rule.stops : contextStops(rule, target);
     if (stops === undefined) return refuse();
-    const min = rule.kind === "stops" && rule.write ? rule.write.min : (stops[0] as number) / rule.scale;
-    const max = rule.kind === "stops" && rule.write ? rule.write.max : (stops[stops.length - 1] as number) / rule.scale;
-    if (value < min || value > max) return refuse();
+    if (value < (stops[0] as number) / rule.scale || value > (stops[stops.length - 1] as number) / rule.scale)
+      return refuse();
     return (stops[nearestStopIndex(stops, rule.scale, value)] as number) / rule.scale;
   }
   if (rawOfExact(target, rule, value) === undefined) return refuse();
