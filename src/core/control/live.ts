@@ -978,6 +978,9 @@ export class LiveSync {
     this.snapshot.clear();
     this.nameSnapshot.clear();
     this.nameShown.clear();
+    // An edit whose name the plan no longer holds is over — replaced by a read's merge, the unit's
+    // announcement or another edit — and does not come back when the string returns later.
+    for (const [node, name] of this.nameEdits) if ((plan.nodeNames[node] ?? "") !== name) this.nameEdits.delete(node);
     const commands = planToCommands(model, plan, scope);
     for (const c of commands) {
       const k = cmdAddr(c);
@@ -1483,7 +1486,6 @@ export class LiveSync {
             },
           ]),
         );
-      let namesAt = this.snapshotEpoch;
       let freshNames = namesNow();
       for (const w of planToNameWrites(model, plan)) {
         if (this.held()) {
@@ -1491,10 +1493,11 @@ export class LiveSync {
           return;
         }
         const k = nameKey(w);
-        if (this.snapshotEpoch !== namesAt) {
-          namesAt = this.snapshotEpoch;
-          freshNames = namesNow();
-        }
+        // Taken again before each address, from the plan as it is now: a write earlier in the loop
+        // is awaited, and in that time a capture can rebuild the record, the unit can announce a
+        // rename that replaces an edit, or the operator can clear one — none of which may still go
+        // out to the addresses left.
+        freshNames = namesNow();
         const entry = freshNames.get(k);
         if (entry === undefined) continue;
         const { value, shown } = entry;
