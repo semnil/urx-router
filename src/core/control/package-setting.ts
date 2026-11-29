@@ -12,12 +12,14 @@ import {
   SOURCE_GAIN_DB,
 } from "@urx/device-control/catalog";
 import type {
+  BusTarget,
   ChannelBandTarget,
   ChannelSideTarget,
   ChannelSsmcsBandTarget,
   ChannelTarget,
   InputTarget,
   Model,
+  SendTarget,
   SourceTarget,
   ValueRule,
 } from "@urx/device-control/catalog";
@@ -98,7 +100,14 @@ export type ProcessingSettingId =
   | "channel.ducker.decay"
   | "channel.ducker.key-source";
 
-export type PackageSettingId = InputSettingId | ChannelSettingId | ProcessingSettingId;
+/** A source's send to a bus the package writes (K35 "Sends and buses"). */
+export type SendSettingId = "send.on" | "send.level" | "send.pan" | "send.tap";
+
+/** A bus's own controls the package writes (K35 "Sends and buses"). */
+export type BusSettingId =
+  "bus.on" | "bus.fader" | "bus.balance" | "bus.type" | "bus.pan-link" | "bus.stereo-assign" | "bus.name" | "bus.color";
+
+export type PackageSettingId = InputSettingId | ChannelSettingId | ProcessingSettingId | SendSettingId | BusSettingId;
 
 /** Whether `id` is one of a channel's processing settings (K35 "Channel processing"). */
 export const isProcessingSetting = (id: PackageSettingId): id is ProcessingSettingId =>
@@ -112,7 +121,14 @@ export interface PackageSetting {
   readonly model: string;
   readonly id: PackageSettingId;
   readonly target:
-    InputTarget | SourceTarget | ChannelTarget | ChannelSideTarget | ChannelBandTarget | ChannelSsmcsBandTarget;
+    | InputTarget
+    | SourceTarget
+    | ChannelTarget
+    | ChannelSideTarget
+    | ChannelBandTarget
+    | ChannelSsmcsBandTarget
+    | SendTarget
+    | BusTarget;
 }
 
 /** Whether `id` takes a number (a gain in dB) rather than a switch. */

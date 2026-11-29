@@ -75,6 +75,6 @@ export async function deviceReadName(setting: PackageSetting, param: number, y: 
 /** Reads a string setting from the unit through the control package, as the text the router
  *  compares: a channel's name (`deviceReadName`), or the SSMCS preset as its four digits. */
 export async function deviceReadText(setting: PackageSetting, param: number, y: number): Promise<string> {
-  if (setting.id === "channel.name") return deviceReadName(setting, param, y);
+  if (setting.id === "channel.name" || setting.id === "bus.name") return deviceReadName(setting, param, y);
   return textOfSetting(setting, await deviceRead(setting, param, 0, y));
 }

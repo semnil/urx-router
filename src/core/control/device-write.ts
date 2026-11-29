@@ -97,7 +97,7 @@ async function writePackageName(setting: PackageSetting, text: string, where: st
   if (refused) return refused;
   const context = new OperationContext(packageTransport(), setting.model);
   try {
-    const value = setting.id === "channel.name" ? text : valueOfText(setting, text);
+    const value = setting.id === "channel.name" || setting.id === "bus.name" ? text : valueOfText(setting, text);
     await writeHeldSetting(context, setting.id, setting.target, value);
   } catch (error) {
     throw writeErrorOf(error, where);
