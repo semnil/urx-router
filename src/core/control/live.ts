@@ -251,6 +251,10 @@ export class LiveSync {
   // another form — a bus's two sides apart, a character this app does not send — is the unit's
   // until then.
   private readonly nameShown = new Map<string, string>();
+  // The nodes the operator renamed whose rename has not yet reached every address: an edit whatever
+  // name it ends on — one back to the name a read took during it included, which the shown name
+  // alone cannot tell from no edit.
+  private readonly nameEdits = new Set<string>();
   // Name address -> owner node. Kept apart from `index` because a name is not a
   // VdCommand: it has no catalog entry, no follow strategy and no value in the
   // numeric snapshot. Registering the addresses without this map would make every
@@ -547,6 +551,7 @@ export class LiveSync {
     this.clipSafeHold = new ClipSafeHold();
     this.directJournal.clear();
     this.nameJournal.clear();
+    this.nameEdits.clear();
     this.directSeq = 0;
     this.announced.clear();
     this.onHeld = false;
@@ -1171,8 +1176,15 @@ export class LiveSync {
     const k = nameKey(w);
     if (this.nameSnapshot.get(k) === value) return false;
     if (w.name !== undefined || w.node === undefined) return true;
+    if (this.nameEdits.has(w.node)) return true;
     const confirmed = this.nameShown.get(w.node);
     return confirmed === undefined || confirmed !== (shown ?? "");
+  }
+
+  /** The operator renamed `node` — in the inspector, or by an undo or redo that moves its name: its
+   *  name is an edit until every address of it holds what the plan sends. */
+  noteNameEdit(node: string): void {
+    this.nameEdits.add(node);
   }
 
   private async flush(): Promise<void> {
@@ -1547,7 +1559,11 @@ export class LiveSync {
         const at = nodesSent.get(node) ?? { shown, done: true };
         nodesSent.set(node, { shown, done: at.done && this.nameSnapshot.get(k) === value });
       }
-      for (const [node, { shown, done }] of nodesSent) if (done) this.nameShown.set(node, shown);
+      for (const [node, { shown, done }] of nodesSent) {
+        if (!done) continue;
+        this.nameShown.set(node, shown);
+        this.nameEdits.delete(node);
+      }
       this.lastFlushConverged = sideEffect;
       // A head went out and the converge that puts back what it reset cannot: the unit holds
       // values the snapshot does not describe, and only a read of the whole unit finds them.

@@ -66,6 +66,7 @@ import {
   patchContestNames,
   patchTouch,
   type PlanPatch,
+  nodeOfNameContest,
 } from "./core/plan-history";
 import { formatRate, rateConstraints, SAMPLE_RATES, trackCountDrop } from "./core/constraints";
 import {
@@ -3629,6 +3630,7 @@ const inspectorActions = {
     const stored = normalizeNodeName(name);
     if (stored) plan.nodeNames[id] = stored;
     else delete plan.nodeNames[id];
+    live?.noteNameEdit(id);
     markChanged();
     graph.repaintNodes();
   },
@@ -5228,7 +5230,14 @@ planHistory = new PlanHistory({
   reflect: (touch) => reflectHistory(touch),
   labelOf: (id) => graph.labelOf(id),
   onStatus: (msg) => setStatus(msg),
-  onAuthored: (names) => markAuthored(plan, names, seededDefaults),
+  onAuthored: (names) => {
+    markAuthored(plan, names, seededDefaults);
+    // A name an undo or redo moves is the operator's edit for Live sync as a rename is.
+    for (const name of names) {
+      const node = nodeOfNameContest(name);
+      if (node !== undefined) live?.noteNameEdit(node);
+    }
+  },
   // A device read merges into `plan` across many awaits and re-bases the live snapshot
   // from its own copy, and a file flow can replace the plan outright: patching under
   // either acts on a premise that is still moving. Every read that RE-AUTHORS the plan

@@ -714,6 +714,12 @@ function contestName(...parts: string[]): string {
   return parts.join(WIRE_SEP);
 }
 
+/** The node whose name a contest name is, or undefined for any other. */
+export function nodeOfNameContest(name: string): string | undefined {
+  const prefix = contestName("nodeNames", "");
+  return name.startsWith(prefix) && name.length > prefix.length ? name.slice(prefix.length) : undefined;
+}
+
 /** The name `dropAuthored` matches a nodeParams sub-key by. Exported so a caller that
  *  arbitrates one — a device read holding a key it must not adopt — spells it the way
  *  the witness and the merge already do, rather than rebuilding the separator. */

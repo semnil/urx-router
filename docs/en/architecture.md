@@ -1287,7 +1287,9 @@ controls"), as the input stage is:
   app sends; a preset changed to another preset is not put back. Live sync keeps, at each name address, the unit's
   value and the name the plan held for the node when that value was last confirmed — by the session's start, a read
   that took names, a rename the unit announced, or its own write — and sends a name only once the plan's name has
-  been edited since, and only to the addresses whose value differs. A name the unit holds in another form is the
+  been edited since, and only to the addresses whose value differs; the operator's rename (in the inspector, or an
+  undo or redo that moves a name) is told to it directly and stays an edit until every address holds it, whatever
+  name it ends on. A name the unit holds in another form is the
   unit's until then: a bus's two sides apart, a control character, a name longer than eight characters. A rename the
   unit announces after a read asked for that name is kept over the read's answer, and one announced before it is not.
 

@@ -1873,6 +1873,49 @@ describe("LiveSync late echo of a write the snapshot has moved past", () => {
     }
   });
 
+  // A rename the operator makes during a read, back to the name the read took: the plan's name then
+  // matches what the capture records, but the operator renamed it, and the side that holds another
+  // name is sent the plan's.
+  it("sends a rename made during a read back to the name the read took", async () => {
+    const plan = basePlan();
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "InitL" };
+    const live = liveFor(plan);
+    const keys = { L: nameKeyOf("bus.mix1"), R: nameKeyOf("bus.mix1", 1) };
+    live.begin(clonePlanState(plan), {
+      heldNames: new Map([
+        [keys.L, "InitL"],
+        [keys.R, "InitR"],
+      ]),
+    });
+    const [param, y] = keys.R.split(":").map(Number);
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "R0" };
+    live.noteDirectName(param!, y!, "R0");
+    expect(await flushNames(live), "the premise: the unit's rename sends nothing").toEqual([]);
+
+    const since = live.directMark();
+    const asked = nameTick();
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "InitL" };
+    live.noteNameEdit("bus.mix1");
+    live.resync(clonePlanState(plan), since, undefined, {
+      heldNames: new Map([
+        [keys.L, "InitL"],
+        [keys.R, "R0"],
+      ]),
+      heldNameTicks: new Map([
+        [keys.L, asked],
+        [keys.R, asked],
+      ]),
+    });
+    expect(await flushNames(live)).toEqual([`${keys.R}=InitL`]);
+    setCh1Fader(plan, -6);
+    expect(await flushNames(live), "sent, the edit is done").toEqual([`${keys.R}=InitL`]);
+    // Done, a rename on the unit afterwards is the unit's again.
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "R9" };
+    live.noteDirectName(param!, y!, "R9");
+    setCh1Fader(plan, -3);
+    expect(await flushNames(live), "the unit's rename sends nothing").toEqual([`${keys.R}=InitL`]);
+  });
+
   // A rename the unit announced is the plan's name too (main.ts `applyName`): no address of the node
   // reads as edited, so the other side of a bus keeps its own name.
   it("takes a rename the unit announced as no edit at the node's other address", async () => {

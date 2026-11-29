@@ -1417,6 +1417,25 @@ describe("a name the unit holds in another form than the plan's", () => {
     expect(nameWriteLog(shell)).toEqual([]);
   });
 
+  // The operator's rename is an edit whatever name it ends on: typed back to the name the plan
+  // shows, it still goes to the side that holds another.
+  it("is sent when renamed to the name the plan already shows", SLOW, async () => {
+    const shell = await bootDevice({
+      vd_get_str: unitNames({
+        [`${mix1.param}:${mix1.instances[0]}`]: "Main",
+        [`${mix1.param}:${mix1.instances[1]}`]: "MixR",
+      }),
+    });
+    $("btn-live").click();
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+
+    rename("bus.mix1", "Main");
+    await vi.waitFor(
+      () => expect(nameWriteLog(shell)).toEqual([{ paramId: mix1.param, y: mix1.instances[1], value: "Main" }]),
+      { timeout: 25_000 },
+    );
+  });
+
   it("is sent once it is edited, to each address that holds another", SLOW, async () => {
     const shell = await bootDevice({
       vd_get_str: unitNames({
