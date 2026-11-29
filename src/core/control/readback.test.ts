@@ -2172,6 +2172,58 @@ describe("applySilentState", () => {
     );
   });
 
+  // The head can also move between the last value of an attempt and the head's second reading, where every value was
+  // read under the head the attempt began with and the package took each of them. The attempt is no candidate all the
+  // same — the unit now lays the array out by another type — and the next one is taken under the type it moved to; a
+  // head that moves there after every attempt fails the node once the attempts run out.
+  describe("a head that moves after an attempt's last value", () => {
+    /** The unit, moving FX 1's type at the head's reading after an attempt's last array value — the `times` first
+     *  times — between the plan's type and the delay, with each type's own values behind it. */
+    const moveAfterAttempts = (plan: Plan, times: number) => {
+      const delay = fxEffectTypes(0).find((o) => o.family === "delay")!.value;
+      const types = [plan.nodeParams["bus.fx1"]!.fxEffect!.type!, delay];
+      const table = deviceTableFor(plan);
+      let held = 0;
+      let values = 0;
+      let moved = 0;
+      vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
+        if (paramId === 681) values++;
+        if (paramId === 679 && values >= fxParams(types[held]!).length) {
+          values = 0;
+          if (moved < times) {
+            moved++;
+            held = 1 - held;
+            moveHead(table, "679:0:0", types[held]!);
+          }
+        }
+        return Promise.resolve(table.get(`${paramId}:${x}:${y}`) ?? unwrittenRaw(paramId, x, y));
+      });
+      return { delay, moves: () => moved };
+    };
+
+    it("takes the family again under the type it moved to", async () => {
+      const plan = defaultPlan("URX44V");
+      const { delay, moves } = moveAfterAttempts(plan, 1);
+      const r = await applySilentState(model, plan);
+
+      expect(moves(), "the premise: the type moved once").toBe(1);
+      expect(r.errors).toEqual([]);
+      expect(plan.nodeParams["bus.fx1"]?.fxEffect?.type, "the type the unit moved to").toBe(delay);
+    });
+
+    it("fails the node when it moves after every attempt", async () => {
+      const plan = defaultPlan("URX44V");
+      const before = structuredClone(plan.nodeParams["bus.fx1"]);
+      const { moves } = moveAfterAttempts(plan, Number.POSITIVE_INFINITY);
+      const r = await applySilentState(model, plan);
+
+      expect(moves(), "the premise: it moved after each attempt").toBeGreaterThan(1);
+      expect([...r.unreadNodes]).toEqual(["bus.fx1"]);
+      expect(r.errors.join(" ")).toMatch(/did not hold still/);
+      expect(plan.nodeParams["bus.fx1"], "not one value of it moved").toEqual(before);
+    });
+  });
+
   // The head can also come BACK. The emit the guard answers from is laid out by the head the
   // park read first, so a head taken off what this session sent and returned while the
   // family is being read agrees with the snapshot again while that emit still describes the
