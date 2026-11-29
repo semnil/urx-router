@@ -418,6 +418,10 @@ struct Book {
     /// The oldest operation owner the page has not finished, as it last said.
     owner_floor: u64,
     torn_down: bool,
+    /// The slots the teardown lets go once the connection's close has run, while that close is still
+    /// to come (`tear_down`): a result completing in that window adds its slot here rather than
+    /// releasing it, so nothing queued behind it goes out before the connection refuses it.
+    closing: Option<Arc<Mutex<Option<Vec<ResultAdoption>>>>>,
 }
 
 impl Book {
@@ -498,11 +502,19 @@ fn watch(link: &Weak<PackageLink>, book: &Arc<(Mutex<Book>, Condvar)>) {
             .collect();
         if !expired.is_empty() {
             let mut held = Vec::new();
+            #[cfg(test)]
+            let mut holds = Vec::new();
             for n in expired {
                 if let Some(ticket) = guard.open.remove(&n) {
+                    #[cfg(test)]
+                    holds.extend(ticket.held_since.map(|at| now - at));
                     held.extend(ticket.slot);
                     guard.end_ticket(n);
                 }
+            }
+            #[cfg(test)]
+            if let Some(link) = link.upgrade() {
+                lock(&link.probes.expired_holds).extend(holds);
             }
             drop(guard);
             match link.upgrade() {
@@ -547,6 +559,21 @@ pub const FINISHED: &str =
     "control-worker-gone: the request names a ticket the page has finished with";
 
 /// The control package's request side of one session (module doc).
+/// What a case reads of the link's waits and ends, so it can order its steps on them rather than on
+/// a delay.
+#[cfg(test)]
+#[derive(Default)]
+struct Probes {
+    /// Resends that have started waiting for the first call's reply (`reply_of`).
+    reply_waits: std::sync::atomic::AtomicUsize,
+    /// Reports and terminates that have started waiting for a result on its way (`end_for`).
+    end_waits: std::sync::atomic::AtomicUsize,
+    /// Holds the teardown's close until the case sends on it (`hold_close_until`).
+    close_hold: Mutex<Option<mpsc::Receiver<()>>>,
+    /// How long each result the hold deadline ended had held its slot, from its reply to the end.
+    expired_holds: Mutex<Vec<Duration>>,
+}
+
 pub struct PackageLink {
     connection: OnceLock<Arc<Connection>>,
     /// A result the page could not take has ended the connection.
@@ -559,6 +586,8 @@ pub struct PackageLink {
     book: Arc<(Mutex<Book>, Condvar)>,
     counters: Arc<LinkCounters>,
     outbox: Arc<Outbox>,
+    #[cfg(test)]
+    probes: Probes,
 }
 
 impl PackageLink {
@@ -572,6 +601,8 @@ impl PackageLink {
             book: Arc::new((Mutex::new(Book::default()), Condvar::new())),
             counters,
             outbox,
+            #[cfg(test)]
+            probes: Probes::default(),
         }
     }
 
@@ -868,7 +899,18 @@ impl PackageLink {
                 book.open.remove(&number);
                 book.end_ticket(number);
                 if torn_down {
-                    released = slot;
+                    // Let go with the teardown's close while that is still to come, so the worker's
+                    // next request finds the connection closed rather than the slot free.
+                    released = match (slot, book.closing.clone()) {
+                        (Some(slot), Some(closing)) => match lock(&closing).as_mut() {
+                            Some(pending) => {
+                                pending.push(slot);
+                                None
+                            }
+                            None => Some(slot),
+                        },
+                        (slot, _) => slot,
+                    };
                 } else {
                     given_up.extend(slot);
                 }
@@ -889,6 +931,8 @@ impl PackageLink {
     /// The reply of open ticket `number`, once it has one: what a resend answers.
     fn reply_of(&self, number: u64) -> Result<Reply, String> {
         let mut book = self.book();
+        #[cfg(test)]
+        let mut counted = false;
         loop {
             match book.open.get(&number) {
                 Some(Ticket {
@@ -898,6 +942,10 @@ impl PackageLink {
                     abandoned: false, ..
                 }) => {}
                 _ => return Err(FINISHED.to_string()),
+            }
+            #[cfg(test)]
+            if !std::mem::replace(&mut counted, true) {
+                self.probes.reply_waits.fetch_add(1, Ordering::SeqCst);
             }
             book = self.book.1.wait(book).unwrap_or_else(|p| p.into_inner());
         }
@@ -957,6 +1005,8 @@ impl PackageLink {
             return unknown_is_done;
         };
         let mut book = self.book();
+        #[cfg(test)]
+        let mut counted = false;
         let held = loop {
             if book.settled(number) {
                 return true;
@@ -975,6 +1025,10 @@ impl PackageLink {
                 }) => {
                     if *abandoned {
                         return true;
+                    }
+                    #[cfg(test)]
+                    if !std::mem::replace(&mut counted, true) {
+                        self.probes.end_waits.fetch_add(1, Ordering::SeqCst);
                     }
                     book = self.book.1.wait(book).unwrap_or_else(|p| p.into_inner());
                 }
@@ -995,11 +1049,18 @@ impl PackageLink {
     /// request is on its way or holds the wire slot — which the page that would adopt it no longer
     /// will — the connection's close is started from a thread of its own, outside the worker's
     /// queue, so a worker waiting behind it reaches its shutdown. A request completing after this
-    /// lets its slot go (`complete`). Where no thread can be started, the held slots are let go
-    /// instead, which frees the worker the same way.
+    /// and before that close has run hands its slot to the close, so nothing queued behind it goes
+    /// out meanwhile; one completing after the close lets its slot go (`complete`). Where no thread
+    /// can be started, the held slots are let go instead, which frees the worker the same way.
     pub fn tear_down(&self) {
         self.book.1.notify_all();
-        let (held, waiting): (Vec<ResultAdoption>, bool) = {
+        let connection = self.connection.get().cloned();
+        // The slots the close lets go once it has run: those held now, and any a result completing
+        // before then adds (`complete`). Set up under the same lock that marks the link torn down, so
+        // no completion sees the one without the other.
+        let closing: Arc<Mutex<Option<Vec<ResultAdoption>>>> = Arc::new(Mutex::new(None));
+        // Slots let go at once where no close starts, outside the book's lock as every release is.
+        let unclosed: Vec<ResultAdoption> = {
             let mut book = self.book();
             book.torn_down = true;
             let completed: Vec<u64> = book
@@ -1016,24 +1077,33 @@ impl PackageLink {
                 book.ended.insert(n);
             }
             let waiting = !book.open.is_empty();
-            (held, waiting)
+            if (held.is_empty() && !waiting) || connection.is_none() {
+                held
+            } else {
+                *lock(&closing) = Some(held);
+                book.closing = Some(Arc::clone(&closing));
+                Vec::new()
+            }
         };
-        if held.is_empty() && !waiting {
-            return;
-        }
-        let Some(connection) = self.connection.get().cloned() else {
+        let Some(connection) = connection.filter(|_| lock(&closing).is_some()) else {
+            drop(unclosed);
             return;
         };
-        let held = Arc::new(Mutex::new(Some(held)));
-        let closing = Arc::clone(&held);
+        #[cfg(test)]
+        let close_hold = lock(&self.probes.close_hold).take();
+        let pending = Arc::clone(&closing);
         let started = std::thread::Builder::new()
             .name("vd-package-teardown".to_owned())
             .spawn(move || {
+                #[cfg(test)]
+                if let Some(hold) = close_hold {
+                    let _ = hold.recv_timeout(Duration::from_secs(5));
+                }
                 connection.close(FATAL_TEARDOWN);
-                drop(lock(&closing).take());
+                drop(lock(&pending).take());
             });
         if started.is_err() {
-            for adoption in lock(&held).take().into_iter().flatten() {
+            for adoption in lock(&closing).take().into_iter().flatten() {
                 adoption.adopt();
             }
         }
@@ -1053,6 +1123,38 @@ impl PackageLink {
     #[cfg(test)]
     pub fn torn_down(&self) -> bool {
         self.book().torn_down
+    }
+
+    /// How many resends have waited for a first call's reply.
+    #[cfg(test)]
+    pub fn reply_waits(&self) -> usize {
+        self.probes.reply_waits.load(Ordering::SeqCst)
+    }
+
+    /// How many reports and terminates have waited for a result on its way.
+    #[cfg(test)]
+    pub fn end_waits(&self) -> usize {
+        self.probes.end_waits.load(Ordering::SeqCst)
+    }
+
+    /// Holds the next teardown's close until `release` is sent on (or dropped, or five seconds pass).
+    #[cfg(test)]
+    pub fn hold_close_until(&self, release: mpsc::Receiver<()>) {
+        *lock(&self.probes.close_hold) = Some(release);
+    }
+
+    /// How long each result the hold deadline ended had held its slot.
+    #[cfg(test)]
+    pub fn expired_holds(&self) -> Vec<Duration> {
+        lock(&self.probes.expired_holds).clone()
+    }
+
+    /// The generation of the connection the link is attached to.
+    #[cfg(test)]
+    pub fn generation(&self) -> Option<u64> {
+        self.connection
+            .get()
+            .map(|connection| connection.generation())
     }
 }
 

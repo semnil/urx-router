@@ -1372,6 +1372,11 @@ mod imp {
         }
     }
 
+    /// The connection generation of each worker request and registration handed to the transport,
+    /// in order: a case reads from it that one is queued, behind whatever holds the wire slot.
+    #[cfg(test)]
+    static QUEUED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
     /// One request, waited for, its result adopted at once; with `gate`, asked just before its
     /// first byte whether it may go out (`Connection::submit_gated`).
     fn request(connection: &Connection, request: Request, gate: Option<SendGate>) -> Outcome {
@@ -1393,6 +1398,11 @@ mod imp {
             Some(gate) => connection.submit_gated(&operation, request, gate, done),
             None => connection.submit(&operation, request, done),
         }
+        #[cfg(test)]
+        QUEUED
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(connection.generation());
         rx.recv().unwrap_or(Outcome::Failure {
             failure: RequestFailure::Cause {
                 code: RequestCause::InternalError,
@@ -1587,6 +1597,11 @@ mod imp {
             new.activate(&operation, move |outcome| {
                 let _ = tx.send(outcome);
             });
+            #[cfg(test)]
+            QUEUED
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(self.connection.generation());
             let activated = match rx.recv() {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(failure)) => Err(self.lifecycle_failed(&failure)),
@@ -3317,14 +3332,25 @@ mod imp {
                 serde_json::to_value(&read).unwrap(),
                 json!({ "record": { "kind": "success", "value": "7", "evidence": { "state": "read" } } })
             );
+            let generation = link.generation().unwrap();
+            let before = queued_on(generation);
             let worker = {
                 let tx = tx.clone();
                 thread::spawn(move || get(tx, 2, 0, 0))
             };
-            thread::sleep(Duration::from_millis(50));
+            until("the worker's request queued", || {
+                queued_on(generation) > before
+            });
             assert!(
                 !worker.is_finished(),
                 "the worker's request waits for the slot"
+            );
+            assert!(
+                !unit
+                    .seen()
+                    .iter()
+                    .any(|uri| uri.starts_with("/vd/parameters/2:0:0")),
+                "and has not gone out"
             );
             assert!(link.adopt("request-1"));
             assert_eq!(worker.join().unwrap(), Ok(7));
@@ -3396,8 +3422,6 @@ mod imp {
             let (tx, _unit, _) = connected_within(plain, LONG);
             let link = package();
             link.hold_for(hold);
-            // Taken before the request, so the time to the end is never less than the hold.
-            let started = std::time::Instant::now();
             link.request(
                 1,
                 "request-1",
@@ -3410,10 +3434,13 @@ mod imp {
                 get(tx.clone(), 2, 0, 0),
                 Err(crate::vd::package::ENDED.to_string())
             );
-            let waited = started.elapsed();
+            // From the reply's record to the end, as the hold thread saw it: how long the unit took
+            // to answer is not in it. The upper bound only catches a hold that never ends.
+            let held = link.expired_holds();
+            assert_eq!(held.len(), 1, "{held:?}");
             assert!(
-                waited >= hold - Duration::from_millis(20) && waited < Duration::from_secs(2),
-                "{waited:?}"
+                held[0] >= hold && held[0] < Duration::from_secs(2),
+                "{held:?}"
             );
             assert!(
                 !link.adopt("request-1"),
@@ -3457,6 +3484,17 @@ mod imp {
             }
         }
 
+        /// How many worker requests the session on connection `generation` has handed to the
+        /// transport: one counted here is queued, behind whatever holds the wire slot.
+        fn queued_on(generation: u64) -> usize {
+            super::QUEUED
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .filter(|&&g| g == generation)
+                .count()
+        }
+
         /// Whether the unit has received the read or write of `PACKAGE_AT`: the request is then on
         /// its way, and its ticket open.
         fn package_request_at_unit(unit: &Unit) -> bool {
@@ -3487,9 +3525,11 @@ mod imp {
             };
             let first = write(Arc::clone(&link));
             until("the first write at the unit", || writes_to(&unit, 1) == 1);
-            // The first is out, its reply held; the resend answers the first call's record whether it
-            // arrives before the reply or after it.
+            // The first is out, its reply held; the resend waits for it.
             let resent = write(Arc::clone(&link));
+            until("the resend waiting for the first reply", || {
+                link.reply_waits() == 1
+            });
             gate.open();
             let (first, resent) = (first.join().unwrap(), resent.join().unwrap());
             assert_eq!(
@@ -3662,12 +3702,14 @@ mod imp {
                 })
             };
             until("the read at the unit", || package_request_at_unit(&unit));
-            // The report waits for the result, so it is made on a thread of its own; it ends the
-            // connection whether the result lands before it or after.
+            // The report waits for the result, so it is made on a thread of its own.
             let reported = {
                 let link = Arc::clone(&link);
                 thread::spawn(move || link.fail_delivery("request-1"))
             };
+            until("the report waiting for the result", || {
+                link.end_waits() == 1
+            });
             gate.open();
             assert!(reported.join().unwrap());
             reading.join().unwrap();
@@ -3698,14 +3740,29 @@ mod imp {
                 })
             };
             until("the read at the unit", || package_request_at_unit(&unit));
+            let generation = link.generation().unwrap();
+            let before = queued_on(generation);
             let (params, _seen) = subscriber();
             let registering = {
                 let tx = tx.clone();
                 thread::spawn(move || params_subscribe(tx, vec![(1, 0, 0)], params))
             };
+            until("the registration queued behind the read", || {
+                queued_on(generation) > before
+            });
+            // The reply lands after the teardown and before its close has run: its slot goes with
+            // the close, so the registration behind it is not sent meanwhile. Let go once the
+            // registration has resolved, or after a while, whichever is first.
+            let (release_close, close_held) = mpsc::channel();
+            link.hold_close_until(close_held);
             link.tear_down();
-            // The reply comes after the teardown, however late the worker runs.
             gate.open();
+            let _ = reading.join();
+            let waited = Instant::now();
+            while !registering.is_finished() && waited.elapsed() < Duration::from_millis(300) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            let _ = release_close.send(());
             let (done, closed) = mpsc::channel();
             tx.send(Cmd::Shutdown {
                 done: Some((done, Instant::now() + Duration::from_secs(3))),
@@ -3715,10 +3772,15 @@ mod imp {
                 closed.recv_timeout(Duration::from_secs(3)).is_ok(),
                 "the worker reaches its shutdown"
             );
-            let _ = reading.join();
             assert!(
                 registering.join().unwrap().is_err(),
                 "the teardown started the close: the registration waiting behind the request is not sent"
+            );
+            assert!(
+                !unit
+                    .seen()
+                    .contains(&"/vd/parameters/1:0:0?operation=regist".to_string()),
+                "nor did it reach the unit"
             );
         }
 
@@ -3737,12 +3799,16 @@ mod imp {
                 package_call(Method::GetNumeric, 1.0, None),
             )
             .unwrap();
+            let generation = link.generation().unwrap();
+            let before = queued_on(generation);
             let (params, _seen) = subscriber();
             let registering = {
                 let tx = tx.clone();
                 thread::spawn(move || params_subscribe(tx, vec![(1, 0, 0)], params))
             };
-            thread::sleep(Duration::from_millis(50));
+            until("the registration queued behind the slot", || {
+                queued_on(generation) > before
+            });
             assert!(
                 !registering.is_finished(),
                 "the premise: the registration waits behind the slot"
