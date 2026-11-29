@@ -445,15 +445,17 @@ carries a one-line map of the same directories and points here.
       start, takes its notifies through the follow `intercept`, and writes it from `switchSide`
     - `device-write.ts` the one funnel every parameter write goes through (`sendCommands`, Live sync's
       flush): a command the control package owns (`VdCommand.setting`: the input stage and the basic
-      channel controls and a channel's processing, "The basic channel controls: through the control
-      package" and "A channel's processing: through the control package") is written with
+      channel controls, a channel's processing and the sends and the bus controls, "The basic channel
+      controls: through the control package", "A channel's processing: through the control package" and
+      "Sends and the bus controls: through the control package") is written with
       the package's `writeSetting` over the shell's transport after the page's own holds, its failure
       worded and marked as `vdSet`'s; every other goes out as `vdSet`. The self-test's write-back
-      goes through it too, and a channel's name and the SSMCS Sweet Spot preset go through
-      `deviceWriteName` beside it (every other name as `vdSetStr`). `device-read.ts` is the read beside
+      goes through it too, and a channel's name, a bus's the package writes and the SSMCS Sweet Spot preset
+      go through `deviceWriteName` beside it (a MIX's name as `vdSetStr`). `device-read.ts` is the read beside
       it: the readback, and the converge's reading of a command's address (`readAddressOf`), read a
-      package setting from the unit with the package's `readSetting` (a channel's name and the preset as
-      text with `deviceReadText`), its failure worded as `vdGet`'s, while the readback's overlays and a
+      package setting from the unit with the package's `readSetting` (a channel's name, a bus's at its first
+      address and the preset as text with `deviceReadText`), its failure worded as `vdGet`'s, while the
+      readback's overlays and a
       settings file answer what they hold.
       `package-setting.ts` is the setting a command carries and the package's codec for the raw value
       kept beside it, which a settings file's raw reading is decoded with: the package's own decoder, and
@@ -1267,12 +1269,12 @@ controls"), as the input stage is:
   value first — a fader below its lowest level is -∞ and one above +10 dB is +10 dB, a pan is held to ±63, a Rec
   Point or a PAN/BAL off the channel's menu takes the router's default, and a name loses the control characters the
   package refuses (the C0 controls, tab, newline and carriage return included, DEL and the C1 controls) and is then
-  cut to the unit's eight characters with its trailing spaces dropped (`channelNameForUnit` in `plan.ts`) — and the
+  cut to the unit's eight characters with its trailing spaces dropped (`nameForUnit` in `plan.ts`) — and the
   package decides the rest: a fader on its 0.01 dB grid and a
   pan on whole steps, a tie rounding down. A mono pair's Signal Type is written once, at the pair's primary: that
   one write links or unlinks the whole pair, the unit setting the partner's with it (measured on the URX44V's two
-  pairs and the URX22's; the URX44 is taken to behave as the URX44V). A bus's colour and name still go out as
-  `vdSet` and `vdSetStr`.
+  pairs and the URX22's; the URX44 is taken to behave as the URX44V). A bus's colour and name are the sends and
+  buses' ("Sends and the bus controls: through the control package").
 - **Read.** The readback reads these with the package's `readSetting`, and decodes a settings file's raw and an
   announced one with the package's codec (`device-read.ts`, `package-setting.ts`): a raw the package reads as an
   invalid response — a value outside the setting's range, or a choice the channel does not offer — fails the read,
@@ -1328,6 +1330,31 @@ Spot preset, and a stereo channel's ducker — is written and read through the c
 - **Self-test.** A unit holding a processing value between the package's steps makes the run decline before its
   first write (`refusal: "processingUnwritable"`), as an input gain between whole dB does: the restore would put
   back the package's step and leave the unit changed.
+
+### Sends and the bus controls: through the control package
+
+The sends from a channel or an FX return into a MIX or an FX bus, and the bus controls — the STEREO and MIX masters'
+fader, balance and ON, a MIX's BUS Type, Pan Link and TO ST, an FX return's fader, balance, ON and STEREO
+assignment, and the buses' colours and names — are written and read through the control package (K35 "Sends and
+buses"), and so are a MONITOR's ON and level, from K35's "Outputs and monitoring":
+
+- **Write.** One write, at the representative: a send goes out once, at its L slot — a send into a MIX moves its R
+  slot on the unit — and a MIX's fader, balance, ON, BUS Type and Pan Link once, at its first instance
+  (`sendSetting` and `busSetting` in `translate.ts`, by the bus the package names a bus node with, `BUS_TOKEN`).
+  STREAMING's name and colour go out once as well, the unit moving its second address. A MIX's name and colour stay
+  the router's own writes at both instances (`vdSetStr`, `vdSet`): one write there does not move the other. Every
+  name goes out without the control characters the package refuses and cut to the unit's length
+  (`nameForUnit`), the MIX names the router writes itself included.
+- **Read.** Each of them is read with the package's `readSetting` and handed on as the raw the package sends for its
+  value (`readRawFrom` in `readback.ts`), so the plan keeps its own form, a MIX's colour and name, whose writes stay
+  the router's, included. A raw the package reads as an invalid response fails the read: a send's leaves its source
+  unread, a TO ST's the MIX, a bus control's the bus, and a MONITOR's ON or level the whole MONITOR, the values read
+  beside them included; a bus's colour, an annotation, fails alone, as a channel's does. A bus's name is read
+  through the package at its first address and with the string read at its second (`nameSettingAt` in
+  `translate.ts`), in the readback and in the reads of the names Write to device, Compare with device and the
+  self-test make alike. A
+  follow decodes an announced bus value with the package's codec and leaves one it cannot decode to the bus's read
+  (`applyDirect`).
 
 ## Localization (i18n)
 
@@ -2876,11 +2903,11 @@ sequenceDiagram
   Note over L: the window is already armed<br/>the edit joins it and nothing re-arms
   L->>L: flush translates the whole plan and diffs it against the snapshot
   loop every command whose value differs from the snapshot
-    L->>D: vdSet paramId x y value
+    L->>D: write paramId x y value, through the control package where it owns the setting
     D-->>L: ack
     L->>L: snapshot.set, so this address is now device truth
   end
-  L->>D: vdSetStr for each name the name snapshot does not already hold
+  L->>D: each name the name snapshot does not already hold, through the package where it writes the name
   L->>V: onSent count to the status line
   Note over P,D: the drag's intermediate values were overwritten in the plan<br/>before the window closed, so no command ever carried them
 ```
@@ -3049,7 +3076,8 @@ snapshot from a device read, and a device read cannot contradict a later word fr
 **The name path has the same window, and the numeric repair cannot reach it.** A channel name read just after it
 is written answers the PREVIOUS name. `writeOverlay` answers an address
 out of what the unit ANNOUNCED for it, and no name announcement can reach it: names are not emitted by
-`planToCommands` but written on the string path (`vdSetStr`), and that loop records a NAME in nothing the
+`planToCommands` but written on the name path (`deviceWriteName` through the control package, or `vdSetStr`), and
+that loop records a NAME in nothing the
 overlay is built from — it records a mark for a catalog string write (the SSMCS preset, as `boundaryMarks`), and a
 name is not one, so a name address is never in the `PendingWrites` handle. A settle on one would always spend its
 whole bound, and answering from the send is what this section forbids. The notify itself does arrive —
