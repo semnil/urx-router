@@ -972,8 +972,9 @@ export class LiveSync {
     // difference. Without what the read took, the view's own name is the nearest.
     const held = (w: NameWrite): string => {
       if (!deviceView || namesSent || w.name !== undefined || w.node === undefined) return w.value;
+      // The write was built from the view's names, so the view names its node.
       const was = heldNames?.get(nameKey(w));
-      return typeof was === "string" ? was : (deviceView.nodeNames[w.node] ?? w.value);
+      return typeof was === "string" ? was : deviceView.nodeNames[w.node]!;
     };
     for (const w of planToNameWrites(model, deviceView ?? plan)) {
       const key = nameKey(w);

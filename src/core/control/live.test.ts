@@ -1771,6 +1771,23 @@ describe("LiveSync late echo of a write the snapshot has moved past", () => {
     }
   });
 
+  // An announcement older than the read is what the read already saw, or what came after it on the
+  // unit: the read's name stands.
+  it("takes the read's name over an announcement the read was issued after", async () => {
+    const plan = basePlan();
+    plan.nodeNames = { ...plan.nodeNames, ch1: "New" };
+    const nc = nameControl(getModel("URX44V"), "ch1")!;
+    const k = `${nc.param}:${nc.instances[0]}`;
+    const live = liveFor(plan);
+    live.begin(clonePlanState(plan), new Map([[k, "New"]]));
+    live.noteDirectName(nc.param, nc.instances[0]!, "New");
+    const since = live.directMark();
+    live.resync(clonePlanState(plan), since, undefined, new Map([[k, "Later"]]));
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(120);
+    expect(vi.mocked(vdSetStr).mock.calls.map((c) => c[3])).toEqual(["New"]);
+  });
+
   // The converge's copy is the plan this session sent from, not a read: its names went out in
   // the sent form, and recording them in the plan's form would send the same name again.
   it("sends that name once across a converge", async () => {
