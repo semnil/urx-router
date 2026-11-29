@@ -894,8 +894,9 @@ export function channelSections(model: DeviceModel, nodeId: string, compEqType: 
 }
 
 /**
- * A CH → bus send. `level`/`pan`/`on` are instance lists (MIX writes both linked
- * L/R; FX writes a single mono send and has no pan). `tap` is the PRE/POST param.
+ * A CH → bus send. `level`/`pan`/`on` are instance lists (a MIX send's L and R slots, of which the
+ * emit writes the L one and the unit moves the R one; an FX send is a single mono send and has no
+ * pan). `tap` is the PRE/POST param.
  */
 export interface SendControl {
   y: number;
@@ -926,8 +927,8 @@ const FX_SEND_BUS_INDEX = FX_CHANNEL_NODE_INDEX;
 // FX channel → MIX sends. Each MIX is a 10-param block (L slot + R slot, 5 params
 // each: PRE/POST tap / level / BAL / on at offsets 0/1/2/3, +4 unused). y = FX
 // channel index (the FX bus index, fx1 = 0 / fx2 = 1). L/R are device-linked
-// (writing the L slot propagates to R), so the tap is written once on the L slot;
-// level/BAL/on write both for parity with CH → MIX.
+// (writing the L slot propagates to R), so every one of them is written once, on the L slot, as a
+// CH → MIX send's is.
 const FXCH_MIX_SEND_BASE = 342;
 const FXCH_MIX_SEND_STRIDE = 10; // per MIX bus
 const FXCH_MIX_SLOT_STRIDE = 5; // L slot → R slot
@@ -971,7 +972,8 @@ export function sendControl(model: DeviceModel, channelId: string, busId: string
   return null;
 }
 
-/** A bus output fader: which param and the linked instances it writes. */
+/** A bus output fader: which param and the linked instances it has; the emit writes the first, and
+ *  the unit moves the rest. */
 export interface BusFader {
   name: ParamName;
   param: number;
@@ -3709,8 +3711,8 @@ export interface NameWrite {
    *  `VdCommand.node` exists: a `"refetch"` head is repaired by re-reading its owner, and a
    *  read scoped to some nodes carries the names of those nodes and no others. */
   node: string;
-  /** The control package's setting a mixer channel's name and the SSMCS preset are written and
-   *  read as. */
+  /** The control package's setting a mixer channel's name, a bus's the package writes and the SSMCS
+   *  preset are written and read as. */
   setting?: PackageSetting;
 }
 
@@ -3718,7 +3720,9 @@ export interface NameWrite {
  * The CH SETTING name writes a plan implies. Names are strings (outside the
  * numeric VdCommand path), sent via the string IPC. Emitted only for nodes the
  * plan gives an explicit name; an unnamed node is left as the device has it
- * (mirrors how an uncolored node is not written). Each linked instance is set.
+ * (mirrors how an uncolored node is not written). A mixer channel's every address is set, and a
+ * MIX's both instances; any other bus's name goes once, to its first instance, the unit moving the
+ * second.
  *
  * Normalized here, which is where `boundRaw` sits for the numeric leaves — the load
  * funnel and the rename bound their own inputs, but a name also reaches the plan from

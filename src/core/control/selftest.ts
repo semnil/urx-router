@@ -1552,7 +1552,7 @@ async function unusedSideCommands(
     getStr: (paramId, x, y) => vdGetStr(paramId, x, y),
     // Every setting the control package owns is the unit's own value, read through the package as
     // every other read of the unit reads it — the strip's COMP/EQ type excepted, which answers the
-    // other type — and so is a mixer channel's name.
+    // other type — and so is a mixer channel's name, and a bus's at its first address.
     setting: async (setting, paramId, x, y) => {
       const value = await deviceRead(setting, paramId, x, y);
       if (setting.id !== "channel.processing-mode") return value;
