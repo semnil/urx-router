@@ -54,6 +54,7 @@ import {
   eqOneKnob,
   inputEq,
   insertFxControl,
+  nameControl,
   planToCommands,
   selectableInputIds,
   UNVERIFIED_MAPPINGS,
@@ -88,6 +89,7 @@ import {
   PASSES,
   perturbedPlan,
   restoreSelfTest,
+  type PendingRestore,
   runSelfTest,
   stereoLinkedPass,
   summarizeVerdicts,
@@ -1126,6 +1128,94 @@ describe("runSelfTest", () => {
     expect(table.size).toBeGreaterThan(0);
     expect(strings.get("91:1")).toBe("0024");
     expect(report.restored).toBe(true);
+  });
+
+  // The restore puts back the names the unit held, not the form this app sends: a channel's goes
+  // without the control characters the package refuses, so a name holding one was replaced with
+  // its stripped form — on a name nothing in the run had moved — under a verdict that said the
+  // unit was restored.
+  function heldNamesFixture(moveOnLink: boolean) {
+    installMockDevice(populatedPlan());
+    const at = (id: string): string => {
+      const nc = nameControl(model, id)!;
+      return `${nc.param}:${nc.instances[0]}`;
+    };
+    const strings = new Map<string, string>([
+      [at("ch1"), "A\tB"],
+      [at("ch3"), "Vox"],
+    ]);
+    const nameWrites: string[] = [];
+    vi.mocked(vdGetStr).mockImplementation((id, _x, y) => Promise.resolve(strings.get(`${id}:${y}`) ?? ""));
+    vi.mocked(vdSetStr).mockImplementation((id, _x, y, v) => {
+      nameWrites.push(`${id}:${y}=${JSON.stringify(v)}`);
+      strings.set(`${id}:${y}`, v);
+      return Promise.resolve();
+    });
+    const inner = vi.mocked(vdSet).getMockImplementation()!;
+    vi.mocked(vdSet).mockImplementation(async (id, x, y, v) => {
+      await inner(id, x, y, v);
+      if (moveOnLink && id === PARAMS.SIGNAL_TYPE.id && v === 1) {
+        strings.set(at("ch1"), "moved");
+        strings.set(at("ch3"), "moved");
+      }
+    });
+    return { strings, nameWrites, at };
+  }
+
+  it("leaves a held name nothing moved as the unit holds it", async () => {
+    const { strings, nameWrites, at } = heldNamesFixture(false);
+
+    const report = await runSelfTest(model, 0);
+
+    expect(nameWrites).toEqual([]);
+    expect(strings.get(at("ch1"))).toBe("A\tB");
+    expect(report.restored).toBe(true);
+  });
+
+  it("puts back a moved name as it was held, and counts one it cannot send as not put back", async () => {
+    const { strings, nameWrites, at } = heldNamesFixture(true);
+
+    const report = await runSelfTest(model, 0);
+
+    // Premise: the sweep moved both.
+    expect(vi.mocked(vdSet).mock.calls.some(([id, , , v]) => id === PARAMS.SIGNAL_TYPE.id && v === 1)).toBe(true);
+    // The one this app can send as it was goes back; the one it cannot is not replaced with another.
+    expect(strings.get(at("ch3"))).toBe("Vox");
+    expect(nameWrites).toEqual([`${at("ch3")}="Vox"`]);
+    expect(strings.get(at("ch1"))).toBe("moved");
+    expect(report.restored).toBe(false);
+    expect(report.errors).toContain(
+      `restore ${at("ch1").replace(":", ":0:")}: still differs from "A\\tB", which this app cannot send`,
+    );
+  });
+
+  // A restore taken after the run — an interrupted one's — puts back the same names: what the
+  // capture held travels with what the restore needs.
+  it("puts back the held names in a restore taken after the run", async () => {
+    const { strings, nameWrites, at } = heldNamesFixture(false);
+    const kept: PendingRestore = {
+      model: model.id,
+      original: { ...populatedPlan(), nodeNames: { ch1: "A\tB", ch3: "Vox" } },
+      captured: new Map(),
+      unrestorable: new Map(),
+      writeBack: new Map(),
+      preSweep: new Map(),
+      heldNames: new Map([
+        ["ch1", "A\tB"],
+        ["ch3", "Vox"],
+      ]),
+    };
+    strings.set(at("ch1"), "moved");
+    strings.set(at("ch3"), "moved");
+
+    const restore = await restoreSelfTest(model, kept, 0);
+
+    expect(nameWrites).toEqual([`${at("ch3")}="Vox"`]);
+    expect(strings.get(at("ch1"))).toBe("moved");
+    expect(restore.restored).toBe(false);
+    expect(restore.errors).toContain(
+      `restore ${at("ch1").replace(":", ":0:")}: still differs from "A\\tB", which this app cannot send`,
+    );
   });
 
   // Two presets the sweep moved (CH1's and CH2's), with the restore's writes recorded in order.

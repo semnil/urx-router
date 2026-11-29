@@ -351,6 +351,8 @@ export interface PendingRestore {
   readonly unrestorable: ReadonlyMap<number, VdCommand>;
   readonly writeBack: ReadonlyMap<number, VdCommand>;
   readonly preSweep: ReadonlyMap<number, number>;
+  /** The names as the unit held them at the capture, which the restore puts back. */
+  readonly heldNames: ReadonlyMap<string, string>;
 }
 
 // What the restore emits, named once: the diagnostic below asks "which addresses will
@@ -741,6 +743,8 @@ export async function captureDeviceState(
   errors: string[];
   sourceUnread: string[];
   unreadNodes: ReadonlySet<string>;
+  /** The names as the unit held them (`ReadbackResult.heldNames`). */
+  heldNames: ReadonlyMap<string, string>;
 }> {
   const plan = emptyPlan(model.id);
   if (deviceModel !== model.id) {
@@ -751,6 +755,7 @@ export async function captureDeviceState(
       errors: [`connected device is ${deviceModel}, not ${model.id}`],
       sourceUnread: [],
       unreadNodes: new Set(),
+      heldNames: new Map(),
     };
   }
   const r = await applyDeviceState(model, plan, signal);
@@ -761,6 +766,7 @@ export async function captureDeviceState(
     errors: r.errors,
     sourceUnread: r.sourceUnread ?? [],
     unreadNodes: r.unreadNodes,
+    heldNames: r.heldNames ?? new Map(),
   };
 }
 
@@ -1049,7 +1055,7 @@ export async function runSelfTest(
       report.refusal = "inputGainUnwritable";
       return report;
     }
-    pending = { model: model.id, original, captured, unrestorable, writeBack, preSweep };
+    pending = { model: model.id, original, captured, unrestorable, writeBack, preSweep, heldNames: cap.heldNames };
 
     // 2. Sweep: each pass writes a silent perturbed plan (converging, so params
     // the device resets as a side effect of a mode change are re-sent) and the
@@ -1275,7 +1281,7 @@ async function restoreCaptured(
   report: SelfTestReport,
   phaseStep: PhaseStep,
 ): Promise<void> {
-  const { original, captured, unrestorable } = pending;
+  const { original, captured, unrestorable, heldNames } = pending;
   const writeBack = new Map(pending.writeBack);
   const preSweep = new Map(pending.preSweep);
   report.phase = "restore";
@@ -1393,8 +1399,11 @@ async function restoreCaptured(
     report.restoreResidual += unsent;
     // The string half: what the converge cannot write, verified the way it verifies its
     // own. A name the first read could not see is counted too, since nothing put it back.
+    // Compared with the names as the unit held them, not as this app would send them: a name
+    // the capture read is put back as it was or counted as not put back, never replaced with
+    // the form this app sends.
     if (!presetRefused) {
-      const names = await phaseStep(diffNames(model, original, signal));
+      const names = await phaseStep(diffNames(model, original, signal, heldNames));
       if (!names) return;
       const renamed = await phaseStep(
         sendNames(
@@ -1405,13 +1414,21 @@ async function restoreCaptured(
       if (!renamed) return;
       report.errors.push(...nameFailureLines(renamed));
     }
-    const namesAfter = await phaseStep(diffNames(model, original, signal));
+    const namesAfter = await phaseStep(diffNames(model, original, signal, heldNames));
     if (!namesAfter) return;
     report.errors.push(...namesAfter.errors.map((e) => `restore name verify: ${e}`));
     for (const w of namesAfter.writes)
       report.errors.push(`restore ${w.param}:0:${w.y}: still differs from ${JSON.stringify(w.value)}`);
+    for (const w of namesAfter.unwritable)
+      report.errors.push(
+        `restore ${w.param}:0:${w.y}: still differs from ${JSON.stringify(heldNames.get(w.node ?? ""))}, which this app cannot send`,
+      );
     report.restoreResidual +=
-      presets.readErrors.length + presets.unconfirmed.length + namesAfter.errors.length + namesAfter.writes.length;
+      presets.readErrors.length +
+      presets.unconfirmed.length +
+      namesAfter.errors.length +
+      namesAfter.writes.length +
+      namesAfter.unwritable.length;
     report.restored = report.restoreResidual === 0;
     report.phase = "done";
   }

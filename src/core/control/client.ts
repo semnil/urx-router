@@ -475,27 +475,40 @@ export interface NameOutcome {
  * analogue of diffPlan, so a name-only edit is counted and a matching name is
  * not re-sent. A read failure is reported and the write left out, matching
  * diffPlan: the caller aborts rather than writing over a name it could not read.
+ *
+ * With `held`, a node's name is compared with the one the unit held when it was read rather
+ * than with the one the plan sends: what a restore puts back. Where the unit no longer holds
+ * that name and the write would put a different one there — the held name has characters the
+ * control package refuses, or is longer than the unit's length — the write goes in `unwritable`
+ * instead: no name this app sends is the one that was there.
  */
 export async function diffNames(
   model: DeviceModel,
   plan: Plan,
   /** Stops the reads between two names, as the numeric diff's does. */
   signal?: AbortSignal,
-): Promise<{ writes: NameWrite[]; errors: string[] }> {
+  /** The names the unit held, by node, as `ReadbackResult.heldNames` gives them. */
+  held?: ReadonlyMap<string, string>,
+): Promise<{ writes: NameWrite[]; errors: string[]; unwritable: NameWrite[] }> {
   const writes: NameWrite[] = [];
   const errors: string[] = [];
+  const unwritable: NameWrite[] = [];
   for (const write of planToNameWrites(model, plan)) {
     signal?.throwIfAborted();
     try {
       const current = (await readName(write)).trimEnd();
-      if (current !== write.value) writes.push(write);
+      const was = write.name === undefined && write.node !== undefined ? held?.get(write.node) : undefined;
+      const target = was === undefined ? write.value : was.trimEnd();
+      if (current === target) continue;
+      if (target === write.value) writes.push(write);
+      else unwritable.push(write);
     } catch (e) {
       errors.push(`name ${write.param}:${write.y}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
   // A stop that came during the last read stops here too, before the caller acts on the diff.
   signal?.throwIfAborted();
-  return { writes, errors };
+  return { writes, errors, unwritable };
 }
 
 /** The name `write` is compared with: a channel's through the control package, any other's as the

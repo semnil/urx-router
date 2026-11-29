@@ -347,6 +347,12 @@ export interface ReadbackResult {
    * Absent when there was none.
    */
   sourceUnread?: string[];
+  /**
+   * Each name this read took, by node, as the unit held it: before the bound the plan stores a
+   * name under, which cuts it to the unit's length and drops its trailing padding. What the
+   * self-test puts back is this, not the plan's copy. Absent when the read took no name.
+   */
+  heldNames?: ReadonlyMap<string, string>;
 }
 
 /** A node's fixed main path into STEREO — the send connection carrying its
@@ -853,6 +859,7 @@ async function readPass(
   let deviceSampleRate: number | undefined;
   const unsourced: string[] = [];
   const sourceUnread: string[] = [];
+  const heldNames = new Map<string, string>();
 
   for (const node of model.nodes) {
     signal?.throwIfAborted();
@@ -1188,6 +1195,7 @@ async function readPass(
           channel !== undefined && source.name
             ? await source.name({ model: model.id, id: "channel.name", target: { channel } }, nc.param, nc.instances[0])
             : await vdGetStr(nc.param, 0, nc.instances[0]);
+        heldNames.set(node.id, held);
         const name = normalizeNodeName(held);
         if (name) plan.nodeNames[node.id] = name;
         else delete plan.nodeNames[node.id];
@@ -1647,6 +1655,7 @@ async function readPass(
     deviceSampleRate,
     ...(unsourced.length ? { unsourced } : {}),
     ...(sourceUnread.length ? { sourceUnread } : {}),
+    ...(heldNames.size ? { heldNames } : {}),
   };
 }
 

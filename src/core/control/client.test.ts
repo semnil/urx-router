@@ -54,6 +54,7 @@ import {
   planToCommands,
   planToNameWrites,
   sendControl,
+  type NameWrite,
   type VdCommand,
 } from "./translate";
 import { defaultPlan } from "../../models/initial-state";
@@ -1137,7 +1138,7 @@ describe("diffNames", () => {
     vi.mocked(vdGetStr).mockImplementation((param, _x, y) =>
       Promise.resolve(writes.find((w) => w.param === param && w.y === y)?.value ?? ""),
     );
-    expect(await diffNames(model, plan)).toEqual({ writes: [], errors: [] });
+    expect(await diffNames(model, plan)).toEqual({ writes: [], errors: [], unwritable: [] });
   });
 
   // The device pads a name out to its field width; a plan name that fits is not a
@@ -1199,8 +1200,43 @@ describe("diffNames", () => {
     expect(errors[0]).toBe(`name ${writes[0].param}:${writes[0].y}: link-down`);
   });
 
+  // What a restore puts back is the name the unit held, which is not always one this app can
+  // send: a channel's goes without the control characters the package refuses, and every name
+  // is cut to the unit's length on its way into the plan. Compared with what the plan would
+  // send, a name nothing touched read as a difference and was replaced with the sent form.
+  it("compares with the names the unit held, and leaves out a held name this app cannot send", async () => {
+    const plan = basePlan();
+    plan.nodeNames["ch1"] = "A\tB";
+    plan.nodeNames["ch2"] = "Vox";
+    plan.nodeNames["ch3"] = "ABCDEFGH";
+    const held = new Map([
+      ["ch1", "A\tB"],
+      ["ch2", "Vox   "],
+      ["ch3", "ABCDEFGHIJ"],
+    ]);
+    const writes = planToNameWrites(model, plan);
+    const of = (node: string): NameWrite => writes.find((w) => w.node === node)!;
+    const device = new Map<string, string>();
+    vi.mocked(vdGetStr).mockImplementation((param, _x, y) =>
+      Promise.resolve(device.get(writes.find((w) => w.param === param && w.y === y)!.node!) ?? ""),
+    );
+    // The unit still holds each name as it was: nothing to put back.
+    for (const [node, name] of held) device.set(node, name);
+    expect(await diffNames(model, plan, undefined, held)).toEqual({ writes: [], errors: [], unwritable: [] });
+    // Each moved: the one this app can send as it was is written, the others cannot be.
+    for (const node of held.keys()) device.set(node, "moved");
+    expect(await diffNames(model, plan, undefined, held)).toEqual({
+      writes: [of("ch2")],
+      errors: [],
+      unwritable: [of("ch1"), of("ch3")],
+    });
+    // Without what the unit held, the plan's form is what is compared, as a send compares it.
+    for (const [node, name] of held) device.set(node, name);
+    expect((await diffNames(model, plan)).writes).toEqual([of("ch1"), of("ch3")]);
+  });
+
   it("reads nothing for a plan that names no node", async () => {
-    expect(await diffNames(model, basePlan())).toEqual({ writes: [], errors: [] });
+    expect(await diffNames(model, basePlan())).toEqual({ writes: [], errors: [], unwritable: [] });
     expect(vi.mocked(vdGetStr)).not.toHaveBeenCalled();
   });
 });
