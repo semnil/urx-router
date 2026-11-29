@@ -1274,6 +1274,12 @@ controls"), as the input stage is:
   invalid response — a value outside the setting's range, or a choice the channel does not offer — fails the read,
   and the channel is one the read could not take (the board's "?"). A follow that cannot decode an announced value
   leaves it to the channel's read. A name the unit holds as a preset reads as no name of the plan's own.
+- **A name the unit holds in another form.** The unit can hold a name this app does not send as it is — one with a
+  control character in it, or longer than eight characters. The self-test's restore compares each name with the
+  one the unit held at the capture (`ReadbackResult.heldNames`), puts back one it can send as it was, and counts
+  one it cannot as not put back, rather than replacing it with the form this app sends. Live sync records a name a
+  read found as the read put it into the plan, its control characters with it, so a rename to the form this app
+  sends is a difference, and the next flush settles the unit on that form, as it does after a rename on the unit.
 
 ## Localization (i18n)
 
