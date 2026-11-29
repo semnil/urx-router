@@ -2536,12 +2536,17 @@ describe("applyDeviceState and the basic channel controls", () => {
     expect(main?.params?.level).toBe(LEVEL_OFF_DB);
   });
 
-  it("fails a channel's colour read on an index outside the palette, and clears a bus's", async () => {
+  // A bus's colour as well, read through the control package as the router's own write of it stays a
+  // raw write (a MIX's, at both instances).
+  it("fails a channel's or a bus's colour read on an index outside the palette", async () => {
     const { result } = await read((t) => {
       t.set(`${PARAMS.CH_COLOR.id}:0:1`, 11);
       t.set(`${PARAMS.MIX_COLOR.id}:0:0`, 11);
     });
-    expect(result.errors).toEqual([expect.stringContaining(`broker-bad-response: ${PARAMS.CH_COLOR.id}:0:1`)]);
+    expect(result.errors).toEqual([
+      expect.stringContaining(`broker-bad-response: ${PARAMS.CH_COLOR.id}:0:1`),
+      expect.stringContaining(`broker-bad-response: ${PARAMS.MIX_COLOR.id}:0:0`),
+    ]);
     // A colour is an annotation: its failure does not mark the channel's body unread.
     expect([...result.unreadNodes]).toEqual([]);
   });
