@@ -62,7 +62,7 @@ jobs:
     steps:
       - id: metadata
         if: github.event.pull_request.user.login == 'dependabot[bot]'
-        continue-on-error: true # the deciding step keeps auto-merge off and the check passes (dependabot-auto-merge.test.mjs:348)
+        continue-on-error: true # the deciding step keeps auto-merge off and the check passes (dependabot-auto-merge.test.mjs:349)
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
       - name: Enable auto-merge for a patch, minor or submodule update Dependabot alone wrote, disable it otherwise
         if: github.event.pull_request.user.login == 'dependabot[bot]'
