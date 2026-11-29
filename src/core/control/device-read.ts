@@ -39,13 +39,25 @@ const readHeldName = readSetting as unknown as (
   target: PackageSetting["target"],
 ) => Promise<{ value: { kind: "text"; text: string } | { kind: "preset"; presetIndex: string } }>;
 
+/** A channel's name the unit gives as one of its presets: the preset's index as the package reads it. */
+export interface PresetName {
+  readonly preset: string;
+}
+
+/** A name as the unit holds it: its text exactly, or the preset it names a channel with. */
+export type HeldNameValue = string | PresetName;
+
+/** Whether two names as the unit holds them are the same: the same text, or the same preset. */
+export const sameHeldName = (a: HeldNameValue, b: HeldNameValue): boolean =>
+  typeof a === "string" || typeof b === "string" ? a === b : a.preset === b.preset;
+
 /** Reads a channel's name from the unit through the control package as the unit holds it: its text,
- *  or null where the unit names the channel with a preset; `param`/`y` name it in a failure. */
-export async function deviceReadHeldName(setting: PackageSetting, param: number, y: number): Promise<string | null> {
+ *  or the preset it names the channel with; `param`/`y` name it in a failure. */
+export async function deviceReadHeldName(setting: PackageSetting, param: number, y: number): Promise<HeldNameValue> {
   const context = new OperationContext(packageTransport(), setting.model);
   try {
     const { value } = await readHeldName(context, setting.id, setting.target);
-    return value.kind === "text" ? value.text : null;
+    return value.kind === "text" ? value.text : { preset: value.presetIndex };
   } catch (error) {
     throw writeErrorOf(error, `${param}:0:${y}`);
   } finally {
@@ -56,5 +68,6 @@ export async function deviceReadHeldName(setting: PackageSetting, param: number,
 /** Reads a channel's name from the unit through the control package: its text, or "" where the unit
  *  names the channel with a preset (no name of the plan's own); `param`/`y` name it in a failure. */
 export async function deviceReadName(setting: PackageSetting, param: number, y: number): Promise<string> {
-  return (await deviceReadHeldName(setting, param, y)) ?? "";
+  const held = await deviceReadHeldName(setting, param, y);
+  return typeof held === "string" ? held : "";
 }

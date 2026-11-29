@@ -47,8 +47,11 @@ export async function readThroughVdGet(
     ),
     // The mocked platform holds names as strings, so no channel reads as named by a preset.
     deviceReadHeldName: vi.fn(
-      (_setting: Parameters<typeof actual.deviceReadHeldName>[0], paramId: number, y: number): Promise<string | null> =>
-        platform.vdGetStr(paramId, 0, y),
+      (
+        _setting: Parameters<typeof actual.deviceReadHeldName>[0],
+        paramId: number,
+        y: number,
+      ): ReturnType<typeof actual.deviceReadHeldName> => platform.vdGetStr(paramId, 0, y),
     ),
   };
 }

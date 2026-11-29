@@ -55,7 +55,7 @@ import type { Plan } from "../plan";
 import { emptyPlan, PHANTOM_KEYS } from "../plan";
 import { canConnect, isStereoLinkedPair, mirrorLinkedPair, partnerChannel } from "../routing";
 import { stoppedByNotificationsLost, vdConnect, vdDisconnect, vdGet, vdGetStr } from "../platform";
-import { deviceRead, deviceReadHeldName } from "./device-read";
+import { deviceRead, deviceReadHeldName, type HeldNameValue } from "./device-read";
 import { deviceWrite } from "./device-write";
 import { writesBackAsIs } from "./package-setting";
 import {
@@ -1429,7 +1429,8 @@ async function restoreCaptured(
     if (!presetsAfter) return;
     const verifyErrors = [...namesAfter.errors, ...presetsAfter.errors];
     report.errors.push(...verifyErrors.map((e) => `restore name verify: ${e}`));
-    const held = (name: string | null): string => (name === null ? "the unit's preset name" : JSON.stringify(name));
+    const held = (name: HeldNameValue): string =>
+      typeof name === "string" ? JSON.stringify(name) : `the unit's preset name ${name.preset}`;
     for (const w of namesAfter.writes)
       report.errors.push(`restore ${w.param}:0:${w.y}: still differs from ${JSON.stringify(w.value)}`);
     for (const { write: w, held: was } of namesAfter.unwritable)

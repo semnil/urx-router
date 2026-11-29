@@ -1721,11 +1721,15 @@ describe("LiveSync late echo of a write the snapshot has moved past", () => {
       await vi.advanceTimersByTimeAsync(120);
     };
     const live = liveFor(plan);
+    const at = (node: string): string => {
+      const nc = nameControl(getModel("URX44V"), node)!;
+      return `${nc.param}:${nc.instances[0]}`;
+    };
     live.begin(
       clonePlanState(plan),
       new Map([
-        ["ch1", "123456789"],
-        ["ch2", "XYZ\t"],
+        [at("ch1"), "123456789"],
+        [at("ch2"), "XYZ\t"],
       ]),
     );
     await flush();
@@ -1733,9 +1737,38 @@ describe("LiveSync late echo of a write the snapshot has moved past", () => {
     await flush();
     expect(values(), "sent, it is what the unit holds").toEqual(["12345678", "XYZ"]);
 
-    live.resync(clonePlanState(plan), live.directMark(), new Set(["ch2"]), new Map([["ch2", "XYZ\u007f"]]));
+    live.resync(clonePlanState(plan), live.directMark(), new Set(["ch2"]), new Map([[at("ch2"), "XYZ\u007f"]]));
     await flush();
     expect(values()).toEqual(["12345678", "XYZ", "XYZ"]);
+  });
+
+  // A rename the unit announces while a read is in flight comes after the name that read took: the
+  // capture keeps the announcement, so the operator's move back to the old name is a difference.
+  it("keeps a rename the unit announced during a read over the name that read took", async () => {
+    const plan = basePlan();
+    plan.nodeNames = { ...plan.nodeNames, ch1: "Old" };
+    const nc = nameControl(getModel("URX44V"), "ch1")!;
+    const k = `${nc.param}:${nc.instances[0]}`;
+    const values = (): string[] => vi.mocked(vdSetStr).mock.calls.map((c) => c[3]);
+    const live = liveFor(plan);
+    live.begin(clonePlanState(plan), new Map([[k, "Old"]]));
+
+    for (const nodes of [undefined, new Set(["ch1"])]) {
+      vi.mocked(vdSetStr).mockClear();
+      const since = live.directMark();
+      // The read took "Old"; the unit then announced its own rename, before the read landed.
+      live.noteDirectName(nc.param, nc.instances[0]!, "New");
+      live.resync(clonePlanState(plan), since, nodes, new Map([[k, "Old"]]));
+      live.schedule();
+      await vi.advanceTimersByTimeAsync(120);
+      expect(values(), nodes ? "a scoped read" : "a read of the whole unit").toEqual(["Old"]);
+      // The write replaced that announcement: a later capture from a read issued before it does
+      // not bring it back.
+      live.resync(clonePlanState(plan), since, nodes, new Map([[k, "Old"]]));
+      live.schedule();
+      await vi.advanceTimersByTimeAsync(120);
+      expect(values(), "sent once").toEqual(["Old"]);
+    }
   });
 
   // The converge's copy is the plan this session sent from, not a read: its names went out in

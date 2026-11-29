@@ -6,7 +6,7 @@
 import type { DeviceModel } from "../../models/types";
 import { channelNameForUnit, normalizeNodeName, type Plan } from "../plan";
 import { refusedBeforeSending, vdGet, vdGetStr, vdSet, vdSetStr } from "../platform";
-import { deviceRead, deviceReadHeldName, deviceReadName } from "./device-read";
+import { deviceRead, deviceReadHeldName, deviceReadName, sameHeldName, type HeldNameValue } from "./device-read";
 import { deviceWrite, deviceWriteName } from "./device-write";
 import { channelOf } from "./input-targets";
 import { encodeSetting, type PackageSetting } from "./package-setting";
@@ -500,12 +500,12 @@ export async function diffNames(
   return { writes, errors };
 }
 
-/** A name as the unit held it at one of its addresses: the string exactly, null for a channel the
- *  unit names with a preset. */
+/** A name as the unit held it at one of its addresses: the string exactly, or the preset the unit
+ *  names a channel with. */
 export interface HeldName {
   readonly node: string;
   readonly y: number;
-  readonly held: string | null;
+  readonly held: HeldNameValue;
 }
 
 /**
@@ -543,14 +543,14 @@ export async function readHeldNames(
 /** A name a restore cannot put back: the write that would come nearest, and the name the unit held. */
 export interface UnwritableName {
   readonly write: NameWrite;
-  /** The name as the unit held it, null for a channel it named with a preset. */
-  readonly held: string | null;
+  /** The name as the unit held it: its text, or the preset it named a channel with. */
+  readonly held: HeldNameValue;
 }
 
 /**
  * The node names a restore puts back: each name the unit held at an address (`held`, as
  * `readHeldNames` read them — blank ones and a channel named with a preset included), compared
- * exactly with what the unit holds there now. The unit keeps a name as it was written, trailing
+ * exactly with what the unit holds there now: the same text, or the same preset. The unit keeps a name as it was written, trailing
  * blanks and all, so one that differs is written back where this app sends that same string, and
  * is `unwritable` otherwise: a preset, a control character the package refuses, a name longer than
  * the unit's eight characters or ending in a blank, none of which this app sends as it was.
@@ -571,12 +571,14 @@ export async function diffHeldNames(
     const channel = channelOf(node);
     const setting: PackageSetting | undefined =
       channel === undefined ? undefined : { model: model.id, id: "channel.name", target: { channel } };
-    const value = setting ? channelNameForUnit(was ?? "") : normalizeNodeName(was ?? "");
+    const text = typeof was === "string" ? was : "";
+    const value = setting ? channelNameForUnit(text) : normalizeNodeName(text);
     const write: NameWrite = { param: nc.param, y, value, node, ...(setting ? { setting } : {}) };
     try {
       const current = setting ? await deviceReadHeldName(setting, nc.param, y) : await vdGetStr(nc.param, 0, y);
-      if (current === was) continue;
-      if (was !== null && value === was) writes.push(write);
+      if (sameHeldName(current, was)) continue;
+      // A preset is no string this app writes, and another preset is not the one that was there.
+      if (typeof was === "string" && value === was) writes.push(write);
       else unwritable.push({ write, held: was });
     } catch (e) {
       errors.push(`name ${nc.param}:${y}: ${e instanceof Error ? e.message : String(e)}`);

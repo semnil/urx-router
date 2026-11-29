@@ -25,6 +25,7 @@ import {
   unverifiedGuessAt,
 } from "./translate";
 import type { SharedOwners, NameWrite, VdCommand, WriteScope } from "./translate";
+import type { HeldNameValue } from "./device-read";
 import { ClipSafeHold, confirmedAddrs, reachedAndFailed, sendConverging } from "./client";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
@@ -263,6 +264,11 @@ export class LiveSync {
   // hardware back off the board. Keyed by address, so it holds one entry per writable
   // address however long the session runs.
   private readonly directJournal = new Map<number, { value: number; at: number }>();
+  // The name twin, by name address: a rename the unit announced, at the journal position it arrived
+  // at. A read issued before it took the name it replaced, and a capture from that read would put the
+  // replaced name back in the record; the rename would then match the operator's move back to it and
+  // never go.
+  private readonly nameJournal = new Map<string, { value: string; at: number }>();
   private directSeq = 0;
   // The last value the unit announced per address, echo or not, at the journal position it
   // arrived at (`directSeq`, shared with the direct journal so one mark orders both). The
@@ -518,9 +524,10 @@ export class LiveSync {
    *  read ran against — without it an edit made during the multi-second starting read
    *  is enshrined as a value the device was already given. Omit it only where the plan
    *  itself is device truth (no read spanned an await). */
-  begin(deviceView?: Plan, heldNames?: ReadonlyMap<string, string | null>): void {
+  begin(deviceView?: Plan, heldNames?: ReadonlyMap<string, HeldNameValue>): void {
     this.clipSafeHold = new ClipSafeHold();
     this.directJournal.clear();
+    this.nameJournal.clear();
     this.directSeq = 0;
     this.announced.clear();
     this.onHeld = false;
@@ -558,7 +565,7 @@ export class LiveSync {
     since?: number,
     nodes?: ReadonlySet<string>,
     /** The names the read behind the view took as the unit held them (`ReadbackResult.heldNames`). */
-    heldNames?: ReadonlyMap<string, string | null>,
+    heldNames?: ReadonlyMap<string, HeldNameValue>,
   ): void {
     this.capture(deviceView, since, nodes, { heldNames });
   }
@@ -906,8 +913,9 @@ export class LiveSync {
       heldNames,
     }: {
       unread?: ReadonlySet<number>;
-      /** The names the read took as the unit held them, before the plan's bound cut or trimmed them. */
-      heldNames?: ReadonlyMap<string, string | null>;
+      /** The names the read took as the unit held them, by address, before the plan's bound cut or
+       *  trimmed them. */
+      heldNames?: ReadonlyMap<string, HeldNameValue>;
       /** Whether the read behind this view carried the covered nodes' own names. */
       readNames?: boolean;
       /** Whether the view's names are ones this session sent rather than ones a read put there:
@@ -964,7 +972,8 @@ export class LiveSync {
     // difference. Without what the read took, the view's own name is the nearest.
     const held = (w: NameWrite): string => {
       if (!deviceView || namesSent || w.name !== undefined || w.node === undefined) return w.value;
-      return heldNames?.get(w.node) ?? deviceView.nodeNames[w.node] ?? w.value;
+      const was = heldNames?.get(nameKey(w));
+      return typeof was === "string" ? was : (deviceView.nodeNames[w.node] ?? w.value);
     };
     for (const w of planToNameWrites(model, deviceView ?? plan)) {
       const key = nameKey(w);
@@ -978,6 +987,8 @@ export class LiveSync {
       for (const [k, entry] of this.directJournal) {
         if (entry.at > since && this.index.has(k)) this.snapshot.set(k, entry.value);
       }
+      // And a rename the unit announced after the read was issued, over the name the read took.
+      for (const [k, entry] of this.nameJournal) if (entry.at > since) this.nameSnapshot.set(k, entry.value);
     }
     // An announcement the read behind this capture was issued after, on a node that read
     // covered (`nodes`; absent = the whole device), is carried by the rebuilt snapshot. One
@@ -1103,7 +1114,9 @@ export class LiveSync {
   /** Record a name the device reported, so the next flush does not re-send it and
    *  the next notify for it reads as an echo. The string half of `noteDirect`. */
   noteDirectName(paramId: number, y: number, value: string): void {
-    this.nameSnapshot.set(`${paramId}:${y}`, value);
+    const k = `${paramId}:${y}`;
+    this.nameSnapshot.set(k, value);
+    this.nameJournal.set(k, { value, at: ++this.directSeq });
   }
 
   private async flush(): Promise<void> {
@@ -1416,6 +1429,8 @@ export class LiveSync {
         }
         if (this.sessionGen !== gen) return;
         this.nameSnapshot.set(k, value);
+        // A rename on the unit the journal holds for this address is one this write replaced.
+        this.nameJournal.delete(k);
         this.notePending(this.pendingNames, k, value);
         if (w.name === undefined) {
           nameWrites.set(nameAddr, nameMark);

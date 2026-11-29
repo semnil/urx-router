@@ -72,7 +72,7 @@ const unwrittenRaw = (id: number): number =>
 import type { ParamSpec } from "./params";
 import { PORT_REF_NONE } from "./vd";
 import { writeSettle } from "./settle";
-import { deviceReadHeldName } from "./device-read";
+import { deviceReadHeldName, type HeldNameValue } from "./device-read";
 
 const model = getModel("URX44V");
 
@@ -1217,31 +1217,34 @@ describe("diffNames", () => {
 // unit keeps a name exactly as written, so the comparison is exact and so is the test of whether
 // a write can put the name back.
 describe("diffHeldNames", () => {
-  const held = new Map<string, string | null>([
+  const held = new Map<string, HeldNameValue>([
     ["ch1", "A\tB"],
     ["ch2", "Vox"],
     ["ch3", "ABCDEFGHIJ"],
     ["ch4", "Vox\t"],
     ["bus.mix1", "   "],
     ["bus.mix2", ""],
-    ["ch_5_6", null],
+    ["ch_5_6", { preset: "3" }],
   ]);
   // The fake holds a name per address; a node's addresses all take its one name unless a case sets
   // one of them apart. A preset reads as null through the package; the raw string read has no such
   // answer.
-  const device = new Map<string, string | null>();
+  const device = new Map<string, HeldNameValue>();
   const addrsOf = (node: string): { a: string; y: number }[] => {
     const nc = nameControl(model, node)!;
     return nc.instances.map((y) => ({ a: `${nc.param}:${y}`, y }));
   };
-  const setNode = (node: string, name: string | null): void => {
+  const setNode = (node: string, name: HeldNameValue): void => {
     for (const { a } of addrsOf(node)) device.set(a, name);
   };
-  const entries = (names: ReadonlyMap<string, string | null>): HeldName[] =>
+  const entries = (names: ReadonlyMap<string, HeldNameValue>): HeldName[] =>
     [...names].flatMap(([node, name]) => addrsOf(node).map(({ y }) => ({ node, y, held: name })));
   beforeEach(() => {
     device.clear();
-    vi.mocked(vdGetStr).mockImplementation((param, _x, y) => Promise.resolve(device.get(`${param}:${y}`) ?? ""));
+    vi.mocked(vdGetStr).mockImplementation((param, _x, y) => {
+      const name = device.get(`${param}:${y}`);
+      return Promise.resolve(typeof name === "string" ? name : "");
+    });
     vi.mocked(deviceReadHeldName).mockImplementation((_setting, param, y) => {
       const a = `${param}:${y}`;
       return Promise.resolve(device.has(a) ? device.get(a)! : "");
@@ -1261,7 +1264,18 @@ describe("diffHeldNames", () => {
     expect(nodesOf(r.writes)).toEqual(["ch2", "bus.mix2"]);
     expect(r.writes.every((w) => w.value === held.get(w.node!))).toBe(true);
     expect(nodesOf(r.unwritable.map((u) => u.write))).toEqual(["ch1", "ch3", "ch4", "bus.mix1", "ch_5_6"]);
-    expect(r.unwritable.map((u) => u.held)).toContain(null);
+    expect(r.unwritable.map((u) => u.held)).toContainEqual({ preset: "3" });
+  });
+
+  // A preset is compared by its number: another preset is not the one that was there, and this app
+  // writes no preset back.
+  it("tells one preset from another", async () => {
+    for (const [node, name] of held) setNode(node, name);
+    expect((await diffHeldNames(model, entries(held))).unwritable).toEqual([]);
+    setNode("ch_5_6", { preset: "4" });
+    const r = await diffHeldNames(model, entries(held));
+    expect(r.writes).toEqual([]);
+    expect(r.unwritable.map((u) => [u.write.node, u.held])).toEqual([["ch_5_6", { preset: "3" }]]);
   });
 
   // A blank that went, or a trailing tab, is a difference: the unit does not pad names.

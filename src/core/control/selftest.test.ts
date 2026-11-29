@@ -46,7 +46,7 @@ import {
   vdSetStr,
 } from "../platform";
 import type { ParamUpdate } from "../platform";
-import { deviceRead, deviceReadHeldName, deviceReadName } from "./device-read";
+import { deviceRead, deviceReadHeldName, deviceReadName, type HeldNameValue } from "./device-read";
 import { deviceWrite } from "./device-write";
 import {
   auditUnverified,
@@ -1135,16 +1135,19 @@ describe("runSelfTest", () => {
   // its stripped form — on a name nothing in the run had moved — under a verdict that said the
   // unit was restored.
   // `start` is what the unit holds when the run begins, `moved` what linking a pair leaves there; a
-  // null is a channel the unit names with a preset, which only the package's read can tell.
-  function heldNamesFixture(start: Record<string, string | null>, moved: Record<string, string | null> = {}) {
+  // `{ preset }` is a channel the unit names with a preset, which only the package's read can tell.
+  function heldNamesFixture(start: Record<string, HeldNameValue>, moved: Record<string, HeldNameValue> = {}) {
     installMockDevice(populatedPlan());
     const at = (id: string): string => {
       const nc = nameControl(model, id)!;
       return `${nc.param}:${nc.instances[0]}`;
     };
-    const strings = new Map<string, string | null>(Object.entries(start).map(([id, name]) => [at(id), name]));
+    const strings = new Map<string, HeldNameValue>(Object.entries(start).map(([id, name]) => [at(id), name]));
     const nameWrites: string[] = [];
-    vi.mocked(vdGetStr).mockImplementation((id, _x, y) => Promise.resolve(strings.get(`${id}:${y}`) ?? ""));
+    vi.mocked(vdGetStr).mockImplementation((id, _x, y) => {
+      const name = strings.get(`${id}:${y}`);
+      return Promise.resolve(typeof name === "string" ? name : "");
+    });
     vi.mocked(deviceReadHeldName).mockImplementation((_setting, id, y) => {
       const k = `${id}:${y}`;
       return Promise.resolve(strings.has(k) ? strings.get(k)! : "");
@@ -1219,8 +1222,8 @@ describe("runSelfTest", () => {
   // was goes back; a preset is none.
   it("compares every name the capture read exactly, blank and preset ones included", async () => {
     const { strings, nameWrites, at } = heldNamesFixture(
-      { ch1: "", ch2: "   ", ch3: "        X", ch4: "Vox\t", ch_5_6: null },
-      { ch1: "Moved", ch2: "Moved", ch3: "Moved", ch4: "Vox", ch_5_6: "Moved" },
+      { ch1: "", ch2: "   ", ch3: "        X", ch4: "Vox\t", ch_5_6: { preset: "3" }, ch_7_8: { preset: "5" } },
+      { ch1: "Moved", ch2: "Moved", ch3: "Moved", ch4: "Vox", ch_5_6: "Moved", ch_7_8: { preset: "6" } },
     );
 
     const report = await runSelfTest(model, 0);
@@ -1232,7 +1235,8 @@ describe("runSelfTest", () => {
       ["ch2", '"   "'],
       ["ch3", '"        X"'],
       ["ch4", '"Vox\\t"'],
-      ["ch_5_6", "the unit's preset name"],
+      ["ch_5_6", "the unit's preset name 3"],
+      ["ch_7_8", "the unit's preset name 5"],
     ] as const)
       expect(report.errors, id).toContain(restoreLine(at(id), held));
   });
@@ -1263,8 +1267,8 @@ describe("runSelfTest", () => {
     const nc = nameControl(model, "bus.mix1")!;
     let reads = 0;
     vi.mocked(vdGetStr).mockImplementation((id, x, y) =>
-      // The capture's read of the left side passes; the read before the sweep of the right fails.
-      id === nc.param && y === nc.instances[1] && ++reads === 1 ? Promise.reject(new Error("timeout")) : real(id, x, y),
+      // The capture's read of the right side passes; every read of it after that fails.
+      id === nc.param && y === nc.instances[1] && ++reads >= 2 ? Promise.reject(new Error("timeout")) : real(id, x, y),
     );
 
     const report = await runSelfTest(model, 0);

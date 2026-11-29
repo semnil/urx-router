@@ -45,7 +45,7 @@ import type { PlanPatch, PlanWriteWitness } from "../plan-history";
 import { carriedByOn, readRefusedSwitches, unsentRefusedSwitches } from "../input-lock";
 import type { SwitchSession } from "../input-lock";
 import { vdGet as vdGetLive, vdGetStr as vdGetStrLive } from "../platform";
-import { deviceRead, deviceReadHeldName } from "./device-read";
+import { deviceRead, deviceReadHeldName, type HeldNameValue } from "./device-read";
 import { channelOf, sourceTokenOf } from "./input-targets";
 import type { SourceToken } from "@urx/device-control/catalog";
 import {
@@ -163,9 +163,9 @@ export interface ParamSource {
    *  source answers raws of its own (a settings file), which `readSettingFrom` then decodes with
    *  the package's codec. */
   setting?(setting: PackageSetting, paramId: number, x: number, y: number): Promise<PackageValue>;
-  /** A mixer channel's name, read from the unit with the package's `readSetting`: its text, or null
-   *  where the unit names it with a preset. Absent where the source holds names as strings. */
-  name?(setting: PackageSetting, paramId: number, y: number): Promise<string | null>;
+  /** A mixer channel's name, read from the unit with the package's `readSetting`: its text, or the
+   *  preset the unit names it with. Absent where the source holds names as strings. */
+  name?(setting: PackageSetting, paramId: number, y: number): Promise<HeldNameValue>;
 }
 
 /** `raw` of `setting` at its address, decoded with the package's codec; a raw the codec refuses
@@ -351,13 +351,13 @@ export interface ReadbackResult {
    */
   sourceUnread?: string[];
   /**
-   * Each name this read took, by node, as the unit held it — the string exactly, null where the unit
-   * names a channel with a preset (which the plan holds as no name): before the bound the plan
-   * stores a name under, which cuts it to the unit's length and drops its trailing blanks. What the
-   * self-test puts back and what Live sync records as the unit's are this, not the plan's copy.
-   * Absent when the read took no name.
+   * Each name this read took as the unit held it, by address (`<param>:<y>`; a bus's name has two,
+   * and each is read) — the string exactly, or the preset the unit names a channel with, which the
+   * plan holds as no name: before the bound the plan stores a name under, which cuts it to the
+   * unit's length and drops its trailing blanks. What Live sync records as the unit's is this, not
+   * the plan's copy. Absent when the read took no name.
    */
-  heldNames?: ReadonlyMap<string, string | null>;
+  heldNames?: ReadonlyMap<string, HeldNameValue>;
 }
 
 /** A node's fixed main path into STEREO — the send connection carrying its
@@ -866,7 +866,7 @@ async function readPass(
   let deviceSampleRate: number | undefined;
   const unsourced: string[] = [];
   const sourceUnread: string[] = [];
-  const heldNames = new Map<string, string | null>();
+  const heldNames = new Map<string, HeldNameValue>();
 
   for (const node of model.nodes) {
     signal?.throwIfAborted();
@@ -1198,12 +1198,20 @@ async function readPass(
         // back on the next sync. An all-blank name reads as empty and clears the key.
         // A mixer channel's name is read through the control package where the source reads the unit.
         const channel = channelOf(node.id);
-        const held =
+        const readAt = (y: number): Promise<HeldNameValue> =>
           channel !== undefined && source.name
-            ? await source.name({ model: model.id, id: "channel.name", target: { channel } }, nc.param, nc.instances[0])
-            : await vdGetStr(nc.param, 0, nc.instances[0]);
-        heldNames.set(node.id, held);
-        const name = normalizeNodeName(held ?? "");
+            ? source.name({ model: model.id, id: "channel.name", target: { channel } }, nc.param, y)
+            : vdGetStr(nc.param, 0, y);
+        // The plan's name is the first address's. A source that reads the unit (one with `name`)
+        // reads every address and keeps each as the unit held it; a settings file names a node once.
+        const addresses = source.name ? nc.instances : nc.instances.slice(0, 1);
+        let held: HeldNameValue = "";
+        for (const [i, y] of addresses.entries()) {
+          const at = await readAt(y);
+          if (i === 0) held = at;
+          heldNames.set(`${nc.param}:${y}`, at);
+        }
+        const name = normalizeNodeName(typeof held === "string" ? held : "");
         if (name) plan.nodeNames[node.id] = name;
         else delete plan.nodeNames[node.id];
         applied++;

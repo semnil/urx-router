@@ -1542,6 +1542,33 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
     expect(target.nodeColors.ch1).toBe(COLOR_OFF);
   });
 
+  // The plan holds a name under its bound; what the unit held is kept beside it, by address and
+  // exactly, for Live sync's record — blank names and a preset included, and both addresses of a
+  // bus's name, the second of which the plan never reads.
+  it("keeps every name it read as the unit held it, by address, beside the plan's bounded copy", async () => {
+    mockVdGetFrom(new Map());
+    const held: Record<string, string> = { "18:0": "12345678901", "18:1": "   ", "18:2": "Vox\t", "584:1": "MixR" };
+    vi.mocked(vdGetStr).mockImplementation((paramId: number, _x: number, y: number) =>
+      Promise.resolve(held[`${paramId}:${y}`] ?? ""),
+    );
+    vi.mocked(deviceReadHeldName).mockImplementationOnce(async (_setting, paramId, y) =>
+      paramId === 18 && y === 0 ? { preset: "3" } : (held[`${paramId}:${y}`] ?? ""),
+    );
+
+    const plan = emptyPlan("URX44V");
+    const r = await applyDeviceState(model, plan);
+
+    expect(r.heldNames?.get("18:0")).toEqual({ preset: "3" });
+    expect(r.heldNames?.get("18:1")).toBe("   ");
+    expect(r.heldNames?.get("18:2")).toBe("Vox\t");
+    expect(r.heldNames?.get("584:0")).toBe("");
+    expect(r.heldNames?.get("584:1")).toBe("MixR");
+    expect(plan.nodeNames.ch1).toBeUndefined();
+    expect(plan.nodeNames.ch2).toBeUndefined();
+    expect(plan.nodeNames.ch3).toBe("Vox");
+    expect(plan.nodeNames["bus.mix1"]).toBeUndefined();
+  });
+
   // A name arrives bounded, like one typed into the app. The unit's own screen takes
   // 8 characters, but the wire does not enforce that — a longer name is stored and
   // read back whole — so a device holding one would
@@ -1549,30 +1576,6 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
   // length only after a save and reload. Bounding it here also lets the next converge
   // settle the device on the same string instead of diffing forever against a name
   // the emit would cut.
-  // The plan holds a name under its bound; what the unit held is kept beside it, exactly, for the
-  // self-test's restore and Live sync's record — blank names and a preset included.
-  it("keeps every name it read as the unit held it, beside the plan's bounded copy", async () => {
-    mockVdGetFrom(new Map());
-    const held: Record<number, string> = { 0: "12345678901", 1: "   ", 2: "Vox\t" };
-    vi.mocked(vdGetStr).mockImplementation((paramId: number, _x: number, y: number) =>
-      Promise.resolve(paramId === 18 ? (held[y] ?? "") : ""),
-    );
-    vi.mocked(deviceReadHeldName).mockImplementationOnce(async (_setting, paramId, y) =>
-      paramId === 18 && y === 0 ? null : (held[y] ?? ""),
-    );
-
-    const plan = emptyPlan("URX44V");
-    const r = await applyDeviceState(model, plan);
-
-    expect(r.heldNames?.get("ch1")).toBeNull();
-    expect(r.heldNames?.get("ch2")).toBe("   ");
-    expect(r.heldNames?.get("ch3")).toBe("Vox\t");
-    expect(r.heldNames?.get("bus.mix1")).toBe("");
-    expect(plan.nodeNames.ch1).toBeUndefined();
-    expect(plan.nodeNames.ch2).toBeUndefined();
-    expect(plan.nodeNames.ch3).toBe("Vox");
-  });
-
   it("cuts a device name longer than the unit's own screen can produce", async () => {
     mockVdGetFrom(new Map());
     vi.mocked(vdGetStr).mockImplementation((paramId: number, _x: number, y: number) =>
