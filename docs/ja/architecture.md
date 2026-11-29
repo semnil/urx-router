@@ -436,16 +436,16 @@ flowchart TD
     - `sends-target.ts` HOME の [Sends] の Send 先。本体のサイドメニューが表示する Send 先: 詰めた値の
       符号化・復号 (STEREO・FX 1・FX 2・MIX 1・MIX 2) と、その読み書き。`encodeSendsTarget` は
       96 kHz を超えるレートの FX 2 には値を返さない (本体は接続越しの書込を受け付けるが、本体自身の一覧はその
-      レートで FX 2 を出さない)。SIM ビューが表示する実験的起動のときだけ、`main.ts` がライブ同期の
+      レートで FX 2 を出さない)。SIM ビューが表示する実験モードのときだけ、`main.ts` がライブ同期の
       開始時に読み、その通知を follow の `intercept` で受け、96 kHz を超えるレートを本体が知らせた 1 秒後に
       読み直し (本体はそのとき FX 2 を FX 1 に替え、知らせない)、SIM ビューの LCD が選んだ Send 先を書く
     - `daw-integration.ts` SETUP > Software Integration。対応 DAW が本体とつながっているか (読むだけ) と
       Post Fader Send for FX (FX の Bus ごとに MIX 1 か MIX 2) と、その読み書き。
-      実験的起動のときだけ、`main.ts` がライブ同期の開始時に 3 つとも読み、その通知を follow の
+      実験モードのときだけ、`main.ts` がライブ同期の開始時に 3 つとも読み、その通知を follow の
       `intercept` で受け、DAW がつながっている間に SIM ビューの LCD が選んだ Post Fader Send for FX を書く
     - `recall-safe.ts` SCENE > [Recall Safe] (System 1.5)。行ごとの [Safe] (読むだけ。本体は接続から受け付けない) と
       項目の選択 (行の種類ごとに並びの決まった、列ごとのビットの組) と、その読み書きと LCD のパス。行ごとの番号は
-      `translate.ts` の `recallSafeRows` で、URX44 の推測もそこに登録してある。実験的起動のときだけ、`main.ts` が
+      `translate.ts` の `recallSafeRows` で、URX44 の推測もそこに登録してある。実験モードのときだけ、`main.ts` が
       ライブ同期の開始時に全行を読み、その通知を follow の `intercept` で受け (自分の書込への答えは `CueEchoes` で
       見分ける)、SIM ビューの LCD がした選択を、1 回の押下で変わった行ごとに 1 回ずつ書く
     - `cue.ts` 実機の [CUE] のフラグを、プランの外にライブ同期中の状態として持つ (「アプリがモデル化するもの・
@@ -1759,9 +1759,9 @@ CONSOLE のフェーダーとインスペクタの Level スライダー (バス
 
 ## SIM ビュー (本体の LCD)
 
-実験的起動では、GRAPH と CONSOLE の隣に 3 つ目のビューが加わる。本体の 4.3 インチ LCD を urx-lcd-sim
+実験モードでは、GRAPH と CONSOLE の隣に 3 つ目のビューが加わる。本体の 4.3 インチ LCD を urx-lcd-sim
 (github.com/semnil/urx-lcd-sim。Web 層の 2 つのランタイム依存の 1 つで、どちらも semnil 自身のもの。`vendor/urx-lcd-sim` の git submodule を `package.json` がリンクする) が描き、
-その `mountSim()` でページに置く。タブと View メニューの SIM Scale は `data-experimental-only` で、実験的でない起動が
+その `mountSim()` でページに置く。タブと View メニューの SIM Scale は `data-experimental-only` で、実験モードでない起動が
 覚えていた SIM ビューは GRAPH で開く。
 SETUP → Version は APP Version に、ビルドがバンドルする urx-lcd-sim のチェックアウトのコミットを短くしたものを出す。
 `vite.config.ts` がインストールのリンクの先でこれを読み、シミュレーターのソースに `__URX_LCD_SIM_COMMIT__` として
@@ -1810,7 +1810,7 @@ SETUP → Version は APP Version に、ビルドがバンドルする urx-lcd-s
   Track Count) は断る。表にも下の本体の値にも無い
   パス (シーンの中身とタイトル、カードの中身・名前・空き容量) はシミュレーターの値を表示し、
   編集は受け付けない (シミュレーターが元に戻す)。
-- **HOME の [Sends] の Send 先**はプランではなく本体の UI の状態 (`sends-target.ts`)。SIM ビューは実験的起動の判定が
+- **HOME の [Sends] の Send 先**はプランではなく本体の UI の状態 (`sends-target.ts`)。SIM ビューは実験モードの判定が
   有効と決まってから作るので、ほかの起動では作らず、Send 先も読まない。ライブ同期中は、LCD が本体の持つ
   Send 先を表示し、本体のパネルで選んだ Send 先に追従し、LCD で選んだ Send 先を本体に書く (96 kHz を超えるレートの FX 2 は
   断る)。LCD で選んだ Send 先がまだ書かれていないか答えを待っている間に本体のパネルで選ばれても、LCD は自分の選択を
@@ -1865,7 +1865,7 @@ SETUP → Version は APP Version に、ビルドがバンドルする urx-lcd-s
   セッションが無いときは押下を断り、シミュレーターが元に戻す。MONITOR の [CUE Mode] (Mix CUE / Last CUE) も同じくセッションの
   状態で、LCD はセッションが持つモードを表示し、LCD での押下はインスペクターの CUE Mode と同じ入口へ渡り、セッションが無いときは断る。
 - **本体の設定と状態**は、アプリが知っているものをシミュレーターの値の代わりに表示する (`core/sim-map-setup.ts`)。
-  SETUP > GENERAL は最後に読んだ値 (実験的起動でのセッション開始・本体設定画面・LCD での SETUP の編集) で、
+  SETUP > GENERAL は最後に読んだ値 (実験モードでのセッション開始・本体設定画面・LCD での SETUP の編集) で、
   機種が変わるまで保つ。Follow USB はツールバーのバッジが持つ値 (バッジが分かっていない間はオフ)、動作モードはセッションが読んだ値、本体の現在のシーン (Recall と Store で動く) と SCENE LIST のカーソルがある行
   はセッションが読み (開始時と、告知を登録した後にもう一度)、その後本体が告知した値 (番号だけでタイトルは出さない。
   本体のタイトルは読めないため。カーソルの行を片方のタブだけが載せるときはそのタブを開き、両方のタブが載せる行では表示中の
@@ -1874,7 +1874,7 @@ SETUP → Version は APP Version に、ビルドがバンドルする urx-lcd-s
   端子の Clip Safe は本体が告知している間ゲインを下げている状態として表示する (この告知は CONSOLE とインスペクタも
   表示するので、どのセッションも登録する)。動作モード・現在のシーン・SCENE LIST のカーソル・カードについてセッションが読んだ値と告知を受けた値は、
   セッションが終わったとき、および開始時の読み出しの後で開始に失敗したときに捨て、LCD はシミュレーター自身の値に戻る。
-  実験的起動のセッションはほかのアドレスを登録し、どれかの告知が落ち着いたら SETUP を読み直す。LCD で変えた SETUP の設定は、ライブ同期中に
+  実験モードのセッションはほかのアドレスを登録し、どれかの告知が落ち着いたら SETUP を読み直す。LCD で変えた SETUP の設定は、ライブ同期中に
   それまでに並んだ本体への書込の後ろで本体に書く。セッションが無いときはどれも書かず、LCD はその画面を止める (下記)。LCD で
   押した Follow USB はツールバーの FOLLOW USB を押したのと同じで、確認も含む。User Defined Knobs のバンクは読むだけで
   書かないので、LCD で選んだ後は LCD のバンクを表示する。

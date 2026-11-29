@@ -563,7 +563,7 @@ let experimentalByFlag = false;
 // A remembered SIM view still waiting for the experimental gate; any view chosen before
 // the gate resolves takes its place.
 let simViewPending = false;
-// The SIM view, built once the experimental gate resolves on (an experimental launch only).
+// The SIM view, built once the experimental gate resolves on (experimental mode only).
 // Every hook below asks through `?.`, since a funnel runs without one.
 let simView: SimView | null = null;
 // Name the collapse the way the canvas names a node, and count the rest. Several

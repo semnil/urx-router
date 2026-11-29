@@ -381,8 +381,8 @@ when Simple Mode is entered and its preset applied, and switching back to Standa
 back, with no other parameter changing. Confirmed on a URX22 and a URX44V (System 1.3.1.0),
 and on the URX44V again on System 1.5.0.1, for Simple Mode entered through
 SETUP > [Operation Mode] with one preset; the Setup Assistant and Scene routes into
-Simple Mode and the other presets are not covered. On an
-experimental launch the app reads it while Live sync is up and follows its notify, to show
+Simple Mode and the other presets are not covered. In
+experimental mode the app reads it while Live sync is up and follows its notify, to show
 it on the SIM view's LCD (architecture.md, "SIM view (the unit's LCD)"). Nothing else reads it: the graph,
 the CONSOLE and the Inspector present the same controls either way, including for things
 Simple Mode has taken away on the unit itself.

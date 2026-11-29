@@ -331,7 +331,7 @@ URX は初期設定または SETUP > [Operation Mode] で選ぶ 2 つの動作�
 本体はモードを公開しており、変化のたびに notify で告知します: Simple Mode に入ってプリセットを
 適用すると値が動き、Standard に戻すと元に戻り、ほかのパラメータは動きません。URX22 と URX44V
 (System 1.3.1.0) で、SETUP > [Operation Mode] から 1 つのプリセットで Simple に入る経路を
-確認し、URX44V では System 1.5.0.1 でも確認しました。Setup Assistant と Scene からの入り方、ほかのプリセットは確かめていません。実験的起動では、アプリはライブ同期中にこれを
+確認し、URX44V では System 1.5.0.1 でも確認しました。Setup Assistant と Scene からの入り方、ほかのプリセットは確かめていません。実験モードでは、アプリはライブ同期中にこれを
 読み、notify にも追従して SIM ビューの LCD に表示します (architecture.md「SIM ビュー (本体の LCD)」)。ほかの
 面はこれを読みません: グラフ・CONSOLE・インスペクタは、どちらのモードでも同じコントロールを表示
 します — Simple Mode の本体側では取り上げられている機能についても同様です。
@@ -343,7 +343,7 @@ URX は初期設定または SETUP > [Operation Mode] で選ぶ 2 つの動作�
 ## RECALL SAFE の [Safe]・Incoming Sends・Others はアプリから設定できない
 
 System ファームウェア V1.5 で、本体の SCENE メニューに **[Recall Safe]** が加わりました。シーンを呼び出しても
-そのまま残すものを、Input と Output のタブの行ごとと、Others のタブで決めます。実験的起動では SIM ビューの LCD に
+そのまま残すものを、Input と Output のタブの行ごとと、Others のタブで決めます。実験モードでは SIM ビューの LCD に
 これを表示し、ライブ同期の間は本体の設定を表示して、本体のパネルでの変更に追従します (architecture.md「SIM ビュー
 (本体の LCD)」)。制御接続から届くのは、その一部だけです。
 

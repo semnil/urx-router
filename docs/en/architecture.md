@@ -478,19 +478,19 @@ carries a one-line map of the same directories and points here.
     - `sends-target.ts` HOME's [Sends] destination, the destination the unit's side menu shows: the
       packed encode / decode (STEREO, FX 1, FX 2, MIX 1, MIX 2) and its read and write.
       `encodeSendsTarget` answers nothing for FX 2 above 96 kHz, a value the unit takes over the link
-      although its own list does not offer it there. On an experimental launch, where the SIM view shows
+      although its own list does not offer it there. In experimental mode, where the SIM view shows
       it, `main.ts` reads it at a Live-sync start, takes its notifies through the follow `intercept`, reads
       it again 1 s after the unit announces a rate above 96 kHz — the unit moves FX 2 to FX 1 then and
       announces nothing — and writes the destination the SIM view's LCD chooses
     - `daw-integration.ts` SETUP > Software Integration: whether a compatible DAW holds the unit (read
       only) and Post Fader Send for FX (MIX 1 or MIX 2 for each FX bus), with
-      their read and write. On an experimental launch `main.ts` reads all three at a Live-sync start, takes their
+      their read and write. In experimental mode `main.ts` reads all three at a Live-sync start, takes their
       notifies through the follow `intercept`, and writes a send the SIM view's LCD picks while a DAW holds the
       unit
     - `recall-safe.ts` SCENE > [Recall Safe] (System 1.5): each row's [Safe] (read only — the unit takes none
       from the link) and its selection of parameters, one bit field per column laid out by the kind of row,
       with their read, their write and the LCD's paths. The address of each row is `recallSafeRows` in
-      `translate.ts`, where the URX44 guess is registered. On an experimental launch `main.ts` reads every row
+      `translate.ts`, where the URX44 guess is registered. In experimental mode `main.ts` reads every row
       at a Live-sync start, takes their notifies through the follow `intercept` (an answer to its own write
       told apart with `CueEchoes`), and writes a selection the SIM view's LCD makes, one write per row a press
       changed
@@ -2178,7 +2178,7 @@ the three gestures against a device change held behind a focused select
 
 ## SIM view (the unit's LCD)
 
-An experimental launch adds a third view beside the GRAPH and the CONSOLE: the unit's 4.3-inch LCD, drawn by
+Experimental mode adds a third view beside the GRAPH and the CONSOLE: the unit's 4.3-inch LCD, drawn by
 urx-lcd-sim (github.com/semnil/urx-lcd-sim — one of the web layer's two runtime dependencies, both semnil's own,
 a git submodule at `vendor/urx-lcd-sim` that `package.json` links) and mounted in the page with its `mountSim()`. The tab and the View menu's SIM Scale are
 `data-experimental-only`; a SIM view remembered by a launch that was not experimental opens on the GRAPH.
@@ -2310,7 +2310,7 @@ sync, what it can only read is shown from the unit and takes no write, and what 
   session's the same way: the LCD shows the mode the session holds, a press on it reaches the Inspector's CUE Mode
   funnel, and with no session it is refused.
 - **The unit's own settings and states** are shown in place of the simulator's where the app knows them
-  (`core/sim-map-setup.ts`): SETUP > GENERAL as the last reading of it — a session's start on an experimental launch,
+  (`core/sim-map-setup.ts`): SETUP > GENERAL as the last reading of it — a session's start in experimental mode,
   the Device setup screen, a SETUP edit on the LCD — kept until the model changes, Follow USB as the toolbar's
   badge holds it and off while the badge does not know it, the operation mode as a session read it, the unit's current scene (which a Recall and a Store move) and the row
   its SCENE LIST cursor stands on as a session read them — at its start, and again once it has registered for
@@ -2322,7 +2322,7 @@ sync, what it can only read is shown from the unit and takes no write, and what 
   gain down while the unit announces it (an announcement every session registers for, since the CONSOLE and the Inspector
   show it too). What a session read or was announced of the operation mode, the current scene, SCENE LIST's cursor
   and the card is dropped when it ends, and when it fails to start after its starting read, and the LCD shows the
-  simulator's own again. A session on an experimental launch registers the others and reads SETUP again once
+  simulator's own again. A session in experimental mode registers the others and reads SETUP again once
   an announcement at one settles. A SETUP setting changed on the LCD is written to the unit during Live sync,
   behind every unit write queued so far; with no session the app writes none of them, and the LCD holds those
   screens shut (below). Follow USB pressed on the LCD is a press of the toolbar's FOLLOW USB, its confirm
