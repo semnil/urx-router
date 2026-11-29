@@ -518,7 +518,7 @@ export class LiveSync {
    *  read ran against — without it an edit made during the multi-second starting read
    *  is enshrined as a value the device was already given. Omit it only where the plan
    *  itself is device truth (no read spanned an await). */
-  begin(deviceView?: Plan): void {
+  begin(deviceView?: Plan, heldNames?: ReadonlyMap<string, string | null>): void {
     this.clipSafeHold = new ClipSafeHold();
     this.directJournal.clear();
     this.directSeq = 0;
@@ -535,7 +535,7 @@ export class LiveSync {
     this.inFlightNames.clear();
     // Same session boundary: a mark taken on a previous link means nothing on this one.
     this.recentWrites.clear();
-    this.capture(deviceView);
+    this.capture(deviceView, undefined, undefined, { heldNames });
     // The caller subscribes for this session itself (main.ts: live.begin then follow.begin),
     // so the capture above is already accounted for and must not make the next flush ask again.
     this.followSetStale = false;
@@ -553,8 +553,14 @@ export class LiveSync {
    *  `nodes` are the nodes that read covered (absent = the whole device): only their
    *  addresses are re-based, and the unit's announcements on them from before `since` are
    *  what the read has now carried. */
-  resync(deviceView?: Plan, since?: number, nodes?: ReadonlySet<string>): void {
-    this.capture(deviceView, since, nodes);
+  resync(
+    deviceView?: Plan,
+    since?: number,
+    nodes?: ReadonlySet<string>,
+    /** The names the read behind the view took as the unit held them (`ReadbackResult.heldNames`). */
+    heldNames?: ReadonlyMap<string, string | null>,
+  ): void {
+    this.capture(deviceView, since, nodes, { heldNames });
   }
 
   /** The journal position to hand back to resync() with the view a read produces. Taken
@@ -897,8 +903,11 @@ export class LiveSync {
       unread,
       readNames = true,
       namesSent = false,
+      heldNames,
     }: {
       unread?: ReadonlySet<number>;
+      /** The names the read took as the unit held them, before the plan's bound cut or trimmed them. */
+      heldNames?: ReadonlyMap<string, string | null>;
       /** Whether the read behind this view carried the covered nodes' own names. */
       readNames?: boolean;
       /** Whether the view's names are ones this session sent rather than ones a read put there:
@@ -948,13 +957,15 @@ export class LiveSync {
     }
     for (const [k, v] of kept) if (v !== undefined && this.snapshot.has(k)) this.snapshot.set(k, v);
     this.rebuildFollowSet(model, plan, scope, commands);
-    // A node's name as the unit holds it: the read put the unit's own name into the view, which
-    // is not always the form this app sends — a mixer channel's goes without the characters the
-    // control package refuses. Recording the sent form would make a rename to it no difference.
-    const held = (w: NameWrite): string =>
-      deviceView && !namesSent && w.name === undefined && w.node !== undefined
-        ? (deviceView.nodeNames[w.node] ?? w.value)
-        : w.value;
+    // A node's name as the unit holds it: what the read took, which is not always the form this app
+    // sends — that is cut to the unit's eight characters, loses its trailing blanks and, for a mixer
+    // channel, the characters the control package refuses — nor the view's copy, which the plan's
+    // bound has already cut and trimmed. Recording either would make a rename to the sent form no
+    // difference. Without what the read took, the view's own name is the nearest.
+    const held = (w: NameWrite): string => {
+      if (!deviceView || namesSent || w.name !== undefined || w.node === undefined) return w.value;
+      return heldNames?.get(w.node) ?? deviceView.nodeNames[w.node] ?? w.value;
+    };
     for (const w of planToNameWrites(model, deviceView ?? plan)) {
       const key = nameKey(w);
       const value = covered(w.node) && (readNames || w.name !== undefined) ? held(w) : priorNames?.get(key);

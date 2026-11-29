@@ -1709,6 +1709,35 @@ describe("LiveSync late echo of a write the snapshot has moved past", () => {
     expect(vi.mocked(vdSetStr).mock.calls.map((c) => c[3])).toEqual(["AB"]);
   });
 
+  // What the read took is the unit's own name, before the plan's bound cut it to eight characters
+  // or dropped a trailing blank: the view holds the cut form, which is also the sent form, so a
+  // record taken from the view counted a unit holding the longer name as already settled.
+  it("settles a name the plan's bound cut on its way in, from the start read and from a reconcile", async () => {
+    const plan = basePlan();
+    plan.nodeNames = { ...plan.nodeNames, ch1: "12345678", ch2: "XYZ" };
+    const values = (): string[] => vi.mocked(vdSetStr).mock.calls.map((c) => c[3]);
+    const flush = async (): Promise<void> => {
+      live.schedule();
+      await vi.advanceTimersByTimeAsync(120);
+    };
+    const live = liveFor(plan);
+    live.begin(
+      clonePlanState(plan),
+      new Map([
+        ["ch1", "123456789"],
+        ["ch2", "XYZ\t"],
+      ]),
+    );
+    await flush();
+    expect(values()).toEqual(["12345678", "XYZ"]);
+    await flush();
+    expect(values(), "sent, it is what the unit holds").toEqual(["12345678", "XYZ"]);
+
+    live.resync(clonePlanState(plan), live.directMark(), new Set(["ch2"]), new Map([["ch2", "XYZ\u007f"]]));
+    await flush();
+    expect(values()).toEqual(["12345678", "XYZ", "XYZ"]);
+  });
+
   // The converge's copy is the plan this session sent from, not a read: its names went out in
   // the sent form, and recording them in the plan's form would send the same name again.
   it("sends that name once across a converge", async () => {

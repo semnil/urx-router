@@ -2917,7 +2917,7 @@ async function reconcileNodesNow(nodeIds: ReadonlySet<string>, edits?: PlanWrite
   // Ahead of the re-base and the reflect: an incomplete read merged nothing, and
   // the session it belongs to ends at this throw.
   assertReadComplete(merged, "device-follow scoped readback issues:");
-  live?.resync(merged.deviceView, since, nodeIds);
+  live?.resync(merged.deviceView, since, nodeIds, merged.heldNames);
   followAuthor(merged.devicePatch);
   followFull = true;
   requestReflect();
@@ -2962,7 +2962,7 @@ async function reconcileAllNow(edits?: PlanWriteWatch): Promise<void> {
   // Ahead of the re-base and the reflect, as in the scoped reconcile above.
   assertReadComplete(merged, "device-follow readback issues:");
   plan.unreadNodes = merged.unreadNodes;
-  live?.resync(merged.deviceView, since);
+  live?.resync(merged.deviceView, since, undefined, merged.heldNames);
   followAuthor(merged.devicePatch);
   followFull = true;
   requestReflect();
@@ -6553,7 +6553,7 @@ if (!DEMO) {
         liveStarting = true;
         // The copy the starting read ran against: without it an edit made during the
         // multi-second read is snapshotted as a value the device was already given.
-        live.begin(merged.deviceView);
+        live.begin(merged.deviceView, merged.heldNames);
         // Nothing is sent until the lock has been read again behind the notify registration
         // (below): a lock that arrived between the starting read and the registration announced
         // itself to nobody.

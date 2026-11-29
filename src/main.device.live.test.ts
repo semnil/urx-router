@@ -53,6 +53,7 @@ import {
   lastDeviceRead,
   deviceWrites,
   readFromDevice,
+  nameWriteLog,
 } from "./main.device.test-util";
 
 describe("the live session", () => {
@@ -1379,6 +1380,54 @@ describe("the live session", () => {
       },
       { timeout: 25_000, interval: 50 },
     );
+  });
+});
+
+// The starting read hands Live sync the names as the unit held them, beside the plan's copy: a name
+// longer than the unit's eight characters is cut on its way into the plan, so a record taken from
+// the plan counted a unit still holding the long name as already given the cut one.
+describe("a name the unit holds past the plan's bound", () => {
+  it("is settled on the form this app sends by the session's first send", SLOW, async () => {
+    const nc = nameControl(getModel("URX44V"), "ch1")!;
+    const shell = await bootDevice({
+      vd_get_str: (a: Record<string, unknown>) => (a.paramId === nc.param && a.y === 0 ? "123456789" : ""),
+    });
+    $("btn-live").click();
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+
+    turnOscOn();
+    await vi.waitFor(() => expect(nameWriteLog(shell)).toContainEqual({ paramId: nc.param, y: 0, value: "12345678" }), {
+      timeout: 25_000,
+    });
+  });
+
+  it("is settled the same way after the reconcile that read it", SLOW, async () => {
+    const nc = nameControl(getModel("URX44V"), "ch1")!;
+    let renamedOnUnit = false;
+    const shell = await bootDevice({
+      vd_get_str: (a: Record<string, unknown>) =>
+        renamedOnUnit && a.paramId === nc.param && a.y === 0 ? "123456789" : "",
+    });
+    $("btn-live").click();
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+
+    renamedOnUnit = true;
+    // A scoped parameter: its notify makes the follow re-read the node, names included.
+    notifyChannel(shell).onmessage([{ param_id: PARAMS.HPF_FREQ.id, x: 0, y: 0, value: 40 }]);
+    await shell.delivered();
+    selectNode("ch1");
+    await vi.waitFor(
+      () => {
+        selectNode("ch1");
+        expect($("inspector").querySelector<HTMLInputElement>('input[type="text"]')?.value).toBe("12345678");
+      },
+      { timeout: 25_000, interval: 50 },
+    );
+
+    turnOscOn();
+    await vi.waitFor(() => expect(nameWriteLog(shell)).toContainEqual({ paramId: nc.param, y: 0, value: "12345678" }), {
+      timeout: 25_000,
+    });
   });
 });
 
