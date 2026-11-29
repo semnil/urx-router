@@ -257,7 +257,9 @@ or inside a group — is written `true` / `false`: a number there loads converte
   Set these under the **ducker node's id** (`out.ducker1` …, kind `ducker` in
   the model reference), never under the channel it ducks — a channel id
   carrying `duckerOn` loads but has no effect. The `key` wire only picks the
-  trigger; the ducked signal is always the ducker's own channel.
+  trigger; the ducked signal is always the ducker's own channel. `threshold` and
+  `range` go out in whole dB, a half-dB tie rounding down (`-40.5` goes out as
+  `-41`), so write whole dB.
 - `compEqType` — 0 COMP→EQ, 1 SSMCS.
 - `recPoint` — channel record/direct-out tap: 0 PRE GATE / 1 PRE COMP / 2 PRE EQ /
   3 PRE INS FX / 4 PRE FADER on a MONO IN (no PRE EQ while `compEqType` is SSMCS),
