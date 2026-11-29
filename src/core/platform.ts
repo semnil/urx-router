@@ -78,8 +78,8 @@ function launchFlag(cmd: string): Promise<boolean> {
 }
 
 /**
- * Whether experimental features are enabled — the desktop app was launched with
- * --experimental. Always false in a plain browser / the demo, where the gated
+ * Whether the desktop app was launched with --experimental, which turns experimental mode on (as does the
+ * Preferences row, read in main.ts). Always false in a plain browser / the demo, where the gated
  * features (live device write) cannot run anyway.
  */
 export function experimentalEnabled(): Promise<boolean> {

@@ -40,7 +40,7 @@ function row(label: string): HTMLElement {
   return found;
 }
 
-function install() {
+function install(experimental: { on?: boolean; byFlag?: boolean } = {}) {
   const hooks: PrefsHooks = {
     onDeviceScopeChanged: vi.fn(),
     isDeviceScopeHeld: vi.fn(() => false),
@@ -49,7 +49,8 @@ function install() {
     onFineChanged: vi.fn(),
     checkUpdates: vi.fn(async (): Promise<UpdateCheckOutcome> => ({ kind: "upToDate" })),
     setPreventSleep: vi.fn(async () => null),
-    isExperimental: () => false,
+    isExperimental: () => experimental.on ?? false,
+    isExperimentalByFlag: () => experimental.byFlag ?? false,
     themeMode: () => "auto",
     onThemeMode: vi.fn(),
   };
@@ -356,6 +357,59 @@ describe("PrefsPanel", () => {
   });
 });
 
+// Experimental mode is decided once, as the page starts: the row stores what the next start takes, and says so where
+// this page runs with the other, or where the launch flag holds it on whatever the row holds.
+describe("PrefsPanel: experimental features", () => {
+  const restart = (): HTMLElement | null => document.querySelector("#prefs-experimental-restart");
+  const notes = (): string[] =>
+    [...row(t().prefs.experimental).parentElement!.querySelectorAll(".prefs-note")].map((n) => n.textContent ?? "");
+
+  it("stores the next start's mode and asks for a restart while it differs from this page's", () => {
+    const { panel } = install({ on: false });
+    panel.open();
+    expect(getSettings().experimental).toBe(false);
+    expect(restart(), "nothing to restart for").toBeNull();
+    // The panel rebuilds on apply, so each press finds its button again.
+    const press = (i: number): void =>
+      row(t().prefs.experimental).querySelectorAll<HTMLButtonElement>(".prefs-toggle button")[i]!.click();
+    press(0);
+    expect(getSettings().experimental).toBe(true);
+    expect(restart()?.textContent).toBe(t().prefs.experimentalRestart);
+    press(1);
+    expect(getSettings().experimental).toBe(false);
+    expect(restart(), "back to what this page runs with").toBeNull();
+  });
+
+  it("asks for a restart to turn it off on a page that started with it", () => {
+    updateSettings({ experimental: true });
+    const { panel } = install({ on: true });
+    panel.open();
+    expect(restart()).toBeNull();
+    row(t().prefs.experimental).querySelectorAll<HTMLButtonElement>(".prefs-toggle button")[1]!.click();
+    expect(restart()?.textContent).toBe(t().prefs.experimentalRestart);
+  });
+
+  it("says the launch flag holds it on, whatever the row holds", () => {
+    const { panel } = install({ on: true, byFlag: true });
+    panel.open();
+    expect(getSettings().experimental).toBe(false);
+    expect(notes()).toEqual([t().prefs.experimentalNote, t().prefs.experimentalByFlag]);
+    expect(restart()).toBeNull();
+  });
+
+  it("is a desktop app row", () => {
+    mocks.desktop = false;
+    const { panel } = install();
+    panel.open();
+    const r = row(t().prefs.experimental);
+    expect(r.classList.contains("locked")).toBe(true);
+    expect(r.textContent).toContain(t().prefs.desktopOnly);
+    updateSettings({ experimental: true });
+    panel.refresh();
+    expect(restart(), "no restart in a browser, where the mode never turns on").toBeNull();
+  });
+});
+
 // Every row renders from the value in the store, and the panel rebuilds itself on apply,
 // so a row rendered from a constant instead is not merely wrong to look at: the widget
 // drops a press on the button it already shows as selected, and the operator is left with
@@ -389,6 +443,7 @@ const READ_BACK: RowPin[] = [
   { key: "recentMax", label: () => t().prefs.recent, value: "12" },
   { key: "updateCheck", label: () => t().prefs.updateLaunch, pressed: 1 },
   { key: "preventSleep", label: () => t().prefs.preventSleep, pressed: 0 },
+  { key: "experimental", label: () => t().prefs.experimental, pressed: 0 },
 ];
 
 /** The stored record every row below is read against — each key away from its default. */
@@ -405,6 +460,7 @@ const STORED: AppSettings = {
   exportScale: 3,
   exportTheme: "light",
   recentMax: 12,
+  experimental: true,
 };
 
 describe("PrefsPanel rows read the stored value back", () => {

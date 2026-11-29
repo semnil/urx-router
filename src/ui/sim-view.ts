@@ -1,5 +1,5 @@
 // The SIM view: the unit's LCD, drawn by urx-lcd-sim, as a third editing surface beside
-// the GRAPH and the CONSOLE (an experimental launch only).
+// the GRAPH and the CONSOLE (experimental mode only).
 //
 // The glass reads and writes the plan through the paths core/sim-map.ts answers, and
 // hands every edit to the host's funnels, the ones the Inspector and the tuning screens

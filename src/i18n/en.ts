@@ -1448,6 +1448,15 @@ export const en = {
     exportBgLight: tr("Light"),
     recent: tr("Recent plans"),
     clearRecent: tr("Clear list"),
+    experimentalSection: tr("Experimental features"),
+    experimental: tr("Enable at launch"),
+    experimentalNote: tr(
+      "Adds Self-test, Compare with device, Import settings file, the SIM view and the Device Center link readout. A change takes effect the next time URX Router starts.",
+    ),
+    experimentalRestart: tr("Restart URX Router for the change to take effect."),
+    experimentalByFlag: tr(
+      "This launch was started with --experimental, which turns them on whatever this row is set to.",
+    ),
   },
   dropzone: {
     plan: tr("Drop a plan (.json) to open it"),

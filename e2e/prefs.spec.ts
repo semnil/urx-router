@@ -40,6 +40,11 @@ test.describe("plain browser", () => {
     await expect(sleepRow).toHaveClass(/locked/);
     await expect(sleepRow.locator(".prefs-lock")).toHaveText("Desktop app only");
     await expect(page.locator("#prefs-prevent-sleep button").first()).toBeDisabled();
+    // Experimental features exist on the desktop only, so their row locks the same way.
+    const experimentalRow = page.locator("#prefs-experimental").locator("..");
+    await expect(experimentalRow).toHaveClass(/locked/);
+    await expect(experimentalRow.locator(".prefs-lock")).toHaveText("Desktop app only");
+    await expect(page.locator("#prefs-experimental button").first()).toBeDisabled();
     // Save scope applies in every build.
     await expect(page.locator("#prefs-save-scope button").first()).toBeEnabled();
     // Version shows; the manual update check needs the desktop shell.
@@ -402,4 +407,50 @@ test("a refused hold leaves the row OFF and says why (stubbed device)", async ({
   await page.keyboard.press("Escape");
   await page.click("#btn-prefs");
   await expect(page.locator("#prefs-sleep-error")).toBeEmpty();
+});
+
+// Experimental mode is decided as the page starts: the row stores what the next start takes, asks for a restart while
+// the two differ, and a reload — the page starting again — is what brings the features in or takes them away.
+test("the experimental row takes effect at the next start (stubbed Tauri)", async ({ page }) => {
+  await stubTauriBoot(page);
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  await untilAnswered(page, "experimental_enabled");
+  await expect(page.locator("#btn-view-sim")).toBeHidden();
+  await page.click("#btn-prefs");
+  await expect(page.locator("#prefs-experimental-restart")).toHaveCount(0);
+  await page.click('#prefs-experimental button:has-text("ON")');
+  expect((await storedSettings(page)).experimental).toBe(true);
+  await expect(page.locator("#prefs-experimental-restart")).toHaveText(
+    "Restart URX Router for the change to take effect.",
+  );
+  // This page keeps the mode it started with.
+  await expect(page.locator("#btn-view-sim")).toBeHidden();
+
+  await page.reload();
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  await expect(page.locator("#btn-view-sim")).toBeVisible();
+  await page.click("#btn-prefs");
+  await expect(page.locator("#prefs-experimental button.on")).toHaveText("ON");
+  await expect(page.locator("#prefs-experimental-restart")).toHaveCount(0);
+  await page.click('#prefs-experimental button:has-text("OFF")');
+  await expect(page.locator("#prefs-experimental-restart")).toBeVisible();
+
+  await page.reload();
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  await untilAnswered(page, "experimental_enabled");
+  await expect(page.locator("#btn-view-sim")).toBeHidden();
+});
+
+test("the experimental row says the launch flag holds the mode on (stubbed Tauri)", async ({ page }) => {
+  await stubTauriBoot(page, { experimental_enabled: true });
+  await page.goto("/");
+  await expect(page.locator("#btn-view-sim")).toBeVisible();
+  await page.click("#btn-prefs");
+  await expect(page.locator("#prefs-experimental button.on")).toHaveText("OFF");
+  const section = page.locator("#prefs-experimental").locator("../..");
+  await expect(section).toContainText(
+    "This launch was started with --experimental, which turns them on whatever this row is set to.",
+  );
+  await expect(page.locator("#prefs-experimental-restart")).toHaveCount(0);
 });

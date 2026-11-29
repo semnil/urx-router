@@ -138,7 +138,7 @@ export function rememberRate(rate: number): void {
 }
 
 /** The last GRAPH / CONSOLE / SIM view, falling back to the graph (the HTML default). SIM
- *  is offered only by an experimental launch, which the caller resolves. */
+ *  is offered only in experimental mode, which the caller resolves. */
 export function detectView(): ViewName {
   const saved = read(VIEW_KEY);
   return saved === "console" || saved === "sim" ? saved : "graph";

@@ -129,7 +129,7 @@ but writes only the twenty stops from 40 to 118 Hz:
 - **120 Hz is not one of the stops** — the nearest are 118 and 125 Hz. A plan holding 120 Hz
   opens on 118 Hz, and a unit still holding 120 Hz from the earlier firmware reads as 118 Hz;
   a write then sets it to 118 Hz.
-- The device self-test (an `--experimental` launch) does not start while a channel's HPF
+- The device self-test (experimental mode) does not start while a channel's HPF
   frequency is outside 40–120 Hz, since it could not put that value back.
 
 > Confirmed on a URX44V (System 1.5.0.1, Device Center 2.3.0). Not confirmed on the URX22 or
@@ -143,7 +143,7 @@ in whole dB, a half-dB tie rounding down:
 
 - **Write to device** and **Live sync** send the gain rounded to a whole dB, and the unit
   holds the rounded value afterwards.
-- The device self-test (an `--experimental` launch) does not start while the unit holds
+- The device self-test (experimental mode) does not start while the unit holds
   such a gain on a jack or source the run writes, since it could not put that value back.
 
 > Confirmed on a URX44V (System 1.5.0.1): the unit keeps an A.Gain and a D.Gain written
@@ -186,7 +186,7 @@ for as long as the lock stands, and never locks or unlocks the unit itself:
   Write to device says how much it sent. Writing again once the unit is unlocked compares the unit
   with the plan again and sends what differs then, a setting the part already sent made the unit
   change included.
-- The device self-test (an `--experimental` launch) does not start on a locked unit. One the lock —
+- The device self-test (experimental mode) does not start on a locked unit. One the lock —
   or a loss of the connection's notifications — stops after it has written leaves the unit changed,
   and **Restore after self-test** in the Device menu puts it back once the unit is unlocked.
   Quitting the app before that loses what the restore needs.
@@ -381,8 +381,8 @@ when Simple Mode is entered and its preset applied, and switching back to Standa
 back, with no other parameter changing. Confirmed on a URX22 and a URX44V (System 1.3.1.0),
 and on the URX44V again on System 1.5.0.1, for Simple Mode entered through
 SETUP > [Operation Mode] with one preset; the Setup Assistant and Scene routes into
-Simple Mode and the other presets are not covered. On an
-experimental launch the app reads it while Live sync is up and follows its notify, to show
+Simple Mode and the other presets are not covered. In
+experimental mode the app reads it while Live sync is up and follows its notify, to show
 it on the SIM view's LCD (architecture.md, "SIM view (the unit's LCD)"). Nothing else reads it: the graph,
 the CONSOLE and the Inspector present the same controls either way, including for things
 Simple Mode has taken away on the unit itself.

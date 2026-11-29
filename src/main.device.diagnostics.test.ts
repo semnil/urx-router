@@ -458,3 +458,45 @@ describe("the device self-test", () => {
     }
   });
 });
+
+// Experimental mode from Preferences: the row's value as the page found it at its start turns the mode on without the
+// launch flag, and the headless launch actions stay the flag's alone — a destructive sweep with nothing on screen runs
+// only on the command line that asks for both.
+describe("experimental mode from Preferences", () => {
+  const stored = (experimental: boolean): Record<string, string> => ({
+    "urx-settings": JSON.stringify({ experimental }),
+  });
+  const boot = async (experimental: boolean, over: Record<string, unknown> = {}): Promise<TauriShell> =>
+    (await bootApp({ seed: stored(experimental), tauri: deviceCommands({ "plugin:dialog|message": "Ok", ...over }) }))!;
+
+  it("offers the experimental features at a start the row is on for, without the flag", SLOW, async () => {
+    await boot(true);
+    await vi.waitFor(() => expect($<HTMLButtonElement>("btn-compare").hidden).toBe(false), { timeout: 10_000 });
+    expect($<HTMLButtonElement>("btn-selftest").hidden).toBe(false);
+    expect($<HTMLButtonElement>("btn-view-sim").hidden).toBe(false);
+  });
+
+  it("offers none of them at a start the row is off for", SLOW, async () => {
+    const shell = await boot(false);
+    await invoked(shell, "experimental_enabled");
+    // The gate's answer is in; a reveal would follow it in the same task.
+    await new Promise((done) => setTimeout(done, 0));
+    expect($<HTMLButtonElement>("btn-compare").hidden).toBe(true);
+    expect($<HTMLButtonElement>("btn-view-sim").hidden).toBe(true);
+  });
+
+  it("runs neither headless launch action on the row alone", SLOW, async () => {
+    const log = captureWarnings();
+    try {
+      const shell = await boot(true, { self_test_requested: true, prepare_modified_requested: true });
+      await vi.waitFor(() => expect($<HTMLButtonElement>("btn-compare").hidden).toBe(false), { timeout: 10_000 });
+      await new Promise((done) => setTimeout(done, 200));
+      expect(shell.count("self_test_requested"), "the one-shot flags are not even taken").toBe(0);
+      expect(shell.count("prepare_modified_requested")).toBe(0);
+      expect(deviceWrites(shell)).toBe(0);
+      expect(log.lines.some((l) => l.startsWith("[self-test]") || l.startsWith("[prepare-modified]"))).toBe(false);
+    } finally {
+      log.restore();
+    }
+  });
+});
