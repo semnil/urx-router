@@ -452,7 +452,7 @@ describe("sendCommands: Clip Safe OFF behind an A.Gain", () => {
 });
 
 // An effect parameter's package write reads its holder's selector first (and REV-X Reverb Time its Room Size), and
-// a read straight after a write answers the value it replaced until the write is announced (R2-5 M1): the value is
+// a read straight after a write answers the value it replaced until the write is announced: the value is
 // held until the unit has announced the selector, FX type or Room Size sent ahead of it (`EffectHold`).
 describe("sendCommands: an effect parameter behind what its package write reads first", () => {
   const at = (paramId: number, y: number, vdValue: number, setting: VdCommand["setting"]): VdCommand =>

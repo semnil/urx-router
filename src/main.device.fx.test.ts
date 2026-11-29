@@ -63,7 +63,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
   const MONO_DELAY = fxEffectTypes(0).find((o) => o.family === "delay")!.value;
   const at = (a: Record<string, unknown> | undefined): string => `${a?.paramId}:${a?.x}:${a?.y}`;
   // A write or a read the shell received, whichever way it went: `vd_set` / `vd_get`, or the control package's
-  // request (the FX types, arrays and Insert-FX heads and engines go through it, R2-5).
+  // request (the FX types, arrays and Insert-FX heads and engines go through it).
   const wroteAt = (shell: TauriShell, i: number): string | undefined => {
     const w = deviceWriteAt(shell, i);
     return w ? `${w.paramId}:${w.x}:${w.y}` : undefined;

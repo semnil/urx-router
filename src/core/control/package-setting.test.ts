@@ -1,5 +1,6 @@
 // The control package's codec for the families the router takes from it (the input stage, the basic
-// channel controls, a channel's processing, the sends and the bus controls), as the router
+// channel controls, a channel's processing, the sends and the bus controls; the Insert FX and the FX
+// returns are effect-setting.test.ts's), as the router
 // keeps the raw value beside a command: what a raw decodes to, what the package writes for a value,
 // and whether a raw the unit holds is one the package writes back as it is.
 import { describe, expect, it } from "vitest";

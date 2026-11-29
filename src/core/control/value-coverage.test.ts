@@ -113,7 +113,7 @@ describe("insert-FX: every option encodes and round-trips", () => {
     plan.nodeParams["ch2"] = { insertFx: amp.value };
     // The menu refuses it — the control, so this cannot pass by the lock having gone away.
     expect(insertFxMenu(model, plan, "ch1").find((e) => e.option.value === amp.value)?.lock).toBe("link");
-    // Written once, at the primary: the unit moves the other member with it (R2-5 decision 5).
+    // Written once, at the primary: the unit moves the other member with it.
     expect(cmd(plan, "INSERT_FX", 0)!.vdValue).toBe(denormalizeInsertFx(amp.value));
     expect(cmd(plan, "INSERT_FX", 1)).toBeUndefined();
     expect((await roundTrip(plan)).nodeParams["ch1"]?.insertFx).toBe(amp.value);

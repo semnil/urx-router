@@ -1121,8 +1121,8 @@ export async function runSelfTest(
       return report;
     }
     // An Insert-FX or FX value the unit holds between the steps the control package writes it on — a
-    // Compander value, or a Ping Pong delay time, whose write step is coarser than the unit's — likewise
-    // (R2-5 decision 6). A Rev.R3 or delay HPF raw 1…5 does not stop the run: the package reads it as THRU,
+    // Compander value, or a Ping Pong delay time, whose write step is coarser than the unit's — likewise.
+    // A Rev.R3 or delay HPF raw 1…5 does not stop the run: the package reads it as THRU,
     // which the capture holds as the plan's own THRU, so it is neither a difference the restore writes back
     // nor a value held off its step, and never reaches this check.
     const effectOffStep = leftRounded(

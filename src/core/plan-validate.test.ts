@@ -91,7 +91,7 @@ describe("insertFxSlotProblems", () => {
     }
   });
 
-  // Two holders of one engine with different layouts are a refusal (R2-5 decision 3): the unit keeps both
+  // Two holders of one engine with different layouts are a refusal: the unit keeps both
   // selections and runs the one written last, and the control package writes none of that engine's values.
   describe("insertFxLayoutProblems", () => {
     const u22 = getModel("URX22");

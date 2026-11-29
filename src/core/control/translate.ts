@@ -2070,7 +2070,7 @@ function pushFxEffectCommands(
   // value and leaves Sync on with nothing driving it.
   const driven = includeDeviceDriven ? new Set<string>() : new Set(fxRowOwners(type, fx.params).keys());
   // The slot another parameter's value is read in goes first — REV-X's Room Size, whose stops Reverb Time is
-  // written in (R2-5 decision 4): the control package reads it from the unit before it plans Reverb Time, and the
+  // written in: the control package reads it from the unit before it plans Reverb Time, and the
   // sender waits for its announcement before that write (`EffectHold`).
   const descs = fxParams(type).filter((desc) => !driven.has(desc.key));
   const effect = fxEffectOf(fxBusOf(fxIndex), type);
@@ -2516,7 +2516,7 @@ export function insertFxControl(model: DeviceModel, nodeId: string): InsertFxCon
 }
 
 /** Whether node `nodeId` writes its own Insert FX: every holder but the second member of a linked MONO IN pair,
- *  whose selector and On the unit moves with the primary's, both ways (R2-5 measurement M3). */
+ *  whose selector and On the unit moves with the primary's, both ways. */
 export function writesInsertFx(model: DeviceModel, plan: Plan, nodeId: string): boolean {
   return !model.channelPairs.some(
     ([primary, secondary]) => secondary === nodeId && plan.nodeParams[primary]?.stereoLink === true,
@@ -3294,15 +3294,15 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   // package. When the selected effect has editable parameters (guitar amp / pitch fix / compander /
   // multi-band comp), its engine parameter array goes out too: the selector binds and populates the
   // engine, and the array writes put the plan's values over it (absolute state, like the FX-channel
-  // effects). Every holder's selector goes first, then every engine's values, then every On (R2-5
-  // decision 1): the package checks, before each engine value, that the holder's selector names the
+  // effects). Every holder's selector goes first, then every engine's values, then every On:
+  // the package checks, before each engine value, that the holder's selector names the
   // effect and that no other holder of the engine has another layout, so a selector moving an effect
   // from one holder to another has to be on the unit before the first value — the sender waits for
   // each selector's announcement (`EffectHold`). The ON/OFF (bypass) switch lands after the values:
   // the device auto-engages it on every (re)selection, so the plan's intent must land last to stick.
   // With No Effect selected the device ignores the switch, so it is not written. A MIX writes its
   // first instance only, and a linked MONO IN pair its primary only: the unit moves the other with it
-  // (the package's F03-G; R2-5 decision 5).
+  // (the package's F03-G).
   const insertHolders = model.nodes.flatMap((node) => {
     const ifx = insertFxControl(model, node.id);
     const np = plan.nodeParams[node.id] ?? {};

@@ -711,8 +711,8 @@ describe("stereo-link sweep", () => {
   // A pass whose pairs are linked must name ONE effect per pair, on both members — the
   // shape the device mirrors. Asked of the emitted commands rather than of the plan, since
   // the command is what reaches the unit.
-  // One write per linked pair, at its primary: the unit moves the other member's selector with it (R2-5
-  // decision 5), so the second member is not written.
+  // One write per linked pair, at its primary: the unit moves the other member's selector with it,
+  // so the second member is not written.
   it("URX44V: a linked pass writes one selector per pair, at its primary", () => {
     const m = getModel("URX44V");
     const seed = emptyPlan(m.id);
@@ -1028,7 +1028,7 @@ describe("runSelfTest", () => {
     expect(table).toEqual(before);
   });
 
-  // An effect value the unit holds between the steps the control package writes it on (R2-5 decision 6): a
+  // An effect value the unit holds between the steps the control package writes it on: a
   // Compander value, or a Ping Pong delay time. The restore would put the package's step back, so the run
   // declines before its first write; a Rev.R3 HPF raw the package reads as THRU does not stop it.
   it.each([

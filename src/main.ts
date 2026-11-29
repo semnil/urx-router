@@ -4796,7 +4796,7 @@ function writeHeldDeviceValue(param: number, y: number, value: number): void {
 }
 
 /** The command a value the unit drives goes out as: an FX return's array value — the delay time under tempo Sync —
- *  through the control package, as the flush writes the array (R2-5), under the type the plan holds; any other
+ *  through the control package, as the flush writes the array, under the type the plan holds; any other
  *  value as `vdSet`. */
 function heldWriteCommand(param: number, y: number): Parameters<typeof deviceWrite>[0] {
   const fx = (FX_EFFECT_ARRAY_PARAM as readonly number[]).indexOf(param);

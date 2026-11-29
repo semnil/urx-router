@@ -447,9 +447,10 @@ carries a one-line map of the same directories and points here.
       start, takes its notifies through the follow `intercept`, and writes it from `switchSide`
     - `device-write.ts` the one funnel every parameter write goes through (`sendCommands`, Live sync's
       flush): a command the control package owns (`VdCommand.setting`: the input stage and the basic
-      channel controls, a channel's processing and the sends and the bus controls, "The basic channel
-      controls: through the control package", "A channel's processing: through the control package" and
-      "Sends and the bus controls: through the control package") is written with
+      channel controls, a channel's processing, the sends and the bus controls, and the Insert FX and the
+      FX returns, "The basic channel controls: through the control package", "A channel's processing:
+      through the control package", "Sends and the bus controls: through the control package" and
+      "Insert FX and the FX returns: through the control package") is written with
       the package's `writeSetting` over the shell's transport after the page's own holds, its failure
       worded and marked as `vdSet`'s; every other goes out as `vdSet`. The self-test's write-back
       goes through it too, and a channel's name, a bus's the package writes and the SSMCS Sweet Spot preset

@@ -411,8 +411,9 @@ flowchart TD
       `switchSide` から書く
     - `device-write.ts` パラメータの書き込みが全て通る 1 本の口 (`sendCommands`・ライブ同期の flush)。
       control パッケージが持つ命令 (`VdCommand.setting`。入力段、チャンネルの基本の設定、チャンネルの処理系、送りと
-      バスの操作。「チャンネルの基本の設定: control パッケージを通す」「チャンネルの処理系: control パッケージを通す」
-      「送りとバスの操作: control パッケージを通す」) は、
+      バスの操作、Insert FX と FX リターン。「チャンネルの基本の設定: control パッケージを通す」「チャンネルの処理系:
+      control パッケージを通す」「送りとバスの操作: control パッケージを通す」「Insert FX と FX リターン: control
+      パッケージを通す」) は、
       ページ自身の止めを通った後、パッケージの `writeSetting` でシェルの経路の
       上に書き、失敗は `vdSet` と同じ文と印にする。それ以外は `vdSet` で送る。self-test の書き戻しも、ここを通る。
       チャンネルの名前、パッケージが書くバスの名前、SSMCS の Sweet Spot のプリセットは、その隣の `deviceWriteName`

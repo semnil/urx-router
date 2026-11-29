@@ -365,8 +365,8 @@ describe("planToCommands", () => {
     return plan;
   };
 
-  // Every holder's selector goes before any engine value, and every engine value before any bypass (R2-5
-  // decision 1): the control package checks each value against every holder's selector, so a selector written
+  // Every holder's selector goes before any engine value, and every engine value before any bypass:
+  // the control package checks each value against every holder's selector, so a selector written
   // after a value of another holder's engine would leave that check reading the replaced effect.
   it("emits every insert-FX selector, then every engine value, then every bypass intent", () => {
     const cmds = planToCommands(getModel("URX22"), u22InsertFxPlan());

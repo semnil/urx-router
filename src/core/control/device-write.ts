@@ -1,8 +1,8 @@
 // The one funnel every parameter write goes through (`sendCommands`, Live sync's flush): a command
 // the control package owns (`VdCommand.setting` under K35: the input stage, a channel's basic
-// controls and its processing, the sends and the bus controls) is written with the
-// package's `writeSetting` over the shell's transport (`package-transport.ts`); every other goes out
-// as `vdSet`. A package write passes the page's holds first, as `vdSet` does, and its failure reaches
+// controls and its processing, the sends and the bus controls, the Insert FX and the FX returns) is
+// written with the package's `writeSetting` over the shell's transport (`package-transport.ts`);
+// every other goes out as `vdSet`. A package write passes the page's holds first, as `vdSet` does, and its failure reaches
 // the caller worded and marked as `vdSet`'s would be, so a refusal, an unsent write and the unit's
 // own rejection read the same whichever way the write went.
 
@@ -34,7 +34,7 @@ export function writeErrorOf(error: unknown, where: string): Error {
   if (!failure) return error instanceof Error ? error : new Error(String(error));
   const progress = (failure.progress ?? {}) as { outcome?: unknown; responseCode?: unknown };
   // A prerequisite check stops before any request of the write, and carries no progress (an effect parameter's
-  // selector reads, R2-5): nothing of it was sent.
+  // selector reads): nothing of it was sent.
   const unsent = progress.outcome === "not_sent" || failure.progress === null;
   let text: string;
   switch (failure.code) {
@@ -57,7 +57,7 @@ export function writeErrorOf(error: unknown, where: string): Error {
       text = `broker-timeout: sending ${where}`;
       break;
     case "precondition_failed":
-      // The package's own check before an effect parameter's write (R2-5): the unit's selector names
+      // The package's own check before an effect parameter's write: the unit's selector names
       // another effect, or another holder of the engine holds another layout. Nothing was sent.
       if (failure.phase === "preparation") {
         text = `effect-mismatch: ${where}`;

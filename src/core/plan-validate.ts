@@ -111,10 +111,10 @@ export interface InsertFxLayoutProblem {
 
 /**
  * Holders of one engine whose effects lay it out differently. The unit keeps both selectors as written and
- * runs the engine for the one written last (R2-5 measurement M2; the control package's F06-P-A), so the
+ * runs the engine for the one written last (the control package's F06-P-A), so the
  * document names a state the unit does not hold, and the control package refuses every value of that engine
- * while it stands — before sending it. So it is a refusal rather than the slot collision's warning (R2-5
- * decision 3): there is no write of the document that leaves the unit holding it. Two holders of one engine
+ * while it stands — before sending it. So it is a refusal rather than the slot collision's warning:
+ * there is no write of the document that leaves the unit holding it. Two holders of one engine
  * with the same layout (a Compander on two inputs) stay the slot collision's warning. A linked pair is one
  * holder, its primary. Like the rest of the load checks it does not run on a device readback.
  */

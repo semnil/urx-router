@@ -1,7 +1,8 @@
 // The reads from the unit through the control package (K35) — the input stage, a channel's basic
-// controls and its processing, the sends and the bus controls: `readSetting` over the shell's transport (`package-transport.ts`), its
-// failure worded as `vdGet`'s would be. Only the unit is read this way; the readback's overlays and a
-// settings file answer what they hold, decoded with the package's codec (`decodeSetting`).
+// controls and its processing, the sends and the bus controls, the Insert FX and the FX returns:
+// `readSetting` over the shell's transport (`package-transport.ts`), its failure worded as `vdGet`'s
+// would be. Only the unit is read this way; the readback's overlays and a settings file answer what
+// they hold, decoded with the package's codec (`decodeSetting`).
 
 import { OperationContext, operationFailureOf, readSetting } from "@urx/device-control/operations";
 import { packageTransport } from "../package-transport";
@@ -30,7 +31,7 @@ export class RefusedReadingError extends RangeError {
 }
 
 /** A read of an effect parameter the control package stopped before reading it: the unit's selector there names
- *  another effect, or another holder of its engine holds another layout (R2-5). The unit holds no value of the
+ *  another effect, or another holder of its engine holds another layout. The unit holds no value of the
  *  parameter as the read asked for it — which a comparing read takes as a difference, and the readback as a node
  *  it could not read. Its message is the failure as the shell words it (`effect-mismatch: …`). */
 export class EffectNotHeldError extends Error {

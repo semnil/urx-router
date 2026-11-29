@@ -150,7 +150,7 @@ const setsAfter = (trace: TraceEvent[], at: number): ReturnType<typeof setsOf> =
  * about to reset before anything goes out (live.ts). Taken as the boundary, that read left
  * this reporting an empty flush. A read of a MONO IN's insert-FX selector is not the boundary
  * either: the control package reads every one of them ahead of each engine value the flush
- * writes (R2-5), so those reads sit between the flush's own writes.
+ * writes, so those reads sit between the flush's own writes.
  */
 const flushWrites = (trace: TraceEvent[], at: number): ReturnType<typeof setsOf> => {
   const sets = setsAfter(trace, at);

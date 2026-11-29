@@ -172,7 +172,7 @@ export interface ParamSource {
    *  source: a read of it keeps the plan's value. Absent on the live device. */
   keeps?(paramId: number, x: number, y: number): boolean;
   /** A setting the control package owns (the input stage, a channel's basic controls and its
-   *  processing, the sends and the bus controls), at the address given: read from the
+   *  processing, the sends and the bus controls, the Insert FX and the FX returns), at the address given: read from the
    *  unit with the package's `readSetting` where the source reads the unit. Absent where the
    *  source answers raws of its own (a settings file), which `readSettingFrom` then decodes with
    *  the package's codec. */
@@ -2602,7 +2602,7 @@ async function readInsertFxInto(
   // The selector, the bypass and each engine slot through the control package, strictly: a
   // raw the package reads as an invalid response fails the read, and so does an engine value
   // read while the unit's selector names another effect, or while another holder of the
-  // engine holds another layout (R2-5 decision 2).
+  // engine holds another layout.
   const instance = ifx.instances[0]!;
   const selector = await readRawFrom(source, insertFxHeadSetting(model, nodeId, "type"), ifx.param, instance);
   const insertFx = normalizeInsertFx(selector);

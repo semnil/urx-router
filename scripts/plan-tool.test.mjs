@@ -2891,7 +2891,7 @@ describe.skipIf(!python)("plan_tool.py (CPython) agrees with the app's loader", 
   });
 });
 
-// Two holders of one insert-FX engine with different layouts are refused by the app's load (R2-5); the
+// Two holders of one insert-FX engine with different layouts are refused by the app's load; the
 // tool reads the same refusal off the bundled model data, so the two have to answer every document alike.
 describe.skipIf(!python)("plan_tool.py agrees with the app about insert-FX layouts on one engine", () => {
   const dir = mkdtempSync(join(tmpdir(), "urx-plan-tool-layout-"));

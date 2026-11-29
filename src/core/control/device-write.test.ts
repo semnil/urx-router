@@ -171,7 +171,7 @@ describe("writeErrorOf", () => {
   });
 });
 
-// An effect parameter the control package stops before sending (R2-5): its check that the holder's selector names the
+// An effect parameter the control package stops before sending: its check that the holder's selector names the
 // effect found another one. Worded apart from a Console Lock hold, and marked not sent.
 describe("an effect parameter the package's check stops", () => {
   const coarse: PackageSetting = {

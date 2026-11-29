@@ -160,7 +160,7 @@ test("a fetch takes a send's source and a MIX whose values the package cannot re
   await expect(unread("bus.mix2")).toHaveCount(0);
 });
 
-// The Insert FX and the FX returns are read through the control package too (R2-5), as strictly: an input's
+// The Insert FX and the FX returns are read through the control package too, as strictly: an input's
 // selector holding an effect only the outputs offer, and an FX return's Room Size off its range, leave that
 // channel and that return unread. The same fetch with both put right reads them, which is what makes the badges
 // the refusal's doing.

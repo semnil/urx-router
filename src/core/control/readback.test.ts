@@ -1861,7 +1861,7 @@ describe("applySilentState", () => {
     // only thing that can see a head taken away and brought back — and each head once more
     // than that, ahead of the pass and behind each of the two readings — and an FX type once
     // more for each array value of each reading, since the control package reads it before the
-    // value to check it names the effect (R2-5 decision 2) — and REV-X's Room Size once more in
+    // value to check it names the effect — and REV-X's Room Size once more in
     // each reading, from the unit under the park's overlay, for the Reverb Time read in it. D.Gain
     // has no head and no pair: one read.
     const heads = new Set([
@@ -2228,7 +2228,7 @@ describe("applySilentState", () => {
 
     expect([...r.unreadNodes], "the node the caller may not treat as read").toEqual(["bus.fx1"]);
     // Named by the head, or — where the head sampled still at both ends of an attempt — by the control
-    // package's check, which found it naming the other effect under a value (R2-5 decision 2).
+    // package's check, which found it naming the other effect under a value.
     expect(r.errors.join(" "), "and the failure names the head").toMatch(/EFFECT TYPE|effect-mismatch/);
     // The positive control: every other node still landed.
     expect(r.applied).toBeGreaterThan(0);

@@ -402,12 +402,12 @@ function readsFirst(c: VdCommand, paramId: number, y: number): boolean {
 }
 
 /**
- * The effect hold (R2-5 decision 1): `before` waits, ahead of an effect parameter's write, until the unit has
- * announced each value that write's package check reads first and this hold saw sent — a selector, the FX type,
- * REV-X's Room Size — for at most `timeoutMs` counted from that value's send; `sending` records each such write
- * by its value and the settle mark taken immediately before it goes out. A read straight after a write answers the
- * value it replaced until the write's announcement (settle.ts; R2-5 measurement M1 found it so for the selectors,
- * the FX type and Room Size), so without the wait the package would find the replaced effect and refuse the write.
+ * The effect hold: `before` waits, ahead of an effect parameter's write, until the unit has announced each value
+ * that write's package check reads first and this hold saw sent — a selector, the FX type, REV-X's Room Size — for
+ * at most `timeoutMs` counted from that value's send; `sending` records each such write by its value and the settle
+ * mark taken immediately before it goes out. A read straight after a write answers the value it replaced until the
+ * write's announcement (settle.ts), the selectors, the FX type and Room Size among them, so without the wait the
+ * package would find the replaced effect and refuse the write.
  * A sender that writes in one batch holds one per batch; Live sync holds one for the session.
  */
 export class EffectHold {
