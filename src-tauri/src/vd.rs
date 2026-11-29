@@ -1489,9 +1489,17 @@ mod imp {
         ) -> Result<Option<ReadValue>, String> {
             let write = matches!(req, Request::SetNumeric(..) | Request::SetText(..));
             // A command still queued when the session began to be let go is not sent: the session
-            // is over for whoever asked (`PackageLink::tear_down`).
+            // is over for whoever asked (`PackageLink::tear_down`). A write says it was not sent, as
+            // the page's `refusedBeforeSending` reads it.
+            let not_sent = || {
+                if write {
+                    format!("{NOT_SENT}: {NOT_CONNECTED}")
+                } else {
+                    NOT_CONNECTED.to_string()
+                }
+            };
             if self.package.stopping() {
-                return Err(NOT_CONNECTED.to_string());
+                return Err(not_sent());
             }
             // And one already handed to the transport is held back at its first byte.
             let stop = self.package.stop_gate();
@@ -1501,7 +1509,7 @@ mod imp {
             };
             let outcome = request(&self.connection, req, Some(send_gate));
             if self.package.stopping() && package::refused_at_admission(&outcome) {
-                return Err(NOT_CONNECTED.to_string());
+                return Err(not_sent());
             }
             #[cfg(test)]
             self.outbox.after_request();
@@ -3883,8 +3891,8 @@ mod imp {
             );
             assert_eq!(
                 write_waits.recv().unwrap(),
-                Err(super::NOT_CONNECTED.to_string()),
-                "the write"
+                Err(format!("{NOT_SENT}: {}", super::NOT_CONNECTED)),
+                "the write, which says it was not sent"
             );
             assert_eq!(
                 read_waits.recv().unwrap(),
