@@ -8,7 +8,7 @@
 import { OperationContext, operationFailureOf, writeSetting } from "@urx/device-control/operations";
 import { valueOfRaw, type PackageSetting, type PackageSettingId, type PackageValue } from "./package-setting";
 import { packageTransport } from "../package-transport";
-import { deviceWritesHeld, pageWriteRefusal, vdSet, WRITES_HELD } from "../platform";
+import { deviceWritesHeld, pageWriteRefusal, vdSet, vdSetStr, WRITES_HELD } from "../platform";
 
 /** `writeSetting` for a setting held as data rather than spelled at the call. */
 const writeHeldSetting = writeSetting as unknown as (
@@ -80,6 +80,31 @@ async function writePackage(setting: PackageSetting, raw: number, where: string)
   } finally {
     context.finish();
   }
+}
+
+/** A name write through the control package: the router has already cut the name to the unit's
+ *  length and dropped its trailing spaces (`normalizeNodeName`), and the package sends it as it is. */
+async function writePackageName(setting: PackageSetting, name: string, where: string): Promise<void> {
+  const refused = pageWriteRefusal();
+  if (refused) return refused;
+  const context = new OperationContext(packageTransport(), setting.model);
+  try {
+    await writeHeldSetting(context, setting.id, setting.target, name);
+  } catch (error) {
+    throw writeErrorOf(error, where);
+  } finally {
+    context.finish();
+  }
+}
+
+/** One name write: through the control package for a channel's name, `vdSetStr` otherwise. */
+export function deviceWriteName(
+  write: { readonly param: number; readonly y: number; readonly setting?: PackageSetting },
+  value: string,
+): Promise<void> {
+  return write.setting
+    ? writePackageName(write.setting, value, at(write.param, 0, write.y))
+    : vdSetStr(write.param, 0, write.y, value);
 }
 
 /** One parameter write: through the control package for a command it owns, `vdSet` otherwise. */

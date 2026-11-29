@@ -39,6 +39,7 @@ import {
   selectNode,
   turnOscOn,
   deviceWrites,
+  nameWriteLog,
 } from "./main.device.test-util";
 
 // The experimental `.urxf` import: the unit's own microSD settings file read onto the plan
@@ -180,7 +181,7 @@ describe("importing a settings file", () => {
 
     // Nothing was sent anywhere: the file is the source, and no link is opened at all.
     expect(deviceWrites(shell)).toBe(0);
-    expect(shell.count("vd_set_str")).toBe(0);
+    expect(nameWriteLog(shell).length).toBe(0);
     expect(shell.count("vd_connect")).toBe(0);
   });
 

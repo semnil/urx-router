@@ -40,6 +40,10 @@ import {
   diffReadsFail,
   paramRow,
   deviceWrites,
+  nameWriteAt,
+  nameReads,
+  deviceReads,
+  nameWriteLog,
 } from "./main.device.test-util";
 
 describe("Write to device", () => {
@@ -444,7 +448,7 @@ describe("Write to device", () => {
     // question.
     expect(confirms(shell)).toHaveLength(1);
     expect(deviceWrites(shell)).toBe(0);
-    expect(shell.count("vd_set_str")).toBe(0);
+    expect(nameWriteLog(shell).length).toBe(0);
   });
 
   // The other half of the same pre-flight, one gate earlier. An unread firmware version is
@@ -544,7 +548,7 @@ describe("Write to device", () => {
       shell.invokes.findIndex((cmd, i) => pred(cmd, (shell.args[i] ?? {}) as Record<string, unknown>));
     const strip = at((cmd, a) => cmd === "vd_set" && a.paramId === 95 && a.y === 1);
     const preset = at((cmd, a) => cmd === "vd_set_str" && a.paramId === 91 && a.y === 1);
-    const name = at((cmd, a) => cmd === "vd_set_str" && a.value === "Vox");
+    const name = shell.invokes.findIndex((_, i) => nameWriteAt(shell, i)?.value === "Vox");
     expect(strip, "the strip value went out").toBeGreaterThanOrEqual(0);
     expect(preset, "the preset went out").toBeGreaterThan(strip);
     expect(name, "the name went out").toBeGreaterThan(preset);
@@ -720,11 +724,11 @@ describe("Write to device", () => {
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
 
-    expect(shell.count("vd_get_str")).toBeGreaterThan(5); // the sweep did not stop at the first
-    expect(statusText()).toBe(t().status.writeReadFailed(shell.count("vd_get_str")));
-    expect(shell.count("vd_get")).toBeGreaterThan(100); // the numeric half did run
+    expect(nameReads(shell)).toBeGreaterThan(5); // the sweep did not stop at the first
+    expect(statusText()).toBe(t().status.writeReadFailed(nameReads(shell)));
+    expect(deviceReads(shell)).toBeGreaterThan(100); // the numeric half did run
     expect(deviceWrites(shell)).toBe(0);
-    expect(shell.count("vd_set_str")).toBe(0);
+    expect(nameWriteLog(shell)).toEqual([]);
     // Same as the numeric stop above: the report, and nothing else — no change count, and
     // no offer to run again a write whose read would fail the same way.
     await vi.waitFor(() => expect(confirms(shell)).toEqual([t().confirm.deviceErrorExport]), { timeout: 10_000 });
@@ -746,7 +750,7 @@ describe("Write to device", () => {
     expect(countFor(statusText(), (n) => t().status.written(n))).toBeGreaterThan(10);
     // The names went out on the successful attempt — they are held back while the numeric
     // phase is stopped, so this also says the retry reached the end.
-    expect(shell.count("vd_set_str")).toBeGreaterThan(0);
+    expect(nameWriteLog(shell).length).toBeGreaterThan(0);
 
     // And the report the FIRST attempt built is still offered, after a status line saying
     // the write succeeded: `report` is not cleared by the attempt that worked. Pinned as it
@@ -777,7 +781,7 @@ describe("Write to device", () => {
     expect(confirms(shell)).toContain(t().confirm.writeRetry(0, notSent));
     expect(confirms(shell).filter((m) => m.includes(RETRY_ASK))).toHaveLength(1);
     expect(deviceWrites(shell)).toBe(1); // stopped AT the failure, not after it
-    expect(shell.count("vd_set_str")).toBe(0); // names are held back while it is stopped
+    expect(nameWriteLog(shell).length).toBe(0); // names are held back while it is stopped
   });
 
   // A plan whose CH1-3 sit on Sweet Spot presets, as a ?plan= link.
@@ -858,7 +862,7 @@ describe("Write to device", () => {
 
     // Premise: numeric values went out, and no preset did.
     expect(deviceWrites(shell)).toBeGreaterThan(0);
-    expect(shell.count("vd_set_str")).toBe(0);
+    expect(nameWriteLog(shell).length).toBe(0);
     const sent = countFor(statusText(), (n) => t().status.writeUnconfirmed(n, 1));
     expect(statusText()).toBe(t().status.writeUnconfirmed(sent, 1));
     expect(confirms(shell)).toContain(t().confirm.writeRetryUnread(sent, 1));

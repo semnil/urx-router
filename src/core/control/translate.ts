@@ -3440,6 +3440,8 @@ export interface NameWrite {
    *  `VdCommand.node` exists: a `"refetch"` head is repaired by re-reading its owner, and a
    *  read scoped to some nodes carries the names of those nodes and no others. */
   node: string;
+  /** A mixer channel's name: the control package's setting it is written and read as. */
+  setting?: PackageSetting;
 }
 
 /**
@@ -3467,7 +3469,13 @@ export function planToNameWrites(model: DeviceModel, plan: Plan): NameWrite[] {
     if (!name) continue;
     const nc = nameControl(model, node.id);
     if (!nc) continue;
-    for (const y of nc.instances) out.push({ param: nc.param, y, value: normalizeNodeName(name), node: node.id });
+    // The router shapes the name — cut to the unit's length, trailing spaces dropped — and a
+    // mixer channel's goes to the control package as it is then.
+    const channel = channelOf(node.id);
+    const setting: PackageSetting | undefined =
+      channel === undefined ? undefined : { model: model.id, id: "channel.name", target: { channel } };
+    for (const y of nc.instances)
+      out.push({ param: nc.param, y, value: normalizeNodeName(name), node: node.id, ...(setting ? { setting } : {}) });
   }
   // SSMCS Sweet Spot Data preset (param 91): a 4-digit zero-padded string, so it
   // rides this string-write path. MONO IN channels in SSMCS mode that carry an

@@ -33,7 +33,8 @@ export type ChannelSettingId =
   | "channel.pan-mode"
   | "channel.color"
   | "channel.rec-point"
-  | "channel.stereo-assign";
+  | "channel.stereo-assign"
+  | "channel.name";
 
 export type PackageSettingId = InputSettingId | ChannelSettingId;
 

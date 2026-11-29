@@ -65,10 +65,10 @@ export function installAnswerQueue(): void {
 
 /**
  * The control package's calls (`src/core/package-transport.ts`), answered the same way by every
- * Tauri stub: a request is the `vd_get` / `vd_set` it stands for, sent back through the page's
- * own `__TAURI_INTERNALS__.invoke` so every hold, record, answer order and latency the stub
- * applies to those applies to it, and answered as the shell's K34 record; the package's other
- * calls succeed. Installed as an init script of its own beside each stub, like the answer
+ * Tauri stub: a request is the `vd_get` / `vd_set` (a name's `vd_get_str` / `vd_set_str`) it stands
+ * for, sent back through the page's own `__TAURI_INTERNALS__.invoke` so every hold, record, answer
+ * order and latency the stub applies to those applies to it, and answered as the shell's K34
+ * record; the package's other calls succeed. Installed as an init script of its own beside each stub, like the answer
  * queue, and looked up when a command is sent: a stub's invoke hands every `vd_package_*`
  * command to `window.__urxPackageCall`.
  */
@@ -81,24 +81,29 @@ export function installPackageCalls(): void {
   w.__urxPackageCall = (cmd, args) => {
     if (cmd !== "vd_package_request")
       return Promise.resolve(cmd === "vd_package_cancel" || cmd === "vd_package_finish" ? null : true);
-    const write = args?.method === "setNumeric";
+    const method = String(args?.method);
+    const write = method === "setNumeric" || method === "setText";
+    const text = method === "setText" || method === "getName";
     const address = { paramId: Number(args?.paramId), x: Number(args?.x), y: Number(args?.y) };
-    return w.__TAURI_INTERNALS__
-      .invoke(write ? "vd_set" : "vd_get", write ? { ...address, value: Number(args?.value) } : address)
-      .then(
-        (value) => ({
-          record: write
-            ? { kind: "success", value: null, evidence: { state: "accepted" } }
-            : { kind: "success", value: String(value), evidence: { state: "read" } },
-        }),
-        () => ({
-          record: {
-            kind: "failure",
-            failure: { kind: "cause", code: write ? "device_rejected" : "response_timeout", phase: "response" },
-            evidence: write ? { state: "rejected", responseCode: "0" } : { state: "unconfirmed" },
-          },
-        }),
-      );
+    // A channel's name goes as the string the unit holds (vd_set_str / vd_get_str), read back as text.
+    const sent = text ? (write ? "vd_set_str" : "vd_get_str") : write ? "vd_set" : "vd_get";
+    const value = text ? String(args?.value ?? "") : Number(args?.value);
+    return w.__TAURI_INTERNALS__.invoke(sent, write ? { ...address, value } : address).then(
+      (read) => ({
+        record: write
+          ? { kind: "success", value: null, evidence: { state: "accepted" } }
+          : text
+            ? { kind: "success", value: { kind: "text", value: String(read ?? "") }, evidence: { state: "read" } }
+            : { kind: "success", value: String(read), evidence: { state: "read" } },
+      }),
+      () => ({
+        record: {
+          kind: "failure",
+          failure: { kind: "cause", code: write ? "device_rejected" : "response_timeout", phase: "response" },
+          evidence: write ? { state: "rejected", responseCode: "0" } : { state: "unconfirmed" },
+        },
+      }),
+    );
   };
 }
 

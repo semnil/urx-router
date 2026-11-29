@@ -28,6 +28,7 @@ import {
   connectAs,
   deviceReads,
   deviceWrites,
+  nameWriteLog,
 } from "./main.device.test-util";
 
 describe("Compare with device", () => {
@@ -49,7 +50,7 @@ describe("Compare with device", () => {
 
     expect(shell.count("vd_get")).toBeGreaterThan(100);
     expect(deviceWrites(shell)).toBe(0);
-    expect(shell.count("vd_set_str")).toBe(0);
+    expect(nameWriteLog(shell).length).toBe(0);
     expect(statusText()).not.toBe(t().status.compareConnecting);
   });
 

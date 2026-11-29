@@ -19,6 +19,9 @@ export async function writeThroughVdSet(
     deviceWrite: vi.fn((c: Parameters<typeof actual.deviceWrite>[0], v: number) =>
       platform.vdSet(c.paramId, c.x, c.y, v),
     ),
+    deviceWriteName: vi.fn((w: Parameters<typeof actual.deviceWriteName>[0], value: string) =>
+      platform.vdSetStr(w.param, 0, w.y, value),
+    ),
   };
 }
 
@@ -38,6 +41,9 @@ export async function readThroughVdGet(
         if (value === undefined) throw new Error(`broker-bad-response: ${paramId}:${x}:${y}`);
         return value;
       },
+    ),
+    deviceReadName: vi.fn((_setting: Parameters<typeof actual.deviceReadName>[0], paramId: number, y: number) =>
+      platform.vdGetStr(paramId, 0, y),
     ),
   };
 }

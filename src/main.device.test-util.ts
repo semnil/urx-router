@@ -244,19 +244,48 @@ export function lastDeviceRead(shell: TauriShell): number {
   return -1;
 }
 
+/** One string write the shell received, read the same whichever way it went: `vd_set_str`, or a
+ *  channel's name the control package sent (`vd_package_request` of `setText`). */
+export interface NameWriteSeen {
+  readonly paramId: number;
+  readonly y: number;
+  readonly value: string;
+}
+
+/** The string write invocation `i` of the shell carried, or null for any other invocation. */
+export function nameWriteAt(shell: TauriShell, i: number): NameWriteSeen | null {
+  const cmd = shell.invokes[i];
+  const a = shell.args[i] as Record<string, unknown> | undefined;
+  if (cmd === "vd_set_str" || (cmd === "vd_package_request" && a?.method === "setText")) {
+    return { paramId: Number(a?.paramId), y: Number(a?.y), value: String(a?.value ?? "") };
+  }
+  return null;
+}
+
+/** Every string write the shell received, in order, whichever way it went (`nameWriteAt`). */
+export function nameWriteLog(shell: TauriShell): NameWriteSeen[] {
+  return shell.invokes.flatMap((_, i) => nameWriteAt(shell, i) ?? []);
+}
+
+/** The string reads the shell has received, whichever way they went: `vd_get_str`, or a channel's
+ *  name the control package read (`vd_package_request` of `getName`). */
+export function nameReads(shell: TauriShell): number {
+  return shell.invokes.filter(
+    (cmd, i) =>
+      cmd === "vd_get_str" ||
+      (cmd === "vd_package_request" && (shell.args[i] as { method?: unknown })?.method === "getName"),
+  ).length;
+}
+
 /** Every parameter write the shell received, in order, whichever way it went (`deviceWriteAt`). */
 export function deviceWriteLog(shell: TauriShell): DeviceWrite[] {
   return shell.invokes.flatMap((_, i) => deviceWriteAt(shell, i) ?? []);
 }
 
-/** The parameter writes the shell has received, whichever way they went: `vd_set`, or a write
- *  the control package sent (`vd_package_request` of a set method, the input stage). */
+/** The parameter writes the shell has received, whichever way they went: `vd_set`, or a numeric
+ *  write the control package sent (`deviceWriteAt`). A name is a string write (`nameWriteLog`). */
 export function deviceWrites(shell: TauriShell): number {
-  return shell.invokes.filter(
-    (cmd, i) =>
-      cmd === "vd_set" ||
-      (cmd === "vd_package_request" && String((shell.args[i] as { method?: unknown })?.method).startsWith("set")),
-  ).length;
+  return shell.invokes.filter((_, i) => deviceWriteAt(shell, i) !== null).length;
 }
 
 /** Wait until the shell has received `n` parameter writes either way (`deviceWrites`). */

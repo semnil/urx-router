@@ -31,3 +31,24 @@ export async function deviceRead(
     context.finish();
   }
 }
+
+/** `readSetting` of a channel's name, whose value is its text or a preset's index. */
+const readHeldName = readSetting as unknown as (
+  context: OperationContext,
+  id: PackageSettingId,
+  target: PackageSetting["target"],
+) => Promise<{ value: { kind: "text"; text: string } | { kind: "preset"; presetIndex: string } }>;
+
+/** Reads a channel's name from the unit through the control package: its text, or "" where the unit
+ *  names the channel with a preset (no name of the plan's own); `param`/`y` name it in a failure. */
+export async function deviceReadName(setting: PackageSetting, param: number, y: number): Promise<string> {
+  const context = new OperationContext(packageTransport(), setting.model);
+  try {
+    const { value } = await readHeldName(context, setting.id, setting.target);
+    return value.kind === "text" ? value.text : "";
+  } catch (error) {
+    throw writeErrorOf(error, `${param}:0:${y}`);
+  } finally {
+    context.finish();
+  }
+}

@@ -45,7 +45,7 @@ import type { PlanPatch, PlanWriteWitness } from "../plan-history";
 import { carriedByOn, readRefusedSwitches, unsentRefusedSwitches } from "../input-lock";
 import type { SwitchSession } from "../input-lock";
 import { vdGet as vdGetLive, vdGetStr as vdGetStrLive } from "../platform";
-import { deviceRead } from "./device-read";
+import { deviceRead, deviceReadName } from "./device-read";
 import { channelOf, sourceTokenOf } from "./input-targets";
 import type { SourceToken } from "@urx/device-control/catalog";
 import {
@@ -163,6 +163,9 @@ export interface ParamSource {
    *  source answers raws of its own (a settings file), which `readSettingFrom` then decodes with
    *  the package's codec. */
   setting?(setting: PackageSetting, paramId: number, x: number, y: number): Promise<PackageValue>;
+  /** A mixer channel's name, read from the unit with the package's `readSetting`: its text, or ""
+   *  where the unit names it with a preset. Absent where the source holds names as strings. */
+  name?(setting: PackageSetting, paramId: number, y: number): Promise<string>;
 }
 
 /** `raw` of `setting` at its address, decoded with the package's codec; a raw the codec refuses
@@ -194,6 +197,7 @@ const LIVE_SOURCE: ParamSource = {
   get: (paramId, x, y) => vdGetLive(paramId, x, y),
   getStr: (paramId, x, y) => vdGetStrLive(paramId, x, y),
   setting: (setting, paramId, x, y) => deviceRead(setting, paramId, x, y),
+  name: (setting, paramId, y) => deviceReadName(setting, paramId, y),
 };
 
 /** A source answering `answer`'s raw where it has one and `source` otherwise, the package's
@@ -1178,7 +1182,13 @@ async function readPass(
         // device right-aligns numbers in the stereo pair labels, so the factory name
         // really is " 5/ 6" and a leading-space strip would write the shortened form
         // back on the next sync. An all-blank name reads as empty and clears the key.
-        const name = normalizeNodeName(await vdGetStr(nc.param, 0, nc.instances[0]));
+        // A mixer channel's name is read through the control package where the source reads the unit.
+        const channel = channelOf(node.id);
+        const held =
+          channel !== undefined && source.name
+            ? await source.name({ model: model.id, id: "channel.name", target: { channel } }, nc.param, nc.instances[0])
+            : await vdGetStr(nc.param, 0, nc.instances[0]);
+        const name = normalizeNodeName(held);
         if (name) plan.nodeNames[node.id] = name;
         else delete plan.nodeNames[node.id];
         applied++;

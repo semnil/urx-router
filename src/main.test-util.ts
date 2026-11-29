@@ -342,6 +342,17 @@ function packageCommands(of: () => Record<string, unknown>): Record<string, unkn
             const value = await call("vd_get", address);
             return { record: { kind: "success", value: String(value), evidence: { state: "read" } } };
           }
+          // A channel's name: the string the unit holds, as text.
+          if (a.method === "setText") {
+            await call("vd_set_str", { ...address, value: String(a.value) });
+            return { record: { kind: "success", value: null, evidence: { state: "accepted" } } };
+          }
+          if (a.method === "getName") {
+            const text = await call("vd_get_str", address);
+            return {
+              record: { kind: "success", value: { kind: "text", value: String(text) }, evidence: { state: "read" } },
+            };
+          }
         } catch (error) {
           return { record: packageFailureOf(error) };
         }

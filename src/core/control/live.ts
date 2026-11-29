@@ -9,8 +9,7 @@
 
 import type { DeviceModel } from "../../models/types";
 import type { Plan } from "../plan";
-import { vdSetStr } from "../platform";
-import { deviceWrite } from "./device-write";
+import { deviceWrite, deviceWriteName } from "./device-write";
 import { HI_Z_JACKS, silentKey, PARAMS } from "./params";
 import type { ParamName, ParamSpec, SilentFamily } from "./params";
 import {
@@ -1384,7 +1383,7 @@ export class LiveSync {
         const nameAddr = addrKey(w.param, 0, w.y);
         this.inFlightNames.add(k);
         try {
-          await vdSetStr(w.param, 0, w.y, value);
+          await deviceWriteName(w, value);
         } finally {
           this.inFlightNames.delete(k);
         }

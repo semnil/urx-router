@@ -6,8 +6,8 @@
 import type { DeviceModel } from "../../models/types";
 import type { Plan } from "../plan";
 import { refusedBeforeSending, vdGet, vdGetStr, vdSet, vdSetStr } from "../platform";
-import { deviceRead } from "./device-read";
-import { deviceWrite } from "./device-write";
+import { deviceRead, deviceReadName } from "./device-read";
+import { deviceWrite, deviceWriteName } from "./device-write";
 import { encodeSetting } from "./package-setting";
 import { PARAMS } from "./params";
 import type { ParamSpec } from "./params";
@@ -487,7 +487,7 @@ export async function diffNames(
   for (const write of planToNameWrites(model, plan)) {
     signal?.throwIfAborted();
     try {
-      const current = (await vdGetStr(write.param, 0, write.y)).trimEnd();
+      const current = (await readName(write)).trimEnd();
       if (current !== write.value) writes.push(write);
     } catch (e) {
       errors.push(`name ${write.param}:${write.y}: ${e instanceof Error ? e.message : String(e)}`);
@@ -497,6 +497,11 @@ export async function diffNames(
   signal?.throwIfAborted();
   return { writes, errors };
 }
+
+/** The name `write` is compared with: a channel's through the control package, any other's as the
+ *  string the unit holds. */
+const readName = (write: NameWrite): Promise<string> =>
+  write.setting ? deviceReadName(write.setting, write.param, write.y) : vdGetStr(write.param, 0, write.y);
 
 /**
  * Send CH SETTING name writes (string params, via the string IPC). Separate from
@@ -517,7 +522,7 @@ export async function sendNames(
     signal?.throwIfAborted();
     let outcome: NameOutcome;
     try {
-      await vdSetStr(write.param, 0, write.y, write.value);
+      await deviceWriteName(write, write.value);
       outcome = { write, ok: true };
     } catch (e) {
       const unsent = refusedBeforeSending(e);
@@ -1070,7 +1075,7 @@ export async function compareNames(
   const errors: string[] = [];
   for (const write of writes) {
     try {
-      const device = (await vdGetStr(write.param, 0, write.y)).trimEnd();
+      const device = (await readName(write)).trimEnd();
       entries.push({ write, device, match: device === write.value });
     } catch (e) {
       errors.push(`name ${write.param}:${write.y}: ${e instanceof Error ? e.message : String(e)}`);

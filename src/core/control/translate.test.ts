@@ -1754,8 +1754,15 @@ describe("CH SETTING name", () => {
     plan.nodeNames.ch1 = "Vox";
     plan.nodeNames["bus.stream"] = "Live";
     const writes = planToNameWrites(model, plan);
+    // A mixer channel's name carries the control package's setting it goes out as; a bus's does not.
     expect(writes).toEqual([
-      { param: 18, y: 0, value: "Vox", node: "ch1" },
+      {
+        param: 18,
+        y: 0,
+        value: "Vox",
+        node: "ch1",
+        setting: { model: "URX44V", id: "channel.name", target: { channel: 1 } },
+      },
       { param: 702, y: 0, value: "Live", node: "bus.stream" },
       { param: 702, y: 1, value: "Live", node: "bus.stream" },
     ]);
