@@ -64,7 +64,7 @@ import {
   type VdCommand,
 } from "./translate";
 import { defaultPlan } from "../../models/initial-state";
-import { FX_EFFECT_TYPE_DEFAULT, fxParams } from "./fx-effect";
+import { FX_EFFECT_ARRAY_PARAM, FX_EFFECT_TYPE_DEFAULT, fxParams } from "./fx-effect";
 import { COLOR_PALETTE, NODE_NAME_MAX_CHARS, PARAMS } from "./params";
 import { unwrittenRaw } from "./device-io.test-util";
 
@@ -1862,6 +1862,73 @@ describe("comparePlan", () => {
     const { entries, errors } = await comparePlan(planToCommands(model, basePlan()));
     expect(entries).toEqual([]);
     expect(errors[0]).toContain(": link-down");
+  });
+});
+
+// The control package reads REV-X Reverb Time in the unit's Room Size, so what the plan's raw is held against is the
+// unit's stop in the unit's own table. Encoded in the plan's, the unit's value is another stop where the two tables
+// differ, or none — and a value with no raw failed the read, and the write with it.
+describe("REV-X Reverb Time where the unit's Room Size is not the plan's", () => {
+  const ROOM = `${FX_EFFECT_ARRAY_PARAM[0]}:0:12`;
+  const TIME = `${FX_EFFECT_ARRAY_PARAM[0]}:0:7`;
+  /** A plan whose FX 1 holds REV-X type `type` (Hall, Room, Plate) at Room Size `room` and Reverb Time `time`, and a
+   *  unit that holds what the plan sends but `unitRoom` and `unitTime` there, and stores what it is written. */
+  const setUp = (
+    room: number,
+    time: number,
+    unitRoom: number,
+    unitTime: number,
+    type: number = FX_EFFECT_TYPE_DEFAULT[0],
+  ) => {
+    const plan = basePlan();
+    plan.nodeParams["bus.fx1"] = { fxEffect: { type, params: { roomSize: room, reverbTime: time } } };
+    const table = deviceTableFor(plan);
+    table.set(ROOM, unitRoom);
+    table.set(TIME, unitTime);
+    vi.mocked(vdGet).mockImplementation((id, x, y) =>
+      Promise.resolve(table.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id, x, y)),
+    );
+    vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
+      table.set(`${id}:${x}:${y}`, v);
+      return Promise.resolve();
+    });
+    return { plan, table };
+  };
+  const at = (plan: Plan, key: string): VdCommand =>
+    planToCommands(model, plan).find((c) => `${c.paramId}:${c.x}:${c.y}` === key)!;
+
+  it.each(
+    [0, 1, 2].flatMap((type) =>
+      [
+        [0, 31],
+        [31, 0],
+        [0, 1],
+      ].map(([room, unitRoom]) => [type, room!, unitRoom!] as const),
+    ),
+  )("reads type %i's unit stop at Room Size %i in the plan and %i on the unit", async (type, room, unitRoom) => {
+    const { plan } = setUp(room, 23, unitRoom, 23, type);
+    const diff = await diffPlan(model, plan);
+    expect(diff.errors).toEqual([]);
+    expect(diff.diffs.map((d) => [cmdAddr(d.command), d.current])).toEqual([[cmdAddr(at(plan, ROOM)), unitRoom]]);
+    const { entries, errors } = await comparePlan([at(plan, ROOM), at(plan, TIME)]);
+    expect(errors).toEqual([]);
+    expect(entries.map((e) => [e.match, e.device])).toEqual([
+      [false, unitRoom],
+      [true, 23],
+    ]);
+  });
+
+  it("takes another stop of the unit's as a difference, and writes both to the plan's", async () => {
+    const { plan, table } = setUp(0, 23, 31, 30);
+    const diff = await diffPlan(model, plan);
+    expect(diff.errors).toEqual([]);
+    expect(diff.diffs.map((d) => [cmdAddr(d.command), d.current])).toEqual([
+      [cmdAddr(at(plan, ROOM)), 31],
+      [cmdAddr(at(plan, TIME)), 30],
+    ]);
+    const r = await sendConverging(model, plan, { settleMs: 0 });
+    expect(r.residual).toEqual([]);
+    expect([table.get(ROOM), table.get(TIME)]).toEqual([0, 23]);
   });
 });
 

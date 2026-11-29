@@ -1861,8 +1861,9 @@ describe("applySilentState", () => {
     // only thing that can see a head taken away and brought back — and each head once more
     // than that, ahead of the pass and behind each of the two readings — and an FX type once
     // more for each array value of each reading, since the control package reads it before the
-    // value to check it names the effect — and REV-X's Room Size once more in
-    // each reading, from the unit under the park's overlay, for the Reverb Time read in it. D.Gain
+    // value to check it names the effect — and REV-X's Room Size twice more in
+    // each reading: from the unit under the park's overlay, for the Reverb Time read in it, and by
+    // the control package itself, which reads Reverb Time in the Room Size it reads first. D.Gain
     // has no head and no pair: one read.
     const heads = new Set([
       "679:0:0",
@@ -1892,7 +1893,7 @@ describe("applySilentState", () => {
         : dGainIds().has(Number(addr.split(":")[0]))
           ? 1
           : rooms.has(addr)
-            ? 4
+            ? 6
             : 2;
       return n !== want;
     });

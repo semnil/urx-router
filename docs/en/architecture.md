@@ -1397,7 +1397,8 @@ Insert-FX and FX returns"):
   that way after the selector moved during the read is retried under the selector the unit holds now, as a reading the
   selector moved under is (`readWithStableHead`). The reads that compare the unit with a plan's commands
   (`readAddressOf`) take a parameter whose effect the unit does not hold as a difference, which the write then sends
-  after the selector.
+  after the selector. They hand REV-X Reverb Time on as its stop in the unit's own Room Size, the one the package
+  read it in, so a unit at another Room Size than the plan's compares, and Room Size is what differs.
 - **Load.** A plan whose two holders of one engine have effects of different layouts — two Guitar Amp variants on two
   inputs, or an output Compander beside the Multi-band compressor — is refused (`insertFxLayoutProblems` in
   `plan-validate.ts`): the unit keeps both selections and runs the one written last, and the package writes none of

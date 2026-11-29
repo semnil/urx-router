@@ -40,7 +40,7 @@ export async function readThroughVdGet(
   // As the package's read fails on an invalid response: a reading the setting refuses.
   const bad = (paramId: number, x: number, y: number): Error =>
     new actual.RefusedReadingError(undefined, `broker-bad-response: ${paramId}:${x}:${y}`);
-  const { fxEffectOf, insertEffectOf, isEffectParameterSetting } = await import("./effect-setting");
+  const { fxContextSlot, fxEffectOf, insertEffectOf, isEffectParameterSetting } = await import("./effect-setting");
   // The control package reads an effect parameter only under its holder's selector naming the effect: a read under
   // another effect is refused before the value is read (`EffectNotHeldError`), as the package's check refuses it.
   const effectHeld = async (setting: Setting): Promise<boolean> => {
@@ -54,6 +54,14 @@ export async function readThroughVdGet(
     const bus = target.bus as "fx-1" | "fx-2";
     return fxEffectOf(bus, await platform.vdGet(bus === "fx-1" ? 679 : 683, 0, 0)) === target.effect;
   };
+  // As the package reads a parameter laid out by another slot's value (REV-X Reverb Time, by its Room Size): in the
+  // unit's value of that slot, whatever the setting carries from the plan.
+  const asTheUnitHoldsIt = async (setting: Setting, paramId: number, x: number): Promise<Setting> => {
+    if (setting.roomSize === undefined) return setting;
+    const target = setting.target as { effect: string; parameter: string };
+    const slot = fxContextSlot(target.effect, target.parameter);
+    return slot === undefined ? setting : { ...setting, roomSize: await platform.vdGet(paramId, x, slot) };
+  };
   const read = async (setting: Setting, paramId: number, x: number, y: number) => {
     if (isEffectParameterSetting(setting.id) && !(await effectHeld(setting)))
       throw new actual.EffectNotHeldError(`effect-mismatch: ${paramId}:${x}:${y}`);
@@ -64,7 +72,7 @@ export async function readThroughVdGet(
         throw bad(paramId, x, y);
       }
     }
-    const value = decodeSetting(setting, await platform.vdGet(paramId, x, y));
+    const value = decodeSetting(await asTheUnitHoldsIt(setting, paramId, x), await platform.vdGet(paramId, x, y));
     if (value === undefined) throw bad(paramId, x, y);
     return value;
   };
