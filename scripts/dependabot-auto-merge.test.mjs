@@ -330,6 +330,8 @@ function linesUnder(lines, at) {
 
 it("runs the jobs for one pull request one at a time, in one group that queues the waiting ones", () => {
   const lines = TEXT.split("\n");
+  // A group on the whole workflow would hold or cancel the job's runs whatever the job sets.
+  expect(lines.filter((line) => /^["']?concurrency["']?\s*:/.test(line))).toEqual([]);
   const jobAt = lines.indexOf("  auto-merge:", lines.indexOf("jobs:"));
   expect(jobAt).toBeGreaterThan(0);
   const concurrencyAt = linesUnder(lines, jobAt).find((line) => !line.nested && line.text === "concurrency:")?.n;
