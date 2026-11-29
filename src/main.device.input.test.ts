@@ -27,6 +27,7 @@ import {
   pressNode,
   paramRow,
   quiet,
+  deviceWriteAt,
   deviceWriteLog,
   deviceWrites,
   readFromDevice,
@@ -858,9 +859,10 @@ describe("+48V and Hi-Z on one channel", () => {
           timeout: 10_000,
         });
         const typeAt = shell.invokes.reduce(
-          (last, cmd, i) => (cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.COMP_EQ_TYPE.id ? i : last),
+          (last, _cmd, i) => (deviceWriteAt(shell, i)?.paramId === PARAMS.COMP_EQ_TYPE.id ? i : last),
           -1,
         );
+        expect(typeAt, "the premise: the type's write is in the log").toBeGreaterThan(-1);
         await quiet(shell);
         expect(deviceReads(shell, typeAt + 1) > 0, "the premise: the converge read the unit").toBe(true);
         expect(writesAt(shell, PARAMS.HI_Z.id), "the unit's own Hi-Z is never written").toEqual([]);

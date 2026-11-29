@@ -205,7 +205,7 @@ describe("Write to device", () => {
         () => expect(errors(release)).toEqual([t().status.writeError(refusal(formatRate(0), formatRate(96_000)))]),
         { timeout: 10_000 },
       );
-      expect(release.count("vd_set")).toBe(0);
+      expect(deviceWrites(release)).toBe(0);
     },
   );
 
@@ -269,7 +269,7 @@ describe("Write to device", () => {
    *  separates the epilogue from the write's own diff, which reads the same address before
    *  anything goes out — so counting reads of it passes whether or not the epilogue runs. */
   const readAfterLastWrite = (shell: TauriShell): boolean => {
-    const lastSet = shell.invokes.lastIndexOf("vd_set");
+    const lastSet = shell.invokes.reduce((last, _cmd, i) => (deviceWriteAt(shell, i) !== null ? i : last), -1);
     expect(lastSet).toBeGreaterThan(-1);
     return shell.invokes.some((cmd, i) => {
       if (i <= lastSet || cmd !== "vd_get") return false;
