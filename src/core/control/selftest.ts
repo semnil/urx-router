@@ -57,7 +57,7 @@ import { canConnect, isStereoLinkedPair, mirrorLinkedPair, partnerChannel } from
 import { stoppedByNotificationsLost, vdConnect, vdDisconnect, vdGet, vdGetStr } from "../platform";
 import { deviceRead, deviceReadHeldName, type HeldNameValue } from "./device-read";
 import { deviceWrite } from "./device-write";
-import { writesBackAsIs } from "./package-setting";
+import { encodeSetting, isProcessingSetting, valueOfRaw, writesBackAsIs } from "./package-setting";
 import {
   BUS_TYPE_OPTIONS,
   COMP_EQ_COMP_FIRST,
@@ -278,7 +278,13 @@ export interface SelfTestReport {
    *  to put back could not be read first, or the unit is under Console Lock. Absent on every
    *  other phase. */
   refusal?:
-    "modelMismatch" | "sideEffectUnheld" | "unreadable" | "hpfFreqUnwritable" | "inputGainUnwritable" | "consoleLock";
+    | "modelMismatch"
+    | "sideEffectUnheld"
+    | "unreadable"
+    | "hpfFreqUnwritable"
+    | "inputGainUnwritable"
+    | "processingUnwritable"
+    | "consoleLock";
   /** True when the unit went into Console Lock while the run was going: it stopped at the next
    *  command, as a cancel stops it (`aborted` is true with it). */
   locked?: boolean;
@@ -1073,6 +1079,18 @@ export async function runSelfTest(
       report.refusal = "inputGainUnwritable";
       return report;
     }
+    // A channel processing value the unit holds between the steps the control package writes it on
+    // (a threshold an older release wrote at a hundredth of a dB, say): the restore would put back
+    // the package's step and leave the unit changed, so the run does not start either.
+    const offStep = processingLeftRounded(writeBack, preSweep);
+    if (offStep.length) {
+      report.errors.push(
+        `refusing to sweep: the unit holds ${offStep.join(", ")} between the steps the control package writes, so the restore could not put it back`,
+      );
+      report.phase = "refused";
+      report.refusal = "processingUnwritable";
+      return report;
+    }
     pending = { model: model.id, original, captured, unrestorable, writeBack, preSweep, heldNames: startNames.held };
 
     // 2. Sweep: each pass writes a silent perturbed plan (converging, so params
@@ -1494,8 +1512,9 @@ export function idleEngineOnCommands(model: DeviceModel, plan: Plan, unreadNodes
  *
  * A read of the unit follows each strip's COMP/EQ type: a channel in COMP → EQ has its gate,
  * compressor and EQ read and its SSMCS values left alone, and the other way round. So the
- * same read is run once more over a source that answers the OTHER type for every strip and
- * the unit's own value for everything else, which makes the read walk the side it skipped;
+ * same read is run once more over a source that answers the OTHER type for every strip (read
+ * through the control package like the rest of the strip) and the unit's own value for
+ * everything else, which makes the read walk the side it skipped;
  * the plan it fills is then emitted like any other, and what the captured plan already has a
  * command for is dropped. Nothing is written, and the unit's type is not touched.
  *
@@ -1521,13 +1540,17 @@ async function unusedSideCommands(
         const node = model.nodes.find((n) => ssmcsInternalTarget(model, n.id) === y);
         if (node) refusedStrips.add(node.id);
       }
-      if (paramId !== PARAMS.COMP_EQ_TYPE.id) return value;
-      return value === COMP_EQ_SSMCS ? COMP_EQ_COMP_FIRST : COMP_EQ_SSMCS;
+      return value;
     },
     getStr: (paramId, x, y) => vdGetStr(paramId, x, y),
-    // The input stage is the unit's own value, read through the control package as every other
-    // read of the unit reads it, and so is a mixer channel's name.
-    setting: (setting, paramId, x, y) => deviceRead(setting, paramId, x, y),
+    // Every setting the control package owns is the unit's own value, read through the package as
+    // every other read of the unit reads it — the strip's COMP/EQ type excepted, which answers the
+    // other type — and so is a mixer channel's name.
+    setting: async (setting, paramId, x, y) => {
+      const value = await deviceRead(setting, paramId, x, y);
+      if (setting.id !== "channel.processing-mode") return value;
+      return valueOfRaw(setting, encodeSetting(setting, value) === COMP_EQ_SSMCS ? COMP_EQ_COMP_FIRST : COMP_EQ_SSMCS);
+    },
     name: (setting, paramId, y) => deviceReadHeldName(setting, paramId, y),
   };
   const shadow = emptyPlan(model.id);
@@ -1592,6 +1615,27 @@ function gainsLeftRounded(writeBack: ReadonlyMap<number, VdCommand>, preSweep: R
     const raw = preSweep.get(addr);
     if (raw === undefined || (c.setting?.id !== "input.gain" && c.setting?.id !== "source.gain")) continue;
     if (!writesBackAsIs(c.setting, raw)) out.push(`${c.name} ${formatAddrKey(addr)} (${raw / 100} dB)`);
+  }
+  return out;
+}
+
+/**
+ * The channel processing values bound for the write-back that the unit holds between the control
+ * package's steps, as `<name> <address> (<value>)`, at the value read before the sweep: the package
+ * writes each on its own steps, so none of them could be put back as it was. As with the gains, one
+ * the captured plan writes back carries the package's step, which the pre-sweep diff finds different
+ * from the unit's, so every such value is bound for the write-back.
+ */
+function processingLeftRounded(
+  writeBack: ReadonlyMap<number, VdCommand>,
+  preSweep: ReadonlyMap<number, number>,
+): string[] {
+  const out: string[] = [];
+  for (const [addr, c] of writeBack) {
+    const raw = preSweep.get(addr);
+    if (raw === undefined || !c.setting || !isProcessingSetting(c.setting.id)) continue;
+    if (!writesBackAsIs(c.setting, raw))
+      out.push(`${c.name} ${formatAddrKey(addr)} (${String(valueOfRaw(c.setting, raw))})`);
   }
   return out;
 }

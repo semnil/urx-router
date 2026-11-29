@@ -46,10 +46,11 @@ import {
   vdSetStr,
 } from "../platform";
 import type { ParamUpdate } from "../platform";
-import { deviceRead, deviceReadHeldName, deviceReadName, type HeldNameValue } from "./device-read";
+import { deviceRead, deviceReadHeldName, deviceReadText, type HeldNameValue } from "./device-read";
 import { deviceWrite } from "./device-write";
 import {
   auditUnverified,
+  duckerControl,
   channelControl,
   eqOneKnob,
   inputEq,
@@ -61,6 +62,7 @@ import {
   unverifiedAddresses,
 } from "./translate";
 import { planProblems } from "../plan-validate";
+import { PROCESSING_FACTORY_RAW } from "./processing-factory.test-util";
 import {
   D_GAIN_SOURCES,
   denormalizeInsertFx,
@@ -78,6 +80,7 @@ import {
 import { D_GAIN_MIN_DB, hpfFreqLinkWritable, PORT_REF_NONE, VD_LEVEL_OFF } from "./vd";
 import { writeSettle } from "./settle";
 import { ENGINE_GUITAR } from "./insert-fx-effect";
+import { unwrittenText } from "./device-io.test-util";
 import {
   cancelledBeforeWriting,
   floorSilent,
@@ -164,6 +167,8 @@ function unwrittenAnswer(id: number): number {
   if (id === PARAMS.HPF_FREQ.id) return 800;
   // A stereo channel's Rec Point is PRE EQ or PRE FADER on the unit; 0 is no stage there.
   if (id === PARAMS.REC_POINT_STEREO.id) return REC_POINT_DEFAULT;
+  // The processing addresses whose raw 0 the control package refuses hold their factory value.
+  if (PROCESSING_FACTORY_RAW[id] !== undefined) return PROCESSING_FACTORY_RAW[id]!;
   return INSERT_FX_SELECTORS.has(id) ? denormalizeInsertFx(INSERT_FX_NONE) : 0;
 }
 
@@ -182,7 +187,7 @@ function installMockDevice(seed: Plan): Map<string, number> {
   });
   // Names are read via the string IPC but not part of the self-test round-trip;
   // a faithful device reports no custom name (empty).
-  vi.mocked(vdGetStr).mockResolvedValue("");
+  vi.mocked(vdGetStr).mockImplementation((id) => Promise.resolve(unwrittenText(id)));
   return table;
 }
 
@@ -999,6 +1004,27 @@ describe("runSelfTest", () => {
     expect(table).toEqual(before);
   });
 
+  // A unit holding a channel processing value between the steps the control package writes it on —
+  // a ducker Threshold an older release wrote at a hundredth of a dB. The restore would put back the
+  // package's step and leave the unit changed, so the run declines before its first write.
+  it("does not start on a unit holding a processing value between the package's steps", async () => {
+    const ducker = model.nodes.find((n) => n.kind === "ducker")!;
+    const addr = `${PARAMS.DUCKER_THRESHOLD.id}:0:${duckerControl(model, ducker.id)!.y}`;
+    const table = installMockDevice(defaultPlan("URX44V"));
+    table.set(addr, -4050);
+    const before = new Map(table);
+    vi.mocked(deviceWrite).mockClear();
+
+    const report = await runSelfTest(model, 0);
+
+    expect(report.phase).toBe("refused");
+    expect(report.refusal).toBe("processingUnwritable");
+    expect(report.errors.join("\n")).toContain(`DUCKER_THRESHOLD ${addr} (-40.5)`);
+    expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
+    expect(vi.mocked(deviceWrite)).not.toHaveBeenCalled();
+    expect(table).toEqual(before);
+  });
+
   // A unit holding an input gain between whole dB — one another writer left there. The control
   // package writes a gain in whole dB, so the restore would round it and leave the unit changed:
   // the run declines before its first write, whether the captured plan writes the gain back (a
@@ -1110,7 +1136,9 @@ describe("runSelfTest", () => {
     seed.nodeParams["ch2"] = { ...seed.nodeParams["ch2"], compEqType: 1, ssmcs: { sweetSpotData: 24 } };
     const table = installMockDevice(seed);
     const strings = new Map<string, string>([["91:1", "0024"]]);
-    vi.mocked(vdGetStr).mockImplementation((id, _x, y) => Promise.resolve(strings.get(`${id}:${y}`) ?? ""));
+    vi.mocked(vdGetStr).mockImplementation((id, _x, y) =>
+      Promise.resolve(strings.get(`${id}:${y}`) ?? unwrittenText(id)),
+    );
     vi.mocked(vdSetStr).mockImplementation((id, _x, y, v) => {
       strings.set(`${id}:${y}`, v);
       return Promise.resolve();
@@ -1146,7 +1174,7 @@ describe("runSelfTest", () => {
     const nameWrites: string[] = [];
     vi.mocked(vdGetStr).mockImplementation((id, _x, y) => {
       const name = strings.get(`${id}:${y}`);
-      return Promise.resolve(typeof name === "string" ? name : "");
+      return Promise.resolve(name === undefined ? unwrittenText(id) : typeof name === "string" ? name : "");
     });
     vi.mocked(deviceReadHeldName).mockImplementation((_setting, id, y) => {
       const k = `${id}:${y}`;
@@ -1183,13 +1211,13 @@ describe("runSelfTest", () => {
   // second read of the side a strip does not use included, which read it as a raw string.
   it("reads every channel name through the control package, the unused side's included", async () => {
     const { at } = heldNamesFixture(CONTROL_CHAR_START);
-    const before = [deviceReadName, deviceReadHeldName].map((f) => vi.mocked(f).mock.calls.length);
+    const before = [deviceReadText, deviceReadHeldName].map((f) => vi.mocked(f).mock.calls.length);
 
     await runSelfTest(model, 0);
 
     const [param, y] = at("ch1").split(":").map(Number);
     const here = ([, id, yy]: readonly unknown[]): boolean => id === param && yy === y;
-    const [asText, asHeld] = [deviceReadName, deviceReadHeldName].map(
+    const [asText, asHeld] = [deviceReadText, deviceReadHeldName].map(
       (f, i) => vi.mocked(f).mock.calls.slice(before[i]).filter(here).length,
     );
     // The capture, the unused side's read and the restore's two comparisons read it as the unit
@@ -1321,7 +1349,9 @@ describe("runSelfTest", () => {
       ["91:1", "0024"],
     ]);
     const writes: string[] = [];
-    vi.mocked(vdGetStr).mockImplementation((id, _x, y) => Promise.resolve(strings.get(`${id}:${y}`) ?? ""));
+    vi.mocked(vdGetStr).mockImplementation((id, _x, y) =>
+      Promise.resolve(strings.get(`${id}:${y}`) ?? unwrittenText(id)),
+    );
     vi.mocked(vdSetStr).mockImplementation((id, _x, y, v) => {
       writes.push(`str ${id}:${y}`);
       const err = id === 91 ? refuse(y) : null;
@@ -2010,7 +2040,7 @@ describe("unverified-guess workflow (URX44)", () => {
     });
     // As in installMockDevice: without this the name read answers undefined and every
     // URX44 case runs with a channel-name error per channel in its report.
-    vi.mocked(vdGetStr).mockResolvedValue("");
+    vi.mocked(vdGetStr).mockImplementation((id) => Promise.resolve(unwrittenText(id)));
     return table;
   }
 
