@@ -11,6 +11,7 @@ import {
   rawOf,
   ruleFor,
   valueOfRaw,
+  textOfSetting,
   valueOfText,
   writesBackAsIs,
 } from "./package-setting";
@@ -291,5 +292,47 @@ describe("the channel processing", () => {
       }
     expect(checked).toBeGreaterThan(0);
     expect(Object.keys(PROCESSING_FACTORY_TEXT).map(Number)).toEqual([PARAMS.SWEET_SPOT_DATA.id]);
+  });
+});
+
+// The encode of the rule kinds the processing family brought in, at the values a rule has no raw for
+// as well as the ones it has: each refuses what the package's own decoder would not read back.
+describe("encodeSetting on the processing family's rule kinds", () => {
+  const ch = (id: string, target: object = { channel: 1 }): PackageSetting =>
+    ({ model: "URX44V", id, target }) as unknown as PackageSetting;
+
+  it("sends a stop table's sentinel as its raw, indexed or not, and refuses another kind of value", () => {
+    expect(encodeSetting(ch("channel.comp.ratio"), "inf")).toBe(65535);
+    expect(encodeSetting(ch("channel.ssmcs.comp.ratio"), "inf")).toBe(120);
+    expect(() => encodeSetting(ch("channel.comp.ratio"), true)).toThrow(/no raw value/);
+    // An indexed stop table has no raw for a value between two of its stops.
+    const attack = ch("channel.ssmcs.comp.attack");
+    const { stops, scale } = ruleFor(attack) as unknown as { stops: number[]; scale: number };
+    expect(() => encodeSetting(attack, (stops[0]! + stops[1]!) / 2 / scale)).toThrow(/no raw value/);
+  });
+
+  it("sends a numeric set's member as itself and refuses any other value", () => {
+    const threshold = ch("channel.ssmcs.internal-threshold");
+    expect(encodeSetting(threshold, 100)).toBe(100);
+    expect(() => encodeSetting(threshold, 201)).toThrow(/no raw value/);
+    expect(() => encodeSetting(threshold, "100")).toThrow(/no raw value/);
+  });
+
+  it("gives a text index's whole index as its digits and refuses any other value", () => {
+    const preset = ch("channel.ssmcs.preset");
+    expect(textOfSetting(preset, 7)).toBe("0007");
+    expect(() => textOfSetting(preset, 1.5)).toThrow(/has no text/);
+    expect(() => textOfSetting(preset, 35)).toThrow(/has no text/);
+  });
+
+  it("sends a port choice's none and the model's tokens, tagged where the rule tags them", () => {
+    const key = ch("channel.ducker.key-source", { channel: 5 });
+    expect(encodeSetting(key, "none")).toBe(4294967295);
+    expect(encodeSetting(key, "mix-1")).toBe(288);
+    expect(() => encodeSetting(key, "channel-12")).toThrow(/no raw value/);
+    const source = ch("bus.source", { bus: "stream", side: "left" });
+    const [choice] = (ruleFor(source) as unknown as { byModel: Record<string, { token: string; id: number }[]> })
+      .byModel.URX44V!;
+    expect(encodeSetting(source, choice!.token)).toBe(choice!.id + 0x80000000);
   });
 });

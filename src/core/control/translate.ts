@@ -530,17 +530,16 @@ const PACKAGE_EQ_BAND: Record<(typeof EQ_BAND_NAMES)[number], string> = {
   high: "high",
 };
 
-/** The package setting a channel processing command of `channel` writes, or undefined for a
- *  command outside the family. `eq` is the channel's input EQ, whose band a band command's
- *  address names. */
+/** The package setting a channel processing command of `channel` writes; throws for a command
+ *  outside the family. `eq` is the channel's input EQ, whose band a band command's address names. */
 export function processingSetting(
   model: DeviceModel,
   cmd: VdCommand,
   channel: number,
   eq?: EqControl | null,
-): PackageSetting | undefined {
+): PackageSetting {
   const entry = PROCESSING[cmd.name];
-  if (!entry) return undefined;
+  if (!entry) throw new Error(`${cmd.name} is no channel processing command`);
   if (entry.band) return { model: model.id, id: entry.id, target: { channel, band: entry.band } };
   if (!cmd.name.startsWith("EQ_BAND_")) return { model: model.id, id: entry.id, target: { channel } };
   const band = eq?.bands.find((b) => [b.on, b.type, b.q, b.freq, b.gain].includes(cmd.paramId));
@@ -568,9 +567,10 @@ const processingNameAt = (paramId: number): ParamName | undefined =>
  */
 export function processingSettingAt(model: DeviceModel, nodeId: string, paramId: number): PackageSetting | undefined {
   const node = model.nodes.find((n) => n.id === nodeId);
-  const owner = node?.kind === "ducker" ? node.attachTo : nodeId;
-  const channel = owner === undefined ? undefined : channelOf(owner);
-  if (owner === undefined || channel === undefined) return undefined;
+  // Every ducker hangs under a stereo channel (`attachTo`; the model build holds it).
+  const owner = node?.kind === "ducker" ? node.attachTo! : nodeId;
+  const channel = channelOf(owner);
+  if (channel === undefined) return undefined;
   const eq = inputEq(model, owner, COMP_EQ_COMP_FIRST);
   const band = eq?.bands.find((b) => [b.on, b.type, b.q, b.freq, b.gain].includes(paramId));
   if (band) {
@@ -602,9 +602,8 @@ function wrapProcessing(
 ): void {
   for (let i = first; i < out.length; i++) {
     const cmd = out[i]!;
-    if (cmd.setting) continue;
-    const setting = processingSetting(model, cmd, channel, eq);
-    if (setting) out[i] = viaPackageRaw(cmd, setting);
+    // A basic channel control the block emits beside its processing already carries its setting.
+    if (!cmd.setting) out[i] = viaPackageRaw(cmd, processingSetting(model, cmd, channel, eq));
   }
 }
 
@@ -2933,8 +2932,7 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     }
     // The channel's processing goes out through the control package (K35 "Channel processing"),
     // each command chosen as above: which bank the mode selects, what the unit drives, the order.
-    const channel = channelOf(node.id);
-    if (channel !== undefined) wrapProcessing(out, first, model, channel, ieq);
+    wrapProcessing(out, first, model, mixerChannelOf(node.id), ieq);
     own(node.id);
   }
 
@@ -3245,8 +3243,7 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
       out.push(command("DUCKER_SRC", dc.y, PORT_REF_NONE));
     }
     // Through the control package, addressed by the stereo channel the ducker hangs under.
-    const channel = node.attachTo === undefined ? undefined : channelOf(node.attachTo);
-    if (channel !== undefined) wrapProcessing(out, first, model, channel);
+    wrapProcessing(out, first, model, mixerChannelOf(node.attachTo ?? node.id));
     own(node.id);
   }
 

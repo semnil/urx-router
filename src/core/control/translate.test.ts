@@ -48,6 +48,7 @@ import {
   planToCommandOrigins,
   planToFollowOnlyAddrs,
   planToNameWrites,
+  processingSetting,
   processingSettingAt,
   heldAsAsked,
   sendControl,
@@ -2663,6 +2664,13 @@ describe("channel processing through the control package", () => {
       id: "channel.ducker.threshold",
       target: { channel: channelOf(ducker.attachTo!) },
     });
+  });
+
+  it("names no setting for a command outside the family, nor for a band the EQ does not have", () => {
+    const fader = { name: "CH_FADER", paramId: PARAMS.CH_FADER.id } as VdCommand;
+    expect(() => processingSetting(model, fader, 1)).toThrow(/no channel processing command/);
+    const band = { name: "EQ_BAND_FREQ", paramId: PARAMS.EQ_BAND_FREQ.id } as VdCommand;
+    expect(() => processingSetting(model, band, 1, inputEq(model, "ch1", COMP_EQ_COMP_FIRST))).toThrow(/is no band/);
   });
 
   it("names the same setting at each address a read takes, and none outside the family", () => {

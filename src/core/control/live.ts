@@ -735,9 +735,9 @@ export class LiveSync {
 
   /** Whether the switch command `c` stands for is an ON `values` (the plan's) holds, the unit
    *  has not taken, and the exclusion holds back. */
-  private onWaits(c: Pick<VdCommand, "name" | "paramId" | "x" | "y">, values: ReadonlyMap<number, number>): boolean {
+  private onWaits(c: Pick<VdCommand, "name" | "paramId" | "x" | "y">, values: ReadonlyMap<number, VdCommand>): boolean {
     const k = addrKey(c.paramId, c.x, c.y);
-    const value = values.get(k);
+    const value = values.get(k)?.vdValue;
     if (value === undefined || this.snapshot.get(k) === value) return false;
     const other = onExcludedBy(c, value);
     return other !== null && Boolean(this.unitHolds(other));
@@ -1362,7 +1362,7 @@ export class LiveSync {
       let valuesAt = this.snapshotEpoch;
       let fresh: Map<number, VdCommand> | null = null;
       // The frozen list's values by address, built the first time a command asks for another's.
-      let frozen: Map<number, number> | null = null;
+      let frozen: Map<number, VdCommand> | null = null;
       for (const c of commands) {
         // Console Lock arrived, or a hold behind it still stands: nothing more goes out, and what
         // is left stays a difference.
@@ -1417,12 +1417,7 @@ export class LiveSync {
         const carrier = carrierOf(c, value);
         if (
           carrier !== null &&
-          this.onWaits(
-            carrier,
-            fresh
-              ? new Map([...fresh].map(([k, x]) => [k, x.vdValue] as const))
-              : (frozen ??= new Map(commands.map((x) => [cmdAddr(x), x.vdValue] as const))),
-          )
+          this.onWaits(carrier, fresh ?? (frozen ??= new Map(commands.map((x) => [cmdAddr(x), x] as const))))
         ) {
           this.onHeld = true;
           continue;
