@@ -12,11 +12,14 @@ import {
   SOURCE_GAIN_DB,
 } from "@urx/device-control/catalog";
 import type {
+  BusInsertParameterTarget,
   BusTarget,
   ChannelBandTarget,
+  ChannelInsertParameterTarget,
   ChannelSideTarget,
   ChannelSsmcsBandTarget,
   ChannelTarget,
+  FxParameterTarget,
   InputTarget,
   Model,
   SendTarget,
@@ -24,6 +27,16 @@ import type {
   ValueRule,
 } from "@urx/device-control/catalog";
 import { previewSetting, settingHandlers } from "@urx/device-control/operations";
+import {
+  decodeParameter,
+  encodeParameter,
+  isEffectParameterSetting,
+  parameterWritesBackAsIs,
+  plannedParameter,
+  type EffectParameterSettingId,
+  type EffectParameterTarget,
+  type EffectSettingId,
+} from "./effect-setting";
 
 /** The input stage's settings the package writes. */
 export type InputSettingId = "input.phantom" | "input.hi-z" | "input.gain" | "input.clip-safe" | "source.gain";
@@ -107,7 +120,8 @@ export type SendSettingId = "send.on" | "send.level" | "send.pan" | "send.tap";
 export type BusSettingId =
   "bus.on" | "bus.fader" | "bus.balance" | "bus.type" | "bus.pan-link" | "bus.stereo-assign" | "bus.name" | "bus.color";
 
-export type PackageSettingId = InputSettingId | ChannelSettingId | ProcessingSettingId | SendSettingId | BusSettingId;
+export type PackageSettingId =
+  InputSettingId | ChannelSettingId | ProcessingSettingId | SendSettingId | BusSettingId | EffectSettingId;
 
 /** Whether `id` is one of a channel's processing settings (K35 "Channel processing"). */
 export const isProcessingSetting = (id: PackageSettingId): id is ProcessingSettingId =>
@@ -128,8 +142,29 @@ export interface PackageSetting {
     | ChannelBandTarget
     | ChannelSsmcsBandTarget
     | SendTarget
-    | BusTarget;
+    | BusTarget
+    | ChannelInsertParameterTarget
+    | BusInsertParameterTarget
+    | FxParameterTarget;
+  /** REV-X Reverb Time only (`bus.fx.parameter`): the Room Size raw whose stops its raw indexes. */
+  readonly roomSize?: number;
 }
+
+/** The effect parameter `setting` reads and writes, as effect-setting.ts reads the package's rules for it. */
+function parameterOf(setting: PackageSetting & { id: EffectParameterSettingId }): EffectParameterTarget {
+  const target = setting.target as { effect: string; parameter: string; band?: string };
+  return {
+    id: setting.id,
+    effect: target.effect,
+    parameter: target.parameter,
+    ...(target.band === undefined ? {} : { band: target.band }),
+    ...(setting.roomSize === undefined ? {} : { roomSize: setting.roomSize }),
+  };
+}
+
+/** Whether `setting` is one of the effect parameter settings, which the package plans only against the unit. */
+const isParameter = (setting: PackageSetting): setting is PackageSetting & { id: EffectParameterSettingId } =>
+  isEffectParameterSetting(setting.id);
 
 /** Whether `id` takes a number (a gain in dB) rather than a switch. */
 const takesDb = (id: InputSettingId): boolean => id === "input.gain" || id === "source.gain";
@@ -178,6 +213,7 @@ const decoderOf = (setting: PackageSetting): ((raw: string) => PackageValue | un
 export function decodeSetting(setting: PackageSetting, raw: number): PackageValue | undefined {
   if (!Number.isSafeInteger(raw)) return undefined;
   if (isInputSetting(setting.id)) return decodeInput(setting.id, raw);
+  if (isParameter(setting)) return decodeParameter(parameterOf(setting), raw);
   return decoderOf(setting)(String(raw));
 }
 
@@ -192,7 +228,15 @@ function valueRuleOf(setting: PackageSetting): ValueRule {
 
 /** The value rule `setting` encodes with on its target: for a test to draw the setting's values from. */
 export function ruleFor(setting: PackageSetting): ValueRule {
-  let rule = (settingDefinitions as unknown as Record<string, { rule: { value: HeldRule } }>)[setting.id]!.rule.value;
+  const definition = (
+    settingDefinitions as unknown as Record<
+      string,
+      { rule: { value: HeldRule; address?: Record<string, { value?: HeldRule } | undefined> } }
+    >
+  )[setting.id]!.rule;
+  // A rule whose value differs by bus (the FX type's menu) carries it at the bus's address.
+  const bus = (setting.target as { bus?: string }).bus;
+  let rule = (bus === undefined ? undefined : definition.address?.[bus]?.value) ?? definition.value;
   for (;;) {
     if (rule.kind !== "by-kind" && rule.kind !== "by-band") return rule as ValueRule;
     const key =
@@ -220,10 +264,14 @@ function encodeRule(rule: ValueRule, value: PackageValue, model: string): string
       const i = rule.choices.indexOf(String(value));
       return i < 0 ? undefined : String(i);
     }
-    case "selector":
-      return (rule as unknown as { choices: readonly { token: string; raw: string }[] }).choices.find(
-        (c) => c.token === value,
-      )?.raw;
+    case "selector": {
+      const selector = rule as unknown as {
+        none?: { value: string; raw: string };
+        choices: readonly { token: string; raw: string }[];
+      };
+      if (selector.none && value === selector.none.value) return selector.none.raw;
+      return selector.choices.find((c) => c.token === value)?.raw;
+    }
     case "grid":
       if (rule.sentinel && value === rule.sentinel.value) return rule.sentinel.raw;
       return typeof value === "number" ? String(Math.round(value * rule.scale + (rule.offset ?? 0))) : undefined;
@@ -258,6 +306,7 @@ function encodeRule(rule: ValueRule, value: PackageValue, model: string): string
  */
 export function encodeSetting(setting: PackageSetting, value: PackageValue): number {
   if (isInputSetting(setting.id) && typeof value !== "string") return rawOf(setting.id, value);
+  if (isParameter(setting)) return encodeParameter(parameterOf(setting), value);
   const raw = encodeRule(valueRuleOf(setting), value, setting.model);
   const back = raw === undefined ? undefined : decoderOf(setting)(raw);
   if (raw === undefined || back !== value)
@@ -302,12 +351,15 @@ const previewHeldSetting = previewSetting as unknown as (
 /** The value the control package writes for `value` of `setting`: a number on its grid (a tie
  *  rounding down), a switch or a token as it is. Throws where the package refuses the value. */
 export function plannedValue(setting: PackageSetting, value: PackageValue): PackageValue {
+  // The package plans a parameter only against the unit (its preview refuses it); the rule plans it the same way.
+  if (isParameter(setting)) return plannedParameter(parameterOf(setting), value);
   return previewHeldSetting(setting.model, setting.id, setting.target, value).planned;
 }
 
 /** Whether the unit's raw value of `setting` is one the control package writes back as it is,
  *  rather than the nearest value on its grid. */
 export function writesBackAsIs(setting: PackageSetting, raw: number): boolean {
+  if (isParameter(setting)) return parameterWritesBackAsIs(parameterOf(setting), raw);
   try {
     return encodeSetting(setting, plannedValue(setting, valueOfRaw(setting, raw))) === raw;
   } catch {
