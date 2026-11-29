@@ -19,6 +19,13 @@ const mocks = vi.hoisted(() => ({
   >(),
 }));
 
+// Every write and package read lands on the mocked platform (device-io.test-util.ts).
+vi.mock("./device-write", async (importOriginal) =>
+  (await import("./device-io.test-util")).writeThroughVdSet(await importOriginal()),
+);
+vi.mock("./device-read", async (importOriginal) =>
+  (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
+);
 vi.mock("../platform", () => ({
   appBuildKind: mocks.appBuildKind,
   appendLinkLog: mocks.appendLinkLog,

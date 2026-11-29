@@ -135,6 +135,20 @@ but writes only the twenty stops from 40 to 118 Hz:
 > Confirmed on a URX44V (System 1.5.0.1, Device Center 2.3.0). Not confirmed on the URX22 or
 > the URX44.
 
+## An input gain between whole dB is written in whole dB
+
+The unit keeps an A.Gain or a D.Gain written to it between whole dB over the control
+connection, and URX Router reads it as the unit holds it. A write sends A.Gain and D.Gain
+in whole dB, a half-dB tie rounding down:
+
+- **Write to device** and **Live sync** send the gain rounded to a whole dB, and the unit
+  holds the rounded value afterwards.
+- The device self-test (an `--experimental` launch) does not start while the unit holds
+  such a gain on a jack or source the run writes, since it could not put that value back.
+
+> Confirmed on a URX44V (System 1.5.0.1): the unit keeps an A.Gain and a D.Gain written
+> between whole dB. Not confirmed on the URX22 or the URX44.
+
 ## STEREO's Flex12GEQ bands above 20 Hz cannot be written to the device
 
 Since System firmware V1.5 an output bus (STEREO, MIX 1, MIX 2) can run **Flex12GEQ**, a 31-band
@@ -196,8 +210,10 @@ Follow USB is on. The **URX44** reuses the URX44V control map verbatim (the only
 hardware difference is the HDMI input, which is not routed by default), so it is
 expected to match but has not been verified on hardware. On the URX44 the input
 stage is written per MIC/LINE jack and per digital source at the addresses the
-URX44V uses; which jack each address reaches and which source each D.Gain address
-feeds are registered as unverified mappings (`jack-axis`, `dgain-source`). A read or
+URX44V uses, each source's D.Gain at the one instance written there; which jack each
+address reaches, which source each D.Gain address feeds, and that the unit carries
+that write to the source's other instance are registered as unverified mappings
+(`jack-axis`, `dgain-source`). A read or
 write that fails at one of those addresses names the mapping, and the self-test says
 it cannot settle them and what would. The link between a stereo channel's displayed
 side and the unit's LCD selection uses the URX44V numbering there, registered as

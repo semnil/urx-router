@@ -1,6 +1,6 @@
 import { test, expect, colorToken, contrastRatio, type Page } from "./fixtures";
 import { planParamZ } from "./plan-param";
-import { LIVE_COMMANDS, answerTimingOf, installAnswerQueue, untilAnswered } from "./tauri-stub";
+import { LIVE_COMMANDS, answerTimingOf, installAnswerQueue, installPackageCalls, untilAnswered } from "./tauri-stub";
 import { pickBand, screenBox } from "./dyn-helpers";
 import { chooseOption } from "./choose-option";
 import { selectWire } from "./graph-helpers";
@@ -145,6 +145,7 @@ test.beforeEach(async ({ page }) => {
   // The Live-sync registrations are taken from the shared stub rather than copied,
   // so this stub cannot fall behind what a session actually asks the shell for.
   await page.context().addInitScript(installAnswerQueue);
+  await page.context().addInitScript(installPackageCalls);
   await page.context().addInitScript((extra: Record<string, unknown>) => {
     localStorage.setItem("urx-lang", "en");
     localStorage.setItem("urx-theme", "dark");
@@ -183,6 +184,8 @@ test.beforeEach(async ({ page }) => {
     const internals = {
       Channel,
       invoke: (cmd: string, args: Record<string, unknown>): Promise<unknown> => {
+        // The control package's calls, answered as every stub answers them (`installPackageCalls`).
+        if (cmd.startsWith("vd_package_")) return window.__urxPackageCall(cmd, args);
         switch (cmd) {
           // MIDI control ships without the flag (only the self-test is gated), so this
           // is off unless a test asks for it — through localStorage, which is the same

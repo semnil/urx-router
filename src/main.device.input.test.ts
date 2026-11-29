@@ -27,6 +27,10 @@ import {
   pressNode,
   paramRow,
   quiet,
+  deviceWriteLog,
+  deviceWrites,
+  readFromDevice,
+  deviceReads,
 } from "./main.device.test-util";
 
 // The unit announces when a jack's Clip Safe is holding the gain down, and lights its [Clip Safe]
@@ -149,10 +153,7 @@ describe("+48V and Hi-Z on one channel", () => {
    *  plan write sends hundreds of commands, so a `vd_set` count cannot say whether this one
    *  went out, nor what it carried. */
   const writesAt = (shell: TauriShell, paramId: number): number[] =>
-    shell.invokes.flatMap((cmd, i) => {
-      const a = shell.args[i];
-      return cmd === "vd_set" && a?.paramId === paramId && a?.y === CH3_Y ? [a.value as number] : [];
-    });
+    deviceWriteLog(shell).flatMap((w) => (w.paramId === paramId && w.y === CH3_Y ? [w.value] : []));
 
   const litFace = (label: string): string | undefined =>
     paramRow(label)?.querySelector("button.on")?.textContent ?? undefined;
@@ -242,7 +243,7 @@ describe("+48V and Hi-Z on one channel", () => {
     expect(switches(), "the premise: the read kept the unit's state").toEqual({ phantom: "ON", hiZ: "ON" });
     for (const id of panel.keys()) panel.set(id, 0);
 
-    const sent = shell.count("vd_set");
+    const sent = deviceWrites(shell);
     $("btn-write").click();
     await vi.waitFor(
       () =>
@@ -253,7 +254,7 @@ describe("+48V and Hi-Z on one channel", () => {
         }).toEqual({ status: t().status.writePhantomHiZ("CH 3"), phantom: [], hiZ: [] }),
       { timeout: 10_000 },
     );
-    expect(shell.count("vd_set"), "nothing was sent at all").toBe(sent);
+    expect(deviceWrites(shell), "nothing was sent at all").toBe(sent);
 
     // The positive control: a guard that refused every write passes everything above. With
     // +48V off the plan is writable again, and the Hi-Z the unit no longer holds goes out.
@@ -564,7 +565,7 @@ describe("+48V and Hi-Z on one channel", () => {
       selectNode("ch3");
       expect(switches()).toEqual({ phantom: "OFF", hiZ: "ON" });
       expect(statusText().startsWith(`${t().status.phantomRefusedByRead("CH 3")} — `), statusText()).toBe(true);
-      expect(shell.count("vd_set")).toBe(0);
+      expect(deviceWrites(shell)).toBe(0);
     });
 
     // What the rule leaves alone.
@@ -646,10 +647,9 @@ describe("+48V and Hi-Z on one channel", () => {
         await vi.waitFor(
           () =>
             expect(
-              shell.invokes.flatMap((cmd, i) => {
-                const a = shell.args[i];
-                return cmd === "vd_set" && a?.paramId === PARAMS.CLIP_SAFE.id && a?.y === CH4_Y ? [a.value] : [];
-              }),
+              deviceWriteLog(shell).flatMap((w) =>
+                w.paramId === PARAMS.CLIP_SAFE.id && w.y === CH4_Y ? [w.value] : [],
+              ),
             ).toEqual([1]),
           { timeout: 10_000 },
         );
@@ -707,10 +707,7 @@ describe("+48V and Hi-Z on one channel", () => {
       await vi.waitFor(
         () =>
           expect(
-            shell.invokes.flatMap((cmd, i) => {
-              const a = shell.args[i];
-              return cmd === "vd_set" && a?.paramId === PARAMS.CLIP_SAFE.id && a?.y === CH4_Y ? [a.value] : [];
-            }),
+            deviceWriteLog(shell).flatMap((w) => (w.paramId === PARAMS.CLIP_SAFE.id && w.y === CH4_Y ? [w.value] : [])),
           ).toEqual([1]),
         { timeout: 10_000 },
       );
@@ -718,16 +715,7 @@ describe("+48V and Hi-Z on one channel", () => {
         hiZ: [],
         gain: [],
       });
-      expect(
-        shell.invokes.some(
-          (cmd, i) =>
-            i >= pressed &&
-            cmd === "vd_get" &&
-            shell.args[i]?.paramId === PARAMS.PHANTOM.id &&
-            shell.args[i]?.y === CH3_Y,
-        ),
-        "the flush asked the unit",
-      ).toBe(true);
+      expect(readFromDevice(shell, PARAMS.PHANTOM.id, pressed, CH3_Y), "the flush asked the unit").toBe(true);
 
       // Selected once rather than inside the waits below: two presses inside the double-click
       // window trace the node's signal path, and the line that reports it replaces the one this
@@ -746,13 +734,7 @@ describe("+48V and Hi-Z on one channel", () => {
       await vi.waitFor(
         () =>
           expect(
-            shell.invokes.some(
-              (cmd, i) =>
-                i >= announced &&
-                cmd === "vd_get" &&
-                shell.args[i]?.paramId === PARAMS.PHANTOM.id &&
-                shell.args[i]?.y === CH1_Y,
-            ),
+            readFromDevice(shell, PARAMS.PHANTOM.id, announced, CH1_Y),
             "the premise: the full read ran behind the scoped one",
           ).toBe(true),
         { timeout: 25_000, interval: 50 },
@@ -799,13 +781,7 @@ describe("+48V and Hi-Z on one channel", () => {
       expect(statusText()).toBe(t().status.nothingToUndo);
       await quiet(shell);
       expect(
-        shell.invokes.some(
-          (cmd, i) =>
-            i >= refused &&
-            cmd === "vd_get" &&
-            shell.args[i]?.paramId === PARAMS.PHANTOM.id &&
-            shell.args[i]?.y === CH1_Y,
-        ),
+        readFromDevice(shell, PARAMS.PHANTOM.id, refused, CH1_Y),
         "the premise: the full read ran after the undo",
       ).toBe(true);
       expect(statusText().includes(t().status.phantomRefusedByRead("CH 3")), statusText()).toBe(false);
@@ -828,10 +804,7 @@ describe("+48V and Hi-Z on one channel", () => {
       await shell.delivered();
       await readHeld(hold);
       expect(
-        shell.invokes.some(
-          (cmd, i) =>
-            i >= from && cmd === "vd_get" && shell.args[i]?.paramId === PARAMS.PHANTOM.id && shell.args[i]?.y === CH3_Y,
-        ),
+        readFromDevice(shell, PARAMS.PHANTOM.id, from, CH3_Y),
         "the premise: the read has sampled +48V already",
       ).toBe(true);
 
@@ -889,10 +862,7 @@ describe("+48V and Hi-Z on one channel", () => {
           -1,
         );
         await quiet(shell);
-        expect(
-          shell.invokes.some((cmd, i) => i > typeAt && cmd === "vd_get"),
-          "the premise: the converge read the unit",
-        ).toBe(true);
+        expect(deviceReads(shell, typeAt + 1) > 0, "the premise: the converge read the unit").toBe(true);
         expect(writesAt(shell, PARAMS.HI_Z.id), "the unit's own Hi-Z is never written").toEqual([]);
         selectNode("ch3");
         expect(litFace(t().inspector.hiZ), "the follow read brought it in").toBe("ON");
@@ -920,7 +890,7 @@ describe("+48V and Hi-Z on one channel", () => {
       await shell.delivered();
       selectNode("ch3");
       pressFace(t().inspector.phantom, t().inspector.on);
-      expect(shell.invokes.slice(from).includes("vd_get"), "the premise: no read had been issued").toBe(false);
+      expect(deviceReads(shell, from), "the premise: no read had been issued").toBe(0);
       await vi.waitFor(
         () => {
           selectNode("ch3");

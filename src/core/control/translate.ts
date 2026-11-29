@@ -47,6 +47,9 @@ import {
 } from "./insert-fx-effect";
 import { isFixedConnection, monoPairOf, requiresSource, sendTapWritable } from "../routing";
 import { jackGainRange } from "../input-lock";
+import { SOURCE_GAIN } from "@urx/device-control/catalog";
+import { sourceTokenOf } from "./input-targets";
+import { plannedValue, rawOf, type InputSettingId, type PackageSetting } from "./package-setting";
 import {
   EQ_TYPE_GEQ,
   EQ_TYPE_OPTIONS,
@@ -205,6 +208,12 @@ export interface VdCommand {
   y: number;
   /** Plan-domain value before encoding (dB, pan ±63, or 0/1). */
   planValue: number;
+  /**
+   * The control package's setting this command writes, where the package owns it (the input stage,
+   * K35): the write goes through the package (`deviceWrite`), and `planValue` / `vdValue` are the
+   * package's planned value and its encoding of it.
+   */
+  setting?: PackageSetting;
   /** Encoded broker value. */
   vdValue: number;
   /**
@@ -354,6 +363,22 @@ function stampOrigin(command: VdCommand, planValue: number): VdCommand {
 function command(name: ParamName, y: number, planValue: number): VdCommand {
   const spec = PARAMS[name];
   return rawCommand(name, spec.id, spec.encoding, y, planValue);
+}
+
+/**
+ * `cmd` written through the control package as `id` at `target`: its plan and raw values become the
+ * package's planned value for `value` and the package's encoding of it (whole dB for a gain).
+ */
+function viaPackage(
+  cmd: VdCommand,
+  model: DeviceModel,
+  id: InputSettingId,
+  target: PackageSetting["target"],
+  value: number | boolean,
+): VdCommand {
+  const planned = plannedValue({ model: model.id, id, target }, value);
+  const planValue = typeof planned === "boolean" ? (planned ? 1 : 0) : planned;
+  return { ...cmd, planValue, vdValue: rawOf(id, planned), setting: { model: model.id, id, target } };
 }
 
 /** True for a stereo mixer-channel node id (e.g. "ch_5_6"). */
@@ -2994,21 +3019,29 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
       // ahead of A.Gain, which the unit bounds to +40 dB while HI-Z is on.
       const hiZ = hasHiZ ? np[`hiZ${side}`] : undefined;
       const hiZOffFirst = hiZ === false;
-      if (hiZOffFirst) out.push(command("HI_Z", j, 0));
+      // The control package numbers the jacks from 1.
+      const input = { input: j + 1 };
+      const sw = (name: ParamName, id: InputSettingId, on: boolean): VdCommand =>
+        viaPackage(command(name, j, on ? 1 : 0), model, id, input, on);
+      if (hiZOffFirst) out.push(sw("HI_Z", "input.hi-z", false));
       const phantom = np[`phantom${side}`];
-      if (phantom !== undefined) out.push(command("PHANTOM", j, phantom ? 1 : 0));
+      if (phantom !== undefined) out.push(sw("PHANTOM", "input.phantom", phantom));
       if (hasHiZ && !hiZOffFirst) {
         const on = np[`hiZ${side}`];
-        if (on !== undefined) out.push(command("HI_Z", j, on ? 1 : 0));
+        if (on !== undefined) out.push(sw("HI_Z", "input.hi-z", on));
       }
       const gain = np[`gain${side}`];
-      if (gain !== undefined)
-        out.push(rawCommand("HA_GAIN", PARAMS.HA_GAIN.id, "gain", j, clamp(gain, A_GAIN_MIN_DB, A_GAIN_MAX_DB)));
+      if (gain !== undefined) {
+        const bounded = clamp(gain, A_GAIN_MIN_DB, A_GAIN_MAX_DB);
+        out.push(
+          viaPackage(rawCommand("HA_GAIN", PARAMS.HA_GAIN.id, "gain", j, bounded), model, "input.gain", input, bounded),
+        );
+      }
       // Clip Safe goes out after A.Gain: an OFF landing together with an A.Gain write puts the
       // A.Gain back to its earlier value, so the senders hold the OFF until the unit has
       // announced the A.Gain ahead of it (input-lock.ts, `clipSafeOffAwaits`).
       const clipSafe = np[`clipSafe${side}`];
-      if (clipSafe !== undefined) out.push(command("CLIP_SAFE", j, clipSafe ? 1 : 0));
+      if (clipSafe !== undefined) out.push(sw("CLIP_SAFE", "input.clip-safe", clipSafe));
     }
     own(node.id);
   }
@@ -3018,7 +3051,11 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     const gain = plan.nodeParams[node.id]?.dGain;
     if (gain === undefined) continue;
     const v = clamp(gain, D_GAIN_MIN_DB, D_GAIN_MAX_DB);
-    for (const y of address.instances) out.push(rawCommand("D_GAIN", address.id, "gain", y, v));
+    // One write at the instance the package writes (F03-G): the unit moves the partner with it.
+    const source = sourceTokenOf(node.id);
+    const y = source === undefined ? undefined : SOURCE_GAIN[source].writes?.[0];
+    if (source !== undefined && y !== undefined)
+      out.push(viaPackage(rawCommand("D_GAIN", address.id, "gain", y, v), model, "source.gain", { source }, v));
     own(node.id);
   }
 
@@ -3550,15 +3587,17 @@ export const UNVERIFIED_MAPPINGS: UnverifiedMapping[] = [
   {
     // The D.Gain address of each digital source on URX44: the URX44V's table, by source. Its
     // sources are a subset of the URX44V's, so the table invents no id; what is unverified is
-    // that each address reaches that source's gain on this unit. A value stored and read back
-    // says the address keeps one, not which source it feeds.
+    // that each address reaches that source's gain on this unit, and that the unit carries a
+    // write at the one instance the app writes to the source's other instance, as the URX44V
+    // and the URX22 do. A value stored and read back says the address keeps one, not which
+    // source it feeds.
     key: "dgain-source",
     label: "D.Gain address of each digital input source (the URX44V table: AUX 9, USB MAIN A/B/C 13/14/15, …)",
     models: ["URX44"],
     guessedIds: [],
     roundTripSettles: false,
     howToSettle:
-      "write a distinct D.Gain to one source at a time and read which channel's D.Gain the unit's LCD shows for a channel routed to it",
+      "write a distinct D.Gain to one source at a time, read the source's other instance back, and read which channel's D.Gain the unit's LCD shows for a channel routed to it",
     addresses: (model) =>
       model.nodes.flatMap((node) => {
         const a = D_GAIN_SOURCES[node.id];

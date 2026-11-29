@@ -27,6 +27,7 @@ import {
   undoEdit,
   quiet,
   flowInvokes,
+  readFromDevice,
 } from "./main.device.test-util";
 
 // The park in front of an EFFECT TYPE write.
@@ -473,10 +474,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
     ).toBe(true);
     // A.Gain is in the converge's write scope and in no park (readback.test.ts pins that),
     // so a read of it is the converge having started.
-    expect(
-      shell.invokes.some((cmd, i) => cmd === "vd_get" && shell.args[i]?.paramId === PARAMS.HA_GAIN.id && i >= gesture),
-      "no converge round read the write scope",
-    ).toBe(false);
+    expect(readFromDevice(shell, PARAMS.HA_GAIN.id, gesture), "no converge round read the write scope").toBe(false);
   });
 
   // An edit the operator has already made and the flush has not carried yet. A converge's

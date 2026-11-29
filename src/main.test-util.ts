@@ -250,6 +250,9 @@ export function deviceCommands(
       stalled: 0,
     },
     append_link_log: "",
+    // The control package's requests (package-transport.ts), answered from this table's own
+    // vd_get / vd_set at the call, so a case that teaches those teaches the package's too.
+    ...packageCommands(() => table),
     // Every confirm declines by default. A case that reaches one has usually already
     // failed to abort, so agreeing would mask the thing under test.
     "plugin:dialog|message": "Cancel",
@@ -277,6 +280,69 @@ export function deviceCommands(
     return { ...(answer as Record<string, unknown>), epoch: ++epoch };
   };
   return table;
+}
+
+/** The K34 record the shell's package link answers with for a write or read that `vd_set` /
+ *  `vd_get` would have failed with `error` (vd.rs `request_text`, read the other way). */
+function packageFailureOf(error: unknown): Record<string, unknown> {
+  const message = error instanceof Error ? error.message : String(error);
+  const rejected = /response_code (\S+)$/.exec(message)?.[1];
+  if (message === "not-connected" || message.startsWith("not-sent: "))
+    return {
+      kind: "failure",
+      failure: { kind: "cause", code: "not_connected", phase: "admission" },
+      evidence: { state: "not_sent" },
+    };
+  if (message.startsWith("writes-held:") || message.startsWith("notifications-lost:"))
+    return {
+      kind: "failure",
+      failure: { kind: "cause", code: "precondition_failed", phase: "admission" },
+      evidence: { state: "not_sent" },
+    };
+  if (message.startsWith("broker-timeout"))
+    return {
+      kind: "failure",
+      failure: { kind: "cause", code: "response_timeout", phase: "response" },
+      evidence: { state: "unconfirmed" },
+    };
+  return {
+    kind: "failure",
+    failure: { kind: "cause", code: "device_rejected", phase: "response" },
+    evidence: { state: "rejected", responseCode: rejected ?? "0" },
+  };
+}
+
+/** The control package's commands, answered from the table `of` returns: a request is that table's
+ *  `vd_set` or `vd_get` at the same address, as the shell's K34 record; every other call succeeds. */
+function packageCommands(of: () => Record<string, unknown>): Record<string, unknown> {
+  const call = (cmd: string, args: Record<string, unknown>): unknown => {
+    const answer = of()[cmd];
+    return typeof answer === "function" ? (answer as (a: Record<string, unknown>) => unknown)(args) : answer;
+  };
+  return {
+    vd_package_request: async (a: Record<string, unknown>) => {
+      const address = { paramId: a.paramId, x: Number(a.x), y: Number(a.y) };
+      try {
+        if (a.method === "setNumeric") {
+          await call("vd_set", { ...address, value: Number(a.value) });
+          return { record: { kind: "success", value: null, evidence: { state: "accepted" } } };
+        }
+        if (a.method === "getNumeric") {
+          const value = await call("vd_get", address);
+          return { record: { kind: "success", value: String(value), evidence: { state: "read" } } };
+        }
+      } catch (error) {
+        return { record: packageFailureOf(error) };
+      }
+      throw new Error(`this stub answers no package ${String(a.method)}`);
+    },
+    vd_package_adopt: true,
+    vd_package_fail_delivery: true,
+    vd_package_terminate: true,
+    vd_package_cancel: null,
+    vd_package_finish: null,
+    vd_package_floors: true,
+  };
 }
 
 /** The commands the shell sends through `sender()` (`vd.rs`), which answers "not-connected"

@@ -137,17 +137,14 @@ describe("planToCommands", () => {
     expect(uri(gain!)).toBe("/vd/parameters/1:0:0?operation=value");
   });
 
-  it("maps a source's D.Gain to its own param on both L/R instances", () => {
+  it("maps a source's D.Gain to its own param, written once at its representative instance", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
     setExclusiveConnection(plan, "in.aux:out", "ch_5_6:in", "source");
     plan.nodeParams["in.aux"] = { dGain: -24 };
     const cmds = planToCommands(model, plan).filter((c) => c.paramId === 9);
-    // AUX D.Gain = param 9, written to y0 and y1 (linked), -24 dB = -2400.
-    expect(cmds.map((c) => uri(c))).toEqual([
-      "/vd/parameters/9:0:0?operation=value",
-      "/vd/parameters/9:0:1?operation=value",
-    ]);
+    // AUX D.Gain = param 9, written once to y0 (the unit carries it to y1, F03-G), -24 dB = -2400.
+    expect(cmds.map((c) => uri(c))).toEqual(["/vd/parameters/9:0:0?operation=value"]);
     expect(cmds.every((c) => c.vdValue === -2400)).toBe(true);
     // It must NOT touch the analog A.Gain param 1.
     expect(planToCommands(model, plan).some((c) => c.paramId === 1)).toBe(false);
@@ -2168,7 +2165,7 @@ describe("input stage resolver", () => {
       ["in.aux", "ch1"],
       ["in.usbdaw_3_4", "ch_7_8"],
     ]);
-    expect(inputStageOf(m, digital, "ch1")).toEqual({ kind: "digital", node: "in.aux", param: 9, instances: [0, 1] });
+    expect(inputStageOf(m, digital, "ch1")).toEqual({ kind: "digital", node: "in.aux", param: 9, instances: [0] });
     expect(inputStageOf(m, digital, "ch_7_8")).toEqual({
       kind: "digital",
       node: "in.usbdaw_3_4",
@@ -2269,7 +2266,7 @@ describe("input stage emit", () => {
         ["in.aux", "ch_5_6"],
       ]),
     );
-    expect(stage(cmds)).toEqual(["HI_Z@6:2", "PHANTOM@0:2", "HA_GAIN@1:2", "D_GAIN@9:0", "D_GAIN@9:1"]);
+    expect(stage(cmds)).toEqual(["HI_Z@6:2", "PHANTOM@0:2", "HA_GAIN@1:2", "D_GAIN@9:0"]);
   });
 
   it("sends every jack and source under everyInputHolder", () => {
@@ -2304,7 +2301,7 @@ describe("input stage emit", () => {
     p.nodeParams["in.aux"] = { dGain: -40 };
     const cmds = planToCommands(model, p);
     expect(cmds.find((c) => c.name === "HA_GAIN")!.planValue).toBe(70);
-    expect(cmds.filter((c) => c.name === "D_GAIN").map((c) => c.planValue)).toEqual([-24, -24]);
+    expect(cmds.filter((c) => c.name === "D_GAIN").map((c) => c.planValue)).toEqual([-24]);
   });
 
   // Crossed: CH 1/2 read MIC/LINE 3/4 and CH 3/4 read MIC/LINE 1/2, each jack side holding its
@@ -2334,7 +2331,7 @@ describe("input stage emit", () => {
     const mono = plan([["in.aux", "ch1"]]);
     mono.connections = mono.connections.filter((c) => c.to !== "ch_5_6:in");
     const cmds = planToCommands(model, mono);
-    expect(cmds.filter((c) => c.name === "D_GAIN").map((c) => `${c.paramId}:${c.y}`)).toEqual(["9:0", "9:1"]);
+    expect(cmds.filter((c) => c.name === "D_GAIN").map((c) => `${c.paramId}:${c.y}`)).toEqual(["9:0"]);
     expect(
       cmds.some((c) => c.name === "HA_GAIN" && c.y === 0),
       "and no A.Gain at the channel's index",

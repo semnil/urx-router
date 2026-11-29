@@ -236,8 +236,9 @@ carries a one-line map of the same directories and points here.
   the same edit carried go back to the unit's values, and `PlanHistory.retract` takes the edit out of the
   undo stack), and per command where a live flush or a converge round sends (`onExcludedBy`, against the
   snapshot and the unit's announcements in `live.ts` — and, just before an ON goes out, against a read of the
-  other switch, which the broker answers with a change from the moment the unit announces it, ahead of the
-  announcement reaching the app — and against the round's own read in `client.ts`). A
+  other switch through the control package, which the broker answers with a change from the moment the unit
+  announces it, ahead of the announcement reaching the app; a value no switch holds fails that read and ends the
+  session, and a +48V ON on a jack with no HI-Z asks nothing — and against the round's own read in `client.ts`). A
   live session's read also asks what the session knows (`SwitchSession`): an ON its flush already sent is
   on the unit and is not refused, and an ON the flush held back that the read's own value replaced is
   refused all the same (`unsentRefusedSwitches`). The flush holds the +40 dB A.Gain a held HI-Z ON lowered
@@ -442,6 +443,19 @@ carries a one-line map of the same directories and points here.
       encode / decode (2 × the stereo position, plus 1 for R) and `LcdEchoes`, which tells the unit's answer
       to the app's own write from a selection made on the panel. `main.ts` reads the selection at a Live-sync
       start, takes its notifies through the follow `intercept`, and writes it from `switchSide`
+    - `device-write.ts` the one funnel every parameter write goes through (`sendCommands`, Live sync's
+      flush): a command the control package owns (`VdCommand.setting`, the input stage) is written with
+      the package's `writeSetting` over the shell's transport after the page's own holds, its failure
+      worded and marked as `vdSet`'s; every other goes out as `vdSet`. The self-test's write-back
+      goes through it too. `device-read.ts` is the read beside it: the readback, and the converge's
+      reading of a command's address (`readAddressOf`), read an input-stage setting from the unit with
+      the package's `readSetting`, its failure worded as `vdGet`'s, while the readback's overlays and a
+      settings file answer what they hold.
+      `package-setting.ts` is the setting a command carries and the package's codec for the raw value
+      kept beside it, which a settings file's raw reading is decoded with
+    - `input-targets.ts` the control package's targets for the input stage: the numbered jack of a
+      MIC/LINE input node's side, and the source token of a digital input source node. The plan keeps the
+      values on those nodes; the package addresses them by jack and token
     - `sends-target.ts` HOME's [Sends] destination, the destination the unit's side menu shows: the
       packed encode / decode (STEREO, FX 1, FX 2, MIX 1, MIX 2) and its read and write.
       `encodeSendsTarget` answers nothing for FX 2 above 96 kHz, a value the unit takes over the link
@@ -1173,7 +1187,10 @@ channel applies the input stage of the jack or source it reads. The plan keeps t
 - **Write.** A write carries the input stage of the jacks and sources some channel reads (`inputStageReadSet`),
   after the source selects, so a write that rewires a channel and sets a value lands the value on a jack the channel
   already reads. Each value is bounded to its own address's range — A.Gain -8..+70 dB (+40 while that jack's HI-Z is
-  on), D.Gain ±24 dB — and whichever of +48V / HI-Z the plan holds off goes out first. Clip Safe goes out after
+  on), D.Gain ±24 dB — and written through the control package (`device-write.ts`): A.Gain and D.Gain go out in
+  whole dB, a half-dB tie rounding down, and a source's D.Gain goes out once, at the instance the package names,
+  which the unit carries to the source's other instance. Whichever of +48V / HI-Z the plan holds off goes out
+  first. Clip Safe goes out after
   the jack's A.Gain, and a Clip Safe OFF waits until the unit has announced the value of the last A.Gain written to
   the same jack — an announcement of an earlier value does not end it — or for the settle bound counted from that
   A.Gain's send, which is the whole wait where nothing announces it (a write outside a live session). The A.Gain
@@ -1184,7 +1201,8 @@ channel applies the input stage of the jack or source it reads. The plan keeps t
   the A.Gain is put back whichever of the two goes first; with the A.Gain first and 50 ms apart it can still be put
   back; held for the announcement it stays. Compare with device asks every jack and
   source the plan holds instead (`everyInputHolder`).
-- **Read.** A device read reads every jack and every source onto its own node, whether a channel reads it or not.
+- **Read.** A device read reads every jack and every source onto its own node, whether a channel reads it or not,
+  through the control package (`device-read.ts`); a value outside the setting's range is a failed read of that node.
   A jack no channel reads is registered for follow (`planToFollowOnlyAddrs`, `scoped`), so a panel move there takes
   the MIC/LINE node's scoped read; a jack some channel reads follows A.Gain directly, by the instance the notify came
   from. A source's D.Gain is announced by nothing, so the silent park reads the sources the channels read, and a
@@ -3648,7 +3666,11 @@ listed here so they are not proposed as gaps:
    lists them). **A head is not put back that way: the run refuses instead** (`refusal: "sideEffectUnheld"`).
    **So does a unit holding an HPF frequency outside 40 … 120 Hz** (`refusal: "hpfFreqUnwritable"`): the
    write carries no command for a stop the control link refuses, and the linked block has the unit copy a
-   pair's primary onto its secondary, so a pass could move it and nothing could write it back.
+   pair's primary onto its secondary, so a pass could move it and nothing could write it back. **So does a
+   unit holding an input gain between whole dB that the run writes** (`refusal: "inputGainUnwritable"`): the
+   control package writes a gain in whole dB, so the restore would round it. A gain the captured plan writes
+   back carries that whole-dB value, which the pre-sweep diff finds different from the unit's, so every such
+   gain is bound for the write-back and checked there at the value read before the sweep.
    When an address bound for that write-back is a `sideEffect` param — an insert-FX selector, Signal Type, a
    COMP/EQ order, an EQ 1-knob switch — on a node the capture could not read, writing it after the restore
    would refill or reset values that nothing then compares, so the run declines before the sweep, writes

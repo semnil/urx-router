@@ -7158,9 +7158,11 @@ if (!DEMO) {
                       ? t().status.selfTestRefusedHead
                       : report.refusal === "hpfFreqUnwritable"
                         ? t().status.selfTestRefusedHpfFreq
-                        : report.refusal === "consoleLock"
-                          ? t().status.selfTestRefusedLock
-                          : t().status.selfTestRefused
+                        : report.refusal === "inputGainUnwritable"
+                          ? t().status.selfTestRefusedInputGain
+                          : report.refusal === "consoleLock"
+                            ? t().status.selfTestRefusedLock
+                            : t().status.selfTestRefused
                   : !report.restored
                     ? t().status.selfTestRestoreFail
                     : report.unverified.length

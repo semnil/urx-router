@@ -58,6 +58,7 @@ import {
   streamingWrites,
   streamingDrawn,
   quiet,
+  deviceReads,
 } from "./main.device.test-util";
 
 /** The unit's answer to every read, with Follow USB — the read's first — held until released,
@@ -385,7 +386,7 @@ describe("Fetch from device", () => {
     await vi.waitFor(() => expect(shell.count("plugin:dialog|message")).toBeGreaterThan(0), { timeout: 10_000 });
     // Declined: no whole-device sweep followed the confirm.
     await new Promise((r) => setTimeout(r, 200));
-    expect(shell.count("vd_get")).toBeLessThan(10);
+    expect(deviceReads(shell)).toBeLessThan(10);
   });
 
   // A read replaces values the document wrote, and from then on they are the unit's: a later
@@ -1346,7 +1347,7 @@ describe("a Fetch that connects while a file flow runs", () => {
     await fetchDecided(shell);
     unit.read();
     await invoked(shell, "vd_disconnect");
-    expect(shell.count("vd_get")).toBe(0);
+    expect(deviceReads(shell)).toBe(0);
     expect(statusText()).toBe(t().status.busyFileFlow);
     save("C:/urx/saved.json");
     await vi.waitFor(() => expect(statusText()).toBe(t().status.savedTo("saved.json")), { timeout: 10_000 });
@@ -1377,7 +1378,7 @@ describe("a Fetch that connects while a file flow runs", () => {
     expect(picker.value).toBe("URX22");
     // The board is the URX22's: the URX44V's CH 11/12 is not drawn.
     expect($("graph-host").querySelector('g.node[data-id="ch_11_12"]')).toBeNull();
-    expect(shell.count("vd_get")).toBe(0);
+    expect(deviceReads(shell)).toBe(0);
   });
 
   it("keeps a recent entry whose file opens while the Fetch connects", SLOW, async () => {

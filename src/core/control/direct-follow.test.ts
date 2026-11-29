@@ -201,3 +201,15 @@ describe("Pan Link turned off on the unit", () => {
     }
   });
 });
+
+// A jack's A.Gain is decoded as the control package reads the address: a raw its codec refuses is
+// not taken from the notify, and is left to the node's read.
+describe("applyDirect and the input stage", () => {
+  it("takes no A.Gain from a notify whose raw the package's codec refuses", () => {
+    const plan = emptyPlan(model.id);
+    expect(applyDirect(plan, "in.micline_1_2", "HA_GAIN", 7100, 0)).toBe(false);
+    expect(plan.nodeParams["in.micline_1_2"]?.gainL).toBeUndefined();
+    expect(applyDirect(plan, "in.micline_1_2", "HA_GAIN", -750, 0)).toBe(true);
+    expect(plan.nodeParams["in.micline_1_2"]?.gainL).toBe(-7.5);
+  });
+});

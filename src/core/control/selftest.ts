@@ -54,7 +54,10 @@ import { parseRef, ref } from "../../models/types";
 import type { Plan } from "../plan";
 import { emptyPlan, PHANTOM_KEYS } from "../plan";
 import { canConnect, isStereoLinkedPair, mirrorLinkedPair, partnerChannel } from "../routing";
-import { stoppedByNotificationsLost, vdConnect, vdDisconnect, vdGet, vdGetStr, vdSet } from "../platform";
+import { stoppedByNotificationsLost, vdConnect, vdDisconnect, vdGet, vdGetStr } from "../platform";
+import { deviceRead } from "./device-read";
+import { deviceWrite } from "./device-write";
+import { writesBackAsIs } from "./package-setting";
 import {
   BUS_TYPE_OPTIONS,
   COMP_EQ_COMP_FIRST,
@@ -271,7 +274,8 @@ export interface SelfTestReport {
    *  read a param whose write moves others (`ParamSpec.sideEffect`), an address it would have
    *  to put back could not be read first, or the unit is under Console Lock. Absent on every
    *  other phase. */
-  refusal?: "modelMismatch" | "sideEffectUnheld" | "unreadable" | "hpfFreqUnwritable" | "consoleLock";
+  refusal?:
+    "modelMismatch" | "sideEffectUnheld" | "unreadable" | "hpfFreqUnwritable" | "inputGainUnwritable" | "consoleLock";
   /** True when the unit went into Console Lock while the run was going: it stopped at the next
    *  command, as a cancel stops it (`aborted` is true with it). */
   locked?: boolean;
@@ -1033,6 +1037,18 @@ export async function runSelfTest(
       report.refusal = "unreadable";
       return report;
     }
+    // An input gain the unit holds between whole dB: the control package writes a gain in whole
+    // dB, so the restore — the captured plan's write, or the write-back — would put back a rounded
+    // value and leave the unit changed. Nothing has been written yet, so the run does not start.
+    const rounded = gainsLeftRounded(writeBack, preSweep);
+    if (rounded.length) {
+      report.errors.push(
+        `refusing to sweep: the unit holds ${rounded.join(", ")} between whole dB, and the control package writes a gain in whole dB, so the restore could not put it back`,
+      );
+      report.phase = "refused";
+      report.refusal = "inputGainUnwritable";
+      return report;
+    }
     pending = { model: model.id, original, captured, unrestorable, writeBack, preSweep };
 
     // 2. Sweep: each pass writes a silent perturbed plan (converging, so params
@@ -1469,6 +1485,9 @@ async function unusedSideCommands(
       return value === COMP_EQ_SSMCS ? COMP_EQ_COMP_FIRST : COMP_EQ_SSMCS;
     },
     getStr: (paramId, x, y) => vdGetStr(paramId, x, y),
+    // The input stage is the unit's own value, read through the control package as every other
+    // read of the unit reads it.
+    setting: (setting, paramId, x, y) => deviceRead(setting, paramId, x, y),
   };
   const shadow = emptyPlan(model.id);
   const read = await applySourceState(model, shadow, otherSide, signal);
@@ -1517,6 +1536,23 @@ async function readPreSweep(
     }
   }
   return preSweep;
+}
+
+/**
+ * The input gains bound for the write-back that the unit holds between whole dB, as
+ * `<name> <address> (<dB> dB)`, at the value read before the sweep. The control package writes a
+ * gain in whole dB, so none of them could be put back as it was. That covers every gain the run
+ * writes: one the captured plan writes back carries the package's whole-dB value, which the
+ * pre-sweep diff finds different from the unit's, so it is bound for the write-back too.
+ */
+function gainsLeftRounded(writeBack: ReadonlyMap<number, VdCommand>, preSweep: ReadonlyMap<number, number>): string[] {
+  const out: string[] = [];
+  for (const [addr, c] of writeBack) {
+    const raw = preSweep.get(addr);
+    if (raw === undefined || (c.setting?.id !== "input.gain" && c.setting?.id !== "source.gain")) continue;
+    if (!writesBackAsIs(c.setting, raw)) out.push(`${c.name} ${formatAddrKey(addr)} (${raw / 100} dB)`);
+  }
+  return out;
 }
 
 /**
@@ -1627,7 +1663,7 @@ async function restoreUnsent(
         try {
           await hold.before(c, want, signal);
           hold.sending(c, want, writeSettle.mark());
-          await vdSet(c.paramId, c.x, c.y, want);
+          await deviceWrite(c, want);
         } catch (e) {
           report.errors.push(`restore ${formatAddrKey(addr)}: ${e instanceof Error ? e.message : String(e)}`);
         }

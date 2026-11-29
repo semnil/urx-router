@@ -8,6 +8,9 @@
 // guess on another model is registered in UNVERIFIED_MAPPINGS (translate.ts),
 // which the self-test reports a verdict for.
 
+import { SOURCE_GAIN } from "@urx/device-control/catalog";
+import { sourceNodes } from "./input-targets";
+
 /** Value encoding, mapping to the converters in vd.ts. */
 export type ParamEncoding =
   | "level"
@@ -1309,26 +1312,17 @@ export const MIC_LINE_JACK_BASE: Readonly<Record<string, number>> = { "in.miclin
 /** The jacks that carry HI-Z on each model, by jack index. */
 export const HI_Z_JACKS: Readonly<Record<string, readonly number[]>> = { URX44V: [2, 3], URX44: [2, 3], URX22: [1] };
 
-/** The D.Gain address of each digital input source: its param id and the instances the app
- *  writes. Every source but USB DAW is written at y 0 and 1, which the unit keeps linked; a
- *  USB DAW pair has one instance per pair on param 12. The table is the URX44V's; URX44 and
- *  URX22 carry a subset of these sources at the same addresses (registered in
- *  UNVERIFIED_MAPPINGS). */
-export const D_GAIN_SOURCES: Readonly<Record<string, { id: number; instances: readonly number[] }>> = {
-  "in.aux": { id: 9, instances: [0, 1] },
-  "in.sdplay": { id: 11, instances: [0, 1] },
-  "in.usbdaw_1_2": { id: 12, instances: [0] },
-  "in.usbdaw_3_4": { id: 12, instances: [2] },
-  "in.usbdaw_5_6": { id: 12, instances: [4] },
-  "in.usbdaw_7_8": { id: 12, instances: [6] },
-  "in.usbdaw_9_10": { id: 12, instances: [8] },
-  "in.usbdaw_11_12": { id: 12, instances: [10] },
-  "in.usbmain_a": { id: 13, instances: [0, 1] },
-  "in.usbmain_b": { id: 14, instances: [0, 1] },
-  "in.usbmain_c": { id: 15, instances: [0, 1] },
-  "in.usbsub": { id: 16, instances: [0, 1] },
-  "in.hdmi": { id: 17, instances: [0, 1] },
-};
+/** The D.Gain address of each digital input source: its param id and the instance the app writes,
+ *  both the control package's (`SOURCE_GAIN`): one write at the representative instance, which the
+ *  unit carries to its partner (F03-G). A USB DAW pair has one instance per pair on param 12. The
+ *  URX44 is taken to carry these at the URX44V's addresses (registered in UNVERIFIED_MAPPINGS). */
+export const D_GAIN_SOURCES: Readonly<Record<string, { id: number; instances: readonly number[] }>> =
+  Object.fromEntries(
+    sourceNodes().map(([node, token]) => {
+      const address = SOURCE_GAIN[token];
+      return [node, { id: address.paramId, instances: address.writes ?? [address.instances[0]!] }];
+    }),
+  );
 
 // Load data for documents written before the input stage moved to its jacks and sources: a
 // document from then keeps each mono channel's +48V, A.Gain and Clip Safe at the jack its

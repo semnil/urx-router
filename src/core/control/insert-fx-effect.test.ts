@@ -8,6 +8,13 @@ import { getModel } from "../../models";
 import { deserialize, emptyPlan, serialize } from "../plan";
 import type { Plan } from "../plan";
 
+// Every write and package read lands on the mocked platform (device-io.test-util.ts).
+vi.mock("./device-write", async (importOriginal) =>
+  (await import("./device-io.test-util")).writeThroughVdSet(await importOriginal()),
+);
+vi.mock("./device-read", async (importOriginal) =>
+  (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
+);
 vi.mock("../platform", () => ({ vdGet: vi.fn() }));
 import { vdGet } from "../platform";
 import { INSERT_FX_NONE } from "./params";

@@ -608,6 +608,8 @@ describe("notification fetch", () => {
     harness.invoke.mockClear();
     await expect(platform.vdSet(1, 0, 0, 5)).rejects.toThrow(`${platform.NOTIFICATIONS_LOST}:`);
     await expect(platform.vdSetStr(1, 0, 0, "name")).rejects.toThrow(`${platform.NOTIFICATIONS_LOST}:`);
+    // The control package's writes pass the same refusal first (`pageWriteRefusal`).
+    await expect(platform.pageWriteRefusal()).rejects.toThrow(`${platform.NOTIFICATIONS_LOST}:`);
     await platform.vdParamsSubscribe([[1, 0, 0]], vi.fn());
     await settle();
     expect(outbox.fetches, "nor is it fetched again, whatever subscribes").toHaveLength(1);
@@ -616,6 +618,7 @@ describe("notification fetch", () => {
       "nothing was written",
     ).not.toContain("vd_set");
     await reconnect(harness, new FakeOutbox(), vi.fn());
+    expect(platform.pageWriteRefusal()).toBeNull();
     await expect(platform.vdSet(1, 0, 0, 5)).resolves.toBeUndefined();
     expect(harness.invoke).toHaveBeenCalledWith("vd_set", { paramId: 1, x: 0, y: 0, value: 5 }, undefined);
     await platform.vdDisconnect(2);

@@ -11,6 +11,13 @@ import { PlanWriteWitness, clonePlanState } from "../plan-history";
 // than a stand-in (the cadence pin below): a scoped pass reads names too.
 // vdParamsSubscribe is here for the cases that put the follow layer on top of the session,
 // where the notify stream is what a case delivers.
+// Every write and package read lands on the mocked platform (device-io.test-util.ts).
+vi.mock("./device-write", async (importOriginal) =>
+  (await import("./device-io.test-util")).writeThroughVdSet(await importOriginal()),
+);
+vi.mock("./device-read", async (importOriginal) =>
+  (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
+);
 vi.mock("../platform", async (importOriginal) => ({
   vdSet: vi.fn(),
   vdSetStr: vi.fn(),
@@ -460,7 +467,7 @@ describe("LiveSync sideEffect converge", () => {
       .mocked(vdSet)
       .mock.calls.filter(([id]) => id === 9)
       .map(([, , , v]) => v);
-    expect(sent, "AUX's D.Gain goes out as the unit holds it").toEqual([1000, 1000]);
+    expect(sent, "AUX's D.Gain goes out once, as the unit holds it").toEqual([1000]);
     expect(plan.nodeParams["in.aux"]?.dGain).toBe(10);
   });
 
@@ -489,7 +496,7 @@ describe("LiveSync sideEffect converge", () => {
         .mock.calls.filter(([id]) => id === 9)
         .map(([, , , v]) => v),
       "the positive control: the edit went out",
-    ).toEqual([600, 600]);
+    ).toEqual([600]);
   });
 
   // …and how MANY parks such a flush takes. The two calls are guarded independently — the
@@ -3781,6 +3788,46 @@ describe("LiveSync and the +48V / HI-Z exclusion", () => {
     expect(errors).toEqual(["read refused"]);
     expect(live.isActive()).toBe(false);
     expect(switchSends()).toEqual([]);
+  });
+
+  // The read goes through the control package, whose codec takes only 1 or 0 for a switch: a
+  // value no switch holds is a failed read, not an ON.
+  it("ends the session and sends nothing when the unit answers the read in front of an ON with a value no switch holds", async () => {
+    const plan = planWith({ phantom: false, hiZ: false });
+    const errors: string[] = [];
+    const live = new LiveSync({
+      getModel: () => model,
+      getPlan: () => plan,
+      onError: (m) => void errors.push(m),
+      onSent: () => {},
+      onCollapsed: () => {},
+    });
+    live.begin();
+    vi.mocked(vdGet).mockImplementation(async (id, x, y) => (id === PARAMS.HI_Z.id && x === 0 && y === Y ? 2 : 0));
+    plan.nodeParams["in.micline_3_4"] = { phantomL: true, hiZL: false };
+    await flush(live);
+    expect(errors).toEqual([`broker-bad-response: ${PARAMS.HI_Z.id}:0:${Y}`]);
+    expect(live.isActive()).toBe(false);
+    expect(switchSends()).toEqual([]);
+  });
+
+  // A jack with no HI-Z has no switch for +48V to wait on, so nothing is asked in front of it.
+  it("sends a +48V ON on a jack with no HI-Z without asking the unit for one", async () => {
+    const plan = basePlan();
+    setExclusiveConnection(plan, "in.micline_1_2:out", "ch1:in", "source");
+    plan.nodeParams["in.micline_1_2"] = { phantomL: false };
+    const live = liveFor(plan);
+    live.begin();
+    vi.mocked(vdGet).mockClear();
+    plan.nodeParams["in.micline_1_2"] = { phantomL: true };
+    await flush(live);
+    expect(vi.mocked(vdGet).mock.calls.filter(([id]) => id === PARAMS.HI_Z.id)).toEqual([]);
+    expect(
+      vi
+        .mocked(vdSet)
+        .mock.calls.filter(([id, , y]) => id === PARAMS.PHANTOM.id && y === 0)
+        .map(([, , , v]) => v),
+    ).toEqual([1]);
   });
 
   it("holds a +48V ON while the unit has announced HI-Z on, and sends it once the unit says it is off", async () => {

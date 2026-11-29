@@ -359,6 +359,41 @@ test("a +48V ON pressed while a follow read brings in the unit's own Hi-Z ON nev
   expect(await switchWrites(page, PARAMS.HI_Z.id), "the unit's own Hi-Z is never written").toEqual([]);
 });
 
+// Just before a +48V ON goes, the unit is asked for the jack's Hi-Z, which it answers from the
+// moment it holds it — ahead of any announcement reaching the session. Off, the ON goes out…
+test("a live +48V ON goes out where the unit answers Hi-Z off to the read in front of it", async ({ page }) => {
+  await stubTauriDevice(page, { commands: LIVE_COMMANDS, values: { 766: 48000, 848: 0 } });
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  await startLive(page);
+  await liveOn(page);
+  await selectCh3(page);
+  await pressOn(page, "+48V");
+  await expect.poll(() => switchWrites(page, PARAMS.PHANTOM.id), { timeout: 30_000 }).toEqual([1]);
+  await expect(face(page, "+48V")).toHaveText("ON");
+});
+
+// …and on, it does not, though no announcement of that Hi-Z has reached the session.
+test("a live +48V ON never reaches the unit where the read in front of it finds a Hi-Z not yet announced", async ({
+  page,
+}) => {
+  await stubTauriDevice(page, { commands: LIVE_COMMANDS, values: { 766: 48000, 848: 0 } });
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  await startLive(page);
+  await liveOn(page);
+  // CH 3 is y 2. Hi-Z goes on at the unit and nothing announces it.
+  await setDeviceValue(page, PARAMS.HI_Z.id, 2, 1);
+  await selectCh3(page);
+  await expect(face(page, "Hi-Z"), "the plan has not heard").toHaveText("OFF");
+  await pressOn(page, "+48V");
+  await pressOn(page, "Clip Safe");
+  // Clip Safe goes out behind +48V in one flush, so its write says the flush is past it.
+  await expect.poll(() => switchWrites(page, PARAMS.CLIP_SAFE.id), { timeout: 30_000 }).toEqual([1]);
+  expect(await switchWrites(page, PARAMS.PHANTOM.id), "no +48V ON while the unit holds Hi-Z on").toEqual([]);
+  expect(await switchWrites(page, PARAMS.HI_Z.id), "the unit's own Hi-Z is never written").toEqual([]);
+});
+
 // The mirror, and the A.Gain the press lowers goes with it: a refused press moves nothing on the
 // unit.
 test("a Hi-Z ON pressed while a follow read brings in the unit's own +48V ON sends none of it", async ({ page }) => {

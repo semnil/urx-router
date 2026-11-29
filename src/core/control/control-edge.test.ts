@@ -126,6 +126,13 @@ describe("encoder behavior on non-finite / far-out-of-range input", () => {
 // and the re-flush when an edit lands mid-flush.
 // ---------------------------------------------------------------------------
 
+// Every write and package read lands on the mocked platform (device-io.test-util.ts).
+vi.mock("./device-write", async (importOriginal) =>
+  (await import("./device-io.test-util")).writeThroughVdSet(await importOriginal()),
+);
+vi.mock("./device-read", async (importOriginal) =>
+  (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
+);
 vi.mock("../platform", () => ({ vdSet: vi.fn(), vdSetStr: vi.fn(), vdGet: vi.fn() }));
 
 import { getModel } from "../../models";

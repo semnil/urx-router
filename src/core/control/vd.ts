@@ -16,6 +16,7 @@
 // field tables from these constants at module scope, inside an import cycle with the plan,
 // and a binding read there is initialised whichever module is imported first only when it
 // comes from outside that cycle.
+import { INPUT_GAIN_DB, SOURCE_GAIN_DB } from "@urx/device-control/catalog";
 import { COMP_RATIO_INF, COMP_RATIO_STEPS } from "./comp-ratio";
 import { DUCKER_DECAY_STOPS_MS, DYN_ATTACK_STOPS_MS, DYN_HOLD_STOPS_MS, DYN_RELEASE_STOPS_MS } from "./dyn-time-stops";
 import { preferredNumber, R40 } from "./preferred-numbers";
@@ -35,15 +36,15 @@ export const VD_LEVEL_MAX = 1000;
 /** Pan extent on the device: ±63 (full L … full R). */
 export const VD_PAN_MAX = 63;
 
-// HA gain is one param (id 1) but its usable range depends on the input type:
-// analog preamp channels (A.Gain) run -8 … +70 dB, digital channels (D.Gain)
-// -24 … +24 dB. Encoded as centi-dB like level but with no -∞ sentinel.
-export const A_GAIN_MIN_DB = -8;
-export const A_GAIN_MAX_DB = 70;
+// The input stage's gain ranges are the control package's: a jack's A.Gain (`INPUT_GAIN_DB`,
+// -8 … +70 dB) and a digital source's D.Gain (`SOURCE_GAIN_DB`, -24 … +24 dB). Encoded as
+// centi-dB like level but with no -∞ sentinel.
+export const A_GAIN_MIN_DB = INPUT_GAIN_DB.min;
+export const A_GAIN_MAX_DB = INPUT_GAIN_DB.max;
 /** A.Gain's upper bound while HI-Z is on for the channel. */
 export const HI_Z_A_GAIN_MAX_DB = 40;
-export const D_GAIN_MIN_DB = -24;
-export const D_GAIN_MAX_DB = 24;
+export const D_GAIN_MIN_DB = SOURCE_GAIN_DB.min;
+export const D_GAIN_MAX_DB = SOURCE_GAIN_DB.max;
 
 /** The oscillator level's range (param 711), in dB. */
 export const OSC_LEVEL_MIN_DB = -96;

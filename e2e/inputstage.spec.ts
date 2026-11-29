@@ -4,7 +4,16 @@
 import { test, expect, type Page } from "./fixtures";
 import { drag, port } from "./graph-helpers";
 import { planParamZ } from "./plan-param";
-import { LIVE_COMMANDS, deviceValueOf, notifyParam, setDeviceValue, stubTauriDevice, writesOf } from "./tauri-stub";
+import {
+  LIVE_COMMANDS,
+  deviceValueOf,
+  dialogsOf,
+  notifyParam,
+  setDeviceValue,
+  setRefusedCommands,
+  stubTauriDevice,
+  writesOf,
+} from "./tauri-stub";
 import { PARAMS } from "../src/core/control/params";
 
 const strip = (page: Page, name: string) => page.locator(".con-strip", { has: page.getByText(name, { exact: true }) });
@@ -120,6 +129,49 @@ test("a live A.GAIN edit writes the jack the channel reads", async ({ page }) =>
   expect(await deviceValueOf(page, PARAMS.HA_GAIN.id, 2)).toBe(1700);
   expect((await writesOf(page)).filter(([id]) => id === PARAMS.HA_GAIN.id).length - before).toBe(1);
   await expect(page.locator("#statusbar")).not.toContainText("shares device settings");
+});
+
+// The input stage is written through the control package, and a write the unit refuses there
+// ends Live sync as any refused write does: the session stops, says why, and the unit keeps its
+// value.
+test("a live A.GAIN edit the unit refuses stops Live sync and says why", async ({ page }) => {
+  await stubTauriDevice(page, { commands: LIVE_COMMANDS, values: { 766: 48000, 848: 0 } });
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  await setDeviceValue(page, PARAMS.HA_GAIN.id, 0, 1000); // jack 1 at +10 dB
+  await page.click("#btn-device");
+  await page.click("#btn-live");
+  await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+  await page.click("#btn-view-console");
+  await expect(knob(page, "CH 1", "A.GAIN"), "the premise: CH 1 reads jack 1").toHaveAttribute("aria-valuenow", "10");
+  await setRefusedCommands(page, ["vd_set"]);
+  await knob(page, "CH 1", "A.GAIN").focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "false", { timeout: 30_000 });
+  await expect
+    .poll(() => dialogsOf(page))
+    .toContainEqual(expect.stringContaining("Live sync stopped: the device refused the write"));
+  expect(await deviceValueOf(page, PARAMS.HA_GAIN.id, 0)).toBe(1000);
+});
+
+// The unit keeps an input gain between whole dB, which the app writes in whole dB: a self-test
+// could not put that gain back as it was, so it does not start, and the unit is not written.
+test("a self-test on a unit holding an input gain between whole dB does not start", async ({ page }) => {
+  await stubTauriDevice(page, {
+    commands: { ...LIVE_COMMANDS, experimental_enabled: true },
+    values: { 766: 48000, 848: 0 },
+    confirm: "Ok",
+  });
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  await setDeviceValue(page, PARAMS.HA_GAIN.id, 0, 1250); // jack 1 at +12.5 dB
+  await page.click("#btn-device");
+  await page.click("#btn-selftest");
+  await expect(page.locator("#statusbar")).toContainText(
+    "Self-test did not start — an input gain on the unit is between whole dB",
+    { timeout: 60_000 },
+  );
+  expect(await writesOf(page)).toEqual([]);
 });
 
 // Live: the side a stereo channel shows and the unit's LCD selection move together. A switch

@@ -23,7 +23,8 @@ import { sideLabel } from "../models";
 import type { VdCommand } from "./control/translate";
 import { HI_Z_JACKS, MIC_LINE_JACK_BASE, PARAMS } from "./control/params";
 import type { ParamName } from "./control/params";
-import { A_GAIN_MAX_DB, A_GAIN_MIN_DB, HI_Z_A_GAIN_MAX_DB, gainToVd } from "./control/vd";
+import { A_GAIN_MAX_DB, A_GAIN_MIN_DB, HI_Z_A_GAIN_MAX_DB } from "./control/vd";
+import { rawOf } from "./control/package-setting";
 
 export type InputSwitch = "phantom" | "hiZ";
 
@@ -92,14 +93,22 @@ export function hiZPatch(np: NodeParams | undefined, side: JackSide, on: boolean
 // What an edit turning a switch on writes besides the switch, on the same jack — HI-Z's lowers
 // A.Gain to +40 dB (`hiZPatch`) — named once for both vocabularies: the node param a read
 // takes back with a refused ON (`carriedByOn`), and the command and encoded value a live flush
-// holds with a held ON (`carrierOf`).
+// holds with a held ON (`carrierOf`), encoded as the control package encodes the command.
 const CARRIED: ReadonlyArray<{
   on: InputSwitch;
   field: "gain";
   switchCommand: ParamName;
   command: ParamName;
   value: number;
-}> = [{ on: "hiZ", field: "gain", switchCommand: "HI_Z", command: "HA_GAIN", value: gainToVd(HI_Z_A_GAIN_MAX_DB) }];
+}> = [
+  {
+    on: "hiZ",
+    field: "gain",
+    switchCommand: "HI_Z",
+    command: "HA_GAIN",
+    value: rawOf("input.gain", HI_Z_A_GAIN_MAX_DB),
+  },
+];
 
 /** The switch and side a node-param key names (`phantomL` → phantom / L); null for any
  *  other key. */

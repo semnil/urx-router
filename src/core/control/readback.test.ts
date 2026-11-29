@@ -5,6 +5,13 @@ import { ref } from "../../models/types";
 
 // readback.ts pulls live values through platform.vdGet, so mock that module: the
 // rest of platform.ts (file IO, dialogs) is untouched here.
+// Every write and package read lands on the mocked platform (device-io.test-util.ts).
+vi.mock("./device-write", async (importOriginal) =>
+  (await import("./device-io.test-util")).writeThroughVdSet(await importOriginal()),
+);
+vi.mock("./device-read", async (importOriginal) =>
+  (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
+);
 vi.mock("../platform", () => ({ vdGet: vi.fn(), vdGetStr: vi.fn() }));
 
 import { vdGet, vdGetStr } from "../platform";
@@ -19,7 +26,7 @@ import {
 } from "./params";
 import { fxEffectTypes, fxParams } from "./fx-effect";
 import { defaultPlan } from "../../models/initial-state";
-import { applyDeviceState, applySilentState, formatReadbackReport, heldByHold } from "./readback";
+import { applyDeviceState, applySilentState, applySourceState, formatReadbackReport, heldByHold } from "./readback";
 import { readableContestKey } from "../plan-history";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
@@ -1802,6 +1809,32 @@ describe("applySilentState", () => {
     expect(plan.nodeParams["bus.fx1"]?.fxEffect?.params?.[hpf.key], "the operator's edit").toBe(44);
   });
 
+  // The same guard on a source's D.Gain, which the park reads through the control package: where
+  // the unit still holds what this session last sent, the plan's unsent edit stands; where it
+  // does not, the unit's value is taken.
+  it("leaves a D.Gain edit the plan has not sent yet alone, and takes one the unit moved", async () => {
+    const address = D_GAIN_SOURCES["in.aux"]!;
+    const at = `${address.id}:0:${address.instances[0]}`;
+    for (const [unitMoved, want] of [
+      [false, 5],
+      [true, 2],
+    ] as const) {
+      const plan = defaultPlan("URX44V");
+      setExclusiveConnection(plan, "in.aux:out", "ch_5_6:in", "source");
+      plan.nodeParams["in.aux"] = { ...plan.nodeParams["in.aux"], dGain: 0 };
+      const table = deviceTableFor(plan);
+      expect(table.get(at), "the premise: the write carries AUX's D.Gain").toBe(0);
+      if (unitMoved) table.set(at, 200);
+      plan.nodeParams["in.aux"] = { ...plan.nodeParams["in.aux"], dGain: 5 };
+
+      mockVdGetFrom(table);
+      await applySilentState(model, plan, undefined, undefined, (id, _x, y, raw) =>
+        id === address.id && y === address.instances[0] ? raw === 0 : true,
+      );
+      expect(plan.nodeParams["in.aux"]?.dGain, unitMoved ? "the unit's value" : "the operator's edit").toBe(want);
+    }
+  });
+
   // The other half of that guard, and the one that says WHICH parameter each raw is. A
   // family's raws are laid out by its head — an FX channel's EFFECT TYPE, a node's
   // insert-FX selector — and the emit answered with above is laid out by the PLAN's copy of
@@ -2370,5 +2403,25 @@ describe("applySilentState", () => {
     // The positive control: the other two families still landed, so what the assertions
     // above describe is one failed pass rather than a park that read nothing at all.
     expect(r.applied, "every other node this park attempted").toBeGreaterThan(0);
+  });
+});
+
+// A settings file answers raw values of its own, which the read decodes with the control
+// package's codec as it decodes the unit's: one the codec refuses fails that node's read.
+describe("applySourceState and the input stage", () => {
+  it("fails the read of a node whose input gain the package's codec refuses", async () => {
+    const plan = defaultPlan("URX44V");
+    const table = deviceTableFor(plan);
+    table.set(`${PARAMS.HA_GAIN.id}:0:0`, 7100);
+    const source = {
+      get: async (paramId: number, x: number, y: number) =>
+        table.get(`${paramId}:${x}:${y}`) ?? (PORT_REF_PARAMS.has(paramId) ? PORT_REF_NONE : 0),
+      getStr: async () => "",
+    };
+
+    const result = await applySourceState(model, plan, source);
+
+    expect(result.unreadNodes.has("in.micline_1_2")).toBe(true);
+    expect(result.errors.join("\n")).toContain(`broker-bad-response: ${PARAMS.HA_GAIN.id}:0:0`);
   });
 });

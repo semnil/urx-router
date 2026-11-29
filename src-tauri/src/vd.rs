@@ -2014,7 +2014,7 @@ mod imp {
         use serde_json::{json, Value};
         use std::io::{BufRead, BufReader, Write};
         use std::net::{TcpListener, TcpStream};
-        use std::sync::{mpsc, Arc, Mutex};
+        use std::sync::{mpsc, Arc, Condvar, Mutex};
         use std::thread;
         use std::time::{Duration, Instant};
         use tauri::ipc::{Channel, InvokeResponseBody};
@@ -2392,10 +2392,12 @@ mod imp {
         // get the session's end.
         #[test]
         fn a_missed_deadline_ends_the_session() {
-            let (tx, _unit, counters) = connected(counted(|n, request| {
+            let late = Gate::new();
+            let held = late.clone();
+            let (tx, _unit, counters) = connected(counted(move |n, request| {
                 let at = address_of(request);
                 if n == 1 {
-                    thread::sleep(LATE);
+                    held.wait();
                 }
                 vec![get_reply(&at, 111)]
             }));
@@ -2403,6 +2405,7 @@ mod imp {
             watch_link(tx.clone(), channel).unwrap();
             let err = get(tx.clone(), 1, 0, 0).unwrap_err();
             assert!(err.starts_with("broker-timeout: 1:0:0"), "{err}");
+            late.open();
             assert_eq!(next(&events), json!({ "reason": BROKER_UNRESPONSIVE }));
             assert_eq!(
                 get(tx.clone(), 1, 0, 0),
@@ -4014,9 +4017,11 @@ mod imp {
                 "/vd/parameters/1:0:0?operation=regist",
                 "/vd/parameters/1:0:0?operation=unregist",
             ] {
+                let gate = Gate::new();
+                let held = gate.clone();
                 let (tx, _unit, counters) = connected(move |request| {
                     if request["vdp"]["uri"] == late {
-                        thread::sleep(LATE);
+                        held.wait();
                     }
                     plain(request)
                 });
@@ -4031,6 +4036,7 @@ mod imp {
                     Err("broker-timeout: Subscription".to_string()),
                     "{late}"
                 );
+                gate.open();
                 assert_eq!(
                     get(tx, 1, 0, 0),
                     Err(BROKER_UNRESPONSIVE.to_string()),
@@ -4047,13 +4053,15 @@ mod imp {
         // which ends the connection. The later commands are told of that end.
         #[test]
         fn a_refused_registration_or_release_is_what_its_caller_is_told() {
-            let refused_then_late = connected(|request| {
+            let late = Gate::new();
+            let held = late.clone();
+            let refused_then_late = connected(move |request| {
                 let uri = request["vdp"]["uri"].as_str().unwrap();
                 if uri == "/vd/parameters/2:0:0?operation=regist" {
                     return vec![post_reply("/vd/parameters/2:0:0", "regist", 400)];
                 }
                 if uri == "/vd/parameters/1:0:0?operation=unregist" {
-                    thread::sleep(LATE);
+                    held.wait();
                 }
                 plain(request)
             });
@@ -4069,6 +4077,7 @@ mod imp {
                 params_subscribe(tx.clone(), vec![(1, 0, 0), (2, 0, 0)], channel),
                 Err("broker-rejected: Subscription".to_string())
             );
+            late.open();
             assert_eq!(get(tx, 1, 0, 0), Err(BROKER_UNRESPONSIVE.to_string()));
             let (tx, _unit, _) = release_refused;
             let (first, _) = subscriber();
@@ -4187,8 +4196,36 @@ mod imp {
             }
         }
 
-        /// How late a case's straggler comes: past the deadline.
-        const LATE: Duration = Duration::from_millis(300);
+        /// Holds a case's straggler until the case opens it, which the case does once its
+        /// caller has been told of the deadline: the straggler then comes past the deadline
+        /// however late the worker runs. A gate left shut lets the straggler go after
+        /// `GATE_HELD_AT_MOST`, so a case that fails before opening it leaves no unit waiting.
+        #[derive(Clone)]
+        struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+        impl Gate {
+            fn new() -> Gate {
+                Gate(Arc::new((Mutex::new(false), Condvar::new())))
+            }
+
+            fn wait(&self) {
+                let (open, opened) = &*self.0;
+                let open = open.lock().unwrap();
+                drop(
+                    opened
+                        .wait_timeout_while(open, GATE_HELD_AT_MOST, |open| !*open)
+                        .unwrap(),
+                );
+            }
+
+            fn open(&self) {
+                let (open, opened) = &*self.0;
+                *open.lock().unwrap() = true;
+                opened.notify_all();
+            }
+        }
+
+        const GATE_HELD_AT_MOST: Duration = Duration::from_secs(5);
 
         // A write, a registration and an unregistration are all POSTs on the address, and a
         // registration's reply can still be in flight when the next write starts. Only the
@@ -4211,10 +4248,12 @@ mod imp {
         // it is no write's verdict: the next write fails with the session's end.
         #[test]
         fn a_write_past_its_deadline_ends_the_session_before_its_late_acknowledgement() {
-            let (tx, _unit, _) = connected(counted(|n, request| {
+            let late = Gate::new();
+            let held = late.clone();
+            let (tx, _unit, _) = connected(counted(move |n, request| {
                 let at = address_of(request);
                 if n == 1 {
-                    thread::sleep(LATE);
+                    held.wait();
                     vec![post_reply(&at, "value", 200)]
                 } else {
                     vec![post_reply(&at, "value", 400)]
@@ -4222,6 +4261,7 @@ mod imp {
             }));
             let err = set(tx.clone(), 1, 0, 0, 5).unwrap_err();
             assert!(err.starts_with("broker-timeout: 1:0:0"), "{err}");
+            late.open();
             // Not sent, and said so: the page takes it as a write that cannot have landed.
             assert_eq!(
                 set(tx, 1, 0, 0, 6),
@@ -4232,12 +4272,15 @@ mod imp {
         // the session, as unresponsive.
         #[test]
         fn a_unit_lost_after_a_reads_deadline_does_not_change_how_the_session_ended() {
-            let (tx, _unit, _) = connected(|_| {
-                thread::sleep(LATE);
+            let late = Gate::new();
+            let held = late.clone();
+            let (tx, _unit, _) = connected(move |_| {
+                held.wait();
                 vec![synchronize("offline")]
             });
             let err = get(tx.clone(), 1, 0, 0).unwrap_err();
             assert!(err.starts_with("broker-timeout: 1:0:0"), "{err}");
+            late.open();
             thread::sleep(Duration::from_millis(200));
             assert_eq!(get(tx, 1, 0, 0), Err(BROKER_UNRESPONSIVE.to_string()));
         }
