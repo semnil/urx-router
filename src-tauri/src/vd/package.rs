@@ -255,21 +255,19 @@ impl Record {
     }
 }
 
-/// A refusal decided here, before anything is handed to the transport.
-/// Whether `outcome` is a send gate's refusal: unsent, failed as a precondition at admission.
-pub fn refused_at_admission(outcome: &Outcome) -> bool {
+/// Whether `outcome` is a cancelled request's: stopped before its first byte, as a teardown's
+/// cancellation of its operation stops it (`PackageLink::tear_down`).
+pub fn cancelled_unsent(outcome: &Outcome) -> bool {
     matches!(
         outcome,
         Outcome::Failure {
-            failure: RequestFailure::Cause {
-                code: RequestCause::PreconditionFailed,
-                phase: RequestPhase::Admission,
-            },
+            failure: RequestFailure::Cancelled { .. },
             evidence: Evidence::NotSent,
         }
     )
 }
 
+/// A refusal decided here, before anything is handed to the transport.
 fn refused(code: RequestCause, phase: RequestPhase) -> Outcome {
     Outcome::Failure {
         failure: RequestFailure::Cause { code, phase },
@@ -588,6 +586,28 @@ struct Probes {
     expired_holds: Mutex<Vec<Duration>>,
     /// Requests handed to the transport (`request`).
     submitted: std::sync::atomic::AtomicUsize,
+    /// Holds the next request's send gate until the case sends on it (`hold_next_gate`).
+    gate_hold: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+}
+
+/// The operations of the session's requests and registrations still running, which a teardown
+/// cancels (`PackageLink::enlist`).
+#[derive(Default)]
+struct Live {
+    next: u64,
+    operations: HashMap<u64, Arc<Operation>>,
+}
+
+/// An operation enlisted with the link: a teardown cancels it until this is dropped.
+pub struct Enlisted<'a> {
+    live: &'a Mutex<Live>,
+    id: u64,
+}
+
+impl Drop for Enlisted<'_> {
+    fn drop(&mut self) {
+        lock(self.live).operations.remove(&self.id);
+    }
 }
 
 pub struct PackageLink {
@@ -600,8 +620,9 @@ pub struct PackageLink {
     /// hold the slot past the deadline.
     watched: AtomicBool,
     /// The session is being let go (`tear_down`): from then on no request of the session goes out,
-    /// the worker's or the page's, whatever it is queued behind (`stopping`, `stop_gate`).
-    stopping: Arc<AtomicBool>,
+    /// the worker's or the page's, whatever it is queued behind. Set under `live`'s lock.
+    stopping: AtomicBool,
+    live: Mutex<Live>,
     book: Arc<(Mutex<Book>, Condvar)>,
     counters: Arc<LinkCounters>,
     outbox: Arc<Outbox>,
@@ -617,7 +638,8 @@ impl PackageLink {
             ended: AtomicBool::new(false),
             hold_ms: AtomicU64::new(HOLD_DEADLINE.as_millis() as u64),
             watched: AtomicBool::new(false),
-            stopping: Arc::new(AtomicBool::new(false)),
+            stopping: AtomicBool::new(false),
+            live: Mutex::new(Live::default()),
             book: Arc::new((Mutex::new(Book::default()), Condvar::new())),
             counters,
             outbox,
@@ -661,11 +683,40 @@ impl PackageLink {
         self.stopping.load(Ordering::SeqCst)
     }
 
-    /// A send gate that refuses once the session is being let go: asked just before a request's
-    /// first byte, so a request queued behind another when the teardown began never goes out.
-    pub fn stop_gate(&self) -> SendGate {
-        let stopping = Arc::clone(&self.stopping);
-        Box::new(move || !stopping.load(Ordering::SeqCst))
+    /// Enlists `operation`, whose request or registration is about to be handed to the transport,
+    /// for as long as the guard is held: a teardown cancels it, which stops whatever of it has not
+    /// started its first byte (`tear_down`). None once the session is being let go, when nothing
+    /// more is sent.
+    pub fn enlist(&self, operation: &Arc<Operation>) -> Option<Enlisted<'_>> {
+        let mut live = lock(&self.live);
+        if self.stopping() {
+            return None;
+        }
+        live.next += 1;
+        let id = live.next;
+        live.operations.insert(id, Arc::clone(operation));
+        Some(Enlisted {
+            live: &self.live,
+            id,
+        })
+    }
+
+    /// `gate`, as a request is handed to the transport with it; a case may hold the next one
+    /// (`hold_next_gate`).
+    pub fn send_gate(&self, gate: Option<SendGate>) -> Option<SendGate> {
+        #[cfg(test)]
+        if let Some(hold) = lock(&self.probes.gate_hold).take() {
+            let hold = Mutex::new(Some(hold));
+            return Some(Box::new(move || {
+                // Held the first time it is asked only: it is asked again before each try.
+                if let Some((arrived, release)) = lock(&hold).take() {
+                    let _ = arrived.send(());
+                    let _ = release.recv_timeout(Duration::from_secs(5));
+                }
+                gate.as_ref().is_none_or(|gate| gate())
+            }));
+        }
+        gate
     }
 
     fn hold(&self) -> Duration {
@@ -878,15 +929,23 @@ impl PackageLink {
                 }
             }
         };
-        let stop = self.stop_gate();
-        let hold = if method.writes() {
-            let (lock, id) = super::lock_gate(&self.outbox);
-            connection.submit_gated(&owner, request, Box::new(move || stop() && lock()), done);
-            Some(id)
-        } else {
-            connection.submit_gated(&owner, request, stop, done);
-            None
+        // Enlisted until its outcome is in, so a teardown cancels it: unsent, it never goes out.
+        let Some(enlisted) = self.enlist(&owner) else {
+            return Ok(self.complete(
+                number,
+                reply(refused(RequestCause::NotConnected, RequestPhase::Admission)),
+            ));
         };
+        let (gate, hold) = if method.writes() {
+            let (lock, id) = super::lock_gate(&self.outbox);
+            (Some(lock), Some(id))
+        } else {
+            (None, None)
+        };
+        match self.send_gate(gate) {
+            Some(gate) => connection.submit_gated(&owner, request, gate, done),
+            None => connection.submit(&owner, request, done),
+        }
         #[cfg(test)]
         self.probes.submitted.fetch_add(1, Ordering::SeqCst);
         let outcome = rx.recv().unwrap_or(Outcome::Failure {
@@ -896,9 +955,10 @@ impl PackageLink {
             },
             evidence: Evidence::Unconfirmed,
         });
-        // Held back because the session is being let go: unsent, and refused as a session that is
-        // no longer connected rather than as a write the Console Lock holds.
-        let outcome = if self.stopping() && refused_at_admission(&outcome) {
+        drop(enlisted);
+        // Cancelled because the session is being let go: unsent, and refused as a session that is
+        // no longer connected.
+        let outcome = if self.stopping() && cancelled_unsent(&outcome) {
             refused(RequestCause::NotConnected, RequestPhase::Admission)
         } else {
             outcome
@@ -1087,7 +1147,8 @@ impl PackageLink {
         true
     }
 
-    /// The session is being let go (`super::stop`): nothing more is submitted, and while a package
+    /// The session is being let go (`super::stop`): nothing more is submitted, every enlisted
+    /// operation is cancelled so nothing of it not yet started goes out, and while a package
     /// request is on its way or holds the wire slot — which the page that would adopt it no longer
     /// will — the connection's close is started from a thread of its own, outside the worker's
     /// queue, so a worker waiting behind it reaches its shutdown. A request completing after this
@@ -1095,7 +1156,20 @@ impl PackageLink {
     /// out meanwhile; one completing after the close lets its slot go (`complete`). Where no thread
     /// can be started, the held slots are let go instead, which frees the worker the same way.
     pub fn tear_down(&self) {
-        self.stopping.store(true, Ordering::SeqCst);
+        // Marked under the lock every operation is enlisted under, so each is either refused there
+        // or cancelled here.
+        let enlisted: Vec<Arc<Operation>> = {
+            let live = lock(&self.live);
+            self.stopping.store(true, Ordering::SeqCst);
+            live.operations.values().cloned().collect()
+        };
+        // The transport accepts a cancellation under the gate each write holds from its last check
+        // to the start of its first byte, and checks it there before every request and before each
+        // address of a registration (`Operation::cancel`). So once these return, nothing of theirs
+        // that had not started goes out: a request already past that check has started.
+        for operation in enlisted {
+            operation.cancel();
+        }
         self.book.1.notify_all();
         let connection = self.connection.get().cloned();
         // The slots the close lets go once it has run: those held now, and any a result completing
@@ -1196,6 +1270,21 @@ impl PackageLink {
     #[cfg(test)]
     pub fn submitted(&self) -> usize {
         self.probes.submitted.load(Ordering::SeqCst)
+    }
+
+    /// Holds the next request's send gate when it is first asked: `arrived` is told, and the gate
+    /// answers once the case sends on `release`.
+    #[cfg(test)]
+    pub fn hold_next_gate(&self, arrived: mpsc::Sender<()>, release: mpsc::Receiver<()>) {
+        *lock(&self.probes.gate_hold) = Some((arrived, release));
+    }
+
+    /// The parameter reads the connection has written whole (`Connection::sent_frames`).
+    #[cfg(test)]
+    pub fn sent_gets(&self) -> Option<u64> {
+        self.connection
+            .get()
+            .map(|connection| connection.sent_frames().gets)
     }
 
     /// How many slots wait for the teardown's close to let them go.
