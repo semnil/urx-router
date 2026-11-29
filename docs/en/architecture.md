@@ -1275,11 +1275,13 @@ controls"), as the input stage is:
   and the channel is one the read could not take (the board's "?"). A follow that cannot decode an announced value
   leaves it to the channel's read. A name the unit holds as a preset reads as no name of the plan's own.
 - **A name the unit holds in another form.** The unit can hold a name this app does not send as it is — one with a
-  control character in it, or longer than eight characters. The self-test's restore compares each name with the
-  one the unit held at the capture (`ReadbackResult.heldNames`), puts back one it can send as it was, and counts
-  one it cannot as not put back, rather than replacing it with the form this app sends. Live sync records a name a
-  read found as the read put it into the plan, its control characters with it, so a rename to the form this app
-  sends is a difference, and the next flush settles the unit on that form, as it does after a rename on the unit.
+  control character in it, longer than eight characters, ending in a blank, or a preset — and keeps a name exactly
+  as it was written, trailing blanks included. A read keeps every name it took as the unit held it, beside the
+  plan's bounded copy (`ReadbackResult.heldNames`; a preset is null). The self-test's restore compares each of
+  those names exactly, blank ones included, puts back one this app sends as it was, and counts any other as not
+  put back rather than replacing it with the form this app sends. Live sync records them as what the unit holds,
+  at the session's start and after each read that took names, so a rename to the form this app sends is a
+  difference, and the next flush settles the unit on that form, as it does after a rename on the unit.
 
 ## Localization (i18n)
 
