@@ -111,6 +111,22 @@ describe("the basic channel controls", () => {
   it("refuse to encode a value the setting has no raw for", () => {
     expect(() => encodeSetting(at("channel.rec-point", 5), "pre-gate")).toThrow(/no raw value/);
     expect(() => encodeSetting(at("channel.pan-mode", 1), "bal")).toThrow(/no raw value/);
+    // A value of the wrong kind for its rule: a switch given a number, a level a word, a choice a
+    // number, a name (a text rule, not a numeric one) anything.
+    expect(() => encodeSetting(at("channel.on", 1), 1)).toThrow(/no raw value/);
+    expect(() => encodeSetting(at("channel.fader", 1), "loud")).toThrow(/no raw value/);
+    expect(() => encodeSetting(at("channel.color", 1), 3)).toThrow(/no raw value/);
+    expect(() => encodeSetting(at("channel.name", 1), "Vox")).toThrow(/no raw value/);
+  });
+
+  // A raw that is no integer is no raw value of any setting; a setting or a channel the package
+  // has no rule for is a fault of the caller, not a value to guess at.
+  it("refuse a raw that is no integer, and a setting or channel the package has nothing for", () => {
+    expect(decodeSetting(at("channel.fader", 1), 0.5)).toBeUndefined();
+    expect(decodeSetting(at("channel.fader", 1), Number.NaN)).toBeUndefined();
+    const unknown = { ...at("channel.on", 1), id: "channel.unknown" } as unknown as PackageSetting;
+    expect(() => decodeSetting(unknown, 0)).toThrow(/no package decoder/);
+    expect(() => encodeSetting(at("channel.rec-point", 99), "pre-eq")).toThrow(/no channel\.rec-point rule/);
   });
 
   it("plan a fader on its 0.01 dB grid and a pan on whole steps, a tie rounding down", () => {
