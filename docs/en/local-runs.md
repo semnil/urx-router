@@ -174,8 +174,8 @@ built bundles.
 
 ## Starting the desktop app for a check
 
-The command is the dev line in the README (`pnpm tauri dev`, with `-- -- --experimental` after it for
-the experimental features).
+The command is the dev line in the README (`pnpm tauri dev`, with `-- -- --experimental` after it — or
+Preferences → Experimental features on — for the experimental features).
 
 - **A subshell that has not read the login profile has neither Node nor Cargo on its `PATH`.** Put
   the directories of the Node version manager's shims, of Cargo's binaries and of the package
@@ -240,7 +240,7 @@ reloads; `reset_storage_requested` command). Both entry points funnel into the r
 
 ## Launch flags against the unit: what reaches the terminal
 
-The flags themselves — `--experimental --self-test`, `--prepare-modified`, `--reset-storage` — and
+The flags themselves — `--experimental --self-test`, `--experimental --prepare-modified`, `--reset-storage` — and
 the rule for editing while a run writes to the unit are in `AGENTS.md` "Development".
 
 - **`--self-test` and `--prepare-modified` wait for the first-run consent gate**: a profile that has

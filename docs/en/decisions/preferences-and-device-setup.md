@@ -85,6 +85,23 @@ opens folded, and its heading rows are the index: if the families fold, the chip
   disappear. The whole thing is one function in the app entry, handed to the modal as a hook, so the
   modal does not call the shell itself.
 
+## Experimental features
+
+**Decision (2026-11-29, the operator).** The features an `--experimental` launch turns on — the device
+self-test, Compare with device, the `.urxf` import, the SIM view and the Device Center link readout —
+can also be turned on and off from Preferences, taking effect when the app starts again.
+
+**How it is done.**
+
+- **Either one turns the mode on**: a launch with `--experimental`, or a start at which the row is on.
+  The row cannot turn off a launch the flag turned on; it says so under the row instead.
+- **The row is read once, as the page starts.** It is stored the moment it is changed, like every other
+  row, and what changes is the next start; while the row and the running page differ, a note under it
+  asks for a restart. There is no restart button: the operator starts the app again.
+- **The headless launch actions stay the flag's.** `--self-test` and `--prepare-modified` run a
+  destructive sweep with nothing on screen, so they take `--experimental` itself; the row turns on
+  what the UI offers and does not stand in for the flag on the command line.
+
 ## Device setup
 
 **Decisions.**

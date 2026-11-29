@@ -37,7 +37,7 @@
 
 | 道具 | こんなときに使う | 使い方 |
 | --- | --- | --- |
-| セルフテストの往復 | 本体に対して、書き込みが忠実であることを示すとき (丸め、無視されるパラメータ、完全な復元) | `pnpm tauri dev -- -- --experimental --self-test` — **フラグは両方**。自動の実行は experimental の門の内側にある |
+| セルフテストの往復 | 本体に対して、書き込みが忠実であることを示すとき (丸め、無視されるパラメータ、完全な復元) | `pnpm tauri dev -- -- --experimental --self-test` — **フラグは両方**。自動の実行は `--experimental` のフラグそのものを要し、環境設定の行はその代わりにならない |
 | 監査の準備の書き手 | シーンの SAVE/RECALL の差分に見せるものがあるよう、書けるスカラーをすべて見分けのつく値に散らすとき | `pnpm tauri dev -- -- --experimental --prepare-modified` (書く。わざと復元しない) |
 | 本体と比べる | 何も書かずに、`.urxf` の取り込みを本体と突き合わせるとき | Device メニュー → Compare (experimental)。パラメータごとの全ログ、比べた数、かかった時間 (`src/core/control/client.ts`) |
 | `.urxf` の取り込み | 本体の microSD の設定ファイルをプランに読み込むとき | File メニュー (experimental)、またはウィンドウへのドロップ。ライブ同期の間は、取り込みはセッションが本体に書く編集になり、ファイルが本体の時計を変えるところでは、先に尋ねる (`src/core/control/urxf.ts`) |

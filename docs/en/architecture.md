@@ -305,7 +305,7 @@ carries a one-line map of the same directories and points here.
     and that is the head's own design rather than an oversight: engagement is the head's to own, so a pickup
     gang whose members sit at different values crosses over on the head's value
   - `src/core/control/` — live device control (vd protocol). Writes and Live sync are always enabled on
-    desktop; the round-trip diagnostics in `selftest.ts` require an `--experimental` launch, as Compare with
+    desktop; the round-trip diagnostics in `selftest.ts` require experimental mode ("Preferences", Experimental features), as Compare with
     device, the `.urxf` import, the SIM view and the link statistics readout do
     - `comp-ratio.ts` the ratios a compressor's Ratio control stops on — the channel COMP and the SSMCS
       strip's compressor stop on the same ones and write them differently, and a module of its own is what
@@ -431,7 +431,7 @@ carries a one-line map of the same directories and points here.
       parameter the file does not carry: the plan keeps its rate, and a live import asks nothing about it.
       The recorder's Track Count is taken only with a rate the unit runs at and within that rate's ceiling.
       During Live sync an import is an edit the session writes to the unit. **Read-only**
-      (writing back is untested against the unit's scene memory) and gated behind `--experimental`
+      (writing back is untested against the unit's scene memory) and gated behind experimental mode
     - `device-setup.ts` the unit's SETUP > GENERAL settings (brightness / auto power off / date-time formats
       + time zone / language / HDMI + USB Main / the 16 User Defined Knobs assignments) — catalogued in
       `params.ts` under the **`planExternal`** flag (the contract test derives "never emitted" from it): no
@@ -786,7 +786,7 @@ carries a one-line map of the same directories and points here.
   render locked with a "Desktop app only" tag, and changing the device scope during Live sync starts the session again (the control holds still while a session starts) — see
   "Preferences") / `link-stats.ts` the link ledger's face: **two of the ledger's rows** (`Link up` /
   `No answer`) at the right end of the status bar and the full ledger on click, live while a session is up
-  and **only under `--experimental`**. The bar is a subset held to it by
+  and **only in experimental mode**. The bar is a subset held to it by
   `LINK_BAR_KEYS satisfies readonly LinkLedgerKey[]`, printing the panel's labels and the one `ledgerValue`
   — a shorter vocabulary of its own would leave nothing saying that a `cmd` on the bar and the panel's `Sent`
   are one number — the counters and the log run in every desktop build, since a record that only exists when the
@@ -860,9 +860,9 @@ carries a one-line map of the same directories and points here.
   `append_link_log` appends one JSONL line to the app log directory and `append_midi_log` a batch of them
   to the MIDI trace beside it and `append_watch_log` to the parameter watch's file (dev binaries only — both
   refuse outright otherwise); `--experimental` gate:
-  `experimental_enabled` answers for the launch flag that opens the self-test, Compare with device, the `.urxf`
-  import, the SIM view and the link statistics readout, and `self_test_requested` for the self-test's auto-run
-  alone) + the control package's requests (`vd/package.rs`, `PackageLink`: `vd_package_request` submits one request
+  `experimental_enabled` answers for the launch flag that, as the Preferences row also does, opens the self-test, Compare
+  with device, the `.urxf` import, the SIM view and the link statistics readout, and `self_test_requested` for the
+  self-test's auto-run alone, which the flag alone allows) + the control package's requests (`vd/package.rs`, `PackageLink`: `vd_package_request` submits one request
   of the page's operation owner on the session's connection beside the worker's, through the same Console Lock
   gate for a write, and answers its K34 record; its result keeps the connection's single wire slot until
   `vd_package_adopt`, so the worker's own requests wait behind it; an open ticket's request and reply are one record,
@@ -3591,7 +3591,7 @@ match**, and carries a compared count, the differences, and a **full per-paramet
 returns "matches" instantly is otherwise indistinguishable from one that read nothing. The status line states the
 count and the elapsed read time (`status.compareMatch` / `compareDiff` / `comparePartial`), so ~500 serial
 round-trips reading in a fraction of a second, or a suspiciously instant verdict, is visible rather than trusted.
-Behind `--experimental` and, like fetch and write, disabled while Live sync holds the connection.
+Behind experimental mode and, like fetch and write, disabled while Live sync holds the connection.
 
 ### Reporting a drop or partial failure
 
@@ -4093,7 +4093,7 @@ failed write (`stoppedByConsoleLock`), and a live session goes on through it.
 
 A Live sync session records what it asked of the Device Center broker, and what the broker failed to answer.
 The counts are collected in the worker (`src-tauri/src/vd.rs`, `LinkCounters`), tracked per session in
-`src/core/control/link-stats.ts`, appended to a log file, and — under `--experimental` — shown at the right
+`src/core/control/link-stats.ts`, appended to a log file, and — in experimental mode — shown at the right
 end of the status bar with the full ledger behind a click (`src/ui/link-stats.ts`).
 
 The bar carries **two** of the ledger's rows, `Link up` and `No answer`: the two whose value is in being
@@ -5114,7 +5114,7 @@ validated localStorage record (`urx-settings`, `core/settings.ts`,
 loaded lazily so the `?reset` clear runs first). Language and theme are the exception: they keep
 their own stores (`urx-lang` / `urx-theme`), read before settings load so the first paint
 is already localized and themed. Rows whose feature needs the desktop shell
-(device scope, update check, firmware warning, computer sleep, recent plans — plus the export rows in the demo)
+(device scope, update check, firmware warning, computer sleep, recent plans, experimental features — plus the export rows in the demo)
 render disabled with a dashed "Desktop app only" tag instead of hiding, so the demo still shows
 what the desktop app offers.
 
@@ -5175,6 +5175,15 @@ what the desktop app offers.
 - **Files & export** — the PNG / PDF raster scale, the export background (active theme or a fixed
   one — the graph re-renders under the target palette just for the export clone and swaps back
   within the same task, so the screen never shows it), and the recent-plans length / clear.
+- **Experimental features** — whether the app starts in experimental mode: the device self-test,
+  Compare with device, the `.urxf` settings-file import, the SIM view and the Device Center link
+  readout (off by default; desktop only). Experimental mode is on for a launch with `--experimental`
+  or for a start at which this row is on. The page reads the row once, as it starts
+  (`experimentalAtStart` in `main.ts`), so a change takes effect at the next start; while the row and
+  the running page differ, a note under it asks for a restart, and under the flag a note says the
+  flag holds the mode on whatever the row holds. The headless launch actions (`--self-test`,
+  `--prepare-modified`) take the flag itself: the row turns on what the UI offers, and a destructive
+  sweep with nothing on screen runs only on the command line that asks for both.
 
 ## Persistence format
 
@@ -5588,7 +5597,7 @@ the source reports those Limits as kept (`ParamSource.keeps`) and the import kee
 of the GEQ — the EQ Type, [GEQ], GEQ Link and the bands — comes from the file. A file written on 1.5
 carries the Limits, and they are read like any other parameter.
 
-Import is gated behind `--experimental` (File > Import settings file, and `.urxf` in the drop
+Import is gated behind experimental mode (File > Import settings file, and `.urxf` in the drop
 target's accept list), and is **read-only**: writing a settings file back is not implemented, because
 whether loading a file with fewer scene chunks erases the unit's scene memory is untested on
 hardware. Reading the bytes uses `read_binary_file` (extension allowlist `urxf`), which returns them

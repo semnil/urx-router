@@ -47,7 +47,7 @@ about a week. You will be credited in the advisory unless you prefer otherwise.
   a flaw — see the [disclaimer](README.md#disclaimer), the first-launch consent gate, and the
   license shown by the installer.
 - Driving hardware over a control protocol determined by independent analysis, as such
-- Diagnostics gated behind the `--experimental` launch flag
+- Diagnostics gated behind experimental mode (the `--experimental` launch flag, or Preferences → Experimental features)
 - Vulnerabilities in the device firmware, in the units themselves, or in Yamaha's software —
   report those to Yamaha
 - Findings that require an attacker who already executes code as your user: the app trusts the

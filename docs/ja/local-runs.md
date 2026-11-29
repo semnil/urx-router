@@ -167,7 +167,7 @@ git worktree add --detach <dir> <sha>
 ## 確かめるためにデスクトップアプリを起動する
 
 コマンドは、README の dev の行 (`pnpm tauri dev`。experimental の機能を出すときは、後ろに
-`-- -- --experimental` を付ける)。
+`-- -- --experimental` を付けるか、環境設定 → 実験的な機能 をオンにする)。
 
 - **ログインのプロファイルを読んでいないサブシェルの `PATH` には、Node も Cargo も無い。** Node の版を
   切り替える道具の shims、Cargo のバイナリ、パッケージマネージャーのディレクトリを、前に足す。
@@ -227,7 +227,7 @@ dev アプリの localStorage (テーマ・機種・メーターポイント・�
 
 ## 実機に向けた起動フラグ: 端末に届くもの
 
-フラグそのもの — `--experimental --self-test`・`--prepare-modified`・`--reset-storage` — と、
+フラグそのもの — `--experimental --self-test`・`--experimental --prepare-modified`・`--reset-storage` — と、
 実行が本体に書いている間の編集の決まりは、`AGENTS.md`「Development」にある。
 
 - **`--self-test` と `--prepare-modified` は、最初の起動の同意ゲートを待つ**:
