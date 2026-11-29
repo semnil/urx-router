@@ -37,7 +37,9 @@ export async function readThroughVdGet(
   const { vi } = await import("vitest");
   type Setting = Parameters<typeof actual.deviceRead>[0];
   const isText = (setting: Setting): boolean => ruleFor(setting).kind === "text-index";
-  const bad = (paramId: number, x: number, y: number): Error => new Error(`broker-bad-response: ${paramId}:${x}:${y}`);
+  // As the package's read fails on an invalid response: a reading the setting refuses.
+  const bad = (paramId: number, x: number, y: number): Error =>
+    new actual.RefusedReadingError(undefined, `broker-bad-response: ${paramId}:${x}:${y}`);
   const read = async (setting: Setting, paramId: number, x: number, y: number) => {
     if (isText(setting)) {
       try {
@@ -57,7 +59,7 @@ export async function readThroughVdGet(
       platform.vdGetStr(paramId, 0, y),
     ),
     deviceReadText: vi.fn(async (setting: Setting, paramId: number, y: number) =>
-      setting.id === "channel.name"
+      setting.id === "channel.name" || setting.id === "bus.name"
         ? platform.vdGetStr(paramId, 0, y)
         : textOfSetting(setting, await read(setting, paramId, 0, y)),
     ),

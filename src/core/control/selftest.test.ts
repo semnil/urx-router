@@ -1929,6 +1929,49 @@ describe("runSelfTest and the side of a mic strip the unit is not using", () => 
   });
 });
 
+// A MIX's colour the unit answers outside the palette before anything is written — at the capture's read of
+// the unit, or at the check of the captured plan against it — is a reading its setting refuses: the run
+// declines without writing, whatever a later read of the address answers.
+describe("runSelfTest and a MIX's colour outside the palette", () => {
+  const MIX1_L = `${PARAMS.MIX_COLOR.id}:0:0`;
+  const MIX1_R = `${PARAMS.MIX_COLOR.id}:0:1`;
+  const coloured = (): Plan => {
+    const plan = populatedPlan();
+    plan.nodeColors["bus.mix1"] = "#e8913a";
+    return plan;
+  };
+  /** The unit answers 11 at `key` on its `nth` read, and as it holds otherwise. */
+  const outsideOnce = (key: string, nth: number): void => {
+    const read = vi.mocked(vdGet).getMockImplementation()!;
+    let reads = 0;
+    vi.mocked(vdGet).mockImplementation((id, x, y) =>
+      `${id}:${x}:${y}` === key && ++reads === nth ? Promise.resolve(11) : read(id, x, y),
+    );
+  };
+
+  it.each([
+    ["the capture's read", MIX1_L, 1, "bus.mix1"],
+    ["the check of the captured plan", MIX1_R, 1, MIX1_R],
+  ])("declines without writing when %s refuses it", async (_, key, nth, named) => {
+    installMockDevice(coloured());
+    outsideOnce(key, nth);
+    const report = await runSelfTest(model, 0);
+    expect(report.phase).toBe("refused");
+    expect(report.refusal).toBe("unreadable");
+    expect(report.errors.some((e) => e.startsWith(`refusing to sweep: the MIX colour at ${named}`))).toBe(true);
+    expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
+  });
+
+  // The control: the same unit, every answer inside the palette, runs and puts the colour back.
+  it("runs when every colour answer is inside the palette", async () => {
+    const table = installMockDevice(coloured());
+    const report = await runSelfTest(model, 0);
+    expect(report.phase).toBe("done");
+    expect(report.errors.filter((e) => e.includes("MIX colour"))).toEqual([]);
+    expect([table.get(MIX1_L), table.get(MIX1_R)]).toEqual([1, 1]);
+  });
+});
+
 describe("runSelfTest and the ON slot of an insert-FX engine no channel holds", () => {
   const GUITAR_ON = `${ENGINE_GUITAR}:0:1`;
   const SELECTOR = PARAMS.INSERT_FX.id;

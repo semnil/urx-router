@@ -30,7 +30,9 @@ import {
   comparePlan,
   diffHeldNames,
   diffNames,
+  readAddressOf,
   readHeldNames,
+  RefusedReadingError,
   type HeldName,
   diffPlan,
   dryRun,
@@ -63,14 +65,14 @@ import {
 } from "./translate";
 import { defaultPlan } from "../../models/initial-state";
 import { FX_EFFECT_TYPE_DEFAULT, fxParams } from "./fx-effect";
-import { NODE_NAME_MAX_CHARS, PARAMS } from "./params";
+import { COLOR_PALETTE, NODE_NAME_MAX_CHARS, PARAMS } from "./params";
 import { unwrittenRaw } from "./device-io.test-util";
 
 // What the fake unit answers at an address nothing wrote: the shared answer of every fake
 // (device-io.test-util.ts).
 import type { ParamSpec } from "./params";
 import { writeSettle } from "./settle";
-import { deviceReadHeldName, type HeldNameValue } from "./device-read";
+import { deviceRead, deviceReadHeldName, deviceReadText, type HeldNameValue } from "./device-read";
 
 const model = getModel("URX44V");
 
@@ -577,6 +579,8 @@ describe("sendConverging", () => {
         table.set(chPan, v);
         for (const s of sendPans) table.set(s, v);
       }
+      // A send pan written at its L slot moves the R slot on the unit, linked or not.
+      if (k === sendPans[0]) table.set(sendPans[1]!, v);
       if (k === chPan || (linked && sendPans.includes(k))) chPanTrail.push(table.get(chPan)!);
     });
     return { table, chPan, sendPans, chPanTrail };
@@ -1330,6 +1334,32 @@ describe("diffHeldNames", () => {
     expect(moved.writes.map((w) => [w.node, w.y, w.value])).toEqual([["bus.stream", r!.y, "StreamR"]]);
   });
 
+  // A bus's name is read through the control package at its first address and with the string read
+  // at its second; a write back goes through the package where the package writes that name — not a
+  // MIX's, which the router writes at both addresses itself.
+  it("reads a bus's first name address through the package, and writes a MIX's itself", async () => {
+    for (const [node, name] of held) setNode(node, name);
+    vi.mocked(deviceReadHeldName).mockClear();
+    const { held: read } = await readHeldNames(model);
+    const viaPackage = vi.mocked(deviceReadHeldName).mock.calls.map(([setting, param, y]) => [param, y, setting]);
+    const [mixL, mixR] = addrsOf("bus.mix2");
+    const [streamL, streamR] = addrsOf("bus.stream");
+    const at = (a: string) => viaPackage.find(([param, y]) => `${param}:${y}` === a)?.[2];
+    expect(at(mixL!.a)).toEqual({ model: "URX44V", id: "bus.name", target: { bus: "mix-2" } });
+    expect(at(streamL!.a)).toEqual({ model: "URX44V", id: "bus.name", target: { bus: "stream" } });
+    expect(at(mixR!.a), "a bus's second address is read as a string").toBeUndefined();
+    expect(at(streamR!.a)).toBeUndefined();
+    setNode("bus.mix2", "Moved");
+    setNode("bus.stream", "Moved");
+    const back = (await diffHeldNames(model, read)).writes.map((w) => [w.node, w.y, w.setting?.id]);
+    expect(back).toEqual([
+      ["bus.mix2", mixL!.y, undefined],
+      ["bus.mix2", mixR!.y, undefined],
+      ["bus.stream", streamL!.y, "bus.name"],
+      ["bus.stream", streamR!.y, undefined],
+    ]);
+  });
+
   it("names the channel's name it could not read and goes on", async () => {
     for (const [node, name] of held) setNode(node, name);
     vi.mocked(deviceReadHeldName).mockRejectedValueOnce(new Error("timeout"));
@@ -1631,6 +1661,88 @@ describe("a failed read at a guessed address", () => {
   });
 });
 
+// A MIX's colour is the router's own write at both instances, and is read as the control package
+// reads it: at its first instance through the package, at its second as the raw, checked by the same
+// rule. An index outside the palette is neither a match nor a difference, in a comparison, a diff
+// before a write or the re-read after it.
+describe("a MIX's colour, read as the control package reads it", () => {
+  const coloured = (): Plan => {
+    const plan = basePlan();
+    plan.nodeColors["bus.mix1"] = COLOR_PALETTE[1]!.hex;
+    return plan;
+  };
+  const colourAt = (y: number): string => `${PARAMS.MIX_COLOR.id}:0:${y}`;
+  const addrOf = (c: VdCommand): string => `${c.paramId}:${c.x}:${c.y}`;
+  const unitHolding = (plan: Plan, edit: Record<string, number>): void => {
+    const table = deviceTableFor(plan);
+    for (const [k, v] of Object.entries(edit)) table.set(k, v);
+    vi.mocked(vdGet).mockImplementation((id, x, y) =>
+      Promise.resolve(table.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id)),
+    );
+  };
+
+  it.each([0, 1])("fails the comparison at instance %i on an index outside the palette", async (y) => {
+    const plan = coloured();
+    unitHolding(plan, { [colourAt(y)]: 11 });
+    const { entries, errors } = await comparePlan(planToCommands(model, plan));
+    expect(errors).toEqual([expect.stringContaining(`broker-bad-response: ${colourAt(y)}`)]);
+    expect(entries.some((e) => addrOf(e.command) === colourAt(y))).toBe(false);
+  });
+
+  // A reading the colour's setting refuses, at either instance, as a send's the package reads as an invalid
+  // response is: a caller that reads the address again keeps it rather than taking the next answer.
+  it.each([0, 1])("refuses an index outside the palette at instance %i as a reading its setting refuses", async (y) => {
+    const plan = coloured();
+    unitHolding(plan, { [colourAt(y)]: 11 });
+    const command = planToCommands(model, plan).find((c) => addrOf(c) === colourAt(y))!;
+    await expect(readAddressOf(command)).rejects.toBeInstanceOf(RefusedReadingError);
+    const send = planToCommands(model, plan).find((c) => c.name === "SEND_ON")!;
+    unitHolding(plan, { [addrOf(send)]: 2 });
+    await expect(readAddressOf(send)).rejects.toBeInstanceOf(RefusedReadingError);
+  });
+
+  it("takes a palette index as a match or a difference at either instance", async () => {
+    const plan = coloured();
+    unitHolding(plan, { [colourAt(1)]: 0 });
+    vi.mocked(deviceRead).mockClear();
+    const { entries, errors } = await comparePlan(planToCommands(model, plan));
+    // Through the package at the first instance alone: the package reads the colour there, and the
+    // second is read at its own address.
+    const viaPackage = vi.mocked(deviceRead).mock.calls.filter(([setting]) => setting.id === "bus.color");
+    expect(viaPackage.map(([, p, x, y]) => `${p}:${x}:${y}`)).toEqual([colourAt(0)]);
+    expect(errors).toEqual([]);
+    const at = (y: number) => entries.find((e) => addrOf(e.command) === colourAt(y));
+    expect(at(0)?.match).toBe(true);
+    expect(at(1)).toMatchObject({ match: false, device: 0 });
+  });
+
+  it("leaves an index outside the palette out of the diff a write sends", async () => {
+    const plan = coloured();
+    unitHolding(plan, { [colourAt(0)]: -1, [colourAt(1)]: 11 });
+    const { diffs, errors, unread } = await diffPlan(model, plan);
+    expect(diffs.filter((d) => d.command.name === "MIX_COLOR")).toEqual([]);
+    expect(errors).toHaveLength(2);
+    expect(unread.map(addrOf).sort()).toEqual([colourAt(0), colourAt(1)]);
+  });
+
+  it("stops a converge whose re-read finds an index outside the palette, and sends it no more", async () => {
+    const plan = coloured();
+    const table = deviceTableFor(plan);
+    table.set(colourAt(1), 10);
+    vi.mocked(vdGet).mockImplementation((id, x, y) =>
+      Promise.resolve(table.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id)),
+    );
+    // The unit takes the write at the second instance and answers 11 there from then on.
+    vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
+      table.set(`${id}:${x}:${y}`, `${id}:${x}:${y}` === colourAt(1) ? 11 : v);
+      return Promise.resolve();
+    });
+    const r = await sendConverging(model, plan, { settleMs: 0 });
+    expect(r.outcomes.filter((o) => addrOf(o.command) === colourAt(1))).toHaveLength(1);
+    expect(r.readErrors).toEqual([expect.stringContaining(`broker-bad-response: ${colourAt(1)}`)]);
+  });
+});
+
 describe("comparePlan", () => {
   // A comparison that returns "matches" instantly is otherwise indistinguishable
   // from one that read nothing, so every parameter is kept — matched or not.
@@ -1695,7 +1807,7 @@ describe("compareNames", () => {
           : `${writes.find((w) => w.param === param && w.y === y)?.value ?? ""}  `,
       ),
     );
-    const { entries, errors } = await compareNames(planToNameWrites(model, plan));
+    const { entries, errors } = await compareNames(model, planToNameWrites(model, plan));
     expect(errors).toEqual([]);
     expect(entries).toHaveLength(writes.length);
     expect(entries[0]).toEqual({ write: writes[0], device: "DEVICE", match: false });
@@ -1708,19 +1820,44 @@ describe("compareNames", () => {
     vi.mocked(vdGetStr).mockImplementation((param, _x, y) =>
       param === writes[0].param && y === writes[0].y ? Promise.reject(new Error("timeout")) : Promise.resolve(""),
     );
-    const { entries, errors } = await compareNames(planToNameWrites(model, plan));
+    const { entries, errors } = await compareNames(model, planToNameWrites(model, plan));
     expect(errors).toEqual([`name ${writes[0].param}:${writes[0].y}: timeout`]);
     expect(entries).toHaveLength(writes.length - 1);
   });
 
   it("renders a non-Error rejection as a string", async () => {
     vi.mocked(vdGetStr).mockRejectedValue("link-down");
-    const { errors } = await compareNames(planToNameWrites(model, namedPlan()));
+    const { errors } = await compareNames(model, planToNameWrites(model, namedPlan()));
     expect(errors[0]).toContain(": link-down");
   });
 
+  // A MIX's name is the router's write at both addresses, and read through the control package at its
+  // first as the readback reads it; STREAMING's goes through the package at its first alone.
+  it("reads a bus's first name address through the package", async () => {
+    const plan = basePlan();
+    plan.nodeNames["bus.mix1"] = "MixA";
+    plan.nodeNames["bus.stream"] = "Live";
+    vi.mocked(vdGetStr).mockResolvedValue("");
+    vi.mocked(deviceReadText).mockClear();
+    const writes = planToNameWrites(model, plan);
+    const { errors } = await compareNames(model, writes);
+    expect(errors).toEqual([]);
+    const viaPackage = vi.mocked(deviceReadText).mock.calls.map(([setting, , y]) => [setting.target, y]);
+    const mix = nameControl(model, "bus.mix1")!.instances;
+    const stream = nameControl(model, "bus.stream")!.instances;
+    expect(viaPackage).toEqual([
+      [{ bus: "mix-1" }, mix[0]],
+      [{ bus: "stream" }, stream[0]],
+    ]);
+    expect(writes.map((w) => [w.node, w.y])).toEqual([
+      ["bus.mix1", mix[0]],
+      ["bus.mix1", mix[1]],
+      ["bus.stream", stream[0]],
+    ]);
+  });
+
   it("reads nothing for a plan that names no node", async () => {
-    expect(await compareNames(planToNameWrites(model, basePlan()))).toEqual({ entries: [], errors: [] });
+    expect(await compareNames(model, planToNameWrites(model, basePlan()))).toEqual({ entries: [], errors: [] });
     expect(vi.mocked(vdGetStr)).not.toHaveBeenCalled();
   });
 });

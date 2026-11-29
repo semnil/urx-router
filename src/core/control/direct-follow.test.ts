@@ -58,12 +58,28 @@ function seeded(): Plan {
 
 describe("device-follow direct path is complete over the catalog", () => {
   it('every follow: "direct" param is handled by applyDirect (no silent scoped fallback)', () => {
-    // applyDirect returns true by ParamName for any channel-shaped owner, so ch1 exercises the
-    // switch coverage — except A.Gain, whose owner is the MIC/LINE node that holds the jack. A
+    // Each param on a node that owns it: ch1 for a channel's, the MIC/LINE node that holds the jack
+    // for A.Gain, and the bus for a bus's, whose value the control package decodes as that bus's. A
     // param missing from the switch returns false and would be caught here (it would silently
     // degrade to a scoped read at runtime).
+    const OWNER: Partial<Record<string, string>> = {
+      HA_GAIN: "in.micline_1_2",
+      OUT_FADER: "bus.mix1",
+      OUT_MASTER_BAL: "bus.mix1",
+      OUT_MASTER_ON: "bus.mix1",
+      TO_ST: "bus.mix1",
+      PAN_LINK: "bus.mix1",
+      MONITOR_ON: "bus.mon1",
+      MONITOR_LEVEL: "bus.mon1",
+      STEREO_MASTER_FADER: "bus.stereo",
+      STEREO_MASTER_ON: "bus.stereo",
+      STEREO_MASTER_BAL: "bus.stereo",
+      FX_CHANNEL_FADER: "bus.fx1",
+      FX_CHANNEL_BAL: "bus.fx1",
+      FX_CHANNEL_ON: "bus.fx1",
+    };
     for (const name of DIRECT_NAMES) {
-      const owner = name === "HA_GAIN" ? "in.micline_1_2" : "ch1";
+      const owner = OWNER[name] ?? "ch1";
       expect.soft(applyDirect(base(), owner, name, 0), name).toBe(true);
     }
   });
@@ -225,8 +241,7 @@ describe("applyDirect and the input stage", () => {
   });
 });
 
-// A mixer channel's fader, pan, ON and STEREO assignment are decoded the same way, and an FX
-// channel's, which the package does not take, as before.
+// A mixer channel's fader, pan, ON and STEREO assignment are decoded the same way.
 describe("applyDirect and the basic channel controls", () => {
   const mainOf = (plan: Plan, node: string) =>
     plan.connections.find((c) => c.from === `${node}:out` && c.to === "bus.stereo:in");
@@ -254,11 +269,50 @@ describe("applyDirect and the basic channel controls", () => {
     expect(applyDirect(plan, "ch1", "STEREO_ASSIGN_ON", 1)).toBe(true);
     expect(mainOf(plan, "ch1")?.params?.on).toBe(true);
   });
+});
 
-  it("still takes an FX channel's STEREO assignment as the router decodes it", () => {
+// A bus's controls — the STEREO and MIX masters, an FX return, TO ST, Pan Link and a MONITOR — are
+// decoded as the control package reads the bus: a raw its codec refuses is left to the node's read.
+describe("applyDirect and the bus controls", () => {
+  const mainOf = (plan: Plan, node: string) =>
+    plan.connections.find((c) => c.from === `${node}:out` && c.to === "bus.stereo:in");
+  const seededPlan = (): Plan => {
     const plan = emptyPlan(model.id);
     ensureFixedConnections(model, plan);
+    return plan;
+  };
+
+  it.each([
+    ["a STEREO master fader above +10 dB", "bus.stereo", "STEREO_MASTER_FADER", 1001],
+    ["a MIX master ON at a value no switch holds", "bus.mix1", "OUT_MASTER_ON", 2],
+    ["a MIX balance past ±63", "bus.mix2", "OUT_MASTER_BAL", 64],
+    ["a TO ST at a value no switch holds", "bus.mix1", "TO_ST", 2],
+    ["a Pan Link at a value no switch holds", "bus.mix1", "PAN_LINK", 2],
+    ["an FX return fader above +10 dB", "bus.fx1", "FX_CHANNEL_FADER", 1001],
+    ["an FX return's STEREO assignment at a value no switch holds", "bus.fx2", "STEREO_ASSIGN_ON", 2],
+    ["a MONITOR level above +10 dB", "bus.mon1", "MONITOR_LEVEL", 1001],
+  ] as const)("takes no value from %s", (_, node, name, raw) => {
+    const plan = seededPlan();
+    const before = JSON.stringify(plan);
+    expect(applyDirect(plan, node, name, raw)).toBe(false);
+    expect(JSON.stringify(plan), "the plan is left as it was").toBe(before);
+  });
+
+  it("takes one the codec reads, -inf as the -inf notch", () => {
+    const plan = seededPlan();
+    expect(applyDirect(plan, "bus.stereo", "STEREO_MASTER_FADER", VD_LEVEL_OFF)).toBe(true);
+    expect(plan.nodeParams["bus.stereo"]?.level).toBe(LEVEL_OFF_DB);
+    expect(applyDirect(plan, "bus.mix1", "OUT_FADER", -600)).toBe(true);
+    expect(plan.nodeParams["bus.mix1"]?.level).toBe(-6);
+    expect(applyDirect(plan, "bus.mix2", "OUT_MASTER_BAL", -63)).toBe(true);
+    expect(plan.nodeParams["bus.mix2"]?.pan).toBe(-63);
+    expect(applyDirect(plan, "bus.mix1", "TO_ST", 0)).toBe(true);
+    expect(mainOf(plan, "bus.mix1")?.params?.on).toBe(false);
     expect(applyDirect(plan, "bus.fx1", "STEREO_ASSIGN_ON", 0)).toBe(true);
     expect(mainOf(plan, "bus.fx1")?.params?.on).toBe(false);
+    expect(applyDirect(plan, "bus.fx2", "FX_CHANNEL_BAL", 20)).toBe(true);
+    expect(mainOf(plan, "bus.fx2")?.params?.pan).toBe(20);
+    expect(applyDirect(plan, "bus.mon2", "MONITOR_ON", 0)).toBe(true);
+    expect(plan.nodeParams["bus.mon2"]?.on).toBe(false);
   });
 });

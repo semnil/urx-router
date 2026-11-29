@@ -66,26 +66,30 @@ import { chooseOption } from "../choose-option";
  *  of this address is one whole-device reconcile. */
 const RATE_ADDR = "766:0:0";
 
-/** BUS_TYPE (587) is written to both linked out instances of MIX 1;
- *  PAN_LINK (589) to the L instance alone (translate.ts MIX_FADER_INSTANCES). */
+/** BUS_TYPE (587) and PAN_LINK (589) are written to MIX 1's L instance alone
+ *  (translate.ts MIX_FADER_INSTANCES): the control package writes them once there. */
 const BUS_TYPE_L = "587:0:0";
+/** BUS_TYPE's R instance, which nothing writes. */
 const BUS_TYPE_R = "587:0:1";
 const PAN_LINK = "589:0:0";
 /** ch1 → MIX 1 send (translate.ts sendControl, mono base 146, y = channel index):
- *  level 146/152, pan 147/153, on 148/154, tap 151 — L and R linked instances. */
-const CH1_M1_LEVEL = ["146:0:0", "152:0:0"];
-const CH1_M1_PAN = ["147:0:0", "153:0:0"];
-const CH1_M1_ON = ["148:0:0", "154:0:0"];
-/** Every send LEVEL and send ON into MIX 1 — mono CH (146 / 152, 148 / 154), stereo CH
- *  (273 / 279, 275 / 281) and FX channel (343 / 348, 345 / 350) — the bank a BUS Type write
- *  resets (translate.ts sendControl). */
-const MIX1_SEND_LEVEL_IDS = new Set([146, 152, 273, 279, 343, 348]);
-const MIX1_SEND_ON_IDS = new Set([148, 154, 275, 281, 345, 350]);
+ *  level 146, pan 147, on 148, tap 151 — the L slot, which the app writes once; the unit
+ *  moves the R slot (152 / 153 / 154) with it. */
+const CH1_M1_LEVEL = ["146:0:0"];
+const CH1_M1_PAN = ["147:0:0"];
+const CH1_M1_ON = ["148:0:0"];
+/** The send pan's two slots as the unit holds them, L and R, which its Pan Link moves together. */
+const CH1_M1_PAN_SLOTS = ["147:0:0", "153:0:0"];
+/** Every send LEVEL and send ON into MIX 1, at its L slot — mono CH (146, 148), stereo CH
+ *  (273, 275) and FX channel (343, 345) — the bank a BUS Type write resets (translate.ts
+ *  sendControl). */
+const MIX1_SEND_LEVEL_IDS = new Set([146, 273, 343]);
+const MIX1_SEND_ON_IDS = new Set([148, 275, 345]);
 /** CH 1's own PAN (translate.ts channelControl: CH_PAN 141, y = channel index). */
 const CH1_PAN = "141:0:0";
-/** Every send pan param into MIX 1 (translate.ts sendControl): mono channels 147 / 153,
- *  stereo channels 274 / 280, FX channels 344 / 349 — the set Pan Link on MIX 1 drives. */
-const MIX1_SEND_PAN_IDS = new Set([147, 153, 274, 280, 344, 349]);
+/** Every send pan param into MIX 1 at its L slot (translate.ts sendControl): mono channels
+ *  147, stereo channels 274, FX channels 344 — the set Pan Link on MIX 1 drives. */
+const MIX1_SEND_PAN_IDS = new Set([147, 274, 344]);
 /** INSERT_FX (135) / INSERT_FX_ON (134) on the four MONO IN channels, y = channel index. */
 const insertFxAddr = (ch: number): string => `135:0:${ch}`;
 const insertFxOnAddr = (ch: number): string => `134:0:${ch}`;
@@ -257,11 +261,12 @@ test.describe("T2e shape-change", () => {
     console.log(`ledger for the gesture (ui): ${uiKeys.join(", ")}`);
     console.log(`write set: ${write0.size} → ${write1.size} address(es), ${grew.length} added`);
 
-    // The bus's own two instances at the FIXED value, and beside them only the MIX 1 send bank
-    // the unit resets with it — each send level at -∞ and each send ON off, as the plan took
-    // them from the Inspector. Nothing else on ch1: its pan, and its sends into any other bus.
+    // The bus's L instance at the FIXED value, once — the unit moves the R instance — and beside
+    // it only the MIX 1 send bank the unit resets with it, at the L slots: each send level at -∞
+    // and each send ON off, as the plan took them from the Inspector. Nothing else on ch1: its
+    // pan, and its sends into any other bus.
     const busTypeWrites = fixedWrites.filter((s) => s.addr === BUS_TYPE_L || s.addr === BUS_TYPE_R);
-    expect(busTypeWrites.map((s) => s.addr).sort()).toEqual([BUS_TYPE_L, BUS_TYPE_R]);
+    expect(busTypeWrites.map((s) => s.addr)).toEqual([BUS_TYPE_L]);
     expect(new Set(busTypeWrites.map((s) => s.value))).toEqual(new Set([1]));
     const idOf = (addr: string): number => Number(addr.split(":")[0]);
     const bankWrites = fixedWrites.filter((s) => !busTypeWrites.includes(s));
@@ -551,13 +556,13 @@ test.describe("T2e shape-change", () => {
         ],
         { input: "Fake In", output: "Fake Out" },
       ),
-      panLink: [{ link: PAN_LINK, source: CH1_PAN, sends: CH1_M1_PAN, busType: BUS_TYPE_L }],
+      panLink: [{ link: PAN_LINK, source: CH1_PAN, sends: CH1_M1_PAN_SLOTS, busType: BUS_TYPE_L }],
     });
     await page.goto("/");
     await expect(page.locator("#model-picker")).toHaveValue("URX44V");
     expect(await hasProbe(page)).toBe(true);
     // The unit: MIX 1 linked, CH 1 at L20 and its MIX 1 send pans held there with it.
-    await seedMem(page, { [PAN_LINK]: 1, [CH1_PAN]: -20, [CH1_M1_PAN[0]]: -20, [CH1_M1_PAN[1]]: -20 });
+    await seedMem(page, { [PAN_LINK]: 1, [CH1_PAN]: -20, [CH1_M1_PAN_SLOTS[0]]: -20, [CH1_M1_PAN_SLOTS[1]]: -20 });
     await goLive(page);
     await setLatency(page, { get: 2, set: 8 });
     const memAt = (addr: string): Promise<number> => page.evaluate((a) => window.__urxFake.mem[a] ?? 0, addr);
@@ -576,7 +581,7 @@ test.describe("T2e shape-change", () => {
     expect(moves).toHaveLength(1);
     const pan = moves[0].value!;
     expect(pan).not.toBe(-20);
-    expect(await memAt(CH1_M1_PAN[0])).toBe(pan);
+    expect(await memAt(CH1_M1_PAN_SLOTS[0])).toBe(pan);
     const sendFeedback = (await midiSentOf(page)).slice(sentBefore).filter((m) => m[0] === 0xb0 && m[1] === 11);
     console.log(`send pan feedback after the move: ${sendFeedback.map((m) => m[2]).join(", ") || "(none)"}`);
     expect(sendFeedback.at(-1)?.[2]).toBe(100);
@@ -591,7 +596,7 @@ test.describe("T2e shape-change", () => {
     const convergeAt = markTime(trace, "converge")!;
     const sent = setsAfter(trace, convergeAt);
     const panReads = getsOf(trace).filter((g) => g.addr === CH1_PAN && g.start > convergeAt).length;
-    const panSends = sent.filter((s) => s.addr === CH1_PAN || CH1_M1_PAN.includes(s.addr!));
+    const panSends = sent.filter((s) => s.addr === CH1_PAN || CH1_M1_PAN_SLOTS.includes(s.addr!));
     console.log(
       `converge: ${panReads} read(s) of ${CH1_PAN}; pan writes ` +
         (panSends.map((s) => `${s.addr}=${s.value}`).join(", ") || "(none)"),
@@ -602,11 +607,11 @@ test.describe("T2e shape-change", () => {
     expect(panSends).toEqual([]);
     // The unit ends where the operator put it, the send pans with it.
     expect(await memAt(CH1_PAN)).toBe(pan);
-    for (const a of CH1_M1_PAN) expect(await memAt(a)).toBe(pan);
+    for (const a of CH1_M1_PAN_SLOTS) expect(await memAt(a)).toBe(pan);
     // …and the write set the session holds says why: the linked send pans are not in it.
     const writes = await writeSetOf(page);
     expect(writes.has(CH1_PAN)).toBe(true);
-    for (const a of CH1_M1_PAN) expect(writes.has(a)).toBe(false);
+    for (const a of CH1_M1_PAN_SLOTS) expect(writes.has(a)).toBe(false);
 
     // Phase 3 — Pan Link turned off on the unit's own panel. The unit leaves the send pans where
     // the link held them, at CH 1's PAN, and announces only the switch; the plan's send pan
@@ -620,12 +625,12 @@ test.describe("T2e shape-change", () => {
     await settleAfter(page, "unlink", 1800);
     trace = await traceOf(page);
     const unlinkAt = markTime(trace, "unlink")!;
-    const unlinkSends = setsAfter(trace, unlinkAt).filter((s) => CH1_M1_PAN.includes(s.addr!));
+    const unlinkSends = setsAfter(trace, unlinkAt).filter((s) => CH1_M1_PAN_SLOTS.includes(s.addr!));
     console.log(
       `after the unit's unlink: send pan writes ${unlinkSends.map((s) => `${s.addr}=${s.value}`).join(", ") || "(none)"}`,
     );
     for (const s of unlinkSends) expect(s.value).toBe(pan);
-    for (const a of CH1_M1_PAN) expect(await memAt(a)).toBe(pan);
+    for (const a of CH1_M1_PAN_SLOTS) expect(await memAt(a)).toBe(pan);
     expect(await memAt(CH1_PAN)).toBe(pan);
 
     // Phase 4 — Pan Link switched on and off in the app's own panel, with the send pan the plan
@@ -639,7 +644,7 @@ test.describe("T2e shape-change", () => {
     await settleAfter(page, "send-pan-own", 900);
     trace = await traceOf(page);
     const ownAt = markTime(trace, "send-pan-own")!;
-    const ownSends = setsAfter(trace, ownAt).filter((s) => s.addr === CH1_M1_PAN[0]);
+    const ownSends = setsAfter(trace, ownAt).filter((s) => s.addr === CH1_M1_PAN_SLOTS[0]);
     expect(ownSends).toHaveLength(1);
     const ownPan = ownSends[0].value!;
     expect(ownPan).not.toBe(pan);
@@ -657,7 +662,7 @@ test.describe("T2e shape-change", () => {
     const pan2 = setsAfter(trace, markTime(trace, "pan-move-linked")!).find((s) => s.addr === CH1_PAN)!.value!;
     expect(pan2).not.toBe(pan);
     expect(await memAt(PAN_LINK)).toBe(1);
-    expect(await memAt(CH1_M1_PAN[0])).toBe(pan2);
+    expect(await memAt(CH1_M1_PAN_SLOTS[0])).toBe(pan2);
 
     await mark(page, "app-link-off");
     await linkButton("OFF").click();
@@ -668,24 +673,24 @@ test.describe("T2e shape-change", () => {
     await settleAfter(page, "converge-after-off", 1800);
     trace = await traceOf(page);
     const offAt = markTime(trace, "app-link-off")!;
-    const linkedSends = setsAfter(trace, linkedAt).filter((s) => s.start < offAt && CH1_M1_PAN.includes(s.addr!));
-    const offSends = setsAfter(trace, offAt).filter((s) => CH1_M1_PAN.includes(s.addr!));
+    const linkedSends = setsAfter(trace, linkedAt).filter((s) => s.start < offAt && CH1_M1_PAN_SLOTS.includes(s.addr!));
+    const offSends = setsAfter(trace, offAt).filter((s) => CH1_M1_PAN_SLOTS.includes(s.addr!));
     const offReads = getsOf(trace).filter(
-      (g) => g.addr === CH1_M1_PAN[0] && g.start > markTime(trace, "converge-after-off")!,
+      (g) => g.addr === CH1_M1_PAN_SLOTS[0] && g.start > markTime(trace, "converge-after-off")!,
     ).length;
     console.log(
       `app-side link: own send pan ${ownPan}, CH 1 PAN ${pan} -> ${pan2}; send pan writes while linked ` +
         `${linkedSends.map((s) => `${s.addr}=${s.value}`).join(", ") || "(none)"}; after the switch off ` +
-        `${offSends.map((s) => `${s.addr}=${s.value}`).join(", ") || "(none)"}; ${offReads} read(s) of ${CH1_M1_PAN[0]}`,
+        `${offSends.map((s) => `${s.addr}=${s.value}`).join(", ") || "(none)"}; ${offReads} read(s) of ${CH1_M1_PAN_SLOTS[0]}`,
     );
     expect(linkedSends).toEqual([]);
     // The positive control: the converge read the send pan back and the send pan is in the write
     // set again, so the values below are its verdict rather than a flush that never looked.
     expect(offReads).toBeGreaterThan(0);
-    expect((await writeSetOf(page)).has(CH1_M1_PAN[0])).toBe(true);
+    expect((await writeSetOf(page)).has(CH1_M1_PAN_SLOTS[0])).toBe(true);
     for (const s of offSends) expect(s.value).toBe(pan2);
     expect(await memAt(PAN_LINK)).toBe(0);
-    for (const a of CH1_M1_PAN) expect(await memAt(a)).toBe(pan2);
+    for (const a of CH1_M1_PAN_SLOTS) expect(await memAt(a)).toBe(pan2);
     expect(await memAt(CH1_PAN)).toBe(pan2);
 
     // Phase 5 — MIX 1 switched to FIXED in the app's panel with Pan Link on. The unit turns Pan

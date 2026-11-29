@@ -4,12 +4,19 @@
 // (Rust vd commands); this module sequences and reports the writes.
 
 import type { DeviceModel } from "../../models/types";
-import { channelNameForUnit, normalizeNodeName, type Plan } from "../plan";
+import { nameForUnit, type Plan } from "../plan";
 import { refusedBeforeSending, vdGet, vdGetStr, vdSet } from "../platform";
-import { deviceRead, deviceReadHeldName, deviceReadText, sameHeldName, type HeldNameValue } from "./device-read";
+import {
+  decodedRaw,
+  RefusedReadingError,
+  deviceRead,
+  deviceReadHeldName,
+  deviceReadText,
+  sameHeldName,
+  type HeldNameValue,
+} from "./device-read";
 import { deviceWrite, deviceWriteName } from "./device-write";
-import { channelOf } from "./input-targets";
-import { encodeSetting, type PackageSetting } from "./package-setting";
+import { encodeSetting } from "./package-setting";
 import { PARAMS } from "./params";
 import type { ParamSpec } from "./params";
 import {
@@ -22,6 +29,7 @@ import {
   ssmcsInternalReadRefusal,
   unverifiedGuessNote,
   heldAsAsked,
+  nameSettingAt,
 } from "./translate";
 import type { EmitOptions, NameWrite, VdCommand, WriteScope } from "./translate";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
@@ -166,6 +174,8 @@ export interface DiffResult {
    *  caller that goes on to read the address again keeps these, since the next answer can be an
    *  ordinary one and would otherwise be the only record. */
   refused: string[];
+  /** The commands behind `refused`, in the same order. */
+  refusedCommands: VdCommand[];
 }
 
 /**
@@ -212,25 +222,17 @@ export interface DiffOptions {
   held?: Map<number, number>;
 }
 
-/** A reading the setting at an address refuses (`ssmcsInternalReadRefusal`): the read reached
- *  the unit, and the unit answered with a value that setting does not have. Its message is the
- *  reason alone; the command it was read for names the setting. */
-export class RefusedReadingError extends RangeError {
-  constructor(
-    readonly value: number,
-    reason: string,
-  ) {
-    super(reason);
-    this.name = "RefusedReadingError";
-  }
-}
+/** A reading the setting at an address refuses (device-read.ts). */
+export { RefusedReadingError };
 
 /**
  * One read of a command's address, for a pass that compares the unit with what a plan sends or
- * keeps the unit's value to put back. A reading the setting at that address refuses (an SSMCS
- * internal value outside its set) fails the read with a `RefusedReadingError`, as it does on the
- * way into the plan, so no difference, re-send or restore is built from it. A setting the control
- * package owns (the input stage) is read through it and answered as the raw value it stands for.
+ * keeps the unit's value to put back. A reading the setting at that address refuses (a raw the
+ * control package reads as an invalid response, an SSMCS internal value outside its set) fails the
+ * read with a `RefusedReadingError`, as it does on the way into the plan, so no difference, re-send
+ * or restore is built from it. A setting the control package owns is read through it and answered
+ * as the raw value it stands for, and a value the router writes itself and the package reads
+ * (`VdCommand.readAs`) is checked by the package's rule.
  */
 export async function readAddressOf(command: VdCommand): Promise<number> {
   // An SSMCS internal value is read as the unit's raw, so that one outside its set is refused with
@@ -238,6 +240,15 @@ export async function readAddressOf(command: VdCommand): Promise<number> {
   // alone; inside its set the raw is the value, as the package's codec has it.
   if (command.setting && !isSsmcsInternal(command.name))
     return encodeSetting(command.setting, await deviceRead(command.setting, command.paramId, command.x, command.y));
+  // A value the router writes itself and the package reads (a MIX's colour): checked by the package's
+  // rule at every instance, so a raw it reads as an invalid response is neither a match nor a difference.
+  if (command.readAs) {
+    const { setting, readsThrough } = command.readAs;
+    if (readsThrough) return encodeSetting(setting, await deviceRead(setting, command.paramId, command.x, command.y));
+    const raw = await vdGet(command.paramId, command.x, command.y);
+    decodedRaw(setting, raw, command.paramId, command.x, command.y);
+    return raw;
+  }
   const value = await vdGet(command.paramId, command.x, command.y);
   const refusal = ssmcsInternalReadRefusal(command.name, value);
   if (refusal !== null) throw new RefusedReadingError(value, refusal);
@@ -254,6 +265,7 @@ export async function diffPlan(model: DeviceModel, plan: Plan, opts: DiffOptions
   const causes: string[] = [];
   const unread: VdCommand[] = [];
   const refused: string[] = [];
+  const refusedCommands: VdCommand[] = [];
   for (const command of planToCommands(model, plan, scope, emit)) {
     if (exclude?.has(cmdAddr(command))) continue;
     signal?.throwIfAborted();
@@ -273,11 +285,14 @@ export async function diffPlan(model: DeviceModel, plan: Plan, opts: DiffOptions
       errors.push(line);
       causes.push(cause);
       unread.push(command);
-      if (e instanceof RefusedReadingError) refused.push(line);
+      if (e instanceof RefusedReadingError) {
+        refused.push(line);
+        refusedCommands.push(command);
+      }
       if (stopOnError) break;
     }
   }
-  return { diffs, errors, causes, unread, refused };
+  return { diffs, errors, causes, unread, refused, refusedCommands };
 }
 
 /**
@@ -507,7 +522,7 @@ export async function diffNames(
   for (const write of planToNameWrites(model, plan)) {
     signal?.throwIfAborted();
     try {
-      const current = (await readName(write)).trimEnd();
+      const current = (await readName(model, write)).trimEnd();
       if (current !== write.value) writes.push(write);
     } catch (e) {
       errors.push(`name ${write.param}:${write.y}: ${e instanceof Error ? e.message : String(e)}`);
@@ -540,14 +555,11 @@ export async function readHeldNames(
   for (const node of model.nodes) {
     const nc = nameControl(model, node.id);
     if (!nc) continue;
-    const channel = channelOf(node.id);
     for (const y of nc.instances) {
       signal?.throwIfAborted();
       try {
-        const name =
-          channel === undefined
-            ? await vdGetStr(nc.param, 0, y)
-            : await deviceReadHeldName({ model: model.id, id: "channel.name", target: { channel } }, nc.param, y);
+        const at = nameSettingAt(model, node.id, y);
+        const name = at ? await deviceReadHeldName(at.read, nc.param, y) : await vdGetStr(nc.param, 0, y);
         held.push({ node: node.id, y, held: name });
       } catch (e) {
         errors.push(`name ${nc.param}:${y}: ${e instanceof Error ? e.message : String(e)}`);
@@ -586,14 +598,14 @@ export async function diffHeldNames(
     const nc = nameControl(model, node);
     if (!nc) continue;
     signal?.throwIfAborted();
-    const channel = channelOf(node);
-    const setting: PackageSetting | undefined =
-      channel === undefined ? undefined : { model: model.id, id: "channel.name", target: { channel } };
+    const at = nameSettingAt(model, node, y);
+    const setting = at?.write;
     const text = typeof was === "string" ? was : "";
-    const value = setting ? channelNameForUnit(text) : normalizeNodeName(text);
+    // Every name is sent without the control characters the package refuses (`planToNameWrites`).
+    const value = nameForUnit(text);
     const write: NameWrite = { param: nc.param, y, value, node, ...(setting ? { setting } : {}) };
     try {
-      const current = setting ? await deviceReadHeldName(setting, nc.param, y) : await vdGetStr(nc.param, 0, y);
+      const current = at ? await deviceReadHeldName(at.read, nc.param, y) : await vdGetStr(nc.param, 0, y);
       if (sameHeldName(current, was)) continue;
       // A preset is no string this app writes, and another preset is not the one that was there.
       if (typeof was === "string" && value === was) writes.push(write);
@@ -606,10 +618,13 @@ export async function diffHeldNames(
   return { writes, errors, unwritable };
 }
 
-/** The name `write` is compared with: a channel's through the control package, any other's as the
- *  string the unit holds. */
-const readName = (write: NameWrite): Promise<string> =>
-  write.setting ? deviceReadText(write.setting, write.param, write.y) : vdGetStr(write.param, 0, write.y);
+/** The name `write` is compared with: through the control package where the package reads that name
+ *  address (`nameSettingAt`; a MIX's first address as well, whose write is the router's own), and the
+ *  preset as the preset it names; any other as the string the unit holds. */
+const readName = (model: DeviceModel, write: NameWrite): Promise<string> => {
+  const setting = write.setting ?? (write.node ? nameSettingAt(model, write.node, write.y)?.read : undefined);
+  return setting ? deviceReadText(setting, write.param, write.y) : vdGetStr(write.param, 0, write.y);
+};
 
 /**
  * Send CH SETTING name writes (string params, via the string IPC). Separate from
@@ -1182,13 +1197,14 @@ export async function comparePlan(
 /** The CH SETTING name analogue of comparePlan (string params, via the string IPC), over a
  *  plan's `planToNameWrites`. */
 export async function compareNames(
+  model: DeviceModel,
   writes: readonly NameWrite[],
 ): Promise<{ entries: NameCompareEntry[]; errors: string[] }> {
   const entries: NameCompareEntry[] = [];
   const errors: string[] = [];
   for (const write of writes) {
     try {
-      const device = (await readName(write)).trimEnd();
+      const device = (await readName(model, write)).trimEnd();
       entries.push({ write, device, match: device === write.value });
     } catch (e) {
       errors.push(`name ${write.param}:${write.y}: ${e instanceof Error ? e.message : String(e)}`);

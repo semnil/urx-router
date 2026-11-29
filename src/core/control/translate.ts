@@ -22,13 +22,7 @@ import type {
   SsmcsBand,
   SsmcsParams,
 } from "../plan";
-import {
-  channelNameForUnit,
-  incomingConnection,
-  normalizeNodeName,
-  SEND_LEVEL_UNNAMED_DB,
-  SSMCS_INITIAL,
-} from "../plan";
+import { nameForUnit, incomingConnection, SEND_LEVEL_UNNAMED_DB, SSMCS_INITIAL } from "../plan";
 import type { JackSide, NodeParams } from "../plan";
 import { connParamContestKey, nodeColorContestKey, nodeParamContestPath } from "../plan-history";
 import type { ParamRangeProblem } from "../plan-validate";
@@ -53,7 +47,7 @@ import {
 } from "./insert-fx-effect";
 import { isFixedConnection, monoPairOf, requiresSource, sendTapWritable } from "../routing";
 import { jackGainRange } from "../input-lock";
-import { SOURCE_GAIN, type ChannelBandTarget } from "@urx/device-control/catalog";
+import { SOURCE_GAIN, type BusTarget, type ChannelBandTarget } from "@urx/device-control/catalog";
 import { channelOf, mixerChannelOf, sourceTokenOf } from "./input-targets";
 import {
   encodeSetting,
@@ -65,6 +59,8 @@ import {
   type PackageSetting,
   type PackageValue,
   type ProcessingSettingId,
+  type BusSettingId,
+  type SendSettingId,
 } from "./package-setting";
 import {
   EQ_TYPE_GEQ,
@@ -236,6 +232,14 @@ export interface VdCommand {
   setting?: PackageSetting;
   /** Encoded broker value. */
   vdValue: number;
+  /**
+   * The control package's setting a command the router writes itself is read back as, where the
+   * package holds that value's rule (a MIX's colour, which the router writes at both instances): at
+   * the address the package reads (`readsThrough`) with its `readSetting`, at any other as the raw
+   * the unit holds, decoded with the setting's codec. A raw the package reads as an invalid response
+   * fails the read at either (`readAddressOf` in client.ts).
+   */
+  readAs?: { setting: PackageSetting; readsThrough: boolean };
   /**
    * The raw the plan's value stands for exactly, where the control package sends that value on a
    * coarser step than the plan holds it (`vdValue`): an input gain or a ducker level the unit holds
@@ -547,6 +551,64 @@ export function processingSetting(
   return { model: model.id, id: entry.id, target: { channel, band: PACKAGE_EQ_BAND[band.name] } as ChannelBandTarget };
 }
 
+/** The control package's token for each bus node it addresses (K35 "Sends and buses"). */
+const BUS_TOKEN: Partial<Record<string, BusTarget["bus"]>> = {
+  "bus.stereo": "stereo",
+  "bus.mix1": "mix-1",
+  "bus.mix2": "mix-2",
+  "bus.fx1": "fx-1",
+  "bus.fx2": "fx-2",
+  "bus.stream": "stream",
+  "bus.mon1": "monitor-1",
+  "bus.mon2": "monitor-2",
+};
+
+/** The MIX buses, whose name and colour the router writes at both instances: one write there does not
+ *  move the other, so the control package writes neither. */
+const PAIRED_IDENTITY = new Set(["bus.mix1", "bus.mix2"]);
+
+/** Whether the control package addresses the bus node `busId`. */
+export const packageBus = (busId: string): boolean => BUS_TOKEN[busId] !== undefined;
+
+/** The package setting `id` of the bus node `busId`; throws for a node the package addresses no bus
+ *  for. */
+export function busSetting(model: Pick<DeviceModel, "id">, busId: string, id: BusSettingId): PackageSetting {
+  const bus = BUS_TOKEN[busId];
+  if (!bus) throw new Error(`${busId} is no bus the control package addresses`);
+  return { model: model.id, id, target: { bus } };
+}
+
+/**
+ * The control package's name setting at name address `y` of `nodeId`: a mixer channel's at each of
+ * its addresses, read and written; a bus's the package addresses at its first address, read there,
+ * and written there except a MIX's, which the router writes at both addresses itself. Undefined for
+ * any other address — a bus's second, which follows the first on the unit or is the router's own.
+ */
+export function nameSettingAt(
+  model: DeviceModel,
+  nodeId: string,
+  y: number,
+): { read: PackageSetting; write?: PackageSetting } | undefined {
+  const channel = channelOf(nodeId);
+  if (channel !== undefined) {
+    const setting: PackageSetting = { model: model.id, id: "channel.name", target: { channel } };
+    return { read: setting, write: setting };
+  }
+  if (!BUS_TOKEN[nodeId] || y !== nameControl(model, nodeId)?.instances[0]) return undefined;
+  const setting = busSetting(model, nodeId, "bus.name");
+  return PAIRED_IDENTITY.has(nodeId) ? { read: setting } : { read: setting, write: setting };
+}
+
+/** The package setting `id` of the send from `sourceId` — a mixer channel, by its number, or an FX
+ *  return — to the bus node `busId`. */
+export function sendSetting(model: DeviceModel, sourceId: string, busId: string, id: SendSettingId): PackageSetting {
+  const fx = fxChannelIndex(sourceId);
+  const source = fx === null ? `channel-${mixerChannelOf(sourceId)}` : `fx-${fx + 1}`;
+  const destination = BUS_TOKEN[busId];
+  if (!destination) throw new Error(`${busId} is no bus the control package addresses`);
+  return { model: model.id, id, target: { source, destination } };
+}
+
 /** Each processing command name the package writes, by its address on a channel — every one but
  *  the input EQ's bands and 1-knob, whose addresses follow the channel's EQ (`processingSettingAt`),
  *  and the SSMCS internal values, which keep their own read (`SsmcsInternalSetting`). Built on first
@@ -840,8 +902,9 @@ export function channelSections(model: DeviceModel, nodeId: string, compEqType: 
 }
 
 /**
- * A CH → bus send. `level`/`pan`/`on` are instance lists (MIX writes both linked
- * L/R; FX writes a single mono send and has no pan). `tap` is the PRE/POST param.
+ * A CH → bus send. `level`/`pan`/`on` are instance lists (a MIX send's L and R slots, of which the
+ * emit writes the L one and the unit moves the R one; an FX send is a single mono send and has no
+ * pan). `tap` is the PRE/POST param.
  */
 export interface SendControl {
   y: number;
@@ -872,8 +935,8 @@ const FX_SEND_BUS_INDEX = FX_CHANNEL_NODE_INDEX;
 // FX channel → MIX sends. Each MIX is a 10-param block (L slot + R slot, 5 params
 // each: PRE/POST tap / level / BAL / on at offsets 0/1/2/3, +4 unused). y = FX
 // channel index (the FX bus index, fx1 = 0 / fx2 = 1). L/R are device-linked
-// (writing the L slot propagates to R), so the tap is written once on the L slot;
-// level/BAL/on write both for parity with CH → MIX.
+// (writing the L slot propagates to R), so every one of them is written once, on the L slot, as a
+// CH → MIX send's is.
 const FXCH_MIX_SEND_BASE = 342;
 const FXCH_MIX_SEND_STRIDE = 10; // per MIX bus
 const FXCH_MIX_SLOT_STRIDE = 5; // L slot → R slot
@@ -917,7 +980,8 @@ export function sendControl(model: DeviceModel, channelId: string, busId: string
   return null;
 }
 
-/** A bus output fader: which param and the linked instances it writes. */
+/** A bus output fader: which param and the linked instances it has; the emit writes the first, and
+ *  the unit moves the rest. */
 export interface BusFader {
   name: ParamName;
   param: number;
@@ -2991,13 +3055,15 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     const mix = MIX_FADER_INSTANCES[node.id];
     if (!mix) continue;
     const np = plan.nodeParams[node.id];
-    if (np?.busType !== undefined)
-      for (const inst of mix)
-        out.push(command("BUS_TYPE", inst, boundEnum(np.busType, BUS_TYPE_OPTIONS, BUS_TYPE_VARI)));
+    // Through the control package, once at the MIX's L instance: the R one follows on the unit.
+    if (np?.busType !== undefined) {
+      const busType = command("BUS_TYPE", mix[0], boundEnum(np.busType, BUS_TYPE_OPTIONS, BUS_TYPE_VARI));
+      out.push(viaPackageRaw(busType, busSetting(model, node.id, "bus.type")));
+    }
     const panLink = np?.panLink;
     if (panLink !== undefined) {
       if (panLink) panLinked.add(node.id);
-      out.push(command("PAN_LINK", mix[0], panLink ? 1 : 0));
+      out.push(viaPackageRaw(command("PAN_LINK", mix[0], panLink ? 1 : 0), busSetting(model, node.id, "bus.pan-link")));
     }
     own(node.id);
   }
@@ -3025,22 +3091,19 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     } else {
       const fxY = fxChannelIndex(fromId);
       const mixL = MIX_FADER_INSTANCES[fromId]?.[0];
+      // The FX return's fader, balance and STEREO assign are its bus's own, through the control package.
+      const via = (cmd: VdCommand, id: BusSettingId): VdCommand => viaPackageRaw(cmd, busSetting(model, fromId, id));
       if (fxY !== null) {
-        out.push(
-          rawCommand(
-            "FX_CHANNEL_FADER",
-            PARAMS.FX_CHANNEL_FADER.id,
-            "level",
-            fxY,
-            conn.params?.level ?? SEND_LEVEL_UNNAMED_DB,
-          ),
-        );
-        out.push(rawCommand("FX_CHANNEL_BAL", PARAMS.FX_CHANNEL_BAL.id, "pan", fxY, conn.params?.pan ?? 0));
-        out.push(rawCommand("STEREO_ASSIGN_ON", FX_STEREO_ASSIGN_ON, "bool", fxY, (conn.params?.on ?? true) ? 1 : 0));
+        const level = conn.params?.level ?? SEND_LEVEL_UNNAMED_DB;
+        out.push(via(rawCommand("FX_CHANNEL_FADER", PARAMS.FX_CHANNEL_FADER.id, "level", fxY, level), "bus.fader"));
+        const bal = rawCommand("FX_CHANNEL_BAL", PARAMS.FX_CHANNEL_BAL.id, "pan", fxY, conn.params?.pan ?? 0);
+        out.push(via(bal, "bus.balance"));
+        const assign = (conn.params?.on ?? true) ? 1 : 0;
+        out.push(via(rawCommand("STEREO_ASSIGN_ON", FX_STEREO_ASSIGN_ON, "bool", fxY, assign), "bus.stereo-assign"));
       } else if (mixL !== undefined) {
         // MIX 1/2 → STEREO "TO ST": an ON/OFF switch at the MIX's L instance (off
         // by default, factory). No level/pan — the send is fixed routing.
-        out.push(command("TO_ST", mixL, (conn.params?.on ?? false) ? 1 : 0));
+        out.push(via(command("TO_ST", mixL, (conn.params?.on ?? false) ? 1 : 0), "bus.stereo-assign"));
       }
     }
     own(fromId);
@@ -3050,8 +3113,9 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   // send-capable pair. Every send is fixed (always wired), so its routing is a
   // constant and its on/off lives in conn.params.on (SEND_ON = params.on ?? true);
   // a pair the plan is missing a wire for (an old plan loaded without the fixed
-  // seed) is treated as off. Params: level / pan(BAL) / PRE-POST tap; MIX writes
-  // both linked L/R instances.
+  // seed) is treated as off. Params: level / pan(BAL) / PRE-POST tap. Each goes through the control
+  // package once, at the send's L slot: a send into a MIX moves its R slot on the unit (the URX44 is
+  // taken to behave as the URX44V).
   for (const node of model.nodes) {
     if (node.kind !== "channel" && fxChannelIndex(node.id) === null) continue;
     for (const bus of model.nodes) {
@@ -3059,19 +3123,21 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
       const sc = sendControl(model, node.id, bus.id);
       if (!sc) continue;
       const conn = plan.connections.find((c) => c.from === ref(node.id, "out") && c.to === ref(bus.id, "in"));
+      const send = (cmd: VdCommand, id: SendSettingId): VdCommand =>
+        viaPackageRaw(cmd, sendSetting(model, node.id, bus.id, id));
       if (!conn) {
-        for (const p of sc.on) out.push(rawCommand("SEND_ON", p, "bool", sc.y, 0));
+        out.push(send(rawCommand("SEND_ON", sc.on[0]!, "bool", sc.y, 0), "send.on"));
         continue;
       }
-      for (const p of sc.level)
-        out.push(rawCommand("SEND_LEVEL", p, "level", sc.y, conn.params?.level ?? SEND_LEVEL_UNNAMED_DB));
-      if (!panLinked.has(bus.id))
-        for (const p of sc.pan) out.push(rawCommand("SEND_PAN", p, "pan", sc.y, conn.params?.pan ?? 0));
-      for (const p of sc.on) out.push(rawCommand("SEND_ON", p, "bool", sc.y, (conn.params?.on ?? true) ? 1 : 0));
+      const level = conn.params?.level ?? SEND_LEVEL_UNNAMED_DB;
+      out.push(send(rawCommand("SEND_LEVEL", sc.level[0]!, "level", sc.y, level), "send.level"));
+      if (!panLinked.has(bus.id) && sc.pan.length)
+        out.push(send(rawCommand("SEND_PAN", sc.pan[0]!, "pan", sc.y, conn.params?.pan ?? 0), "send.pan"));
+      out.push(send(rawCommand("SEND_ON", sc.on[0]!, "bool", sc.y, (conn.params?.on ?? true) ? 1 : 0), "send.on"));
       // CH -> FX taps are read-only (broker max_value=0 rejects a PRE write); they
       // are read back but never written. Other taps are settable. See sendTapWritable.
       if (sendTapWritable(model, conn.from, conn.to))
-        out.push(rawCommand("SEND_TAP", sc.tap, "bool", sc.y, conn.params?.tap === "pre" ? 1 : 0));
+        out.push(send(rawCommand("SEND_TAP", sc.tap, "bool", sc.y, conn.params?.tap === "pre" ? 1 : 0), "send.tap"));
     }
     own(node.id);
   }
@@ -3082,7 +3148,9 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     const bf = busFader(node.id);
     const np = plan.nodeParams[node.id];
     if (!bf || np?.level === undefined) continue;
-    for (const yi of bf.instances) out.push(rawCommand(bf.name, bf.param, "level", yi, np.level));
+    // Through the control package, once at the bus's first instance: a MIX's R one follows on the unit.
+    const fader = rawCommand(bf.name, bf.param, "level", bf.instances[0]!, np.level);
+    out.push(viaPackageRaw(fader, busSetting(model, node.id, "bus.fader")));
     own(node.id);
   }
 
@@ -3092,7 +3160,8 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     const bb = busBalance(node.id);
     const np = plan.nodeParams[node.id];
     if (!bb || np?.pan === undefined) continue;
-    for (const yi of bb.instances) out.push(rawCommand(bb.name, bb.param, "pan", yi, np.pan));
+    const balance = rawCommand(bb.name, bb.param, "pan", bb.instances[0]!, np.pan);
+    out.push(viaPackageRaw(balance, busSetting(model, node.id, "bus.balance")));
     own(node.id);
   }
 
@@ -3393,7 +3462,8 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     const bm = busMasterOn(node.id);
     const np = plan.nodeParams[node.id];
     if (!bm || np?.on === undefined) continue;
-    for (const inst of bm.instances) out.push(rawCommand(bm.name, bm.param, "bool", inst, np.on ? 1 : 0));
+    const on = rawCommand(bm.name, bm.param, "bool", bm.instances[0]!, np.on ? 1 : 0);
+    out.push(viaPackageRaw(on, busSetting(model, node.id, "bus.on")));
     own(node.id);
   }
 
@@ -3403,8 +3473,11 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     ["bus.mon2", 1],
   ] as const) {
     const np = plan.nodeParams[id];
-    if (np?.on !== undefined) out.push(command("MONITOR_ON", y, np.on ? 1 : 0));
-    if (np?.level !== undefined) out.push(command("MONITOR_LEVEL", y, np.level));
+    // ON and level through the control package; the rest are a later family's.
+    if (np?.on !== undefined)
+      out.push(viaPackageRaw(command("MONITOR_ON", y, np.on ? 1 : 0), busSetting(model, id, "bus.on")));
+    if (np?.level !== undefined)
+      out.push(viaPackageRaw(command("MONITOR_LEVEL", y, np.level), busSetting(model, id, "bus.fader")));
     if (np?.cueInterrupt !== undefined) out.push(command("MONITOR_CUE_INTERRUPT", y, np.cueInterrupt ? 1 : 0));
     if (np?.mono !== undefined) out.push(command("MONITOR_MONO", y, np.mono ? 1 : 0));
     // PHONES level shares the monitor's y axis (PHONES 1 ↔ mon1 = y0, PHONES 2 ↔ mon2 = y1).
@@ -3463,10 +3536,25 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     if (!cc) continue;
     const index = planColorIndex(plan.nodeColors[node.id]);
     if (index === null) continue;
-    for (const inst of cc.instances) {
-      const cmd = rawCommand(cc.name, cc.param, "raw", inst, index);
-      out.push(channelOf(node.id) === undefined ? cmd : viaChannelRaw(cmd, model, "channel.color", node.id));
+    if (channelOf(node.id) !== undefined)
+      for (const inst of cc.instances)
+        out.push(viaChannelRaw(rawCommand(cc.name, cc.param, "raw", inst, index), model, "channel.color", node.id));
+    else if (PAIRED_IDENTITY.has(node.id)) {
+      // Read back as the package reads the colour, at its first instance through the package.
+      const setting = busSetting(model, node.id, "bus.color");
+      cc.instances.forEach((inst, i) =>
+        out.push({ ...rawCommand(cc.name, cc.param, "raw", inst, index), readAs: { setting, readsThrough: i === 0 } }),
+      );
     }
+    // Any other bus's colour through the control package, once at its first instance: STREAMING's
+    // second follows on the unit.
+    else
+      out.push(
+        viaPackageRaw(
+          rawCommand(cc.name, cc.param, "raw", cc.instances[0]!, index),
+          busSetting(model, node.id, "bus.color"),
+        ),
+      );
     own(node.id);
   }
   return out;
@@ -3636,8 +3724,8 @@ export interface NameWrite {
    *  `VdCommand.node` exists: a `"refetch"` head is repaired by re-reading its owner, and a
    *  read scoped to some nodes carries the names of those nodes and no others. */
   node: string;
-  /** The control package's setting a mixer channel's name and the SSMCS preset are written and
-   *  read as. */
+  /** The control package's setting a mixer channel's name, a bus's the package writes and the SSMCS
+   *  preset are written and read as. */
   setting?: PackageSetting;
 }
 
@@ -3645,7 +3733,9 @@ export interface NameWrite {
  * The CH SETTING name writes a plan implies. Names are strings (outside the
  * numeric VdCommand path), sent via the string IPC. Emitted only for nodes the
  * plan gives an explicit name; an unnamed node is left as the device has it
- * (mirrors how an uncolored node is not written). Each linked instance is set.
+ * (mirrors how an uncolored node is not written). A mixer channel's every address is set, and a
+ * MIX's both instances; any other bus's name goes once, to its first instance, the unit moving the
+ * second.
  *
  * Normalized here, which is where `boundRaw` sits for the numeric leaves — the load
  * funnel and the rename bound their own inputs, but a name also reaches the plan from
@@ -3666,15 +3756,20 @@ export function planToNameWrites(model: DeviceModel, plan: Plan): NameWrite[] {
     if (!name) continue;
     const nc = nameControl(model, node.id);
     if (!nc) continue;
-    // The router shapes the name — cut to the unit's length, trailing spaces dropped — and a
-    // mixer channel's goes to the control package as it is then.
+    // The router shapes the name — cut to the unit's length, trailing spaces dropped, without the
+    // control characters the package refuses — and a mixer channel's, or a bus's the package
+    // addresses, goes to the control package as it is then: once, at the bus's first instance,
+    // STREAMING's second following on the unit. A MIX's name is the router's at both instances.
     const channel = channelOf(node.id);
     const setting: PackageSetting | undefined =
-      channel === undefined ? undefined : { model: model.id, id: "channel.name", target: { channel } };
-    // A channel's name also goes without the control characters the package refuses.
-    const value = setting ? channelNameForUnit(name) : normalizeNodeName(name);
-    for (const y of nc.instances)
-      out.push({ param: nc.param, y, value, node: node.id, ...(setting ? { setting } : {}) });
+      channel !== undefined
+        ? { model: model.id, id: "channel.name", target: { channel } }
+        : BUS_TOKEN[node.id] && !PAIRED_IDENTITY.has(node.id)
+          ? busSetting(model, node.id, "bus.name")
+          : undefined;
+    const value = nameForUnit(name);
+    const instances = setting && channel === undefined ? nc.instances.slice(0, 1) : nc.instances;
+    for (const y of instances) out.push({ param: nc.param, y, value, node: node.id, ...(setting ? { setting } : {}) });
   }
   // SSMCS Sweet Spot Data preset (param 91): a 4-digit zero-padded string, so it
   // rides this string-write path. MONO IN channels in SSMCS mode that carry an

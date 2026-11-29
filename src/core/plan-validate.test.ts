@@ -1106,7 +1106,10 @@ describe("paramRangeProblems — the node-param leaves the write bounds", () => 
         expect(model.nodes.reduce((n, node) => n + shapesOf(node.id).length, 0)).toBeGreaterThan(100);
       });
 
-      it.each(model.nodes.map((n) => n.id).filter((n) => shapesOf(n).length))("%s", (nodeId) => {
+      // Each case emits the whole plan twice for every shape of one node's leaves, which under
+      // coverage on a CI runner can take the ch1 and STEREO cases past the suite's 30 s — a hang
+      // detector, not a budget (vitest.config.ts) — so each case carries its own bound.
+      it.each(model.nodes.map((n) => n.id).filter((n) => shapesOf(n).length))("%s", { timeout: 120_000 }, (nodeId) => {
         const offenders: string[] = [];
         for (const [name, planOf, outside, driver] of shapesOf(nodeId)) {
           const plan = planOf();

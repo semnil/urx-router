@@ -7080,7 +7080,7 @@ if (!DEMO) {
           const startedAt = performance.now();
           const { entries, errors } = await comparePlan(commands, signal, model);
           signal.throwIfAborted();
-          const { entries: nameEntries, errors: nameErrors } = await compareNames(names);
+          const { entries: nameEntries, errors: nameErrors } = await compareNames(model, names);
           const elapsedMs = Math.round(performance.now() - startedAt);
           const reads = [...errors, ...nameErrors];
           const { compared, differ } = compareCounts(entries, nameEntries);

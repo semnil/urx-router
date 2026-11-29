@@ -45,7 +45,7 @@ import type { PlanPatch, PlanWriteWitness } from "../plan-history";
 import { carriedByOn, readRefusedSwitches, unsentRefusedSwitches } from "../input-lock";
 import type { SwitchSession } from "../input-lock";
 import { vdGet as vdGetLive, vdGetStr as vdGetStrLive } from "../platform";
-import { deviceRead, deviceReadHeldName, type HeldNameValue } from "./device-read";
+import { decodedRaw, deviceRead, deviceReadHeldName, RefusedReadingError, type HeldNameValue } from "./device-read";
 import { nameTick } from "./name-clock";
 import { channelOf, sourceTokenOf } from "./input-targets";
 import type { SourceToken } from "@urx/device-control/catalog";
@@ -54,6 +54,8 @@ import {
   decodeSetting,
   encodeSetting,
   valueOfText,
+  type BusSettingId,
+  type SendSettingId,
   type ChannelSettingId,
   type PackageSetting,
   type PackageValue,
@@ -101,6 +103,10 @@ import {
   nameControl,
   planToCommands,
   processingSettingAt,
+  nameSettingAt,
+  busSetting,
+  packageBus,
+  sendSetting,
   DUCKER_FIELDS,
   duckerControl,
   channelInputSlots,
@@ -161,22 +167,15 @@ export interface ParamSource {
    *  source: a read of it keeps the plan's value. Absent on the live device. */
   keeps?(paramId: number, x: number, y: number): boolean;
   /** A setting the control package owns (the input stage, a channel's basic controls and its
-   *  processing), at the address given: read from the
+   *  processing, the sends and the bus controls), at the address given: read from the
    *  unit with the package's `readSetting` where the source reads the unit. Absent where the
    *  source answers raws of its own (a settings file), which `readSettingFrom` then decodes with
    *  the package's codec. */
   setting?(setting: PackageSetting, paramId: number, x: number, y: number): Promise<PackageValue>;
-  /** A mixer channel's name, read from the unit with the package's `readSetting`: its text, or the
-   *  preset the unit names it with. Absent where the source holds names as strings. */
+  /** A mixer channel's name, or a bus's at its first address, read from the unit with the package's
+   *  `readSetting`: its text, or the preset the unit names it with. Absent where the source holds
+   *  names as strings. */
   name?(setting: PackageSetting, paramId: number, y: number): Promise<HeldNameValue>;
-}
-
-/** `raw` of `setting` at its address, decoded with the package's codec; a raw the codec refuses
- *  fails as the package reads one, an invalid response worded as the shell words it. */
-function decodedInput(setting: PackageSetting, raw: number, paramId: number, x: number, y: number): PackageValue {
-  const value = decodeSetting(setting, raw);
-  if (value === undefined) throw new Error(`broker-bad-response: ${paramId}:${x}:${y}`);
-  return value;
 }
 
 /** `setting` at its address from `source`: through the source's own package read where it has
@@ -189,7 +188,7 @@ async function readSettingFrom(
   y: number,
 ): Promise<PackageValue> {
   if (source.setting) return source.setting(setting, paramId, x, y);
-  return decodedInput(setting, await source.get(paramId, x, y), paramId, x, y);
+  return decodedRaw(setting, await source.get(paramId, x, y), paramId, x, y);
 }
 
 /**
@@ -223,6 +222,13 @@ async function readPresetFrom(
   return Number(valueOfText(setting, await source.getStr(paramId, 0, y)));
 }
 
+/** `setting` read through the control package at `paramId`/`y` (`readSettingFrom`), handed on as the
+ *  raw the package sends for its value, so the decode after it keeps the plan's form; a raw the
+ *  package reads as an invalid response fails the read. */
+async function readRawFrom(source: ParamSource, setting: PackageSetting, paramId: number, y: number): Promise<number> {
+  return encodeSetting(setting, await readSettingFrom(source, setting, paramId, 0, y));
+}
+
 // Delegating rather than referencing the imports directly: the binding is resolved
 // per call, so a group that never reads a string never touches vdGetStr — which is
 // what lets a test stub only the accessor its path uses (several control tests mock
@@ -244,7 +250,7 @@ function answering(
     setting: async (setting, paramId, x, y) => {
       const raw = answer(paramId, x, y);
       if (raw === undefined) return readSettingFrom(source, setting, paramId, x, y);
-      return decodedInput(setting, raw, paramId, x, y);
+      return decodedRaw(setting, raw, paramId, x, y);
     },
   };
 }
@@ -392,6 +398,13 @@ export interface ReadbackResult {
    * the plan's copy. Absent when the read took no name.
    */
   heldNames?: ReadonlyMap<string, HeldNameValue>;
+  /**
+   * Nodes whose colour this read could not take because the setting refused the unit's answer — an
+   * index outside the palette (`RefusedReadingError`). A colour is an annotation, so the node is not in
+   * `unreadNodes` for it; a caller that must not go on from such a colour reads it here. Absent when
+   * there was none.
+   */
+  refusedColors?: string[];
   /** The name ordering's tick (`name-clock.ts`) just before this read asked for each name in
    *  `heldNames`, by the same address: what tells a rename the unit announced after the read asked
    *  from one it announced before. Absent when the read took no name. */
@@ -551,7 +564,7 @@ function sentOverlay(
     setting: async (setting, paramId, x, y) => {
       const value = await readSettingFrom(source, setting, paramId, x, y);
       const ours = sent?.(paramId, x, y, encodeSetting(setting, value)) ? mine.get(addrKey(paramId, x, y)) : undefined;
-      return ours === undefined ? value : decodedInput(setting, ours, paramId, x, y);
+      return ours === undefined ? value : decodedRaw(setting, ours, paramId, x, y);
     },
   };
 }
@@ -904,6 +917,7 @@ async function readPass(
   let deviceSampleRate: number | undefined;
   const unsourced: string[] = [];
   const sourceUnread: string[] = [];
+  const refusedColors: string[] = [];
   const heldNames = new Map<string, HeldNameValue>();
   const heldNameTicks = new Map<string, number>();
 
@@ -1072,16 +1086,22 @@ async function readPass(
       if (!sc) continue;
       const from = ref(node.id, "out");
       const to = ref(bus.id, "in");
+      // Through the control package, at the send's L slot: a raw it refuses fails the read, and the
+      // source is a node the read could not take.
+      const read = (id: SendSettingId, paramId: number): Promise<number> =>
+        readRawFrom(source, sendSetting(model, node.id, bus.id, id), paramId, sc.y);
       try {
-        const on = vdToBool(await vdGet(sc.on[0], 0, sc.y));
+        const on = vdToBool(await read("send.on", sc.on[0]!));
         const idx = plan.connections.findIndex((c) => c.from === from && c.to === to);
-        const params: ConnParams = { level: vdToLevel(await vdGet(sc.level[0], 0, sc.y)), on };
-        if (sc.pan.length) params.pan = vdToPan(await vdGet(sc.pan[0], 0, sc.y));
-        params.tap = vdToBool(await vdGet(sc.tap, 0, sc.y)) ? "pre" : "post";
+        const params: ConnParams = { level: vdToLevel(await read("send.level", sc.level[0]!)), on };
+        if (sc.pan.length) params.pan = vdToPan(await read("send.pan", sc.pan[0]!));
+        params.tap = vdToBool(await read("send.tap", sc.tap)) ? "pre" : "post";
         if (idx >= 0) plan.connections[idx].params = { ...plan.connections[idx].params, ...params };
         else plan.connections.push({ from, to, kind: "send", params });
         applied++;
       } catch (e) {
+        attempted.add(node.id);
+        failed.add(node.id);
         errors.push(`${node.label} → ${bus.label}: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
@@ -1097,9 +1117,13 @@ async function readPass(
     const conn = mainSendConn(plan, node.id);
     if (!conn) continue;
     try {
-      conn.params = { ...conn.params, on: vdToBool(await vdGet(PARAMS.TO_ST.id, 0, mix[0])) };
+      const toSt = await readRawFrom(source, busSetting(model, node.id, "bus.stereo-assign"), PARAMS.TO_ST.id, mix[0]);
+      conn.params = { ...conn.params, on: vdToBool(toSt) };
       applied++;
     } catch (e) {
+      // The MIX is a node the read could not take, as for a send.
+      attempted.add(node.id);
+      failed.add(node.id);
       errors.push(`${node.label} → STEREO (TO ST): ${e instanceof Error ? e.message : String(e)}`);
     }
   }
@@ -1128,9 +1152,12 @@ async function readPass(
     const conn = mainSendConn(plan, node.id);
     if (!conn) continue;
     try {
-      const level = vdToLevel(await vdGet(PARAMS.FX_CHANNEL_FADER.id, 0, fxY));
-      const pan = vdToPan(await vdGet(PARAMS.FX_CHANNEL_BAL.id, 0, fxY));
-      const on = vdToBool(await vdGet(FX_STEREO_ASSIGN_ON, 0, fxY));
+      // The FX return's own bus controls, through the control package.
+      const read = (id: BusSettingId, paramId: number): Promise<number> =>
+        readRawFrom(source, busSetting(model, node.id, id), paramId, fxY);
+      const level = vdToLevel(await read("bus.fader", PARAMS.FX_CHANNEL_FADER.id));
+      const pan = vdToPan(await read("bus.balance", PARAMS.FX_CHANNEL_BAL.id));
+      const on = vdToBool(await read("bus.stereo-assign", FX_STEREO_ASSIGN_ON));
       conn.params = { ...conn.params, level, pan, on };
       applied++;
     } catch (e) {
@@ -1150,13 +1177,15 @@ async function readPass(
     if (!bf) continue;
     attempted.add(node.id);
     try {
-      const next: NodeParams = {
-        ...plan.nodeParams[node.id],
-        level: vdToLevel(await vdGet(bf.param, 0, bf.instances[0])),
-      };
+      // Through the control package, at the first instance.
+      const fader = await readRawFrom(source, busSetting(model, node.id, "bus.fader"), bf.param, bf.instances[0]!);
+      const next: NodeParams = { ...plan.nodeParams[node.id], level: vdToLevel(fader) };
       // Master balance (STEREO 583 / MIX 676): same instance layout as the fader.
       const bb = busBalance(node.id);
-      if (bb) next.pan = vdToPan(await vdGet(bb.param, 0, bb.instances[0]));
+      if (bb)
+        next.pan = vdToPan(
+          await readRawFrom(source, busSetting(model, node.id, "bus.balance"), bb.param, bb.instances[0]!),
+        );
       plan.nodeParams[node.id] = next;
       applied++;
     } catch (e) {
@@ -1166,9 +1195,8 @@ async function readPass(
   }
 
   // CH SETTING color (palette index → swatch hex): input channels (20) and the
-  // MIX/STEREO buses (586 / 496). Off clears the override. A channel's colour is read
-  // through the control package, which fails the read on an index outside its palette; a
-  // bus's unknown index clears the override.
+  // MIX/STEREO buses (586 / 496). Off clears the override. Read through the control package
+  // at the first instance, which fails the read on an index outside its palette.
   // Kept out of the body-read provenance (attempted/failed) — a color is an
   // annotation, not a node's settings, so a color read failure must not flag the
   // node's body as unread.
@@ -1179,16 +1207,17 @@ async function readPass(
     if (!cc) continue;
     try {
       const channel = channelOf(node.id);
-      const colorSetting: PackageSetting | null =
-        channel === undefined ? null : { model: model.id, id: "channel.color", target: { channel } };
-      const index = colorSetting
-        ? encodeSetting(colorSetting, await readSettingFrom(source, colorSetting, cc.param, 0, cc.instances[0]))
-        : await vdGet(cc.param, 0, cc.instances[0]);
+      const colorSetting: PackageSetting =
+        channel === undefined
+          ? busSetting(model, node.id, "bus.color")
+          : { model: model.id, id: "channel.color", target: { channel } };
+      const index = await readRawFrom(source, colorSetting, cc.param, cc.instances[0]!);
       const color = colorIndexToPlan(index);
       if (color) plan.nodeColors[node.id] = color;
       else delete plan.nodeColors[node.id];
       applied++;
     } catch (e) {
+      if (e instanceof RefusedReadingError) refusedColors.push(node.id);
       errors.push(`${node.label}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
@@ -1243,12 +1272,12 @@ async function readPass(
         // device right-aligns numbers in the stereo pair labels, so the factory name
         // really is " 5/ 6" and a leading-space strip would write the shortened form
         // back on the next sync. An all-blank name reads as empty and clears the key.
-        // A mixer channel's name is read through the control package where the source reads the unit.
-        const channel = channelOf(node.id);
-        const readAt = (y: number): Promise<HeldNameValue> =>
-          channel !== undefined && source.name
-            ? source.name({ model: model.id, id: "channel.name", target: { channel } }, nc.param, y)
-            : vdGetStr(nc.param, 0, y);
+        // A mixer channel's name, and a bus's at its first address, is read through the control
+        // package where the source reads the unit (`nameSettingAt`).
+        const readAt = (y: number): Promise<HeldNameValue> => {
+          const at = nameSettingAt(model, node.id, y);
+          return at && source.name ? source.name(at.read, nc.param, y) : vdGetStr(nc.param, 0, y);
+        };
         // The plan's name is the first address's. A source that reads the unit (one with `name`)
         // reads every address and keeps each as the unit held it; a settings file names a node once.
         const addresses = source.name ? nc.instances : nc.instances.slice(0, 1);
@@ -1400,14 +1429,17 @@ async function readPass(
     if (!bm) continue;
     attempted.add(node.id);
     try {
-      const on = vdToBool(await vdGet(bm.param, 0, bm.instances[0]));
+      // Through the control package, at the first instance.
+      const read = (id: BusSettingId, paramId: number, y: number): Promise<number> =>
+        readRawFrom(source, busSetting(model, node.id, id), paramId, y);
+      const on = vdToBool(await read("bus.on", bm.param, bm.instances[0]!));
       // BUS Type (VARI/FIXED) is a MIX-only attribute (587, L instance read).
       // MIX buses are identified by the same map the emit side uses, so the two
       // directions cannot drift (mirror of the BUS_TYPE loop in translate.ts).
       const mix = MIX_FADER_INSTANCES[node.id];
-      const busType = mix ? await vdGet(PARAMS.BUS_TYPE.id, 0, mix[0]) : undefined;
+      const busType = mix ? await read("bus.type", PARAMS.BUS_TYPE.id, mix[0]) : undefined;
       // Pan Link (589, MIX only, L instance) — sends' pan follows the source PAN.
-      const panLink = mix ? vdToBool(await vdGet(PARAMS.PAN_LINK.id, 0, mix[0])) : undefined;
+      const panLink = mix ? vdToBool(await read("bus.pan-link", PARAMS.PAN_LINK.id, mix[0])) : undefined;
       const wasLinked = plan.nodeParams[node.id]?.panLink === true;
       plan.nodeParams[node.id] = {
         ...plan.nodeParams[node.id],
@@ -1434,8 +1466,12 @@ async function readPass(
     if (!want(id)) continue;
     attempted.add(id);
     try {
-      const on = vdToBool(await vdGet(PARAMS.MONITOR_ON.id, 0, y));
-      const level = vdToLevel(await vdGet(PARAMS.MONITOR_LEVEL.id, 0, y));
+      // ON and level through the control package; a value it refuses leaves the whole monitor
+      // unread, the later family's values read beside them included.
+      const on = vdToBool(await readRawFrom(source, busSetting(model, id, "bus.on"), PARAMS.MONITOR_ON.id, y));
+      const level = vdToLevel(
+        await readRawFrom(source, busSetting(model, id, "bus.fader"), PARAMS.MONITOR_LEVEL.id, y),
+      );
       const cueInterrupt = vdToBool(await vdGet(PARAMS.MONITOR_CUE_INTERRUPT.id, 0, y));
       const mono = vdToBool(await vdGet(PARAMS.MONITOR_MONO.id, 0, y));
       const phonesLevel = vdToPhonesLevel(await vdGet(PARAMS.PHONES_LEVEL.id, 0, y));
@@ -1723,6 +1759,7 @@ async function readPass(
     deviceSampleRate,
     ...(unsourced.length ? { unsourced } : {}),
     ...(sourceUnread.length ? { sourceUnread } : {}),
+    ...(refusedColors.length ? { refusedColors } : {}),
     ...(heldNames.size ? { heldNames, heldNameTicks } : {}),
   };
 }
@@ -2162,6 +2199,11 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
   const channel = channelOf(node);
   const channelValue = (id: ChannelSettingId): PackageValue | undefined =>
     decodeSetting({ model: plan.modelId, id, target: { channel: channel! } }, raw);
+  // A bus's value, by the package's codec: undefined for a raw it reads as an invalid response, and
+  // for a node it addresses no bus for, either of which leaves the value to the node's read.
+  const busValue = (id: BusSettingId): PackageValue | undefined =>
+    packageBus(node) ? decodeSetting(busSetting({ id: plan.modelId }, node, id), raw) : undefined;
+  const level = (fader: PackageValue): number => (fader === "-inf" ? LEVEL_OFF_DB : Number(fader));
   switch (name) {
     case "CH_FADER": {
       if (channel === undefined) return false;
@@ -2178,14 +2220,20 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
       alignLinkedSendPans(plan, new Set([node]));
       return true;
     }
-    case "FX_CHANNEL_FADER":
-      setMain({ level: vdToLevel(raw) });
+    case "FX_CHANNEL_FADER": {
+      const fader = busValue("bus.fader");
+      if (fader === undefined) return false;
+      setMain({ level: level(fader) });
       return true;
-    case "FX_CHANNEL_BAL":
+    }
+    case "FX_CHANNEL_BAL": {
+      const bal = busValue("bus.balance");
+      if (bal === undefined) return false;
       // A linked MIX's send pans from this source move with it on the unit, unannounced.
-      setMain({ pan: vdToPan(raw) });
+      setMain({ pan: Number(bal) });
       alignLinkedSendPans(plan, new Set([node]));
       return true;
+    }
     case "CH_ON": {
       if (channel === undefined) return false;
       const on = channelValue("channel.on");
@@ -2196,9 +2244,12 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
     case "OUT_MASTER_ON":
     case "STEREO_MASTER_ON":
     case "FX_CHANNEL_ON":
-    case "MONITOR_ON":
-      setNp({ on: vdToBool(raw) });
+    case "MONITOR_ON": {
+      const on = busValue("bus.on");
+      if (on === undefined) return false;
+      setNp({ on: on === true });
       return true;
+    }
     case "HA_GAIN": {
       // A jack's A.Gain, on the MIC/LINE node that owns the address: the instance names the jack.
       const base = MIC_LINE_JACK_BASE[node];
@@ -2212,18 +2263,26 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
     }
     case "OUT_FADER":
     case "STEREO_MASTER_FADER":
-    case "MONITOR_LEVEL":
-      setNp({ level: vdToLevel(raw) });
+    case "MONITOR_LEVEL": {
+      const fader = busValue("bus.fader");
+      if (fader === undefined) return false;
+      setNp({ level: level(fader) });
       return true;
+    }
     case "OUT_MASTER_BAL":
-    case "STEREO_MASTER_BAL":
-      setNp({ pan: vdToPan(raw) });
+    case "STEREO_MASTER_BAL": {
+      const bal = busValue("bus.balance");
+      if (bal === undefined) return false;
+      setNp({ pan: Number(bal) });
       return true;
+    }
     case "PAN_LINK": {
       // Turned on on the unit, it sets the send pans to the sources' pans; turned off, it leaves
       // them there (sendPansToSources).
+      const value = busValue("bus.pan-link");
+      if (value === undefined) return false;
       const was = plan.nodeParams[node]?.panLink === true;
-      const panLink = vdToBool(raw);
+      const panLink = value === true;
       setNp({ panLink });
       if (was !== panLink) sendPansToSources(plan, node);
       return true;
@@ -2231,7 +2290,9 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
     case "STEREO_ASSIGN_ON": {
       // CH/FX → STEREO assign ON → that node's main-path connection's on.
       if (channel === undefined) {
-        setMain({ on: vdToBool(raw) });
+        const assign = busValue("bus.stereo-assign");
+        if (assign === undefined) return false;
+        setMain({ on: assign === true });
         return true;
       }
       const assign = channelValue("channel.stereo-assign");
@@ -2239,9 +2300,13 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
       setMain({ on: assign === true });
       return true;
     }
-    case "TO_ST": // MIX → STEREO "TO ST" switch → the MIX → STEREO connection's on
-      setMain({ on: vdToBool(raw) });
+    case "TO_ST": {
+      // MIX → STEREO "TO ST" switch → the MIX → STEREO connection's on
+      const toSt = busValue("bus.stereo-assign");
+      if (toSt === undefined) return false;
+      setMain({ on: toSt === true });
       return true;
+    }
     case "PHONES_LEVEL":
       setNp({ phonesLevel: vdToPhonesLevel(raw) });
       return true;

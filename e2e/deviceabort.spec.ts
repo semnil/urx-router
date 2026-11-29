@@ -120,6 +120,45 @@ test("a fetch takes a channel whose processing the package cannot read as one it
   await expect(unread("ch1")).toHaveCount(0);
 });
 
+// The sends and the bus controls are read through the control package as well: a send whose ON the
+// unit holds as neither on nor off leaves its source unread, and a MIX's TO ST held that way leaves the
+// MIX unread. With both back on values the unit offers, the same fetch reads them — the half that
+// makes the badges the read's.
+test("a fetch takes a send's source and a MIX whose values the package cannot read as nodes it did not read", async ({
+  page,
+}) => {
+  await stubTauriDevice(page, { confirm: "Ok", values: { [PARAMS.SAMPLE_RATE.id]: 48000 } });
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  const unread = (id: string) => page.locator(`#graph-host g.node[data-id="${id}"] text:text-is("?")`);
+  // CH 2's send into MIX 1, at its L slot (CH 2 is the mono channel at index 1), and MIX 2's TO ST at
+  // its first instance.
+  const ch2SendOn = { id: PARAMS.SEND_ON.id, y: 1 };
+  const mix2ToSt = { id: PARAMS.TO_ST.id, y: 2 };
+  // Both nodes on, so the board shows the unread badge rather than the MUTE tag that outranks it.
+  await setDeviceValue(page, PARAMS.CH_ON.id, 1, 1);
+  await setDeviceValue(page, PARAMS.OUT_MASTER_ON.id, 2, 1);
+
+  await setDeviceValue(page, ch2SendOn.id, ch2SendOn.y, 2);
+  await setDeviceValue(page, mix2ToSt.id, mix2ToSt.y, 2);
+  await page.click("#btn-device"); // the device actions live in a menu
+  await page.click("#btn-fetch");
+  await expect(page.locator("#statusbar")).toContainText("2 nodes not read", { timeout: 20_000 });
+  await expect(unread("ch2")).toHaveCount(1);
+  await expect(unread("bus.mix2")).toHaveCount(1);
+  await expect(unread("ch1")).toHaveCount(0);
+  await expect(unread("bus.mix1")).toHaveCount(0);
+
+  await setDeviceValue(page, ch2SendOn.id, ch2SendOn.y, 1);
+  await setDeviceValue(page, mix2ToSt.id, mix2ToSt.y, 1);
+  await page.click("#btn-device");
+  await page.click("#btn-fetch");
+  await expect(page.locator("#statusbar")).toContainText("Fetched", { timeout: 20_000 });
+  await expect(page.locator("#statusbar")).not.toContainText("not read");
+  await expect(unread("ch2")).toHaveCount(0);
+  await expect(unread("bus.mix2")).toHaveCount(0);
+});
+
 // A switch to the unit's model replaces the plan only once the read into the new plan has
 // landed, so a fetch whose Follow USB read is refused after the switch was taken leaves the
 // plan and its model as they were. The same fetch with the refusal lifted does switch, which

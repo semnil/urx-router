@@ -99,6 +99,7 @@ import { applyDeviceState, applySourceState } from "./readback";
 import type { ParamSource } from "./readback";
 import {
   auditUnverified,
+  MIX_FADER_INSTANCES,
   channelControl,
   cmdAddr,
   effectiveInsertFx,
@@ -753,6 +754,8 @@ export async function captureDeviceState(
   errors: string[];
   sourceUnread: string[];
   unreadNodes: ReadonlySet<string>;
+  /** The nodes whose colour the read refused (`ReadbackResult.refusedColors`). */
+  refusedColors: string[];
 }> {
   const plan = emptyPlan(model.id);
   if (deviceModel !== model.id) {
@@ -763,6 +766,7 @@ export async function captureDeviceState(
       errors: [`connected device is ${deviceModel}, not ${model.id}`],
       sourceUnread: [],
       unreadNodes: new Set(),
+      refusedColors: [],
     };
   }
   const r = await applyDeviceState(model, plan, signal);
@@ -773,6 +777,7 @@ export async function captureDeviceState(
     errors: r.errors,
     sourceUnread: r.sourceUnread ?? [],
     unreadNodes: r.unreadNodes,
+    refusedColors: r.refusedColors ?? [],
   };
 }
 
@@ -975,6 +980,21 @@ export async function runSelfTest(
     // A reading the setting refused is kept here: the pre-sweep read of the same address can
     // answer an ordinary value, and would leave nothing to say the unit gave another.
     for (const line of held.refused) report.errors.push(`capture check ${line}`);
+    // A MIX's colour the unit answered outside the palette, at the capture or at this check: nothing
+    // has been written yet, and a colour no read could take is one the restore cannot be sure of
+    // putting back, so the run does not start.
+    const refusedMixColours = [
+      ...cap.refusedColors.filter((id) => MIX_FADER_INSTANCES[id] !== undefined),
+      ...held.refusedCommands.filter((c) => c.name === "MIX_COLOR").map((c) => formatAddrKey(cmdAddr(c))),
+    ];
+    if (refusedMixColours.length) {
+      report.errors.push(
+        `refusing to sweep: the MIX colour at ${refusedMixColours.join(", ")} was answered outside the palette before anything was written`,
+      );
+      report.phase = "refused";
+      report.refusal = "unreadable";
+      return report;
+    }
     const writeBack = new Map(unrestorable);
     for (const command of [...held.diffs.map((d) => d.command), ...held.unread]) {
       writeBack.set(cmdAddr(command), command);
@@ -1552,7 +1572,7 @@ async function unusedSideCommands(
     getStr: (paramId, x, y) => vdGetStr(paramId, x, y),
     // Every setting the control package owns is the unit's own value, read through the package as
     // every other read of the unit reads it — the strip's COMP/EQ type excepted, which answers the
-    // other type — and so is a mixer channel's name.
+    // other type — and so is a mixer channel's name, and a bus's at its first address.
     setting: async (setting, paramId, x, y) => {
       const value = await deviceRead(setting, paramId, x, y);
       if (setting.id !== "channel.processing-mode") return value;

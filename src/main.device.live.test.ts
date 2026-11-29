@@ -255,7 +255,7 @@ describe("the live session", () => {
     const fader = row(t().inspector.level).querySelector<HTMLInputElement>("input[type=range]")!;
     fader.value = String(Number(fader.value) - 3);
     fader.dispatchEvent(new Event("input", { bubbles: true }));
-    await invoked(shell, "vd_set", sets + 1);
+    await wroteToDevice(shell, sets + 1); // a bus fader: through the control package
 
     const disconnects = shell.count("vd_disconnect");
     live().click();
@@ -285,7 +285,9 @@ describe("the live session", () => {
       tauri: {
         ...table,
         vd_set: (a: Record<string, unknown>) => {
-          if (refuse) throw new Error("write refused");
+          // Refused as the unit refuses one: the write goes through the control package, which
+          // words a refusal as the shell does.
+          if (refuse) throw new Error(`broker-rejected: ${String(a.paramId)}:0:${String(a.y)} response_code 409`);
           return set(a);
         },
       },
@@ -303,9 +305,11 @@ describe("the live session", () => {
     expect(deviceWrites(shell), "nothing goes out while the session starts").toBe(sets);
     release();
 
-    await invoked(shell, "vd_set", sets + 1);
+    await wroteToDevice(shell, sets + 1); // a bus fader: through the control package
     await vi.waitFor(() => expect(errors(shell).length).toBeGreaterThan(0), { timeout: 25_000 });
-    expect(errors(shell)).toContain(t().status.liveError("write refused"));
+    expect(errors(shell)).toEqual([
+      t().status.liveError(t().error.shell.brokerRejected(`${PARAMS.STEREO_MASTER_FADER.id}:0:0 response_code 409`)),
+    ]);
     expect(live().getAttribute("aria-checked")).not.toBe("true");
   });
 

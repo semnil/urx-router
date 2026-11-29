@@ -533,10 +533,10 @@ line, and `plan_tool.py validate` warns about each name it would shorten. Emit a
 name within the bound rather than relying on the cut. Before the cut, a name and a
 note both lose any control character other than tab, newline and carriage return
 (and U+FFFE / U+FFFF): an image export cannot carry one, and the validator names
-each text it would clean. A mixer channel's name goes to the unit without tab,
-newline, carriage return, DEL and the C1 controls as well, and is cut after they
-are dropped; the plan keeps the name as written until a read of the unit brings
-its name back.
+each text it would clean. Every name — a mixer channel's and a bus's alike — goes
+to the unit without tab, newline, carriage return, DEL and the C1 controls as
+well, and is cut after they are dropped; the plan keeps the name as written until
+a read of the unit brings its name back.
 
 The same rewrite drops **trailing** whitespace, after the cut rather than before
 it (so a name cut onto a space does not keep one). A leading space is kept — the

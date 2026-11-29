@@ -1,12 +1,33 @@
 // The reads from the unit through the control package (K35) — the input stage, a channel's basic
-// controls and its processing: `readSetting` over the shell's transport (`package-transport.ts`), its
+// controls and its processing, the sends and the bus controls: `readSetting` over the shell's transport (`package-transport.ts`), its
 // failure worded as `vdGet`'s would be. Only the unit is read this way; the readback's overlays and a
 // settings file answer what they hold, decoded with the package's codec (`decodeSetting`).
 
-import { OperationContext, readSetting } from "@urx/device-control/operations";
+import { OperationContext, operationFailureOf, readSetting } from "@urx/device-control/operations";
 import { packageTransport } from "../package-transport";
 import { writeErrorOf } from "./device-write";
-import { textOfSetting, type PackageSetting, type PackageSettingId, type PackageValue } from "./package-setting";
+import {
+  decodeSetting,
+  textOfSetting,
+  type PackageSetting,
+  type PackageSettingId,
+  type PackageValue,
+} from "./package-setting";
+
+/** A reading the setting at an address refuses: the read reached the unit, and the unit answered with
+ *  a value that setting does not have — a raw the control package reads as an invalid response, or an
+ *  SSMCS internal value outside its set (`ssmcsInternalReadRefusal` in translate.ts). The raw is kept
+ *  where the reader has it. Its message is the reason alone; the command it was read for names the
+ *  setting. */
+export class RefusedReadingError extends RangeError {
+  constructor(
+    readonly value: number | undefined,
+    reason: string,
+  ) {
+    super(reason);
+    this.name = "RefusedReadingError";
+  }
+}
 
 /** `readSetting` for a setting held as data rather than spelled at the call. */
 const readHeldSetting = readSetting as unknown as (
@@ -26,33 +47,46 @@ export async function deviceRead(
   try {
     return (await readHeldSetting(context, setting.id, setting.target)).value;
   } catch (error) {
-    throw writeErrorOf(error, `${paramId}:${x}:${y}`);
+    const failure = writeErrorOf(error, `${paramId}:${x}:${y}`);
+    // The unit's answer, which the setting does not have: a refusal of that reading, not a failed read.
+    throw operationFailureOf(error)?.code === "invalid_response"
+      ? new RefusedReadingError(undefined, failure.message)
+      : failure;
   } finally {
     context.finish();
   }
 }
 
-/** `readSetting` of a channel's name, whose value is its text or a preset's index. */
+/** `raw` of `setting`, read at `paramId`/`x`/`y` without the package, decoded with the package's codec;
+ *  a raw the codec refuses fails as the package reads one, an invalid response worded as the shell
+ *  words it. */
+export function decodedRaw(setting: PackageSetting, raw: number, paramId: number, x: number, y: number): PackageValue {
+  const value = decodeSetting(setting, raw);
+  if (value === undefined) throw new RefusedReadingError(raw, `broker-bad-response: ${paramId}:${x}:${y}`);
+  return value;
+}
+
+/** `readSetting` of a channel's or a bus's name, whose value is its text or a preset's index. */
 const readHeldName = readSetting as unknown as (
   context: OperationContext,
   id: PackageSettingId,
   target: PackageSetting["target"],
 ) => Promise<{ value: { kind: "text"; text: string } | { kind: "preset"; presetIndex: string } }>;
 
-/** A channel's name the unit gives as one of its presets: the preset's index as the package reads it. */
+/** A name the unit gives as one of its presets: the preset's index as the package reads it. */
 export interface PresetName {
   readonly preset: string;
 }
 
-/** A name as the unit holds it: its text exactly, or the preset it names a channel with. */
+/** A name as the unit holds it: its text exactly, or the preset it names the node with. */
 export type HeldNameValue = string | PresetName;
 
 /** Whether two names as the unit holds them are the same: the same text, or the same preset. */
 export const sameHeldName = (a: HeldNameValue, b: HeldNameValue): boolean =>
   typeof a === "string" || typeof b === "string" ? a === b : a.preset === b.preset;
 
-/** Reads a channel's name from the unit through the control package as the unit holds it: its text,
- *  or the preset it names the channel with; `param`/`y` name it in a failure. */
+/** Reads a channel's or a bus's name from the unit through the control package as the unit holds it:
+ *  its text, or the preset it names the node with; `param`/`y` name it in a failure. */
 export async function deviceReadHeldName(setting: PackageSetting, param: number, y: number): Promise<HeldNameValue> {
   const context = new OperationContext(packageTransport(), setting.model);
   try {
@@ -65,16 +99,16 @@ export async function deviceReadHeldName(setting: PackageSetting, param: number,
   }
 }
 
-/** Reads a channel's name from the unit through the control package: its text, or "" where the unit
- *  names the channel with a preset (no name of the plan's own); `param`/`y` name it in a failure. */
+/** Reads a channel's or a bus's name from the unit through the control package: its text, or "" where
+ *  the unit names the node with a preset (no name of the plan's own); `param`/`y` name it in a failure. */
 export async function deviceReadName(setting: PackageSetting, param: number, y: number): Promise<string> {
   const held = await deviceReadHeldName(setting, param, y);
   return typeof held === "string" ? held : "";
 }
 
 /** Reads a string setting from the unit through the control package, as the text the router
- *  compares: a channel's name (`deviceReadName`), or the SSMCS preset as its four digits. */
+ *  compares: a channel's or a bus's name (`deviceReadName`), or the SSMCS preset as its four digits. */
 export async function deviceReadText(setting: PackageSetting, param: number, y: number): Promise<string> {
-  if (setting.id === "channel.name") return deviceReadName(setting, param, y);
+  if (setting.id === "channel.name" || setting.id === "bus.name") return deviceReadName(setting, param, y);
   return textOfSetting(setting, await deviceRead(setting, param, 0, y));
 }
