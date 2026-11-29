@@ -136,9 +136,12 @@ the write confirm names the strip when writing it would move the unit.
   written to the unit exactly (`-15.0` dB) and the unit keeps it — measured. What
   diverges is the SCREEN: the fader has no detent there, so it shows the nearest
   one, and the first touch of that control snaps the value onto the grid. Emit a
-  grid value and the plan, the display and the unit all say the same thing.
+  grid value and the plan, the display and the unit all say the same thing. A
+  channel's own fader (its main path into STEREO) goes out in 0.01 dB steps, a tie
+  between two steps rounding down (`0.005` goes out as `0`, `-0.005` as `-0.01`).
 - `pan` — `-63` (hard left) … `0` (center) … `+63` (hard right). Sends default to
-  center.
+  center. A channel's own pan goes out in whole steps, a tie rounding down (`0.5`
+  goes out as `0`, `-0.5` as `-1`).
 - `tap` — `"pre"` or `"post"` (default post). Only MIX/FX sends carry a tap. Note:
   CH→FX taps are read-only on the device (the app shows the field but cannot write
   PRE there); CH→MIX and FX→MIX taps are writable.
