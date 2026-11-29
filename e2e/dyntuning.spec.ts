@@ -4,6 +4,7 @@ import { panelHeight, pickBand, pickPlot, screenBox, steadySliderTracks } from "
 import { chooseOption } from "./choose-option";
 import { insertFxSection, openInsertFxSection } from "./insert-fx-section";
 import { answerTimingOf, installAnswerQueue, installPackageCalls } from "./tauri-stub";
+import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "../src/core/control/processing-factory.test-util";
 
 // Channel tuning screens (GATE / COMP / EQ). The meter half needs a live session,
 // which is desktop-only, so this spec stubs the Tauri IPC bridge before boot — and
@@ -114,10 +115,15 @@ const openFromInspector = async (page: Page, id: string, kind: keyof typeof SECT
   await expect(screenBox(page)).toBeVisible();
 };
 
+/** What the stub answers at an address nothing wrote where the control package refuses 0, and at
+ *  a string nothing wrote: the factory raws, and the SSMCS preset's factory text. */
+const FACTORY = { factory: PROCESSING_FACTORY_RAW, factoryText: PROCESSING_FACTORY_TEXT };
+type Factory = { factory: Record<number, number>; factoryText: Record<number, string> };
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(installAnswerQueue);
   await page.addInitScript(installPackageCalls);
-  await page.addInitScript(() => {
+  await page.addInitScript(({ factory, factoryText }: Factory) => {
     localStorage.setItem("urx-lang", "en");
     localStorage.setItem("urx-theme", "dark");
     localStorage.setItem("urx-model", "URX44V");
@@ -151,7 +157,8 @@ test.beforeEach(async ({ page }) => {
       paramChannel: null,
       meterAddrs: [],
       linkChannel: null,
-      // `vd_get` answers 0 for an address nobody seeded, and 0 is a real value for an
+      // `vd_get` answers 0 for an address nobody seeded — the factory raw where the control package
+      // refuses 0 there (`FACTORY`) — and 0 is a real value for an
       // enum: CH 1's Rec Point (137:0:0) would read as PRE GATE, which the readback
       // then puts in the plan. The DUCKER key lane reads the tap that names, so a case
       // about its address would be measuring the stub. Seed the factory value (4 =
@@ -234,9 +241,11 @@ test.beforeEach(async ({ page }) => {
             // readback undo the state the test just set (1-knob back off, and its
             // level row out from under the pointer).
             state.gets++;
-            return Promise.resolve(state.mem[`${args.paramId}:${args.x}:${args.y}`] ?? 0);
+            return Promise.resolve(
+              state.mem[`${args.paramId}:${args.x}:${args.y}`] ?? factory[Number(args.paramId)] ?? 0,
+            );
           case "vd_get_str":
-            return Promise.resolve("");
+            return Promise.resolve(factoryText[Number(args?.paramId)] ?? "");
           case "vd_set":
             state.mem[`${args.paramId}:${args.x}:${args.y}`] = args.value as number;
             state.sets.push({ id: args.paramId as number, value: args.value as number });
@@ -272,7 +281,7 @@ test.beforeEach(async ({ page }) => {
     const answer = internals.invoke;
     internals.invoke = (cmd, args) => window.__urxAnswerLater(cmd, answer(cmd, args));
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = internals;
-  });
+  }, FACTORY);
   await page.goto("/");
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
 });

@@ -231,13 +231,6 @@ export function sweetSpotDataToStr(index: number): string {
   const n = Math.min(SWEET_SPOT_DATA_MAX, Math.max(1, raw));
   return String(n).padStart(4, "0");
 }
-/** Device Sweet Spot Data string ("0001" …) → preset index (1 … 34). A blank or
- *  unparseable value falls back to 1 ("01 Basic", the factory default). */
-export function strToSweetSpotData(value: string): number {
-  const n = parseInt(value, 10);
-  if (!Number.isFinite(n) || n < 1) return 1;
-  return Math.min(SWEET_SPOT_DATA_MAX, n);
-}
 
 /** SSMCS Comp Drive raw → display (0.00 … 10.00). */
 export function ssmcsCompDrive(raw: number): number {

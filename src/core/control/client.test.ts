@@ -63,14 +63,12 @@ import {
 } from "./translate";
 import { defaultPlan } from "../../models/initial-state";
 import { FX_EFFECT_TYPE_DEFAULT, fxParams } from "./fx-effect";
-import { NODE_NAME_MAX_CHARS, PARAMS, PORT_REF_PARAM_IDS as PORT_REF_PARAMS, REC_POINT_DEFAULT } from "./params";
+import { NODE_NAME_MAX_CHARS, PARAMS } from "./params";
+import { unwrittenRaw } from "./device-io.test-util";
 
-/** What the fake unit answers at an address nothing wrote: a port ref's none, a stereo channel's
- *  Rec Point at PRE FADER (the unit has only PRE EQ and PRE FADER there), and 0 elsewhere. */
-const unwrittenRaw = (id: number): number =>
-  PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : id === PARAMS.REC_POINT_STEREO.id ? REC_POINT_DEFAULT : 0;
+// What the fake unit answers at an address nothing wrote: the shared answer of every fake
+// (device-io.test-util.ts).
 import type { ParamSpec } from "./params";
-import { PORT_REF_NONE } from "./vd";
 import { writeSettle } from "./settle";
 import { deviceReadHeldName, type HeldNameValue } from "./device-read";
 
@@ -204,6 +202,35 @@ describe("diffPlan", () => {
     const { diffs, errors } = await diffPlan(model, plan);
     expect(errors).toEqual([]);
     expect(diffs).toEqual([]);
+  });
+
+  // A unit holding a ducker level between whole dB holds what a plan read off it says, though the
+  // package would send that value on its whole-dB step: no difference, until the plan is edited.
+  it("takes a value the unit holds between the package's steps as the plan's own", async () => {
+    const ducker = model.nodes.find((n) => n.kind === "ducker")!;
+    const plan = basePlan();
+    const withThreshold = (db: number): Plan => {
+      const p = structuredClone(plan);
+      p.nodeParams[ducker.id] = {
+        ...p.nodeParams[ducker.id],
+        ducker: { ...p.nodeParams[ducker.id]?.ducker, threshold: db },
+      };
+      return p;
+    };
+    const read = withThreshold(-40.5);
+    const cmd = planToCommands(model, read).find((c) => c.name === "DUCKER_THRESHOLD" && c.node === ducker.id)!;
+    expect([cmd.vdValue, cmd.exact], "the premise: the package sends it on its step").toEqual([-4100, -4050]);
+    const table = deviceTableFor(read);
+    table.set(`${cmd.paramId}:${cmd.x}:${cmd.y}`, -4050);
+    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(`${id}:${x}:${y}`) ?? 0));
+    expect((await diffPlan(model, read)).diffs).toEqual([]);
+    expect((await comparePlan(planToCommands(model, read))).entries.every((e) => e.match)).toBe(true);
+    const edited = (await diffPlan(model, withThreshold(-41))).diffs.map((d) => [
+      d.command.name,
+      d.command.vdValue,
+      d.current,
+    ]);
+    expect(edited).toEqual([["DUCKER_THRESHOLD", -4100, -4050]]);
   });
 
   it("reports only the commands whose device value differs", async () => {

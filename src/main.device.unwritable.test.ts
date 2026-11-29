@@ -42,6 +42,7 @@ import {
   undoEdit,
   quiet,
   deviceWrites,
+  deviceWriteLog,
 } from "./main.device.test-util";
 
 // A raw the unit holds and this app cannot write. The load path repairs a document, so the way
@@ -847,10 +848,9 @@ describe("a value the unit holds and the app cannot write", () => {
 // the unit's panel does offer: the plan keeps it as read, and the write leaves it out.
 describe("an HPF frequency the unit holds outside what the control link writes", () => {
   const HPF_CH1 = `${PARAMS.HPF_FREQ.id}/0/0`;
+  // Whichever way a write went: the HPF frequency goes through the control package.
   const hpfWrites = (shell: TauriShell): number[] =>
-    shell.invokes.flatMap((cmd, i) =>
-      cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.HPF_FREQ.id ? [shell.args[i]!.value as number] : [],
-    );
+    deviceWriteLog(shell).flatMap((w) => (w.paramId === PARAMS.HPF_FREQ.id ? [w.value] : []));
   const shownHpf = (): string => {
     pressNode("ch1");
     return paramRow(t().inspector.hpfFreq).querySelector(".param-val")?.textContent ?? "";

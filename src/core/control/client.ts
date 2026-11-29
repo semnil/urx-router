@@ -5,8 +5,8 @@
 
 import type { DeviceModel } from "../../models/types";
 import { channelNameForUnit, normalizeNodeName, type Plan } from "../plan";
-import { refusedBeforeSending, vdGet, vdGetStr, vdSet, vdSetStr } from "../platform";
-import { deviceRead, deviceReadHeldName, deviceReadName, sameHeldName, type HeldNameValue } from "./device-read";
+import { refusedBeforeSending, vdGet, vdGetStr, vdSet } from "../platform";
+import { deviceRead, deviceReadHeldName, deviceReadText, sameHeldName, type HeldNameValue } from "./device-read";
 import { deviceWrite, deviceWriteName } from "./device-write";
 import { channelOf } from "./input-targets";
 import { encodeSetting, type PackageSetting } from "./package-setting";
@@ -18,8 +18,10 @@ import {
   nameControl,
   planToCommands,
   planToNameWrites,
+  SSMCS_INTERNAL_SETTINGS,
   ssmcsInternalReadRefusal,
   unverifiedGuessNote,
+  heldAsAsked,
 } from "./translate";
 import type { EmitOptions, NameWrite, VdCommand, WriteScope } from "./translate";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
@@ -205,6 +207,9 @@ export interface DiffOptions {
    *  A read that FAILS leaves the address as it was. Its last successful read still says
    *  where the device is, and a link that cannot answer now is not a device that moved. */
   matched?: Set<number>;
+  /** Kept with `matched`: where the plan's value has two forms (`VdCommand.exact`), the one the
+   *  read found the unit holding (`ConfirmLedger.held`). */
+  held?: Map<number, number>;
 }
 
 /** A reading the setting at an address refuses (`ssmcsInternalReadRefusal`): the read reached
@@ -228,7 +233,10 @@ export class RefusedReadingError extends RangeError {
  * package owns (the input stage) is read through it and answered as the raw value it stands for.
  */
 export async function readAddressOf(command: VdCommand): Promise<number> {
-  if (command.setting)
+  // An SSMCS internal value is read as the unit's raw, so that one outside its set is refused with
+  // the value the unit answered, which a read through the package words as an invalid response
+  // alone; inside its set the raw is the value, as the package's codec has it.
+  if (command.setting && !isSsmcsInternal(command.name))
     return encodeSetting(command.setting, await deviceRead(command.setting, command.paramId, command.x, command.y));
   const value = await vdGet(command.paramId, command.x, command.y);
   const refusal = ssmcsInternalReadRefusal(command.name, value);
@@ -236,8 +244,11 @@ export async function readAddressOf(command: VdCommand): Promise<number> {
   return value;
 }
 
+/** Whether `name` is one of the SSMCS internal settings. */
+const isSsmcsInternal = (name: string): boolean => SSMCS_INTERNAL_SETTINGS.some((s) => s.name === name);
+
 export async function diffPlan(model: DeviceModel, plan: Plan, opts: DiffOptions = {}): Promise<DiffResult> {
-  const { signal, stopOnError = false, scope = "all", emit = {}, exclude, matched } = opts;
+  const { signal, stopOnError = false, scope = "all", emit = {}, exclude, matched, held } = opts;
   const diffs: CommandDiff[] = [];
   const errors: string[] = [];
   const causes: string[] = [];
@@ -248,10 +259,14 @@ export async function diffPlan(model: DeviceModel, plan: Plan, opts: DiffOptions
     signal?.throwIfAborted();
     try {
       const current = await readAddressOf(command);
-      if (current !== command.vdValue) {
+      if (!heldAsAsked(command, current)) {
         diffs.push({ command, current });
         matched?.delete(cmdAddr(command));
-      } else matched?.add(cmdAddr(command));
+        held?.delete(cmdAddr(command));
+      } else {
+        matched?.add(cmdAddr(command));
+        if (command.exact !== undefined) held?.set(cmdAddr(command), current);
+      }
     } catch (e) {
       const cause = e instanceof Error ? e.message : String(e);
       const line = `${command.name}${unverifiedGuessNote(model, command.paramId, command.y)}: ${cause}`;
@@ -429,9 +444,12 @@ export interface ConfirmLedger {
   /** Addresses the loop's most recent successful read of each found the device holding the
    *  plan's value, minus every address a write has LANDED on since. */
   matched: Set<number>;
+  /** Of those, the ones where the plan's value has two forms (`VdCommand.exact`): what the read
+   *  found the unit holding, which one of the two only the read can say. */
+  held: Map<number, number>;
 }
 
-export const newConfirmLedger = (): ConfirmLedger => ({ acked: new Set(), matched: new Set() });
+export const newConfirmLedger = (): ConfirmLedger => ({ acked: new Set(), matched: new Set(), held: new Map() });
 
 // Params whose write makes the device move OTHER values (ParamSpec.sideEffect). Which ones is
 // not enumerated for a converge head — settling them by re-reading is what this loop is for —
@@ -591,7 +609,7 @@ export async function diffHeldNames(
 /** The name `write` is compared with: a channel's through the control package, any other's as the
  *  string the unit holds. */
 const readName = (write: NameWrite): Promise<string> =>
-  write.setting ? deviceReadName(write.setting, write.param, write.y) : vdGetStr(write.param, 0, write.y);
+  write.setting ? deviceReadText(write.setting, write.param, write.y) : vdGetStr(write.param, 0, write.y);
 
 /**
  * Send CH SETTING name writes (string params, via the string IPC). Separate from
@@ -661,7 +679,7 @@ export async function sendPresetsFirst(
     // Before the write: only a notify after it can be this write's announcement.
     const mark = writeSettle.mark();
     try {
-      await vdSetStr(write.param, 0, write.y, write.value);
+      await deviceWriteName(write, write.value);
       outcomes.push({ write, ok: true });
       boundaryMarks.set(addrKey(write.param, 0, write.y), mark);
     } catch (e) {
@@ -962,7 +980,7 @@ export async function sendConverging(
         timeoutMs: settleMs,
         signal,
       });
-    const seed = await diffPlan(model, plan, { signal, scope, emit, stopOnError, exclude, matched });
+    const seed = await diffPlan(model, plan, { signal, scope, emit, stopOnError, exclude, matched, held: ledger.held });
     readErrors.push(...seed.errors);
     readCauses.push(...seed.causes);
     unread.push(...seed.unread);
@@ -995,8 +1013,13 @@ export async function sendConverging(
         // side-effect head resets addresses the catalogue does not enumerate, so it takes every
         // address out rather than its own.
         if (o.result === "refused" || o.unsent) return void onSent?.(o);
-        if (SIDE_EFFECT_PARAMS.has(o.command.name)) matched.clear();
-        else matched.delete(addr);
+        if (SIDE_EFFECT_PARAMS.has(o.command.name)) {
+          matched.clear();
+          ledger.held.clear();
+        } else {
+          matched.delete(addr);
+          ledger.held.delete(addr);
+        }
         onSent?.(o);
       },
       onSending,
@@ -1028,7 +1051,7 @@ export async function sendConverging(
     // diff's own notifies would return while the rest of the group was still inside
     // its own window.
     if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
-    const next = await diffPlan(model, plan, { signal, scope, emit, stopOnError, exclude, matched });
+    const next = await diffPlan(model, plan, { signal, scope, emit, stopOnError, exclude, matched, held: ledger.held });
     readErrors.push(...next.errors);
     readCauses.push(...next.causes);
     unread.push(...next.unread);
@@ -1147,7 +1170,7 @@ export async function comparePlan(
     signal?.throwIfAborted();
     try {
       const device = await readAddressOf(command);
-      entries.push({ command, device, match: device === command.vdValue });
+      entries.push({ command, device, match: heldAsAsked(command, device) });
     } catch (e) {
       const note = model ? unverifiedGuessNote(model, command.paramId, command.y) : "";
       errors.push(`${command.name}${note}: ${e instanceof Error ? e.message : String(e)}`);

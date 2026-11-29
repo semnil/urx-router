@@ -1083,6 +1083,9 @@ export const en = {
     selfTestRefusedInputGain: tr(
       "Self-test did not start — an input gain on the unit is between whole dB, and the app writes a gain in whole dB, so the run could not restore it. Set it to a whole dB first. The device was not touched.",
     ),
+    selfTestRefusedProcessing: tr(
+      "Self-test did not start — a channel's processing setting on the unit is between the steps the app writes it on, so the run could not restore it. Set it to one of those steps on the unit first. The device was not touched.",
+    ),
     selfTestModelMismatch: (device: string, model: string): string =>
       `Self-test did not start — the connected device is ${device}, not ${model}. The device was not touched.`,
     selfTestCancelled: tr("Self-test canceled — device left silent; fetch again to restore your state"),

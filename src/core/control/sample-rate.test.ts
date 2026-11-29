@@ -27,6 +27,8 @@ import { planToCommands } from "./translate";
 import { applyDeviceState } from "./readback";
 import { perturbedPlan } from "./selftest";
 import { rateAction } from "./client";
+import { unwrittenText } from "./device-io.test-util";
+import { PROCESSING_FACTORY_RAW } from "./processing-factory.test-util";
 
 const model = getModel("URX44V");
 const SAMPLE_RATE_ID = PARAMS.SAMPLE_RATE.id;
@@ -39,12 +41,12 @@ const unset = (paramId: number): number =>
       ? 0x80000101
       : paramId === PARAMS.REC_POINT_STEREO.id
         ? REC_POINT_DEFAULT
-        : 0;
+        : (PROCESSING_FACTORY_RAW[paramId] ?? 0);
 
 beforeEach(() => {
   vi.mocked(vdGet).mockReset();
   vi.mocked(vdGetStr).mockReset();
-  vi.mocked(vdGetStr).mockResolvedValue("");
+  vi.mocked(vdGetStr).mockImplementation((id) => Promise.resolve(unwrittenText(id)));
 });
 
 describe("sample rate — translate", () => {
@@ -122,7 +124,9 @@ describe("sample rate — readback round-trip", () => {
   it("recovers a non-default device rate onto plan.sampleRate", async () => {
     // The all-default round-trip in readback.test only exercises 48 kHz; pin that
     // a non-default rate survives emit → device table → readback.
-    vi.mocked(vdGet).mockImplementation((paramId: number) => Promise.resolve(paramId === SAMPLE_RATE_ID ? 96000 : 0));
+    vi.mocked(vdGet).mockImplementation((paramId: number) =>
+      Promise.resolve(paramId === SAMPLE_RATE_ID ? 96000 : unset(paramId)),
+    );
     const target = emptyPlan("URX44V");
     await applyDeviceState(model, target);
     expect(target.sampleRate).toBe(96000);

@@ -445,14 +445,16 @@ carries a one-line map of the same directories and points here.
       start, takes its notifies through the follow `intercept`, and writes it from `switchSide`
     - `device-write.ts` the one funnel every parameter write goes through (`sendCommands`, Live sync's
       flush): a command the control package owns (`VdCommand.setting`: the input stage and the basic
-      channel controls, "The basic channel controls: through the control package") is written with
+      channel controls and a channel's processing, "The basic channel controls: through the control
+      package" and "A channel's processing: through the control package") is written with
       the package's `writeSetting` over the shell's transport after the page's own holds, its failure
       worded and marked as `vdSet`'s; every other goes out as `vdSet`. The self-test's write-back
-      goes through it too, and a channel's name goes through `deviceWriteName` beside it (every other
-      name and preset as `vdSetStr`). `device-read.ts` is the read beside it: the readback, and the
-      converge's reading of a command's address (`readAddressOf`), read a package setting from the unit
-      with the package's `readSetting` (a channel's name with `deviceReadName`), its failure worded as
-      `vdGet`'s, while the readback's overlays and a settings file answer what they hold.
+      goes through it too, and a channel's name and the SSMCS Sweet Spot preset go through
+      `deviceWriteName` beside it (every other name as `vdSetStr`). `device-read.ts` is the read beside
+      it: the readback, and the converge's reading of a command's address (`readAddressOf`), read a
+      package setting from the unit with the package's `readSetting` (a channel's name and the preset as
+      text with `deviceReadText`), its failure worded as `vdGet`'s, while the readback's overlays and a
+      settings file answer what they hold.
       `package-setting.ts` is the setting a command carries and the package's codec for the raw value
       kept beside it, which a settings file's raw reading is decoded with: the package's own decoder, and
       an encoder from the setting's rule checked against it
@@ -1293,6 +1295,39 @@ controls"), as the input stage is:
   or a read brings in its place, ends it. A name the unit holds in another form is the
   unit's until then: a bus's two sides apart, a control character, a name longer than eight characters. A rename the
   unit announces after a read asked for that name is kept over the read's answer, and one announced before it is not.
+
+### A channel's processing: through the control package
+
+A channel's processing — the HPF, the GATE, the COMP, the input EQ and its 1-knob, the SSMCS strip with its Sweet
+Spot preset, and a stereo channel's ducker — is written and read through the control package as well (K35
+"Channel processing"):
+
+- **Write.** The router still chooses what goes out and in what order: the bank the channel's COMP/EQ type
+  selects, the values the unit drives and the app leaves out, the heads a converge sends first. Each of those
+  commands then carries its package setting (`processingSetting` in `translate.ts`) — an input EQ band's by the
+  band its address belongs to, the ducker's at the stereo channel it hangs under — and its value is read by the
+  package's codec and encoded back: the router's own value where it is on the package's steps, and the package's
+  step where it is not, a tie rounding down (a ducker's Threshold and Range go out in whole dB, where the router
+  used to send hundredths). The Sweet Spot preset goes out as the preset it names (`NameWrite.setting`).
+- **Read.** Each address of the family is read as the package's setting (`processingSettingAt` in
+  `translate.ts`, `processingSource` in `readback.ts`) and handed on as the value the package sends for it, so the
+  plan keeps its own form. A value the package reads as an invalid response — a switch that is neither on nor off,
+  a choice off the channel's menu, a value outside the setting's range, a preset the unit does not have — fails the
+  read, and the channel, or the ducker, is one the read could not take. The SSMCS compressor's internal Threshold
+  and Makeup keep their own read (`readSsmcsInternal`), which refuses a value outside their range the same way. The
+  self-test's read of the side of a strip the unit is not using answers the other COMP/EQ type on the package's
+  read as well.
+- **A value the unit holds between the package's steps** — a ducker level an older release wrote in hundredths of
+  a dB, an input gain between whole dB — is the plan's own value in a plan read off that unit, which the package
+  would send on its step. The command carries the value exactly beside the one it sends (`VdCommand.exact`), and
+  Live sync, Write to device and Compare with device take the unit as holding what the plan asks when it holds
+  either (`heldAsAsked` in `translate.ts`; Live sync records the unit's value exactly, `heldRawOf`, and after a
+  converge what its reads found there, `ConfirmLedger.held`): left as it
+  is, nothing goes out there; edited, the step the operator chose goes out, the step the package rounds the
+  unit's value to included.
+- **Self-test.** A unit holding a processing value between the package's steps makes the run decline before its
+  first write (`refusal: "processingUnwritable"`), as an input gain between whole dB does: the restore would put
+  back the package's step and leave the unit changed.
 
 ## Localization (i18n)
 
@@ -3715,9 +3750,13 @@ listed here so they are not proposed as gaps:
    write carries no command for a stop the control link refuses, and the linked block has the unit copy a
    pair's primary onto its secondary, so a pass could move it and nothing could write it back. **So does a
    unit holding an input gain between whole dB that the run writes** (`refusal: "inputGainUnwritable"`): the
-   control package writes a gain in whole dB, so the restore would round it. A gain the captured plan writes
-   back carries that whole-dB value, which the pre-sweep diff finds different from the unit's, so every such
-   gain is bound for the write-back and checked there at the value read before the sweep.
+   control package writes a gain in whole dB, so the restore would round it. The captured plan is a read of
+   the unit, so a gain it would send on another step than it holds (`VdCommand.exact`) is one the unit holds
+   between whole dB — the diff before the sweep takes the unit as holding it ("A channel's processing: through the
+   control package") — and a gain only the
+   write-back writes is checked at the value read before the sweep. **So does a unit holding a channel
+   processing value between the steps the control package writes it on** (`refusal: "processingUnwritable"`),
+   checked the same way.
    When an address bound for that write-back is a `sideEffect` param — an insert-FX selector, Signal Type, a
    COMP/EQ order, an EQ 1-knob switch — on a node the capture could not read, writing it after the restore
    would refill or reset values that nothing then compares, so the run declines before the sweep, writes

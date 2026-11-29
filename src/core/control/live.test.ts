@@ -34,6 +34,7 @@ import { DeviceFollow } from "./follow";
 import { COMP_EQ_SSMCS, PARAMS, silentKey } from "./params";
 import { addrKey, cmdAddr, nameControl, planToCommands } from "./translate";
 import { nameTick } from "./name-clock";
+import { unwrittenRaw, unwrittenText } from "./device-io.test-util";
 import type { SharedOwners } from "./translate";
 import { CONVERGE_DEFER_MAX_MS, DEBOUNCE_MS, LiveSync } from "./live";
 import { MBC_ONE_KNOB, insertFxParamKey } from "./insert-fx-effect";
@@ -85,12 +86,145 @@ beforeEach(() => {
   // the file and a case asserting the whole call list saw earlier cases' name writes.
   vi.mocked(vdSetStr).mockReset().mockResolvedValue(undefined);
   vi.mocked(vdGet).mockReset().mockResolvedValue(0);
-  vi.mocked(vdGetStr).mockReset().mockResolvedValue("");
+  vi.mocked(vdGetStr)
+    .mockReset()
+    .mockImplementation((id) => Promise.resolve(unwrittenText(id)));
   vi.useFakeTimers();
 });
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+// A unit can hold a value between the steps the control package writes it on — a ducker level an
+// older release wrote in hundredths of a dB, an A.Gain between whole dB. A plan read off it holds
+// that value, which the package would send on its step: left as it is, nothing goes out; edited,
+// the step the operator chose goes out once, also when it is the step the package rounds the unit's
+// value to. Whichever read last captured the unit — the session's start, a whole resync, or one of
+// the node.
+describe("LiveSync on a unit holding a value between the package's steps", () => {
+  const ducker = model.nodes.find((n) => n.kind === "ducker")!;
+  const captures = ["the start", "a whole resync", "a resync of the node"] as const;
+  type Capture = (typeof captures)[number];
+  const capture = (live: LiveSync, view: Plan, how: Capture, node: string): void => {
+    if (how === "the start") return live.begin(view);
+    live.begin();
+    live.resync(view, undefined, how === "a resync of the node" ? new Set([node]) : undefined);
+  };
+  const writesTo = (name: string, node: string, plan: Plan): number[] => {
+    const c = planToCommands(model, plan).find((x) => x.name === name && x.node === node)!;
+    return vi
+      .mocked(vdSet)
+      .mock.calls.filter(([id, x, y]) => id === c.paramId && x === c.x && y === c.y)
+      .map((w) => w[3]);
+  };
+
+  for (const [key, name] of [
+    ["threshold", "DUCKER_THRESHOLD"],
+    ["range", "DUCKER_RANGE"],
+  ] as const) {
+    for (const how of captures) {
+      it.each([
+        [-40.5, -41, [-4100]],
+        [-40.49, -40, [-4000]],
+        [-40.5, -39, [-3900]],
+        [-41, -41, []],
+        [-40.5, -40.5, []],
+      ])(`${key} read at %d and set to %d from ${how} sends %j`, async (held, set, sent) => {
+        const plan = basePlan();
+        const at = (v: number): void => {
+          plan.nodeParams[ducker.id] = {
+            ...plan.nodeParams[ducker.id],
+            ducker: { ...plan.nodeParams[ducker.id]?.ducker, [key]: v },
+          };
+        };
+        at(held);
+        const live = liveFor(plan);
+        capture(live, structuredClone(plan), how, ducker.id);
+        at(set);
+        // And an edit elsewhere, so the flush runs whether or not the ducker's own value moved.
+        setCh1Fader(plan, -12);
+        live.schedule();
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+        expect(writesTo(name, ducker.id, plan)).toEqual(sent);
+        expect(writesTo("CH_FADER", "ch1", plan), "the premise: the flush ran").toHaveLength(1);
+        live.end();
+      });
+    }
+  }
+
+  // After a converge, as after a read: the converge's reads say which of the two forms the unit
+  // holds, which the copy it sent from does not. A unit that already holds the step chosen next
+  // takes no write; one still holding the plan's value between the steps takes the step.
+  for (const [key, name] of [
+    ["threshold", "DUCKER_THRESHOLD"],
+    ["range", "DUCKER_RANGE"],
+  ] as const) {
+    it.each([
+      [-40.5, [-4100]],
+      [-39, []],
+      [-41, []],
+    ])(
+      `${key} held at -40.5 in the plan and %d on the unit, set to -41 after a converge, sends %j`,
+      async (start, sent) => {
+        const plan = basePlan();
+        const at = (v: number): void => {
+          plan.nodeParams[ducker.id] = {
+            ...plan.nodeParams[ducker.id],
+            ducker: { ...plan.nodeParams[ducker.id]?.ducker, [key]: v },
+          };
+        };
+        at(-40.5);
+        const cmd = planToCommands(model, plan).find((c) => c.name === name && c.node === ducker.id)!;
+        // A unit that keeps what it is sent, holding the plan but at `start` on the ducker.
+        const addr = (id: number, x: number, y: number): string => `${id}:${x}:${y}`;
+        const table = new Map(planToCommands(model, plan).map((c) => [addr(c.paramId, c.x, c.y), c.vdValue]));
+        table.set(addr(cmd.paramId, cmd.x, cmd.y), Math.round(start * 100));
+        vi.mocked(vdSet).mockImplementation((id, x, y, v) => (table.set(addr(id, x, y), v), Promise.resolve()));
+        vi.mocked(vdGet).mockImplementation((id, x, y) =>
+          Promise.resolve(table.get(addr(id, x, y)) ?? unwrittenRaw(id)),
+        );
+        const live = liveFor(plan);
+        live.begin();
+        setCh1CompEqType(plan, 1);
+        live.schedule();
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+        await vi.advanceTimersByTimeAsync(CONVERGE_TO_CAP_MS);
+        vi.mocked(vdSet).mockClear();
+        at(-41);
+        live.schedule();
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+        const writes = vi
+          .mocked(vdSet)
+          .mock.calls.filter(([id, x, y]) => id === cmd.paramId && x === cmd.x && y === cmd.y);
+        expect(writes.map((w) => w[3])).toEqual(sent);
+        expect(table.get(addr(cmd.paramId, cmd.x, cmd.y))).toBe(-4100);
+        live.end();
+      },
+    );
+  }
+
+  it("sends an A.Gain the unit holds between whole dB only once it is edited", async () => {
+    const plan = basePlan();
+    setExclusiveConnection(plan, "in.micline_1_2:out", "ch1:in", "source");
+    plan.nodeParams["in.micline_1_2"] = { gainL: 12.5 };
+    const live = liveFor(plan);
+    live.begin(structuredClone(plan));
+    setCh1Fader(plan, -12);
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    const gains = (): number[] =>
+      vi
+        .mocked(vdSet)
+        .mock.calls.filter(([id]) => id === PARAMS.HA_GAIN.id)
+        .map((w) => w[3]);
+    expect(gains(), "left as the unit holds it").toEqual([]);
+    plan.nodeParams["in.micline_1_2"] = { gainL: 12 };
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(gains(), "the step it was set to").toEqual([1200]);
+    live.end();
+  });
 });
 
 // Clip Safe OFF landing together with an A.Gain write puts that A.Gain back, so a flush
@@ -344,7 +478,7 @@ describe("LiveSync sideEffect converge", () => {
         edited = true;
         plan.nodeParams["bus.fx2"] = { fxEffect: { type: 768 } };
       }
-      return Promise.resolve(table.get(key(id, x, y)) ?? 0);
+      return Promise.resolve(table.get(key(id, x, y)) ?? unwrittenRaw(id));
     });
     const seen: Array<{ addrs: ReadonlySet<number>; sent: Plan }> = [];
     const live = new LiveSync({
@@ -796,7 +930,7 @@ describe("LiveSync sideEffect converge", () => {
     plan.nodeParams.ch1 = { on: true };
     const table = new Map<string, number>();
     const key = (id: number, x: number, y: number): string => `${id}:${x}:${y}`;
-    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? 0));
+    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? unwrittenRaw(id)));
     // One address the device accepts and does not keep, so a second round happens, and then
     // refuses — which is what stops the loop before it can re-read.
     const stuck = planToCommands(model, plan).find((c) => c.name === "CH_ON")!;
@@ -866,7 +1000,7 @@ describe("LiveSync sideEffect converge", () => {
       table.set(key(id, x, y), v);
       return Promise.resolve();
     });
-    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? 0));
+    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? unwrittenRaw(id)));
     const live = liveFor(plan);
     live.begin();
     setCh1CompEqType(plan, 1);
@@ -2623,10 +2757,10 @@ describe("LiveSync sideEffect refetch", () => {
         await gate("str", id, x, y);
       });
       vi.mocked(vdGet).mockImplementation(
-        async (id: number, x: number, y: number) => numbers.get(addrKey(id, x, y)) ?? 0,
+        async (id: number, x: number, y: number) => numbers.get(addrKey(id, x, y)) ?? unwrittenRaw(id),
       );
       vi.mocked(vdGetStr).mockImplementation(
-        async (id: number, x: number, y: number) => names.get(`${id}:${x}:${y}`) ?? "",
+        async (id: number, x: number, y: number) => names.get(`${id}:${x}:${y}`) ?? unwrittenText(id),
       );
       const witness = new PlanWriteWitness(() => plan);
       const live = new LiveSync({
@@ -4572,7 +4706,7 @@ describe("LiveSync converge writes and their announcements", () => {
         table.set(key(id, x, y), v);
         return Promise.resolve();
       });
-      vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? 0));
+      vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? unwrittenRaw(id)));
       live = liveFor(plan);
       live.begin();
       setCh1CompEqType(plan, 1);
@@ -4602,7 +4736,7 @@ describe("LiveSync converge writes and their announcements", () => {
         return new Promise<void>((resolve) => (land = resolve));
       return Promise.resolve();
     });
-    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? 0));
+    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? unwrittenRaw(id)));
     const live = liveFor(plan);
     live.begin();
     setCh1CompEqType(plan, 1);
@@ -4971,7 +5105,7 @@ describe("LiveSync: Console Lock", () => {
     });
     const key = (id: number, x: number, y: number): string => `${id}:${x}:${y}`;
     const table = new Map(planToCommands(model, plan).map((c) => [key(c.paramId, c.x, c.y), c.vdValue]));
-    vi.mocked(vdGet).mockImplementation(async (id, x, y) => table.get(key(id, x, y)) ?? 0);
+    vi.mocked(vdGet).mockImplementation(async (id, x, y) => table.get(key(id, x, y)) ?? unwrittenRaw(id));
     live.begin();
     plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, compEqType: 1 };
     // The unit moves two of the plan's values behind the head, which the converge puts back.

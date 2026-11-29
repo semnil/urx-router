@@ -19,6 +19,7 @@
 // rather than as anything the DOM produces, so those flows are otherwise unreachable from
 // a unit case. (In the ordinary E2E tier they are not even registered.)
 
+import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "./core/control/processing-factory.test-util";
 import { vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -135,7 +136,8 @@ const addr = (a: Record<string, unknown>): string => `${a.paramId}/${a.x}/${a.y}
  *  write; and the stereo channels' Rec Point (264) answers the factory PRE FADER, since a stereo
  *  channel has only PRE EQ and PRE FADER and the control package reads any other raw as an
  *  invalid response. Written as the raw values the unit answers rather than taken from the app's
- *  encoder. */
+ *  encoder. The channel processing addresses whose raw 0 the control package refuses answer their
+ *  factory value (`PROCESSING_FACTORY_RAW`), at every instance. */
 const UNWRITTEN: Record<string, number> = {
   "705/0/0": 0x80000100,
   "706/0/0": 0x80000101,
@@ -164,7 +166,8 @@ const UNWRITTEN: Record<string, number> = {
 /** What the unit answers at an address nothing wrote or seeded. A reader a case supplies in
  *  place of the table's falls back to this rather than to a bare 0, so the unit it describes
  *  starts where a unit does. */
-export const unwrittenRead = (a: Record<string, unknown>): number => UNWRITTEN[addr(a)] ?? 0;
+export const unwrittenRead = (a: Record<string, unknown>): number =>
+  UNWRITTEN[addr(a)] ?? PROCESSING_FACTORY_RAW[Number(a.paramId)] ?? 0;
 
 /**
  * A connected unit, on top of the boot table. **A write is readable afterwards**: the
@@ -229,7 +232,8 @@ export function deviceCommands(
       return null;
     },
     vd_get: (a: Record<string, unknown>) => live(() => values.get(addr(a)) ?? unwrittenRead(a)),
-    vd_get_str: (a: Record<string, unknown>) => live(() => strings.get(addr(a)) ?? ""),
+    vd_get_str: (a: Record<string, unknown>) =>
+      live(() => strings.get(addr(a)) ?? PROCESSING_FACTORY_TEXT[Number(a.paramId)] ?? ""),
     vd_set: (a: Record<string, unknown>) =>
       live(() => {
         if (ignoreWrite?.(a)) return;
@@ -342,10 +346,15 @@ function packageCommands(of: () => Record<string, unknown>): Record<string, unkn
             const value = await call("vd_get", address);
             return { record: { kind: "success", value: String(value), evidence: { state: "read" } } };
           }
-          // A channel's name: the string the unit holds, as text.
+          // A channel's name or a string setting: the string the unit holds, as text.
           if (a.method === "setText") {
             await call("vd_set_str", { ...address, value: String(a.value) });
             return { record: { kind: "success", value: null, evidence: { state: "accepted" } } };
+          }
+          // A string setting (the SSMCS preset): the string the unit holds.
+          if (a.method === "getText") {
+            const text = await call("vd_get_str", address);
+            return { record: { kind: "success", value: String(text), evidence: { state: "read" } } };
           }
           if (a.method === "getName") {
             const text = await call("vd_get_str", address);

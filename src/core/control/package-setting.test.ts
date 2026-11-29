@@ -9,11 +9,18 @@ import {
   plannedOf,
   plannedValue,
   rawOf,
+  ruleFor,
   valueOfRaw,
+  textOfSetting,
+  valueOfText,
   writesBackAsIs,
 } from "./package-setting";
-import type { PackageSetting } from "./package-setting";
+import type { PackageSetting, PackageValue } from "./package-setting";
 import { mixerChannelOf } from "./input-targets";
+import { PARAMS } from "./params";
+import { MONO_CHANNELS, STEREO_CHANNELS, settingDefinitions } from "@urx/device-control/catalog";
+import { settingHandlers } from "@urx/device-control/operations";
+import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "./processing-factory.test-util";
 
 const gain: PackageSetting = { model: "URX44V", id: "input.gain", target: { input: 3 } };
 const source: PackageSetting = { model: "URX44V", id: "source.gain", target: { source: "aux" } };
@@ -146,5 +153,186 @@ describe("mixerChannelOf", () => {
     expect(mixerChannelOf("ch3")).toBe(3);
     expect(mixerChannelOf("ch_5_6")).toBe(5);
     expect(() => mixerChannelOf("bus.mix1")).toThrow("bus.mix1 is no mixer channel");
+  });
+});
+
+// The channel processing (K35 "Channel processing"): every value of every setting the family
+// holds, on every channel of every model, encodes to a raw the package reads back as that value.
+// The values are taken from the rules themselves, so a rule kind the encode does not know fails
+// here rather than in an emit.
+describe("the channel processing", () => {
+  type Rule = { kind: string } & Record<string, unknown>;
+  const definitions = settingDefinitions as unknown as Record<string, { rule: { value: Rule; bands?: string[] } }>;
+  const ids = Object.keys(definitions).filter(
+    (id) => /^channel\.(processing-mode|hpf|gate|comp|eq|ssmcs|ducker)/.test(id) && id !== "channel.ssmcs.preset",
+  ) as PackageSetting["id"][];
+  const samples = (rule: Rule, model: string): PackageValue[] => {
+    switch (rule.kind) {
+      case "switch":
+        return [true, false];
+      case "choice":
+        return [...(rule.choices as string[])];
+      case "grid": {
+        const out: PackageValue[] = [rule.min as number, rule.max as number];
+        if (rule.sentinel) out.push((rule.sentinel as { value: string }).value);
+        return out;
+      }
+      case "stops": {
+        const stops = rule.stops as number[];
+        const out: PackageValue[] = stops.map((s) => s / (rule.scale as number));
+        if (rule.sentinel) out.push((rule.sentinel as { value: string }).value);
+        return out;
+      }
+      case "numeric-set":
+        return [...(rule.values as number[])];
+      case "port-choice": {
+        const tokens = ((rule.byModel as Record<string, { token: string }[]>)[model] ?? []).map((c) => c.token);
+        const writes = rule.writes as string[] | undefined;
+        return [...tokens, (rule.none as { value: string }).value].filter((t) => !writes || writes.includes(t));
+      }
+      default:
+        throw new Error(`no samples for a ${rule.kind} rule`);
+    }
+  };
+
+  it("encode every value of every setting the way the package decodes it", () => {
+    let checked = 0;
+    for (const model of ["URX22", "URX44", "URX44V"] as const) {
+      for (const id of ids) {
+        const def = definitions[id]!.rule;
+        for (const channel of [...MONO_CHANNELS[model], ...STEREO_CHANNELS[model]]) {
+          const bands = def.bands ?? [undefined];
+          for (const band of bands) {
+            const setting = {
+              model,
+              id,
+              target: band === undefined ? { channel } : { channel, band },
+            } as PackageSetting;
+            let rule: Rule;
+            try {
+              rule = ruleFor(setting) as unknown as Rule;
+            } catch {
+              continue; // the channel kind or the band lacks the setting
+            }
+            for (const value of samples(rule, model)) {
+              let planned: PackageValue;
+              try {
+                planned = plannedValue(setting, value);
+              } catch {
+                continue; // a value the package does not write there (a read-only stop, an unsupported port)
+              }
+              const raw = encodeSetting(setting, planned);
+              expect(
+                decodeSetting(setting, raw),
+                `${model} ${id} ${JSON.stringify(setting.target)} ${String(planned)}`,
+              ).toBe(planned);
+              checked++;
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(1000);
+  });
+
+  // The fakes answer the factory raw where the package refuses 0 (processing-factory.test-util.ts):
+  // every such address is in the table, and each value there is one the package reads.
+  it("have a factory raw for every address whose raw 0 the package refuses", () => {
+    const refusing = new Set<number>();
+    for (const model of ["URX22", "URX44", "URX44V"] as const)
+      for (const id of ids)
+        for (const channel of [...MONO_CHANNELS[model], ...STEREO_CHANNELS[model]])
+          for (const band of definitions[id]!.rule.bands ?? [undefined]) {
+            const setting = {
+              model,
+              id,
+              target: band === undefined ? { channel } : { channel, band },
+            } as PackageSetting;
+            let paramId: number;
+            try {
+              ruleFor(setting);
+              const handler = (
+                settingHandlers as unknown as Record<
+                  string,
+                  { locate: (m: string, t: unknown) => { at: { paramId: number } } }
+                >
+              )[id]!;
+              paramId = handler.locate(model, setting.target).at.paramId;
+            } catch {
+              continue;
+            }
+            const factory = PROCESSING_FACTORY_RAW[paramId];
+            if (decodeSetting(setting, 0) === undefined) refusing.add(paramId);
+            if (factory !== undefined)
+              expect(
+                decodeSetting(setting, factory),
+                `${model} ${id} ${JSON.stringify(setting.target)} ${factory}`,
+              ).toBeDefined();
+          }
+    expect([...refusing].sort((a, b) => a - b)).toEqual(Object.keys(PROCESSING_FACTORY_RAW).map(Number));
+  });
+
+  // And the factory text where the package refuses a blank: the SSMCS preset, on every channel
+  // that has one.
+  it("have a factory text for the SSMCS preset, which refuses a blank, on every channel", () => {
+    let checked = 0;
+    for (const model of ["URX22", "URX44", "URX44V"] as const)
+      for (const channel of MONO_CHANNELS[model]) {
+        const setting: PackageSetting = { model, id: "channel.ssmcs.preset", target: { channel } };
+        const handler = (
+          settingHandlers as unknown as Record<
+            string,
+            { locate: (m: string, t: unknown) => { at: { paramId: number } } }
+          >
+        )["channel.ssmcs.preset"]!;
+        const paramId = handler.locate(model, setting.target).at.paramId;
+        expect(() => valueOfText(setting, ""), `${model} ${channel}`).toThrow();
+        expect(valueOfText(setting, PROCESSING_FACTORY_TEXT[paramId]!), `${model} ${channel}`).toBe(1);
+        checked++;
+      }
+    expect(checked).toBeGreaterThan(0);
+    expect(Object.keys(PROCESSING_FACTORY_TEXT).map(Number)).toEqual([PARAMS.SWEET_SPOT_DATA.id]);
+  });
+});
+
+// The encode of the rule kinds the processing family brought in, at the values a rule has no raw for
+// as well as the ones it has: each refuses what the package's own decoder would not read back.
+describe("encodeSetting on the processing family's rule kinds", () => {
+  const ch = (id: string, target: object = { channel: 1 }): PackageSetting =>
+    ({ model: "URX44V", id, target }) as unknown as PackageSetting;
+
+  it("sends a stop table's sentinel as its raw, indexed or not, and refuses another kind of value", () => {
+    expect(encodeSetting(ch("channel.comp.ratio"), "inf")).toBe(65535);
+    expect(encodeSetting(ch("channel.ssmcs.comp.ratio"), "inf")).toBe(120);
+    expect(() => encodeSetting(ch("channel.comp.ratio"), true)).toThrow(/no raw value/);
+    // An indexed stop table has no raw for a value between two of its stops.
+    const attack = ch("channel.ssmcs.comp.attack");
+    const { stops, scale } = ruleFor(attack) as unknown as { stops: number[]; scale: number };
+    expect(() => encodeSetting(attack, (stops[0]! + stops[1]!) / 2 / scale)).toThrow(/no raw value/);
+  });
+
+  it("sends a numeric set's member as itself and refuses any other value", () => {
+    const threshold = ch("channel.ssmcs.internal-threshold");
+    expect(encodeSetting(threshold, 100)).toBe(100);
+    expect(() => encodeSetting(threshold, 201)).toThrow(/no raw value/);
+    expect(() => encodeSetting(threshold, "100")).toThrow(/no raw value/);
+  });
+
+  it("gives a text index's whole index as its digits and refuses any other value", () => {
+    const preset = ch("channel.ssmcs.preset");
+    expect(textOfSetting(preset, 7)).toBe("0007");
+    expect(() => textOfSetting(preset, 1.5)).toThrow(/has no text/);
+    expect(() => textOfSetting(preset, 35)).toThrow(/has no text/);
+  });
+
+  it("sends a port choice's none and the model's tokens, tagged where the rule tags them", () => {
+    const key = ch("channel.ducker.key-source", { channel: 5 });
+    expect(encodeSetting(key, "none")).toBe(4294967295);
+    expect(encodeSetting(key, "mix-1")).toBe(288);
+    expect(() => encodeSetting(key, "channel-12")).toThrow(/no raw value/);
+    const source = ch("bus.source", { bus: "stream", side: "left" });
+    const [choice] = (ruleFor(source) as unknown as { byModel: Record<string, { token: string; id: number }[]> })
+      .byModel.URX44V!;
+    expect(encodeSetting(source, choice!.token)).toBe(choice!.id + 0x80000000);
   });
 });

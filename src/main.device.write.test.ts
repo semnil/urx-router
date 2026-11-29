@@ -44,6 +44,7 @@ import {
   nameReads,
   deviceReads,
   nameWriteLog,
+  deviceWriteAt,
 } from "./main.device.test-util";
 
 describe("Write to device", () => {
@@ -544,10 +545,14 @@ describe("Write to device", () => {
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
 
-    const at = (pred: (cmd: string, a: Record<string, unknown>) => boolean): number =>
-      shell.invokes.findIndex((cmd, i) => pred(cmd, (shell.args[i] ?? {}) as Record<string, unknown>));
-    const strip = at((cmd, a) => cmd === "vd_set" && a.paramId === 95 && a.y === 1);
-    const preset = at((cmd, a) => cmd === "vd_set_str" && a.paramId === 91 && a.y === 1);
+    const strip = shell.invokes.findIndex((_, i) => {
+      const w = deviceWriteAt(shell, i);
+      return w !== null && w.paramId === 95 && w.y === 1;
+    });
+    const preset = shell.invokes.findIndex((_, i) => {
+      const w = nameWriteAt(shell, i);
+      return w !== null && w.paramId === 91 && w.y === 1;
+    });
     const name = shell.invokes.findIndex((_, i) => nameWriteAt(shell, i)?.value === "Vox");
     expect(strip, "the strip value went out").toBeGreaterThanOrEqual(0);
     expect(preset, "the preset went out").toBeGreaterThan(strip);
@@ -961,10 +966,9 @@ describe("Write to device", () => {
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
 
-    const presets = shell.invokes
-      .map((cmd, i) => (cmd === "vd_set_str" ? (shell.args[i] as Record<string, unknown>) : undefined))
-      .filter((a): a is Record<string, unknown> => a?.paramId === 91)
-      .map((a) => a.y);
+    const presets = nameWriteLog(shell)
+      .filter((w) => w.paramId === 91)
+      .map((w) => w.y);
     expect(presets).toEqual([0, 1]);
     const [sent, notSent] = (/: (\d+) sent, (\d+) not sent/.exec(statusText()) ?? []).slice(1).map(Number);
     expect(statusText()).toBe(t().status.writeStopped(sent, notSent));
@@ -993,10 +997,7 @@ describe("Write to device", () => {
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
 
-    const strings = shell.invokes
-      .map((cmd, i) => (cmd === "vd_set_str" ? (shell.args[i] as Record<string, unknown>) : undefined))
-      .filter((a): a is Record<string, unknown> => a !== undefined)
-      .map((a) => `${a.paramId}:${a.y}`);
+    const strings = nameWriteLog(shell).map((w) => `${w.paramId}:${w.y}`);
     expect(strings).toEqual(["91:0"]);
     expect(statusText()).toBe(t().status.canceled);
     const md = await savedReport(shell);
@@ -1042,14 +1043,13 @@ describe("Write to device", () => {
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
 
-    const strings = shell.invokes
-      .map((cmd, i) => (cmd === "vd_set_str" ? (shell.args[i] as Record<string, unknown>) : undefined))
-      .filter((a): a is Record<string, unknown> => a !== undefined)
-      .map((a) => `${a.paramId}:${a.y}`);
+    const strings = nameWriteLog(shell).map((w) => `${w.paramId}:${w.y}`);
     // Premise: the cancel came after the last preset, and nothing followed it — no name either.
     expect(cancelled).toBe(true);
     expect(strings).toEqual(["91:0", "91:1", "91:2"]);
-    expect(shell.invokes.lastIndexOf("vd_set")).toBeLessThan(shell.invokes.lastIndexOf("vd_set_str"));
+    const last = (seen: (i: number) => unknown): number =>
+      shell.invokes.reduce((at, _, i) => (seen(i) === null ? at : i), -1);
+    expect(last((i) => deviceWriteAt(shell, i))).toBeLessThan(last((i) => nameWriteAt(shell, i)));
     expect(statusText()).toBe(t().status.canceled);
     const md = await savedReport(shell);
     expect(md).toContain("## Not confirmed");

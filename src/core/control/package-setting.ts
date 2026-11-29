@@ -12,7 +12,9 @@ import {
   SOURCE_GAIN_DB,
 } from "@urx/device-control/catalog";
 import type {
+  ChannelBandTarget,
   ChannelSideTarget,
+  ChannelSsmcsBandTarget,
   ChannelTarget,
   InputTarget,
   Model,
@@ -37,7 +39,70 @@ export type ChannelSettingId =
   | "channel.stereo-link"
   | "channel.name";
 
-export type PackageSettingId = InputSettingId | ChannelSettingId;
+/** A channel's processing the package writes (K35 "Channel processing"): the HPF, the GATE, the COMP,
+ *  the input EQ and its 1-knob, the SSMCS strip and a stereo channel's ducker. */
+export type ProcessingSettingId =
+  | "channel.processing-mode"
+  | "channel.hpf.on"
+  | "channel.hpf.frequency"
+  | "channel.gate.on"
+  | "channel.gate.threshold"
+  | "channel.gate.range"
+  | "channel.gate.attack"
+  | "channel.gate.hold"
+  | "channel.gate.decay"
+  | "channel.comp.on"
+  | "channel.comp.threshold"
+  | "channel.comp.ratio"
+  | "channel.comp.attack"
+  | "channel.comp.release"
+  | "channel.comp.gain"
+  | "channel.comp.knee"
+  | "channel.comp.auto-makeup"
+  | "channel.comp.one-knob.on"
+  | "channel.comp.one-knob.level"
+  | "channel.eq.on"
+  | "channel.eq.band.on"
+  | "channel.eq.band.type"
+  | "channel.eq.band.q"
+  | "channel.eq.band.frequency"
+  | "channel.eq.band.gain"
+  | "channel.eq.one-knob.on"
+  | "channel.eq.one-knob.type"
+  | "channel.eq.one-knob.level"
+  | "channel.ssmcs.on"
+  | "channel.ssmcs.preset"
+  | "channel.ssmcs.comp-drive"
+  | "channel.ssmcs.morphing"
+  | "channel.ssmcs.output-gain"
+  | "channel.ssmcs.comp.on"
+  | "channel.ssmcs.comp.attack"
+  | "channel.ssmcs.comp.release"
+  | "channel.ssmcs.comp.ratio"
+  | "channel.ssmcs.comp.knee"
+  | "channel.ssmcs.internal-threshold"
+  | "channel.ssmcs.internal-makeup"
+  | "channel.ssmcs.sidechain.on"
+  | "channel.ssmcs.sidechain.q"
+  | "channel.ssmcs.sidechain.frequency"
+  | "channel.ssmcs.sidechain.gain"
+  | "channel.ssmcs.eq.on"
+  | "channel.ssmcs.eq.band.on"
+  | "channel.ssmcs.eq.band.q"
+  | "channel.ssmcs.eq.band.frequency"
+  | "channel.ssmcs.eq.band.gain"
+  | "channel.ducker.on"
+  | "channel.ducker.threshold"
+  | "channel.ducker.range"
+  | "channel.ducker.attack"
+  | "channel.ducker.decay"
+  | "channel.ducker.key-source";
+
+export type PackageSettingId = InputSettingId | ChannelSettingId | ProcessingSettingId;
+
+/** Whether `id` is one of a channel's processing settings (K35 "Channel processing"). */
+export const isProcessingSetting = (id: PackageSettingId): id is ProcessingSettingId =>
+  id === "channel.processing-mode" || /^channel\.(hpf|gate|comp|eq|ssmcs|ducker)\./.test(id);
 
 /** A value as the package takes and returns it: a number, a switch, or a token ("-inf" included). */
 export type PackageValue = number | boolean | string;
@@ -46,7 +111,8 @@ export type PackageValue = number | boolean | string;
 export interface PackageSetting {
   readonly model: string;
   readonly id: PackageSettingId;
-  readonly target: InputTarget | SourceTarget | ChannelTarget | ChannelSideTarget;
+  readonly target:
+    InputTarget | SourceTarget | ChannelTarget | ChannelSideTarget | ChannelBandTarget | ChannelSsmcsBandTarget;
 }
 
 /** Whether `id` takes a number (a gain in dB) rather than a switch. */
@@ -99,23 +165,37 @@ export function decodeSetting(setting: PackageSetting, raw: number): PackageValu
   return decoderOf(setting)(String(raw));
 }
 
-/** The value rule `setting` encodes with, resolved for a setting whose rule differs by channel kind. */
+/** A rule that differs by channel kind or by band, before it is resolved for a target. */
+type HeldRule = ValueRule | { kind: "by-kind" | "by-band"; rules: Record<string, HeldRule | undefined> };
+
+/** The value rule `setting` encodes with, resolved for a setting whose rule differs by channel kind
+ *  or by band. */
 function valueRuleOf(setting: PackageSetting): ValueRule {
-  const rule = (
-    settingDefinitions as unknown as Record<
-      string,
-      { rule: { value: ValueRule | { kind: "by-kind"; rules: Record<string, ValueRule> } } }
-    >
-  )[setting.id]!.rule.value;
-  if (rule.kind !== "by-kind") return rule;
-  const kind = channelIndex(setting.model as Model, (setting.target as ChannelTarget).channel)?.kind;
-  const byKind = kind === undefined ? undefined : rule.rules[kind];
-  if (!byKind) throw new Error(`no ${setting.id} rule for ${JSON.stringify(setting.target)}`);
-  return byKind;
+  return ruleFor(setting);
 }
 
-/** The raw value `value` of `rule` is sent as, or undefined where the rule has no such value. */
-function encodeRule(rule: ValueRule, value: PackageValue): string | undefined {
+/** The value rule `setting` encodes with on its target: for a test to draw the setting's values from. */
+export function ruleFor(setting: PackageSetting): ValueRule {
+  let rule = (settingDefinitions as unknown as Record<string, { rule: { value: HeldRule } }>)[setting.id]!.rule.value;
+  for (;;) {
+    if (rule.kind !== "by-kind" && rule.kind !== "by-band") return rule as ValueRule;
+    const key =
+      rule.kind === "by-kind"
+        ? channelIndex(setting.model as Model, (setting.target as ChannelTarget).channel)?.kind
+        : (setting.target as ChannelBandTarget).band;
+    const next = key === undefined ? undefined : rule.rules[key];
+    if (!next) throw new Error(`no ${setting.id} rule for ${JSON.stringify(setting.target)}`);
+    rule = next;
+  }
+}
+
+/** The index of the stop `value` names in public units, or -1. */
+const stopIndexOf = (stops: readonly number[], scale: number, value: number): number =>
+  stops.findIndex((stop) => Math.abs(stop / scale - value) <= Number.EPSILON * Math.max(1, Math.abs(value)));
+
+/** The raw value `value` of `rule` is sent as on `model`, or undefined where the rule has no such
+ *  value. */
+function encodeRule(rule: ValueRule, value: PackageValue, model: string): string | undefined {
   switch (rule.kind) {
     case "switch":
       if (typeof value !== "boolean") return undefined;
@@ -131,6 +211,25 @@ function encodeRule(rule: ValueRule, value: PackageValue): string | undefined {
     case "grid":
       if (rule.sentinel && value === rule.sentinel.value) return rule.sentinel.raw;
       return typeof value === "number" ? String(Math.round(value * rule.scale + (rule.offset ?? 0))) : undefined;
+    case "stops": {
+      if (rule.sentinel && value === rule.sentinel.value) return rule.sentinel.raw;
+      if (typeof value !== "number") return undefined;
+      if (rule.ordinal === undefined) return String(Math.round(value * rule.scale));
+      const index = stopIndexOf(rule.stops, rule.scale, value);
+      return index < 0 ? undefined : String(index + rule.ordinal);
+    }
+    case "numeric-set":
+      return typeof value === "number" && rule.values.includes(value) ? String(value) : undefined;
+    case "text-index":
+      return typeof value === "number" && Number.isInteger(value)
+        ? String(value).padStart(rule.digits, "0")
+        : undefined;
+    case "port-choice": {
+      if (value === rule.none.value) return rule.none.raw;
+      const choice = (rule.byModel[model] ?? []).find((c) => c.token === value);
+      if (!choice) return undefined;
+      return String(rule.tagged === true ? choice.id + 0x80000000 : choice.id);
+    }
     default:
       return undefined;
   }
@@ -143,7 +242,7 @@ function encodeRule(rule: ValueRule, value: PackageValue): string | undefined {
  */
 export function encodeSetting(setting: PackageSetting, value: PackageValue): number {
   if (isInputSetting(setting.id) && typeof value !== "string") return rawOf(setting.id, value);
-  const raw = encodeRule(valueRuleOf(setting), value);
+  const raw = encodeRule(valueRuleOf(setting), value, setting.model);
   const back = raw === undefined ? undefined : decoderOf(setting)(raw);
   if (raw === undefined || back !== value)
     throw new Error(`${setting.id} has no raw value for ${JSON.stringify(value)}`);
@@ -157,6 +256,23 @@ export function valueOfRaw(setting: PackageSetting, raw: number): PackageValue {
   const value = decodeSetting(setting, raw);
   if (value === undefined) throw new Error(`${setting.id} has no value for raw ${raw}`);
   return value;
+}
+
+/** The value the text of a string setting — the SSMCS preset, its index as four digits — stands for
+ *  by the package's codec. Throws for a text the package reads as an invalid response. */
+export function valueOfText(setting: PackageSetting, text: string): PackageValue {
+  const value = decoderOf(setting)(text);
+  if (value === undefined) throw new Error(`${setting.id} has no value for ${JSON.stringify(text)}`);
+  return value;
+}
+
+/** The text the package sends for `value` of a string setting, checked against its decoder as
+ *  `encodeSetting` checks a raw; throws for a value the setting has no text for. */
+export function textOfSetting(setting: PackageSetting, value: PackageValue): string {
+  const text = encodeRule(valueRuleOf(setting), value, setting.model);
+  if (text === undefined || decoderOf(setting)(text) !== value)
+    throw new Error(`${setting.id} has no text for ${JSON.stringify(value)}`);
+  return text;
 }
 
 /** `previewSetting` for a setting held as data rather than spelled at the call. */

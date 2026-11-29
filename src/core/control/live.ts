@@ -23,6 +23,8 @@ import {
   nameControl,
   planToNameWrites,
   unverifiedGuessAt,
+  heldAsAsked,
+  heldRawOf,
 } from "./translate";
 import type { SharedOwners, NameWrite, VdCommand, WriteScope } from "./translate";
 import type { HeldNameValue } from "./device-read";
@@ -504,7 +506,7 @@ export class LiveSync {
     let whole = drift;
     for (const n of this.lockReread) nodes.add(n);
     for (const c of planToCommands(model, plan, this.scope())) {
-      if (this.snapshot.get(cmdAddr(c)) === c.vdValue) continue;
+      if (heldAsAsked(c, this.snapshot.get(cmdAddr(c)))) continue;
       if (c.node === undefined) whole = true;
       else nodes.add(c.node);
     }
@@ -733,9 +735,9 @@ export class LiveSync {
 
   /** Whether the switch command `c` stands for is an ON `values` (the plan's) holds, the unit
    *  has not taken, and the exclusion holds back. */
-  private onWaits(c: Pick<VdCommand, "name" | "paramId" | "x" | "y">, values: ReadonlyMap<number, number>): boolean {
+  private onWaits(c: Pick<VdCommand, "name" | "paramId" | "x" | "y">, values: ReadonlyMap<number, VdCommand>): boolean {
     const k = addrKey(c.paramId, c.x, c.y);
-    const value = values.get(k);
+    const value = values.get(k)?.vdValue;
     if (value === undefined || this.snapshot.get(k) === value) return false;
     const other = onExcludedBy(c, value);
     return other !== null && Boolean(this.unitHolds(other));
@@ -892,7 +894,7 @@ export class LiveSync {
     const model = this.hooks.getModel();
     const plan = this.hooks.getPlan();
     for (const c of planToCommands(model, plan, this.scope())) {
-      if (CONVERGE.has(c.name) && this.snapshot.get(cmdAddr(c)) !== c.vdValue) return true;
+      if (CONVERGE.has(c.name) && !heldAsAsked(c, this.snapshot.get(cmdAddr(c)))) return true;
     }
     return false;
   }
@@ -923,8 +925,8 @@ export class LiveSync {
    *  snapshot's rebuild both need them. One spelling, because the two are required to
    *  agree: the flush diffs against a snapshot this same function built, and an address
    *  key or a value derived differently on one side would be a silent mismatch. */
-  private commandValues(model: DeviceModel, plan: Plan, scope: WriteScope): Map<number, number> {
-    return new Map(planToCommands(model, plan, scope).map((c) => [cmdAddr(c), c.vdValue] as const));
+  private commandValues(model: DeviceModel, plan: Plan, scope: WriteScope): Map<number, VdCommand> {
+    return new Map(planToCommands(model, plan, scope).map((c) => [cmdAddr(c), c] as const));
   }
 
   private capture(
@@ -935,8 +937,12 @@ export class LiveSync {
       unread,
       readNames = true,
       read,
+      found,
     }: {
       unread?: ReadonlySet<number>;
+      /** What a converge's reads found the unit holding where the plan's value has two forms
+       *  (`ConfirmLedger.held`): the view, the converge's own copy, says only the plan's. */
+      found?: ReadonlyMap<number, number>;
       /** The names the read took as the unit held them, by address, before the plan's bound cut or
        *  trimmed them, and the name ordering's tick when it asked for each. */
       read?: NamesRead;
@@ -987,9 +993,13 @@ export class LiveSync {
       // An address the view does not carry grew after the read was issued (a structural
       // edit made during it). It is a pending write, not device truth, so it is left out
       // of the snapshot entirely and the next diff sends it.
-      const known = !covered(c.node) ? prior?.get(k) : device ? device.get(k) : c.vdValue;
+      // A view's command stands for what the unit held: the plan's value exactly where the package
+      // would send it on a coarser step (`heldRawOf`).
+      const viewed = device?.get(k);
+      const known = !covered(c.node) ? prior?.get(k) : device ? viewed && heldRawOf(viewed) : c.vdValue;
       if (known !== undefined) this.snapshot.set(k, known);
     }
+    for (const [k, v] of found ?? []) if (this.snapshot.has(k)) this.snapshot.set(k, v);
     for (const [k, v] of kept) if (v !== undefined && this.snapshot.has(k)) this.snapshot.set(k, v);
     this.rebuildFollowSet(model, plan, scope, commands);
     // A node's name as the unit holds it: what the read took, which is not always the form this app
@@ -1299,7 +1309,7 @@ export class LiveSync {
       for (const c of commands) {
         const family = RESETS.get(c.name);
         if (family === undefined || c.node === undefined) continue;
-        if (this.snapshot.get(cmdAddr(c)) === c.vdValue) continue;
+        if (heldAsAsked(c, this.snapshot.get(cmdAddr(c)))) continue;
         outgoing.add(silentKey(family, c.node));
       }
       if (outgoing.size) {
@@ -1334,7 +1344,7 @@ export class LiveSync {
       const numericHead = (c: VdCommand): boolean => c.node !== undefined && REFETCH.has(c.name);
       const nameHead = (w: NameWrite): boolean => w.name !== undefined && REFETCH.has(w.name);
       if (
-        commands.some((c) => numericHead(c) && this.snapshot.get(cmdAddr(c)) !== c.vdValue) ||
+        commands.some((c) => numericHead(c) && !heldAsAsked(c, this.snapshot.get(cmdAddr(c)))) ||
         planToNameWrites(model, plan).some((w) => nameHead(w) && this.nameSnapshot.get(nameKey(w)) !== w.value)
       )
         edits = this.hooks.watchEdits?.();
@@ -1355,9 +1365,9 @@ export class LiveSync {
       // A re-take is the same ~0.13 ms translate the flush opened with, and it is paid only
       // in the windows where a notify or a reconcile actually landed inside the loop.
       let valuesAt = this.snapshotEpoch;
-      let fresh: Map<number, number> | null = null;
+      let fresh: Map<number, VdCommand> | null = null;
       // The frozen list's values by address, built the first time a command asks for another's.
-      let frozen: Map<number, number> | null = null;
+      let frozen: Map<number, VdCommand> | null = null;
       for (const c of commands) {
         // Console Lock arrived, or a hold behind it still stands: nothing more goes out, and what
         // is left stays a difference.
@@ -1372,10 +1382,11 @@ export class LiveSync {
         }
         // Absent from the re-take = the address left the plan while this flush ran, so
         // there is nothing left to send to it.
-        const value = fresh ? fresh.get(k) : c.vdValue;
-        if (value === undefined) continue;
+        const taken = fresh ? fresh.get(k) : c;
+        if (taken === undefined) continue;
+        const value = taken.vdValue;
         const had = this.snapshot.get(k);
-        if (had === value) continue;
+        if (heldAsAsked(taken, had)) continue;
         if (numericHead(c) && unwatched()) {
           this.pending = true;
           continue;
@@ -1411,7 +1422,7 @@ export class LiveSync {
         const carrier = carrierOf(c, value);
         if (
           carrier !== null &&
-          this.onWaits(carrier, fresh ?? (frozen ??= new Map(commands.map((x) => [cmdAddr(x), x.vdValue] as const))))
+          this.onWaits(carrier, fresh ?? (frozen ??= new Map(commands.map((x) => [cmdAddr(x), x] as const))))
         ) {
           this.onHeld = true;
           continue;
@@ -1639,7 +1650,7 @@ export class LiveSync {
           if (!numericHead(c)) continue;
           const k = cmdAddr(c);
           const had = this.snapshot.get(k);
-          if (c.vdValue !== had) unsentHeads.set(k, had);
+          if (!heldAsAsked(c, had)) unsentHeads.set(k, had);
         }
         for (const k of unsentHeads.keys()) exclude.add(k);
         const unsentNameHeads = planToNameWrites(model, converged)
@@ -1718,6 +1729,7 @@ export class LiveSync {
         }
         this.capture(converged, since, undefined, {
           unread: new Set([...ownOns, ...unsentHeads.keys()]),
+          found: r.ledger.held,
           // The converge reads no name: what the name loop sent is already in the record.
           readNames: false,
         });

@@ -1,6 +1,7 @@
 import { test, expect } from "./fixtures";
 import type { Page } from "./fixtures";
 import { faceplate } from "./graph-helpers";
+import { PARAMS } from "../src/core/control/params";
 import {
   dialogsOf,
   heldReadsOf,
@@ -91,6 +92,32 @@ test("a fetch whose Follow USB read is refused leaves the board as it was", asyn
   await expect(page.locator("#statusbar")).toContainText("Fetched", { timeout: 20_000 });
   await expect(ch1Muted).toHaveCount(1);
   await expect(badge).toHaveAttribute("data-state", "off");
+});
+
+// A channel's processing is read through the control package, which reads a switch that is
+// neither on nor off as an invalid response: the fetch takes CH 1, whose HPF the unit holds that
+// way, as a channel it could not read, and the board says so with its "?". With the HPF back on a
+// value the unit offers, the same fetch reads CH 1 — the half that makes the badge the read's.
+test("a fetch takes a channel whose processing the package cannot read as one it did not read", async ({ page }) => {
+  // "Ok" to every confirm: the second fetch asks before it replaces the plan the first one read.
+  await stubTauriDevice(page, { confirm: "Ok", values: { [PARAMS.SAMPLE_RATE.id]: 48000 } });
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  const unread = (id: string) => page.locator(`#graph-host g.node[data-id="${id}"] text:text-is("?")`);
+
+  await setDeviceValue(page, PARAMS.HPF_ON.id, 0, 2);
+  await page.click("#btn-device"); // the device actions live in a menu
+  await page.click("#btn-fetch");
+  await expect(page.locator("#statusbar")).toContainText("1 node not read", { timeout: 20_000 });
+  await expect(unread("ch1")).toHaveCount(1);
+  await expect(unread("ch2")).toHaveCount(0);
+
+  await setDeviceValue(page, PARAMS.HPF_ON.id, 0, 1);
+  await page.click("#btn-device");
+  await page.click("#btn-fetch");
+  await expect(page.locator("#statusbar")).toContainText("Fetched", { timeout: 20_000 });
+  await expect(page.locator("#statusbar")).not.toContainText("not read");
+  await expect(unread("ch1")).toHaveCount(0);
 });
 
 // A switch to the unit's model replaces the plan only once the read into the new plan has

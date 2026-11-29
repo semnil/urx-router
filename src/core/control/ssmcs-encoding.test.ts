@@ -8,6 +8,7 @@
 // vd.ts, mirroring the calibration-anchor style of fx-effect.test.ts.
 
 import { describe, expect, it } from "vitest";
+import { textOfSetting, valueOfText } from "./package-setting";
 import {
   ssmcsCompDrive,
   ssmcsAttackMs,
@@ -17,7 +18,6 @@ import {
   ssmcsGainDb,
   ssmcsRatio,
   sweetSpotDataToStr,
-  strToSweetSpotData,
   SSMCS_FREQ_RAW_MIN,
   SSMCS_FREQ_RAW_MAX,
   SSMCS_Q_RAW_MIN,
@@ -146,17 +146,21 @@ describe("SSMCS Sweet Spot Data codec (preset index ↔ device 4-digit string)",
     expect(sweetSpotDataToStr(-5)).toBe("0001");
   });
 
-  it("decodes the device string back to the index, falling back to 1 when blank", () => {
-    expect(strToSweetSpotData("0001")).toBe(1);
-    expect(strToSweetSpotData("0034")).toBe(34);
-    expect(strToSweetSpotData("")).toBe(1); // device reported no value
-    expect(strToSweetSpotData("garbage")).toBe(1); // unparseable
-    expect(strToSweetSpotData("0035")).toBe(34); // over-range clamps down
+  // The read decodes the unit's text with the control package's codec, which takes the four digits
+  // of a preset and nothing else.
+  const preset = { model: "URX44V", id: "channel.ssmcs.preset", target: { channel: 1 } } as const;
+
+  it("is read back by the package as the index, and a text that names no preset is refused", () => {
+    expect(valueOfText(preset, "0001")).toBe(1);
+    expect(valueOfText(preset, "0034")).toBe(34);
+    for (const text of ["", "garbage", "0035", "0000", "1", " 0002"])
+      expect(() => valueOfText(preset, text), text).toThrow(/channel\.ssmcs\.preset/);
   });
 
-  it("round-trips every preset index through the string form", () => {
+  it("round-trips every preset index through the string form the router sends", () => {
     for (let i = 1; i <= SWEET_SPOT_DATA_MAX; i++) {
-      expect(strToSweetSpotData(sweetSpotDataToStr(i))).toBe(i);
+      expect(valueOfText(preset, sweetSpotDataToStr(i))).toBe(i);
+      expect(textOfSetting(preset, i)).toBe(sweetSpotDataToStr(i));
     }
   });
 });

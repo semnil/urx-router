@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as platform from "../platform";
 import { readAddressOf } from "./client";
-import { deviceRead, deviceReadName } from "./device-read";
+import { deviceRead, deviceReadName, deviceReadText } from "./device-read";
 import { deviceWrite, deviceWriteName, writeErrorOf } from "./device-write";
 import shared from "../package-records.fixture.json";
 import { errorText, t } from "../../i18n";
@@ -265,5 +265,35 @@ describe("a channel's name", () => {
     // The shell answers a preset name with its index, as an integer.
     answer = read({ kind: "integer", value: "3" });
     expect(await deviceReadName(name, 206, 0)).toBe("");
+  });
+});
+
+describe("the SSMCS Sweet Spot preset", () => {
+  const preset: PackageSetting = { model: "URX44V", id: "channel.ssmcs.preset", target: { channel: 1 } };
+  const read = (value: unknown) => ({ kind: "success", value, evidence: { state: "read" } });
+
+  it("is written through the package as the index its four digits stand for", async () => {
+    const shell = installShell({ vd_package_request: () => ({ record: accepted }), ...quiet });
+    await deviceWriteName({ param: 91, y: 0, setting: preset }, "0002");
+    expect(
+      shell.calls.filter(([cmd]) => cmd === "vd_package_request").map(([, a]) => [a.method, a.paramId, a.y, a.value]),
+    ).toEqual([["setText", 91, "0", "0002"]]);
+  });
+
+  it("is refused before any request when its text names no preset", async () => {
+    const shell = installShell({ vd_package_request: () => ({ record: accepted }), ...quiet });
+    await expect(deviceWriteName({ param: 91, y: 0, setting: preset }, "0035")).rejects.toThrow(
+      /channel\.ssmcs\.preset/,
+    );
+    expect(shell.calls.some(([cmd]) => cmd === "vd_package_request")).toBe(false);
+  });
+
+  it("reads as its four digits, and fails a text the package reads as no preset", async () => {
+    let answer: unknown = read("0003");
+    const shell = installShell({ vd_package_request: () => ({ record: answer }), ...quiet });
+    expect(await deviceReadText(preset, 91, 0)).toBe("0003");
+    expect(shell.calls.filter(([cmd]) => cmd === "vd_package_request").map(([, a]) => a.method)).toEqual(["getText"]);
+    answer = read("");
+    await expect(deviceReadText(preset, 91, 0)).rejects.toThrow("broker-bad-response: 91:0:0");
   });
 });

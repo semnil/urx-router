@@ -23,6 +23,8 @@ import { insertFxMenu } from "../constraints";
 import { applyDeviceState } from "./readback";
 import { planToCommands, planToNameWrites } from "./translate";
 import type { VdCommand } from "./translate";
+import { unwrittenText } from "./device-io.test-util";
+import { PROCESSING_FACTORY_RAW } from "./processing-factory.test-util";
 import {
   BUS_TYPE_OPTIONS,
   denormalizeInsertFx,
@@ -59,11 +61,15 @@ function roundTrip(plan: Plan): Promise<Plan> {
   for (const c of planToCommands(model, plan)) table.set(`${c.paramId}:${c.x}:${c.y}`, c.vdValue);
   vi.mocked(vdGet).mockImplementation((id, x, y) => {
     const k = `${id}:${x}:${y}`;
-    return Promise.resolve(table.has(k) ? table.get(k)! : PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : 0);
+    return Promise.resolve(
+      table.has(k) ? table.get(k)! : PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : (PROCESSING_FACTORY_RAW[id] ?? 0),
+    );
   });
   const strTable = new Map<string, string>();
   for (const w of planToNameWrites(model, plan)) strTable.set(`${w.param}:0:${w.y}`, w.value);
-  vi.mocked(vdGetStr).mockImplementation((id, x, y) => Promise.resolve(strTable.get(`${id}:${x}:${y}`) ?? ""));
+  vi.mocked(vdGetStr).mockImplementation((id, x, y) =>
+    Promise.resolve(strTable.get(`${id}:${x}:${y}`) ?? unwrittenText(id)),
+  );
   const out = emptyPlan("URX44V");
   return applyDeviceState(model, out).then(() => out);
 }

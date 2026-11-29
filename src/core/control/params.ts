@@ -219,8 +219,8 @@ export const PARAMS = {
   // broker integers (the device curves are non-linear; vd.ts holds the display
   // formatters). Sweet Spot Data (param 91, SWEET_SPOT_DATA below) is a string
   // preset index the numeric IPC cannot carry, so it has a catalog entry but rides
-  // the string-write path (planToNameWrites / vd_set_str), not the numeric
-  // VdCommand path.
+  // the string-write path (planToNameWrites, written and read through the control
+  // package as the preset it names), not the numeric VdCommand path.
   /** SSMCS section ON (1 = on). */
   SSMCS_ON: { id: 89, encoding: "bool" },
   /** SSMCS Comp Drive (raw 0..200; display = raw/20). NOT a sideEffect: it changes what the

@@ -14,6 +14,7 @@ import { formatHz } from "./core/control/fx-effect";
 import { COMP_EQ_SSMCS, denormalizeInsertFx, INSERT_FX_NONE, PARAMS } from "./core/control/params";
 import { SUPPORTED_SYSTEM_FIRMWARE } from "./core/control/firmware";
 import { insertFxControl, planToCommands, sendControl } from "./core/control/translate";
+import { PROCESSING_FACTORY_RAW } from "./core/control/processing-factory.test-util";
 import { getModel } from "./models";
 import { defaultPlan } from "./models/initial-state";
 import type { DeviceModel } from "./models/types";
@@ -98,7 +99,7 @@ describe("Fetch from device", () => {
     selectNode("ch2");
     expect(insertFxOnFace()).toBe("ON"); // the mirror carried it
 
-    const unit = heldRead(() => 0);
+    const unit = heldRead(unwrittenRead);
     shell.answer("vd_get", unit.vd_get);
     $("btn-fetch").click();
     await unit.reading;
@@ -133,7 +134,7 @@ describe("Fetch from device", () => {
     selectNode("ch1");
     pickInsertFx(256);
 
-    const unit = heldRead(() => 0);
+    const unit = heldRead(unwrittenRead);
     shell.answer("vd_get", unit.vd_get);
     $("btn-fetch").click();
     await unit.reading;
@@ -167,7 +168,7 @@ describe("Fetch from device", () => {
     expect(clipSafeOnFace()).toBe("ON");
 
     selectNode("ch1");
-    const unit = heldRead(() => 0);
+    const unit = heldRead(unwrittenRead);
     shell.answer("vd_get", unit.vd_get);
     $("btn-fetch").click();
     await unit.reading;
@@ -195,7 +196,7 @@ describe("Fetch from device", () => {
     selectNode("ch1");
     pickSignalType(1); // STEREO, with no effect selected on either member
 
-    const unit = heldRead((a) => (a.paramId === PARAMS.INSERT_FX.id ? COMPANDER_H : 0));
+    const unit = heldRead((a) => (a.paramId === PARAMS.INSERT_FX.id ? COMPANDER_H : unwrittenRead(a)));
     shell.answer("vd_get", unit.vd_get);
     $("btn-fetch").click();
     await unit.reading;
@@ -223,7 +224,9 @@ describe("Fetch from device", () => {
     selectNode("ch1");
     pickSignalType(1); // STEREO — lands in BAL, which centres both members' pans
 
-    const unit = heldRead((a) => (a.paramId === PARAMS.CH_PAN.id || a.paramId === PARAMS.SEND_PAN.id ? 63 : 0));
+    const unit = heldRead((a) =>
+      a.paramId === PARAMS.CH_PAN.id || a.paramId === PARAMS.SEND_PAN.id ? 63 : unwrittenRead(a),
+    );
     shell.answer("vd_get", unit.vd_get);
     $("btn-fetch").click();
     await unit.reading;
@@ -259,7 +262,7 @@ describe("Fetch from device", () => {
     pickInsertFx(256); // Clean — an engaged effect to select over
     expect(insertFxOnFace()).toBe("ON");
 
-    const unit = heldRead(() => 0);
+    const unit = heldRead(unwrittenRead);
     shell.answer("vd_get", unit.vd_get);
     $("btn-fetch").click();
     await unit.reading;
@@ -352,7 +355,7 @@ describe("Fetch from device", () => {
   it("refuses a file flow while it holds the plan, and takes the same attempt afterwards", SLOW, async () => {
     const shell = await bootDevice();
     // Hold the first read after the plan snapshot until the file-flow attempt has finished.
-    const unit = heldRead(() => 0);
+    const unit = heldRead(unwrittenRead);
     shell.answer("vd_get", unit.vd_get);
     $("btn-fetch").click();
     await unit.reading;
@@ -402,9 +405,18 @@ describe("Fetch from device", () => {
     const { serialize } = await import("./core/plan");
     const { defaultPlan } = await import("./models/initial-state");
     const written = defaultPlan("URX44V");
+    // Each stereo channel's LOW band frequency: the fetch finds it at 1 kHz, and the unit is back on
+    // the factory 125 Hz by the write after it, so that write changes the unit there with the value
+    // the read took — a key the document wrote and the read replaced.
+    const lowFreq = PARAMS.STEREO_CH_EQ_ON.id + 8;
+    let unitLowFreq = PROCESSING_FACTORY_RAW[lowFreq]!;
     const shell = (await bootApp({
       url: `/?plan=${encodeURIComponent(Buffer.from(serialize(written), "utf8").toString("base64url"))}`,
-      tauri: deviceCommands({ "plugin:dialog|message": "Ok", vd_get: clockReads(false, 48_000) }),
+      tauri: deviceCommands({
+        "plugin:dialog|message": "Ok",
+        vd_get: (a: Record<string, unknown>) =>
+          Number(a.paramId) === lowFreq ? unitLowFreq : clockReads(false, 48_000)(a),
+      }),
     }))!;
 
     $("btn-write").click();
@@ -413,9 +425,11 @@ describe("Fetch from device", () => {
     expect(first, "the premise: the write asked").toHaveLength(1);
     expect(stripsNamed(first[0]), "the premise: the document authored everything").toEqual([]);
 
+    unitLowFreq = eqFreqToVd(1000);
     $("btn-fetch").click();
     await invoked(shell, "vd_disconnect", 2);
     expect(shell.count("vd_get"), "the premise: the fetch swept the device").toBeGreaterThan(400);
+    unitLowFreq = PROCESSING_FACTORY_RAW[lowFreq]!;
 
     $("btn-write").click();
     await invoked(shell, "vd_disconnect", 3);
@@ -615,7 +629,7 @@ describe("Fetch from device", () => {
     const field = row(t().inspector.name).querySelector<HTMLInputElement>('input[type="text"]')!;
     field.value = "";
     field.dispatchEvent(new Event("input", { bubbles: true }));
-    const namesSent = (): number => shell.invokes.filter((cmd) => cmd === "vd_set_str").length;
+    const namesSent = (): number => nameWriteLog(shell).length;
     const before = namesSent();
     $("btn-write").click();
     await invoked(shell, "vd_disconnect", 3);
@@ -1429,7 +1443,9 @@ describe("an edit funnel against a device read", () => {
     pickInsertFx(COMPANDER_H);
     pickInsertFx(INSERT_FX_NONE); // selector alone: the bypass stays engaged
 
-    const unit = heldRead((a) => (a.paramId === PARAMS.INSERT_FX.id ? denormalizeInsertFx(INSERT_FX_NONE) : 0));
+    const unit = heldRead((a) =>
+      a.paramId === PARAMS.INSERT_FX.id ? denormalizeInsertFx(INSERT_FX_NONE) : unwrittenRead(a),
+    );
     shell.answer("vd_get", unit.vd_get);
     $("btn-fetch").click();
     await unit.reading;
@@ -1459,7 +1475,7 @@ describe("an edit funnel against a device read", () => {
   it("keeps a device change to a sibling of the group field the operator edited", SLOW, async () => {
     const shell = await bootDevice();
     // The unit answers a different oscillator frequency than the plan's default.
-    const unit = heldRead((a) => (a.paramId === PARAMS.OSC_FREQ.id ? eqFreqToVd(2000) : 0));
+    const unit = heldRead((a) => (a.paramId === PARAMS.OSC_FREQ.id ? eqFreqToVd(2000) : unwrittenRead(a)));
     shell.answer("vd_get", unit.vd_get);
     $("btn-fetch").click();
     await unit.reading;
@@ -1491,7 +1507,7 @@ describe("an edit funnel against a device read", () => {
     strip.querySelector<HTMLElement>(".con-chip-open")!.click(); // the GATE opener
 
     // The unit moved GATE ATTACK to 4 ms while the screen was open.
-    const unit = heldRead((a) => (a.paramId === PARAMS.GATE_ATTACK.id ? attackToVd(4) : 0));
+    const unit = heldRead((a) => (a.paramId === PARAMS.GATE_ATTACK.id ? attackToVd(4) : unwrittenRead(a)));
     shell.answer("vd_get", unit.vd_get);
     $("btn-fetch").click();
     await unit.reading;
@@ -1530,7 +1546,7 @@ describe("an edit funnel against a device read", () => {
     pickSignalType(1); // STEREO, which lands the pair in BAL
 
     // The unit holds HPF ON on every channel; the plan holds the default OFF.
-    const unit = heldRead((a) => (a.paramId === PARAMS.HPF_ON.id ? 1 : 0));
+    const unit = heldRead((a) => (a.paramId === PARAMS.HPF_ON.id ? 1 : unwrittenRead(a)));
     shell.answer("vd_get", unit.vd_get);
     $("btn-fetch").click();
     await unit.reading;

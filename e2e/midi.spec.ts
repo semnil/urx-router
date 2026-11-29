@@ -2,6 +2,7 @@ import { test, expect, colorToken, contrastRatio, type Page } from "./fixtures";
 import { planParamZ } from "./plan-param";
 import { LIVE_COMMANDS, answerTimingOf, installAnswerQueue, installPackageCalls, untilAnswered } from "./tauri-stub";
 import { pickBand, screenBox } from "./dyn-helpers";
+import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "../src/core/control/processing-factory.test-util";
 import { chooseOption } from "./choose-option";
 import { selectWire } from "./graph-helpers";
 import { en } from "../src/i18n/en";
@@ -141,12 +142,18 @@ const LOCKED_UNDER_A_RUN = [
   "#rate-picker",
 ];
 
+/** The Live-sync registrations the shared stub answers, and what the stub answers at an address
+ *  nothing wrote where the control package refuses 0 and at a string nothing wrote: the factory
+ *  raws, and the SSMCS preset's factory text. */
+const STUB = { extra: LIVE_COMMANDS, factory: PROCESSING_FACTORY_RAW, factoryText: PROCESSING_FACTORY_TEXT };
+type Stub = { extra: Record<string, unknown>; factory: Record<number, number>; factoryText: Record<number, string> };
+
 test.beforeEach(async ({ page }) => {
   // The Live-sync registrations are taken from the shared stub rather than copied,
   // so this stub cannot fall behind what a session actually asks the shell for.
   await page.context().addInitScript(installAnswerQueue);
   await page.context().addInitScript(installPackageCalls);
-  await page.context().addInitScript((extra: Record<string, unknown>) => {
+  await page.context().addInitScript(({ extra, factory, factoryText }: Stub) => {
     localStorage.setItem("urx-lang", "en");
     localStorage.setItem("urx-theme", "dark");
     localStorage.setItem("urx-model", "URX44V");
@@ -294,9 +301,11 @@ test.beforeEach(async ({ page }) => {
           // just wrote as refused and put the old one back.
           case "vd_get":
             // A stereo channel's Rec Point is PRE EQ or PRE FADER on the unit, and the control
-            // package reads 0 there as an invalid response: unwritten, it answers PRE FADER.
+            // package reads 0 there as an invalid response: unwritten, it answers PRE FADER. A
+            // processing address whose 0 the package refuses answers its factory raw (`STUB`).
             return Promise.resolve(
-              written.get(`${args.paramId}/${args.x}/${args.y}`) ?? (Number(args.paramId) === 264 ? 4 : 0),
+              written.get(`${args.paramId}/${args.x}/${args.y}`) ??
+                (Number(args.paramId) === 264 ? 4 : (factory[Number(args.paramId)] ?? 0)),
             );
           case "vd_set":
             written.set(`${args.paramId}/${args.x}/${args.y}`, args.value as number);
@@ -304,7 +313,7 @@ test.beforeEach(async ({ page }) => {
           case "vd_set_str":
             return Promise.resolve();
           case "vd_get_str":
-            return Promise.resolve("");
+            return Promise.resolve(factoryText[Number(args?.paramId)] ?? "");
           case "plugin:dialog|message":
             return Promise.resolve("Ok"); // confirm dialogs (discard edits): proceed
           default:
@@ -328,7 +337,7 @@ test.beforeEach(async ({ page }) => {
       return settled;
     };
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = internals;
-  }, LIVE_COMMANDS);
+  }, STUB);
   await page.goto("/");
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
   await page.click("#btn-view-console");

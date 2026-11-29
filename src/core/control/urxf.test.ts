@@ -10,6 +10,7 @@ import type { Plan } from "../plan";
 import { PARAMS } from "./params";
 import { applySourceState } from "./readback";
 import { planToCommands } from "./translate";
+import { unwrittenRaw, unwrittenText } from "./device-io.test-util";
 import { parseUrxf, paramSourceOf } from "./urxf";
 import type { UrxfChunk } from "./urxf";
 import {
@@ -505,7 +506,9 @@ describe("a file written before System 1.5", () => {
 describe("a file's SSMCS internal settings", () => {
   const model = getModel("URX44V");
   // A CURRENT chunk holding every address a full read asks for, at the value the plan's write
-  // leaves there and 0 where it writes none.
+  // leaves there and where it writes none what a unit nothing wrote holds (`unwrittenRaw`,
+  // `unwrittenText`): the read decodes the file with the control package's codec, which refuses
+  // a 0 at some processing addresses and a blank preset.
   const chunkFor = async (plan: Plan): Promise<UrxfChunk> => {
     const written = new Map(planToCommands(model, plan).map((c) => [`${c.paramId}:${c.x}:${c.y}`, c.vdValue]));
     const numbers = new Map<number, number[]>();
@@ -518,8 +521,8 @@ describe("a file's SSMCS internal settings", () => {
       return value;
     };
     await applySourceState(model, emptyPlan("URX44V"), {
-      get: async (id, x, y) => put(numbers, id + x, y, written.get(`${id}:${x}:${y}`) ?? 0, 0),
-      getStr: async (id, x, y) => put(strings, id + x, y, "", ""),
+      get: async (id, x, y) => put(numbers, id + x, y, written.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id), 0),
+      getStr: async (id, x, y) => put(strings, id + x, y, unwrittenText(id), ""),
     });
     return { name: "CURRENT", label: "", params: new Map<number, number[] | string[]>([...numbers, ...strings]) };
   };
