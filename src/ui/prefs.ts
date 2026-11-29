@@ -7,7 +7,7 @@
 // the current language, the live-sync lock, and the stored values; a refresh keeps
 // the focused control and the grid's scroll offset. Rows that
 // need the desktop shell (device scope, updates, firmware warning, computer
-// sleep, recent plans) render disabled with a "Desktop app only" tag elsewhere,
+// sleep, recent plans, experimental features) render disabled with a "Desktop app only" tag elsewhere,
 // per build:
 //   browser (E2E)  — device / update / firmware / sleep / recent rows locked
 //   demo (Pages)   — those plus the export rows (the demo has no export)
@@ -76,8 +76,10 @@ export interface PrefsHooks {
    *  refuse. Resolves with null once it took, or the refusal text for the inline
    *  note; the shell owns the call so the launch re-take shares it. */
   setPreventSleep: (on: boolean) => Promise<string | null>;
-  /** --experimental launch: the scope note also names the diagnostics' coverage. */
+  /** Experimental mode, as this page started with it: the scope note also names the diagnostics' coverage. */
   isExperimental: () => boolean;
+  /** This launch was started with --experimental, which turns experimental mode on whatever the setting holds. */
+  isExperimentalByFlag: () => boolean;
   /** Current theme mode, read on every render. */
   themeMode: () => ThemeMode;
   /** A theme mode was picked; the shell resolves, applies and persists it. */
@@ -305,6 +307,22 @@ export class PrefsPanel {
         this.button(m.clearRecent, () => this.hooks.onRecentChanged(trimRecent(0))),
       );
       sec.append(this.row(m.recent, recentCtl, !desktop));
+      right.append(sec);
+    }
+    {
+      // Experimental mode is decided once, as the page starts, so the row stores what the next start takes; what this
+      // page runs with is the note's to say where the two differ.
+      const sec = this.section(m.experimentalSection);
+      const toggle = this.onOff(s.experimental, (on) => this.apply({ experimental: on }));
+      toggle.id = "prefs-experimental";
+      sec.append(this.row(m.experimental, toggle, !desktop), this.note(m.experimentalNote));
+      if (desktop && this.hooks.isExperimentalByFlag()) sec.append(this.note(m.experimentalByFlag));
+      else if (desktop && s.experimental !== this.hooks.isExperimental()) {
+        const restart = this.note(m.experimentalRestart);
+        restart.id = "prefs-experimental-restart";
+        restart.classList.add("warn");
+        sec.append(restart);
+      }
       right.append(sec);
     }
     {

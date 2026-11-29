@@ -1022,6 +1022,17 @@ test("the Preferences modal shows every section in both the browser and the desk
   await expect(page.locator("#prefs-sleep-error")).not.toHaveText("");
   await inv.take(page, "#prefs-modal");
 
+  // Desktop without --experimental: the experimental row's restart note, which a launch under the flag never prints.
+  const plain = await page.context().newPage();
+  await stubTauriBoot(plain);
+  await plain.goto("/");
+  await expect(plain.locator("#model-picker")).toHaveValue("URX44V");
+  await plain.click("#btn-prefs");
+  await plain.click('#prefs-experimental button:has-text("ON")');
+  await expect(plain.locator("#prefs-experimental-restart")).toBeVisible();
+  await inv.take(plain, "#prefs-modal");
+  await plain.close();
+
   expectComplete("prefs", inv);
 });
 

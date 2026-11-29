@@ -1123,6 +1123,12 @@ export const ja: Messages = {
     exportBgLight: "ライト",
     recent: "最近使った計画",
     clearRecent: "一覧をクリア",
+    experimentalSection: "実験的な機能",
+    experimental: "起動時に有効にする",
+    experimentalNote:
+      "セルフテスト、デバイスと照合、設定ファイルの取り込み、SIM ビュー、Device Center リンクの表示が加わります。変更は、URX Router を次に起動したときに効きます。",
+    experimentalRestart: "変更を効かせるには、URX Router を起動し直してください。",
+    experimentalByFlag: "この起動は --experimental 付きなので、この行の設定にかかわらず有効です。",
   },
   dropzone: {
     plan: "計画ファイル (.json) をドロップして開く",

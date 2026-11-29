@@ -39,6 +39,10 @@ export interface AppSettings {
   exportTheme: "active" | "dark" | "light";
   /** Recent-plans list length (desktop only). */
   recentMax: number;
+  /** Experimental mode from the app's next start (desktop only): the device self-test, Compare with device, the
+   *  settings-file import, the SIM view and the link readout. A launch with --experimental turns it on whatever this
+   *  holds; the page reads it once, at its start. */
+  experimental: boolean;
 }
 
 export const SETTINGS_DEFAULTS: AppSettings = {
@@ -54,6 +58,7 @@ export const SETTINGS_DEFAULTS: AppSettings = {
   exportScale: 2,
   exportTheme: "active",
   recentMax: 8,
+  experimental: false,
 };
 
 export const WHEEL_STEP_CHOICES = [1, 2, 4];
@@ -84,6 +89,7 @@ function sanitize(raw: unknown): AppSettings {
     exportScale: pick(r.exportScale, EXPORT_SCALE_CHOICES, d.exportScale),
     exportTheme: pick(r.exportTheme, ["active", "dark", "light"], d.exportTheme),
     recentMax: pick(r.recentMax, RECENT_MAX_CHOICES, d.recentMax),
+    experimental: bool(r.experimental, d.experimental),
   };
 }
 

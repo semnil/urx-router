@@ -523,8 +523,9 @@ async fn append_watch_log(app: tauri::AppHandle, lines: Vec<String>) -> Result<S
 }
 
 // True when the app was launched with the --experimental flag. Device writes and
-// Live sync are always on (covered by the first-launch consent gate); the flag
-// only gates the round-trip diagnostics (self-test), the .urxf settings-file
+// Live sync are always on (covered by the first-launch consent gate); the flag is
+// one way into the page's experimental mode (its Preferences row is the other),
+// which gates the round-trip diagnostics (self-test), the .urxf settings-file
 // import, and the read-only "Compare with device". Read straight from the process
 // args so no CLI plugin is needed.
 #[tauri::command]

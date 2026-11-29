@@ -553,10 +553,13 @@ let writeAbort: AbortController | null = null;
 // The experimental read-only compare (device vs plan): same cancel-on-second-click
 // pattern as fetch, so its serial diff sweep can be stopped when the link stalls.
 let compareAbort: AbortController | null = null;
-// Whether the --experimental gate resolved on (set in the !DEMO block below); the
-// Preferences device-scope note names the diagnostics' coverage only when the
-// diagnostics themselves are reachable.
+// Whether experimental mode resolved on (set in the !DEMO block below): a launch with --experimental, or the
+// Preferences row as this page found it at its start. The Preferences device-scope note names the diagnostics'
+// coverage only when the diagnostics themselves are reachable.
 let experimentalOn = false;
+// Whether this launch was started with --experimental. The headless launch actions take the flag alone, and the
+// Preferences row says that the flag holds the mode on.
+let experimentalByFlag = false;
 // A remembered SIM view still waiting for the experimental gate; any view chosen before
 // the gate resolves takes its place.
 let simViewPending = false;
@@ -588,7 +591,7 @@ function unauthoredNoteFor(changing: ReadonlySet<number>, scope: WriteScope, ren
 // latency). COLLECTED AND LOGGED in every desktop build, deliberately: the symptom it
 // exists for turns up after the app is gone, and a record that only exists when the
 // operator happened to launch with a flag records nothing. Only the on-screen readout
-// is gated behind --experimental.
+// is gated behind experimental mode.
 const linkLedger = DEMO ? null : new LinkLedgerTracker(version);
 let linkStatsView: LinkStatsView | null = null;
 
@@ -1185,7 +1188,7 @@ function renderConsoleLock(): void {
 }
 
 // HOME's [Sends] destination (core/control/sends-target.ts): UI state of the unit outside the
-// plan, shown on the SIM view's glass, so an experimental launch's alone. There a session's start
+// plan, shown on the SIM view's glass, so experimental mode's alone. There a session's start
 // reads it, a change on the unit arrives as a notify, and a destination chosen on the glass is
 // written to the unit. With no session the glass keeps a destination of its own, which reaches
 // nothing.
@@ -1238,7 +1241,7 @@ function chooseSendsTarget(target: string): boolean {
 /** Read 763 behind every write queued so far, the plan flush and the follow reads running, and
  *  take what the unit holds, unless the unit announced a choice while the read was out, or a
  *  destination chosen on the glass after the read was queued is still to be written: that write
- *  lands last. An experimental launch only, where the SIM view shows it. */
+ *  lands last. Experimental mode only, where the SIM view shows it. */
 function rereadSendsTarget(): void {
   if (!liveSessionUp || !experimentalOn) return;
   cueWrites = cueWrites
@@ -1693,7 +1696,7 @@ function scheduleUnitSetupRead(): void {
 }
 
 /** The addresses the unit announces its settings, its operation mode, its scene pointers, its
- *  microSD card, Software Integration and RECALL SAFE at, which a session on an experimental launch
+ *  microSD card, Software Integration and RECALL SAFE at, which a session in experimental mode
  *  registers. */
 function unitStateNotifyAddrs(model: DeviceModel): [number, number, number][] {
   const setup = [
@@ -2079,7 +2082,7 @@ const consoleView = new Console(consoleHost, {
   midi: midiLearnHooks,
 });
 
-// The SIM view: the unit's LCD as a third surface over the same plan (experimental launch
+// The SIM view: the unit's LCD as a third surface over the same plan (experimental mode
 // only — the gate below builds it). Its edits go to the funnels the Inspector uses; every
 // other change to the plan reaches it through simView?.planChanged() beside the MIDI feedback.
 const buildSimView = (): SimView =>
@@ -2977,7 +2980,7 @@ async function reconcileAllNow(edits?: PlanWriteWatch): Promise<void> {
 }
 
 // `persist` false applies a view without remembering it: the startup's stand-in for a
-// remembered SIM view, which only an experimental launch shows.
+// remembered SIM view, which only experimental mode shows.
 /** The View menu's SIM Scale choices. */
 function simScaleItems(): HTMLButtonElement[] {
   return [...document.querySelectorAll<HTMLButtonElement>(".sim-scale")];
@@ -5188,6 +5191,7 @@ const prefs = new PrefsPanel({
   // refusal reaches the row that asked for it.
   setPreventSleep: (on) => (liveSessionUp ? syncSleepHold(on) : Promise.resolve(null)),
   isExperimental: () => experimentalOn,
+  isExperimentalByFlag: () => experimentalByFlag,
   themeMode: () => themeMode,
   onThemeMode: (mode) => setThemeMode(mode),
 });
@@ -5948,7 +5952,7 @@ if (!DEMO) {
   // current values, confirm the change count, then send only what differs.
   // Writing to a device of a different model is refused (the plan's channels
   // would map onto the wrong hardware). Write and live sync are available on any
-  // desktop build (the self-test below stays behind --experimental).
+  // desktop build (the self-test below stays behind experimental mode).
   {
     const writeBtn = $<HTMLButtonElement>("btn-write");
     writeBtn.disabled = false;
@@ -7026,8 +7030,11 @@ if (!DEMO) {
     );
   }
 
-  experimentalEnabled().then((enabled) => {
-    if (!enabled) return;
+  // The Preferences row takes effect at the next start: read once, here, so the mode holds still for this page.
+  const experimentalAtStart = isTauri() && getSettings().experimental;
+  experimentalEnabled().then((byFlag) => {
+    experimentalByFlag = byFlag;
+    if (!byFlag && !experimentalAtStart) return;
     experimentalOn = true;
     prefs.refresh();
     for (const el of document.querySelectorAll<HTMLElement>("[data-experimental-only]")) el.hidden = false;
@@ -7310,8 +7317,10 @@ if (!DEMO) {
     // (no dialog), so it can be driven from the command line without the UI. Behind the
     // first-run consent like every device write, and its one-shot flag is read once the
     // reset gate has passed, so a --reset-storage reload cannot take the flag with it.
+    // Both headless triggers take the --experimental flag itself: the Preferences row turns on what the UI offers,
+    // and a launch that runs a destructive sweep with nothing on screen stays the one the command line asks for.
     void resetGate
-      .then(() => selfTestRequested())
+      .then(() => byFlag && selfTestRequested())
       .then(async (auto) => {
         if (!auto) return;
         if (!consentSettled) console.warn("[self-test] waiting for first-run consent");
@@ -7322,7 +7331,7 @@ if (!DEMO) {
     // state to the device and leaves it (no restore), so a scene SAVE/RECALL audit
     // can save and diff it. Reports go to the dev-server log like the self-test.
     void resetGate
-      .then(() => prepareModifiedRequested())
+      .then(() => byFlag && prepareModifiedRequested())
       .then(async (auto) => {
         if (!auto) return;
         if (!consentSettled) console.warn("[prepare-modified] waiting for first-run consent");
