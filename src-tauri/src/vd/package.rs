@@ -16,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use urx_device_transport::connection::{Connection, Operation, ResultAdoption};
+use urx_device_transport::connection::{Connection, Operation, ResultAdoption, SendGate};
 use urx_device_transport::i64_text;
 use urx_device_transport::request::{
     Evidence, Outcome, ReadValue, Request, RequestCause, RequestFailure, RequestPhase,
@@ -256,6 +256,20 @@ impl Record {
 }
 
 /// A refusal decided here, before anything is handed to the transport.
+/// Whether `outcome` is a send gate's refusal: unsent, failed as a precondition at admission.
+pub fn refused_at_admission(outcome: &Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Failure {
+            failure: RequestFailure::Cause {
+                code: RequestCause::PreconditionFailed,
+                phase: RequestPhase::Admission,
+            },
+            evidence: Evidence::NotSent,
+        }
+    )
+}
+
 fn refused(code: RequestCause, phase: RequestPhase) -> Outcome {
     Outcome::Failure {
         failure: RequestFailure::Cause { code, phase },
@@ -572,6 +586,8 @@ struct Probes {
     close_hold: Mutex<Option<mpsc::Receiver<()>>>,
     /// How long each result the hold deadline ended had held its slot, from its reply to the end.
     expired_holds: Mutex<Vec<Duration>>,
+    /// Requests handed to the transport (`request`).
+    submitted: std::sync::atomic::AtomicUsize,
 }
 
 pub struct PackageLink {
@@ -583,6 +599,9 @@ pub struct PackageLink {
     /// The hold thread runs (`attach`): without it no request is sent, since a result could then
     /// hold the slot past the deadline.
     watched: AtomicBool,
+    /// The session is being let go (`tear_down`): from then on no request of the session goes out,
+    /// the worker's or the page's, whatever it is queued behind (`stopping`, `stop_gate`).
+    stopping: Arc<AtomicBool>,
     book: Arc<(Mutex<Book>, Condvar)>,
     counters: Arc<LinkCounters>,
     outbox: Arc<Outbox>,
@@ -598,6 +617,7 @@ impl PackageLink {
             ended: AtomicBool::new(false),
             hold_ms: AtomicU64::new(HOLD_DEADLINE.as_millis() as u64),
             watched: AtomicBool::new(false),
+            stopping: Arc::new(AtomicBool::new(false)),
             book: Arc::new((Mutex::new(Book::default()), Condvar::new())),
             counters,
             outbox,
@@ -634,6 +654,18 @@ impl PackageLink {
         self.hold_ms
             .store(hold.as_millis() as u64, Ordering::SeqCst);
         self.book.1.notify_all();
+    }
+
+    /// Whether the session is being let go (`tear_down`).
+    pub fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
+    /// A send gate that refuses once the session is being let go: asked just before a request's
+    /// first byte, so a request queued behind another when the teardown began never goes out.
+    pub fn stop_gate(&self) -> SendGate {
+        let stopping = Arc::clone(&self.stopping);
+        Box::new(move || !stopping.load(Ordering::SeqCst))
     }
 
     fn hold(&self) -> Duration {
@@ -846,14 +878,17 @@ impl PackageLink {
                 }
             }
         };
+        let stop = self.stop_gate();
         let hold = if method.writes() {
-            let (gate, id) = super::lock_gate(&self.outbox);
-            connection.submit_gated(&owner, request, gate, done);
+            let (lock, id) = super::lock_gate(&self.outbox);
+            connection.submit_gated(&owner, request, Box::new(move || stop() && lock()), done);
             Some(id)
         } else {
-            connection.submit(&owner, request, done);
+            connection.submit_gated(&owner, request, stop, done);
             None
         };
+        #[cfg(test)]
+        self.probes.submitted.fetch_add(1, Ordering::SeqCst);
         let outcome = rx.recv().unwrap_or(Outcome::Failure {
             failure: RequestFailure::Cause {
                 code: RequestCause::InternalError,
@@ -861,6 +896,13 @@ impl PackageLink {
             },
             evidence: Evidence::Unconfirmed,
         });
+        // Held back because the session is being let go: unsent, and refused as a session that is
+        // no longer connected rather than as a write the Console Lock holds.
+        let outcome = if self.stopping() && refused_at_admission(&outcome) {
+            refused(RequestCause::NotConnected, RequestPhase::Admission)
+        } else {
+            outcome
+        };
         if matches!(
             outcome,
             Outcome::Failure {
@@ -1053,6 +1095,7 @@ impl PackageLink {
     /// out meanwhile; one completing after the close lets its slot go (`complete`). Where no thread
     /// can be started, the held slots are let go instead, which frees the worker the same way.
     pub fn tear_down(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
         self.book.1.notify_all();
         let connection = self.connection.get().cloned();
         // The slots the close lets go once it has run: those held now, and any a result completing
@@ -1147,6 +1190,22 @@ impl PackageLink {
     #[cfg(test)]
     pub fn expired_holds(&self) -> Vec<Duration> {
         lock(&self.probes.expired_holds).clone()
+    }
+
+    /// How many requests the link has handed to the transport.
+    #[cfg(test)]
+    pub fn submitted(&self) -> usize {
+        self.probes.submitted.load(Ordering::SeqCst)
+    }
+
+    /// How many slots wait for the teardown's close to let them go.
+    #[cfg(test)]
+    pub fn closing_pending(&self) -> usize {
+        self.book()
+            .closing
+            .as_ref()
+            .and_then(|closing| lock(closing).as_ref().map(Vec::len))
+            .unwrap_or(0)
     }
 
     /// The generation of the connection the link is attached to.

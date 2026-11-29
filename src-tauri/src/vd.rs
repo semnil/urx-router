@@ -1074,6 +1074,8 @@ mod imp {
     /// from device-lost: the unit may well be attached and fine — it is the broker that
     /// has stopped talking to us.
     pub(super) const BROKER_UNRESPONSIVE: &str = "broker-unresponsive";
+    /// What a command of a session already being let go fails with, as one after it closed does.
+    const NOT_CONNECTED: &str = "not-connected";
 
     /// The handler each kind's notifications go to, with the token whose addresses it
     /// carries. A notification reaches a handler only when that handler's token is among
@@ -1486,11 +1488,21 @@ mod imp {
             gate: Option<LockGate>,
         ) -> Result<Option<ReadValue>, String> {
             let write = matches!(req, Request::SetNumeric(..) | Request::SetText(..));
-            let (send_gate, hold) = match gate {
-                Some(LockGate { gate, id }) => (Some(gate), Some(id)),
-                None => (None, None),
+            // A command still queued when the session began to be let go is not sent: the session
+            // is over for whoever asked (`PackageLink::tear_down`).
+            if self.package.stopping() {
+                return Err(NOT_CONNECTED.to_string());
+            }
+            // And one already handed to the transport is held back at its first byte.
+            let stop = self.package.stop_gate();
+            let (send_gate, hold): (SendGate, Option<u64>) = match gate {
+                Some(LockGate { gate, id }) => (Box::new(move || stop() && gate()), Some(id)),
+                None => (stop, None),
             };
-            let outcome = request(&self.connection, req, send_gate);
+            let outcome = request(&self.connection, req, Some(send_gate));
+            if self.package.stopping() && package::refused_at_admission(&outcome) {
+                return Err(NOT_CONNECTED.to_string());
+            }
             #[cfg(test)]
             self.outbox.after_request();
             match outcome {
@@ -1574,6 +1586,10 @@ mod imp {
         ) -> Result<(), String> {
             if let Some(ended) = session_end(&self.connection, &self.package) {
                 return Err(ended);
+            }
+            // A registration still queued when the session began to be let go is not sent.
+            if self.package.stopping() {
+                return Err(NOT_CONNECTED.to_string());
             }
             let operation = self.connection.create_operation().map_err(|failure| {
                 request_text(
@@ -3475,9 +3491,17 @@ mod imp {
         /// `plain`, the reply to a read or write of `PACKAGE_AT` held until `gate` opens; every other
         /// request — the session's opening, a registration, the worker's own — answered at once.
         fn gated(gate: Gate) -> impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static {
+            gated_at(gate, PACKAGE_AT)
+        }
+
+        /// `gated`, holding the reply to a read or write of `at` instead.
+        fn gated_at(
+            gate: Gate,
+            at: &'static str,
+        ) -> impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static {
             move |request: &Value| {
                 let uri = request["vdp"]["uri"].as_str().unwrap_or("");
-                if uri.split('?').next() == Some(PACKAGE_AT) && !uri.contains("regist") {
+                if uri.split('?').next() == Some(at) && !uri.contains("regist") {
                     gate.wait();
                 }
                 plain(request)
@@ -3750,18 +3774,18 @@ mod imp {
             until("the registration queued behind the read", || {
                 queued_on(generation) > before
             });
-            // The reply lands after the teardown and before its close has run: its slot goes with
-            // the close, so the registration behind it is not sent meanwhile. Let go once the
-            // registration has resolved, or after a while, whichever is first.
+            // The reply lands after the teardown and before its close has run: its slot goes to the
+            // close, so the registration behind it is not sent meanwhile.
             let (release_close, close_held) = mpsc::channel();
             link.hold_close_until(close_held);
             link.tear_down();
             gate.open();
             let _ = reading.join();
-            let waited = Instant::now();
-            while !registering.is_finished() && waited.elapsed() < Duration::from_millis(300) {
-                thread::sleep(Duration::from_millis(1));
-            }
+            assert_eq!(
+                link.closing_pending(),
+                1,
+                "the reply's slot waits for the close rather than being let go"
+            );
             let _ = release_close.send(());
             let (done, closed) = mpsc::channel();
             tx.send(Cmd::Shutdown {
@@ -3781,6 +3805,125 @@ mod imp {
                     .seen()
                     .contains(&"/vd/parameters/1:0:0?operation=regist".to_string()),
                 "nor did it reach the unit"
+            );
+        }
+
+        // A session let go while one of the worker's own reads is out sends nothing queued behind it:
+        // not the worker's write, read and registration still in its queue, and not the page's write
+        // already handed to the transport. Each is told the session is over, and the read already
+        // out is answered.
+        #[test]
+        fn a_session_let_go_behind_a_worker_read_sends_nothing_queued_behind_it() {
+            const READ_AT: &str = "/vd/parameters/2:0:0";
+            let gate = Gate::new();
+            let (tx, unit, _) = connected_within(gated_at(gate.clone(), READ_AT), LONG);
+            let link = package();
+            let reading = {
+                let tx = tx.clone();
+                thread::spawn(move || get(tx, 2, 0, 0))
+            };
+            until("the read at the unit", || {
+                unit.seen()
+                    .iter()
+                    .any(|uri| uri.split('?').next() == Some(READ_AT))
+            });
+            // Queued in the worker's own queue, behind the read it is waiting on.
+            let (write_reply, write_waits) = mpsc::channel();
+            tx.send(Cmd::Set {
+                param_id: 3,
+                x: 0,
+                y: 0,
+                value: 5,
+                reply: write_reply,
+            })
+            .unwrap();
+            let (read_reply, read_waits) = mpsc::channel();
+            tx.send(Cmd::Get {
+                param_id: 4,
+                x: 0,
+                y: 0,
+                reply: read_reply,
+            })
+            .unwrap();
+            let (params, _seen) = subscriber();
+            let (registration_reply, registration_waits) = mpsc::channel();
+            tx.send(Cmd::ParamsSubscribe {
+                addrs: vec![(5, 0, 0)],
+                handler: params,
+                reply: registration_reply,
+            })
+            .unwrap();
+            // And the page's write, handed to the transport behind the read.
+            let submitted = link.submitted();
+            let page = {
+                let link = Arc::clone(&link);
+                thread::spawn(move || {
+                    link.request(
+                        1,
+                        "request-1",
+                        0,
+                        0,
+                        package_call(Method::SetNumeric, 6.0, Some("5")),
+                    )
+                    .unwrap()
+                })
+            };
+            until("the page's write queued", || link.submitted() > submitted);
+
+            // The close the teardown starts is held, so nothing here rides on the connection being
+            // closed already: each of them is held back by the stop itself.
+            let (release_close, close_held) = mpsc::channel();
+            link.hold_close_until(close_held);
+            link.tear_down();
+            gate.open();
+            assert_eq!(
+                reading.join().unwrap(),
+                Ok(7),
+                "the read already out is answered"
+            );
+            assert_eq!(
+                write_waits.recv().unwrap(),
+                Err(super::NOT_CONNECTED.to_string()),
+                "the write"
+            );
+            assert_eq!(
+                read_waits.recv().unwrap(),
+                Err(super::NOT_CONNECTED.to_string()),
+                "the read"
+            );
+            assert_eq!(
+                registration_waits.recv().unwrap(),
+                Err(super::NOT_CONNECTED.to_string()),
+                "the registration"
+            );
+            assert_eq!(
+                serde_json::to_value(&page.join().unwrap().record).unwrap(),
+                json!({
+                    "kind": "failure",
+                    "failure": { "kind": "cause", "code": "not_connected", "phase": "admission" },
+                    "evidence": { "state": "not_sent" },
+                }),
+                "the page's write"
+            );
+            let seen = unit.seen();
+            for at in ["3:0:0", "4:0:0", "5:0:0", "6:0:0"] {
+                let at = format!("/vd/parameters/{at}");
+                assert!(
+                    !seen
+                        .iter()
+                        .any(|uri| uri.split('?').next() == Some(at.as_str())),
+                    "{at} reached the unit"
+                );
+            }
+            let _ = release_close.send(());
+            let (done, closed) = mpsc::channel();
+            tx.send(Cmd::Shutdown {
+                done: Some((done, Instant::now() + Duration::from_secs(3))),
+            })
+            .unwrap();
+            assert!(
+                closed.recv_timeout(Duration::from_secs(3)).is_ok(),
+                "the worker reaches its shutdown"
             );
         }
 
