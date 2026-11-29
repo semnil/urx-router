@@ -42,6 +42,8 @@ import {
   COMPANDER_H,
   deviceWrites,
   deviceReadAt,
+  deviceWriteLog,
+  companderUnitRead,
 } from "./main.device.test-util";
 
 describe("the Follow USB badge", () => {
@@ -283,7 +285,7 @@ describe("the Follow USB badge", () => {
     }
     if (a.paramId === PARAMS.SAMPLE_RATE.id) return 48_000;
     if (a.paramId === PARAMS.INSERT_FX.id) return COMPANDER_H;
-    return unwrittenRead(a);
+    return companderUnitRead(a);
   };
   beforeEach(() => void (unit.refused = false));
 
@@ -690,10 +692,8 @@ describe("the sample rate a write happens at", () => {
     );
     $("rate-choice-adopt").click();
     await invoked(shell, "vd_disconnect");
-    const insertWrites = shell.invokes.flatMap((cmd, i) =>
-      cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.INSERT_FX.id && shell.args[i]?.y === 0
-        ? [shell.args[i]!.value as number]
-        : [],
+    const insertWrites = deviceWriteLog(shell).flatMap((w) =>
+      w.paramId === PARAMS.INSERT_FX.id && w.y === 0 ? [w.value] : [],
     );
     expect(insertWrites).not.toContain(
       denormalizeInsertFx(INSERT_FX_OPTIONS.find((o) => o.label === "Pitch Fix")!.value),
@@ -848,11 +848,7 @@ describe("the sample rate during Live sync", () => {
     await goLive();
     const pitch = INSERT_FX_OPTIONS.find((o) => o.label === "Pitch Fix")!.value;
     const insertWrites = (): number[] =>
-      shell.invokes.flatMap((cmd, i) =>
-        cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.INSERT_FX.id && shell.args[i]?.y === 0
-          ? [shell.args[i]!.value as number]
-          : [],
-      );
+      deviceWriteLog(shell).flatMap((w) => (w.paramId === PARAMS.INSERT_FX.id && w.y === 0 ? [w.value] : []));
     // CH 1 takes Pitch Fix from its INS FX list during the session, and the unit gets it.
     $("btn-view-console").click();
     document.querySelector<HTMLElement>(".con-strip .con-ifxopen")!.click();

@@ -485,10 +485,7 @@ describe("Console Lock and a value the unit drives", () => {
   const FX1 = FX_EFFECT_ARRAY_PARAM[0];
   const seed = { [`${PARAMS.FX_EFFECT_TYPE.id}/0/0`]: 1024, [`${FX1}/0/4`]: 1, [`${FX1}/0/6`]: 5000 };
   const delaysSent = (shell: TauriShell): number[] =>
-    shell.invokes.flatMap((cmd, i) => {
-      const a = shell.args[i] as Record<string, number>;
-      return cmd === "vd_set" && a.paramId === FX1 && a.y === 6 ? [a.value] : [];
-    });
+    deviceWriteLog(shell).flatMap((w) => (w.paramId === FX1 && w.y === 6 ? [w.value] : []));
   /** The FX 1 screen's delay time row, open on the screen. */
   const delayRow = (): HTMLInputElement => {
     pressNode("bus.fx1");

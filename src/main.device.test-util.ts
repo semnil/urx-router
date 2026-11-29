@@ -25,6 +25,7 @@ import {
 } from "./main.test-util";
 import type { TauriShell } from "./main.test-util";
 import { PARAMS } from "./core/control/params";
+import { ENGINE_COMPANDER_INPUT, insertFxDefaults } from "./core/control/insert-fx-effect";
 import { SUPPORTED_SYSTEM_FIRMWARE } from "./core/control/firmware";
 import { faceplate } from "./ui/graph.test-util";
 import { EDIT_MENU_EVENT, EDIT_UNDO_ID } from "./core/platform";
@@ -640,13 +641,19 @@ export const insertFxOnFace = (): string | undefined =>
  *  which is what makes the unit drop it. */
 export const COMPANDER_H = 1793;
 
-/** Every value written to the insert-FX selector, in order. Read off the ledger by
- *  ADDRESS: a flush sends hundreds of writes, so counting `vd_set` cannot say whether
- *  this one went out, nor what it carried. */
+/** What a unit whose channels hold COMPANDER_H answers where nothing wrote: the effect's own values in the input
+ *  Compander engine, which the unit fills on the selection, and `unwrittenRead` everywhere else. For a reader a case
+ *  supplies that answers the selector, since the control package reads an engine only as the effect it holds. */
+export const companderUnitRead = (a: Record<string, unknown>): number =>
+  a.paramId === ENGINE_COMPANDER_INPUT
+    ? (insertFxDefaults("compander", COMPANDER_H)[Number(a.y)] ?? unwrittenRead(a))
+    : unwrittenRead(a);
+
+/** Every value written to the insert-FX selector, in order, whichever way it went (`deviceWriteLog`).
+ *  Read off the ledger by ADDRESS: a flush sends hundreds of writes, so counting them cannot say
+ *  whether this one went out, nor what it carried. */
 export const insertFxWrites = (shell: TauriShell): number[] =>
-  shell.invokes.flatMap((cmd, i) =>
-    cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.INSERT_FX.id ? [shell.args[i]!.value as number] : [],
-  );
+  deviceWriteLog(shell).flatMap((w) => (w.paramId === PARAMS.INSERT_FX.id ? [w.value] : []));
 
 /** A unit left on NONE at STREAMING's source (705 / 706), a state its own list does not offer,
  *  as the table's seed. */

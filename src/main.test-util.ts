@@ -19,7 +19,7 @@
 // rather than as anything the DOM produces, so those flows are otherwise unreachable from
 // a unit case. (In the ordinary E2E tier they are not even registered.)
 
-import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "./core/control/processing-factory.test-util";
+import { factoryRawAt, fxArrayRawAt, PROCESSING_FACTORY_TEXT } from "./core/control/processing-factory.test-util";
 import { vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -167,13 +167,14 @@ const UNWRITTEN: Record<string, number> = {
  *  place of the table's falls back to this rather than to a bare 0, so the unit it describes
  *  starts where a unit does. */
 export const unwrittenRead = (a: Record<string, unknown>): number =>
-  UNWRITTEN[addr(a)] ?? PROCESSING_FACTORY_RAW[Number(a.paramId)] ?? 0;
+  UNWRITTEN[addr(a)] ?? factoryRawAt(Number(a.paramId), Number(a.x ?? 0), Number(a.y ?? 0)) ?? 0;
 
 /**
  * A connected unit, on top of the boot table. **A write is readable afterwards**: the
  * unit keeps what was set to it and answers the next read with it, unwritten
  * addresses reading 0 (and "" for the string params) — STREAMING's source reading the
- * factory STEREO instead (`UNWRITTEN`). Without that a converging write
+ * factory STEREO instead (`UNWRITTEN`), and an FX array slot the value of the type the
+ * table holds for that FX (`fxArrayRawAt`). Without that a converging write
  * can never converge — it re-reads what it just sent, is answered 0, and spends every
  * round on a residual that is the stub's doing — so a case asserting "the write
  * succeeded" would in fact be running the non-convergence path and asserting that an
@@ -231,7 +232,13 @@ export function deviceCommands(
       if (a?.epoch === epoch) connected = false;
       return null;
     },
-    vd_get: (a: Record<string, unknown>) => live(() => values.get(addr(a)) ?? unwrittenRead(a)),
+    vd_get: (a: Record<string, unknown>) =>
+      live(
+        () =>
+          values.get(addr(a)) ??
+          fxArrayRawAt(Number(a.paramId), Number(a.x ?? 0), Number(a.y ?? 0), (p) => values.get(`${p}/0/0`)) ??
+          unwrittenRead(a),
+      ),
     vd_get_str: (a: Record<string, unknown>) =>
       live(() => strings.get(addr(a)) ?? PROCESSING_FACTORY_TEXT[Number(a.paramId)] ?? ""),
     vd_set: (a: Record<string, unknown>) =>
@@ -314,6 +321,13 @@ function packageFailureOf(error: unknown): Record<string, unknown> {
     return {
       kind: "failure",
       failure: { kind: "cause", code: "response_timeout", phase: "response" },
+      evidence: { state: "unconfirmed" },
+    };
+  // The link dropped with the request out: what the unit did with it is not known.
+  if (message.startsWith("device-lost"))
+    return {
+      kind: "failure",
+      failure: { kind: "cause", code: "connection_lost", phase: "response" },
       evidence: { state: "unconfirmed" },
     };
   return {

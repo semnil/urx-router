@@ -1,6 +1,7 @@
 import { test, expect, colorToken, type Page } from "./fixtures";
 import { planParamZ } from "./plan-param";
-import { dialogsOf, stubTauriDevice, writesOf } from "./tauri-stub";
+import { dialogsOf, setDeviceValue, stubTauriDevice, writesOf } from "./tauri-stub";
+import { ENGINE_COMPANDER_INPUT, insertFxDefaults, insertFxWritableSlots } from "../src/core/control/insert-fx-effect";
 import { chooseOption } from "./choose-option";
 import { insertFxSection, openInsertFxSection } from "./insert-fx-section";
 import { wheelOver } from "./graph-helpers";
@@ -1205,17 +1206,23 @@ test("the console INS FX chip bypasses without clearing the selection", async ({
 // is the shortest route in — which is why this case fetches instead of editing.
 test("a write says which node's insert-FX values reach the device", async ({ page }) => {
   // vd_get answers by paramId with no y axis, so every MONO IN reports Compander-H
-  // (135) and every engine slot the same raw (689) — exactly the coherent, agreeing
-  // strip a real readback of a two-owner unit produces.
+  // (135), and the compander engine (689) holds the effect's own values — exactly the
+  // coherent, agreeing strip a real readback of a two-owner unit produces.
   await stubTauriDevice(page, {
-    values: { 135: 1793, 689: -1000, 766: 48000, 848: 0 },
+    values: { 135: 1793, 766: 48000, 848: 0 },
     confirm: "Ok",
   });
   await page.goto("/");
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  for (const [slot, v] of Object.entries(insertFxDefaults("compander", 1793)))
+    await setDeviceValue(page, ENGINE_COMPANDER_INPUT, Number(slot), v);
   await page.click("#btn-device");
   await page.click("#btn-fetch");
   await expect(page.locator("#statusbar")).toContainText("Fetched", { timeout: 20000 });
+  // The unit's own panel then moves every value of that engine, so each one the write sends
+  // differs from what the unit holds.
+  for (const spec of insertFxWritableSlots("compander"))
+    await setDeviceValue(page, ENGINE_COMPANDER_INPUT, spec.slot, spec.rawMin);
 
   await node(page, "ch1").click();
   // CH 1 is the FIRST owner in model order, so its command is the one dropped. The

@@ -12,6 +12,15 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FX_CHANNEL_NODE_INDEX } from "../core/control/fx-effect";
+import {
+  decodeParameter,
+  encodeParameter,
+  insertEffectOf,
+  insertParameterAt,
+  plannedParameter,
+  type InsertDomain,
+} from "../core/control/effect-setting";
+import { INSERT_FX_OPTIONS, OUTPUT_INSERT_FX_OPTIONS } from "../core/control/params";
 import { MODEL_IDS, getModel } from "./index";
 import { renderModelMarkdown, skillModelsJson } from "./skill-export";
 
@@ -86,6 +95,65 @@ describe("urx-routing-planner skill data stays in sync with the device model", (
   // deterministic: rendering the same model twice (the same process, back to back)
   // has to yield byte-identical output. This catches a stray Set/Object iteration
   // order or Date/Math.random creeping into the export before it flaps CI.
+  // The write step a slot carries is the control package's planning of its raw (`viaPackageRaw` in translate.ts): the
+  // nearest multiple of `step`, a tie going to the lower one, and every other slot's raw as it is. Asked of the
+  // package's own rules for every slot of every effect on both menus — one entry serves both — at the ends of the
+  // range, a spread of it, and either side of each half step near the default.
+  it("gives each Insert-FX slot the write step the control package plans its raw on", () => {
+    type Slot = { slot: number; rawMin: number; rawMax: number; def: number; step?: number };
+    const data = JSON.parse(skillModelsJson()) as Record<
+      string,
+      { insertFxParamSpace: Record<string, { slots: Slot[] }> }
+    >;
+    const written = (raw: number, s: Slot): number => {
+      if (s.step === undefined) return raw;
+      const steps = Math.floor(raw / s.step);
+      return s.step * (steps + ((raw - steps * s.step) * 2 > s.step ? 1 : 0));
+    };
+    const samples = (s: Slot): number[] => {
+      const step = s.step ?? 1;
+      const spread = Array.from({ length: 41 }, (_, i) => Math.round(s.rawMin + ((s.rawMax - s.rawMin) * i) / 40));
+      const near = [-1, 0, 1].flatMap((n) =>
+        [0, step >> 1, (step >> 1) + 1, step - 1].map((d) => s.def + n * step + d),
+      );
+      return [s.rawMin, s.rawMax, ...spread, ...near].filter((raw) => raw >= s.rawMin && raw <= s.rawMax);
+    };
+    let stepped = 0;
+    for (const id of MODEL_IDS) {
+      const menus: [InsertDomain, readonly { value: number }[]][] = [
+        ["input", INSERT_FX_OPTIONS],
+        ["output", OUTPUT_INSERT_FX_OPTIONS],
+      ];
+      for (const [domain, menu] of menus)
+        for (const option of menu) {
+          const effect = insertEffectOf(domain, option.value);
+          const space = data[id]!.insertFxParamSpace[String(option.value)];
+          if (effect === undefined || effect === "none" || space === undefined) continue;
+          for (const s of space.slots) {
+            const at = insertParameterAt(domain, effect, s.slot);
+            if (at === undefined) continue;
+            if (s.step !== undefined) stepped++;
+            const target = {
+              id: domain === "input" ? "channel.insert-fx.parameter" : "bus.insert-fx.parameter",
+              effect,
+              parameter: at.parameter,
+              ...(at.band === undefined ? {} : { band: at.band }),
+            } as const;
+            for (const raw of samples(s)) {
+              const value = decodeParameter(target, raw);
+              if (value === undefined) continue;
+              expect(
+                encodeParameter(target, plannedParameter(target, value)),
+                `${id} ${effect} ${s.slot} raw ${raw}`,
+              ).toBe(written(raw, s));
+            }
+          }
+        }
+    }
+    // Not vacuous: the companders' slots carry steps.
+    expect(stepped).toBeGreaterThan(0);
+  });
+
   it("renders identical output on repeated calls (no nondeterminism)", () => {
     expect(skillModelsJson()).toBe(skillModelsJson());
     for (const id of MODEL_IDS) {

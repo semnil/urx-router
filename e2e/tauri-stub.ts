@@ -1,6 +1,10 @@
 import type { Page } from "@playwright/test";
 import { SUPPORTED_SYSTEM_FIRMWARE } from "../src/core/control/firmware";
-import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "../src/core/control/processing-factory.test-util";
+import {
+  EFFECT_FACTORY_RAW_AT,
+  FACTORY_RAW_BY_PARAM,
+  PROCESSING_FACTORY_TEXT,
+} from "../src/core/control/processing-factory.test-util";
 import type { ModelId } from "../src/models/types";
 
 type AnswerLater = (cmd: string, answer: Promise<unknown>) => Promise<unknown>;
@@ -238,6 +242,8 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
     (
       o: DeviceStubOptions & {
         factory: Readonly<Record<number, number>>;
+        /** Unwritten raws by address, ahead of `factory`: each FX array's slots at its factory type. */
+        factoryAt?: Readonly<Record<string, number>>;
         factoryText: Readonly<Record<number, string>>;
       },
     ) => {
@@ -288,6 +294,7 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
       // position (209 / 210). All 0 there would be every channel on jack 1, a state the unit's
       // own panel cannot produce (a mono pair takes one source together).
       const unwrittenAt: Record<string, number> = {
+        ...o.factoryAt,
         "22:0:0": 0,
         "22:0:1": 1,
         "22:0:2": 2,
@@ -512,7 +519,13 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
       const answer = internals.invoke;
       internals.invoke = (cmd, args) => window.__urxAnswerLater(cmd, answer(cmd, args));
     },
-    { ...opts, firmware, factory: PROCESSING_FACTORY_RAW, factoryText: PROCESSING_FACTORY_TEXT },
+    {
+      ...opts,
+      firmware,
+      factory: FACTORY_RAW_BY_PARAM,
+      factoryAt: EFFECT_FACTORY_RAW_AT,
+      factoryText: PROCESSING_FACTORY_TEXT,
+    },
   );
 }
 

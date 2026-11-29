@@ -6,11 +6,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as platform from "../platform";
 import { readAddressOf } from "./client";
-import { deviceRead, deviceReadName, deviceReadText, RefusedReadingError } from "./device-read";
+import {
+  deviceRead,
+  deviceReadName,
+  deviceReadRaw,
+  deviceReadText,
+  EffectNotHeldError,
+  RefusedReadingError,
+} from "./device-read";
+import { OperationFailureError } from "@urx/device-control/operations";
 import { deviceWrite, deviceWriteName, writeErrorOf } from "./device-write";
 import shared from "../package-records.fixture.json";
 import { errorText, t } from "../../i18n";
-import type { PackageSetting } from "./package-setting";
+import { decodeSetting, type PackageSetting } from "./package-setting";
+import type { VdCommand } from "./translate";
 
 type Args = Record<string, unknown>;
 
@@ -170,9 +179,77 @@ describe("writeErrorOf", () => {
   });
 });
 
+// An effect parameter the control package stops before sending: its check that the holder's selector names the
+// effect found another one. Worded apart from a Console Lock hold, and marked not sent.
+describe("an effect parameter the package's check stops", () => {
+  const coarse: PackageSetting = {
+    model: "URX44V",
+    id: "channel.insert-fx.parameter",
+    target: { channel: 2, effect: "pitch-fix", parameter: "coarse" },
+  };
+  // The unit's CH 2 selector on Clean, where the write expects Pitch Fix.
+  const unitOnClean = (args: Args) =>
+    args.method === "getNumeric"
+      ? { record: { kind: "success", value: args.paramId === 135 ? "256" : "0", evidence: { state: "read" } } }
+      : { record: accepted };
+
+  it("words a prerequisite refusal as effect-mismatch, with nothing sent", () => {
+    const error = writeErrorOf(
+      new OperationFailureError({ code: "precondition_failed", phase: "preparation", progress: null }),
+      "701:0:6",
+    );
+    expect(error.message).toBe("effect-mismatch: 701:0:6");
+    expect(platform.refusedBeforeSending(error)).toBe(true);
+    expect(errorText(error)).toBe(t().error.shell.effectMismatch("701:0:6"));
+  });
+
+  it("refuses the write before sending it when the unit's selector names another effect", async () => {
+    const shell = installShell({ vd_package_request: unitOnClean, ...quiet });
+    const error = (await deviceWrite({ paramId: 701, x: 0, y: 6, setting: coarse }, 3).catch(
+      (e: unknown) => e,
+    )) as Error;
+    expect(error.message).toBe("effect-mismatch: 701:0:6");
+    expect(platform.refusedBeforeSending(error)).toBe(true);
+    expect(shell.calls.some(([cmd, a]) => cmd === "vd_package_request" && a.method === "setNumeric")).toBe(false);
+  });
+
+  it("reads it as a value the unit does not hold, rather than as a failed read", async () => {
+    installShell({ vd_package_request: unitOnClean, ...quiet });
+    const error = await deviceRead(coarse, 701, 0, 6).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(EffectNotHeldError);
+    expect((error as Error).message).toBe("effect-mismatch: 701:0:6");
+  });
+});
+
 const reading = (value: string) => ({ record: { kind: "success", value, evidence: { state: "read" } } });
 
 describe("deviceRead", () => {
+  // REV-X Reverb Time: the package reads the unit's FX type and Room Size before the value, and what a comparison holds
+  // against the plan is the raw the unit answered for the value in that same read, whatever Room Size the plan's
+  // setting carries.
+  it("hands on the raw the unit answered in the same read, under the unit's own Room Size", async () => {
+    const answers: Record<string, string> = { "679:0": "0", "681:12": "31", "681:7": "24" };
+    const shell = installShell({
+      vd_package_request: (a) => reading(answers[`${String(a.paramId)}:${String(a.y)}`] ?? "0"),
+      ...quiet,
+    });
+    const time: PackageSetting = {
+      model: "URX44V",
+      id: "bus.fx.parameter",
+      target: { bus: "fx-1", effect: "rev-x-hall", parameter: "reverb-time" },
+      roomSize: 0,
+    };
+    const { raw, value } = await deviceReadRaw(time, 681, 0, 7);
+    expect(raw).toBe(24);
+    expect(value).toBe(decodeSetting({ ...time, roomSize: 31 }, 24));
+    expect(
+      shell.calls.filter(([cmd]) => cmd === "vd_package_request").map(([, a]) => `${String(a.paramId)}:${String(a.y)}`),
+      "the package read the Room Size in the same read",
+    ).toContain("681:12");
+    const command = { name: "FX_EFFECT_PARAM", paramId: 681, x: 0, y: 7, vdValue: 23, setting: time } as VdCommand;
+    expect(await readAddressOf(command)).toBe(24);
+  });
+
   it("reads a setting the package owns through the package, decoded with its codec", async () => {
     const shell = installShell({ vd_package_request: () => reading("-500"), ...quiet });
     expect(await deviceRead(gain, 1, 0, 1)).toBe(-5);

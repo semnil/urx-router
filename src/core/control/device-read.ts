@@ -1,9 +1,11 @@
 // The reads from the unit through the control package (K35) — the input stage, a channel's basic
-// controls and its processing, the sends and the bus controls: `readSetting` over the shell's transport (`package-transport.ts`), its
-// failure worded as `vdGet`'s would be. Only the unit is read this way; the readback's overlays and a
-// settings file answer what they hold, decoded with the package's codec (`decodeSetting`).
+// controls and its processing, the sends and the bus controls, the Insert FX and the FX returns:
+// `readSetting` over the shell's transport (`package-transport.ts`), its failure worded as `vdGet`'s
+// would be. Only the unit is read this way; the readback's overlays and a settings file answer what
+// they hold, decoded with the package's codec (`decodeSetting`).
 
-import { OperationContext, operationFailureOf, readSetting } from "@urx/device-control/operations";
+import { OperationContext, operationFailureOf, readSetting, validateNumericRead } from "@urx/device-control/operations";
+import type { Transport } from "@urx/device-control/operations";
 import { packageTransport } from "../package-transport";
 import { writeErrorOf } from "./device-write";
 import {
@@ -29,6 +31,17 @@ export class RefusedReadingError extends RangeError {
   }
 }
 
+/** A read of an effect parameter the control package stopped before reading it: the unit's selector there names
+ *  another effect, or another holder of its engine holds another layout. The unit holds no value of the
+ *  parameter as the read asked for it — which a comparing read takes as a difference, and the readback as a node
+ *  it could not read. Its message is the failure as the shell words it (`effect-mismatch: …`). */
+export class EffectNotHeldError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EffectNotHeldError";
+  }
+}
+
 /** `readSetting` for a setting held as data rather than spelled at the call. */
 const readHeldSetting = readSetting as unknown as (
   context: OperationContext,
@@ -37,21 +50,67 @@ const readHeldSetting = readSetting as unknown as (
 ) => Promise<{ value: PackageValue }>;
 
 /** Reads `setting` from the unit through the control package; `paramId`/`x`/`y` name it in a failure. */
-export async function deviceRead(
+export function deviceRead(setting: PackageSetting, paramId: number, x: number, y: number): Promise<PackageValue> {
+  return readThrough(packageTransport(), setting, paramId, x, y);
+}
+
+/**
+ * `deviceRead`, and the raw the unit answered at `paramId`/`x`/`y` in that same read: for a value whose raw another
+ * slot's value lays out (REV-X Reverb Time, by its Room Size), the stop as the unit gave it under the layout the
+ * package read it in, which no later read can give back — the layout may have moved since.
+ */
+export async function deviceReadRaw(
+  setting: PackageSetting,
+  paramId: number,
+  x: number,
+  y: number,
+): Promise<{ value: PackageValue; raw: number }> {
+  let raw: number | undefined;
+  const transport = packageTransport();
+  const observed = new Proxy(transport, {
+    get(target, key) {
+      if (key === "getNumeric")
+        return async (...args: Parameters<Transport["getNumeric"]>) => {
+          const record = await target.getNumeric(...args);
+          const [address] = args;
+          const read = validateNumericRead(record);
+          if (
+            read?.kind === "success" &&
+            address.paramId === paramId &&
+            address.x === String(x) &&
+            address.y === String(y)
+          )
+            raw = Number(read.value);
+          return record;
+        };
+      const member = Reflect.get(target, key, target) as unknown;
+      return typeof member === "function" ? member.bind(target) : member;
+    },
+  });
+  const value = await readThrough(observed, setting, paramId, x, y);
+  if (raw === undefined) throw new Error(`no raw answered at ${paramId}:${x}:${y} for ${setting.id}`);
+  return { value, raw };
+}
+
+async function readThrough(
+  transport: Transport,
   setting: PackageSetting,
   paramId: number,
   x: number,
   y: number,
 ): Promise<PackageValue> {
-  const context = new OperationContext(packageTransport(), setting.model);
+  const context = new OperationContext(transport, setting.model);
   try {
     return (await readHeldSetting(context, setting.id, setting.target)).value;
   } catch (error) {
     const failure = writeErrorOf(error, `${paramId}:${x}:${y}`);
+    const code = operationFailureOf(error);
     // The unit's answer, which the setting does not have: a refusal of that reading, not a failed read.
-    throw operationFailureOf(error)?.code === "invalid_response"
-      ? new RefusedReadingError(undefined, failure.message)
-      : failure;
+    if (code?.code === "invalid_response") throw new RefusedReadingError(undefined, failure.message);
+    // The package's own check before an effect parameter's read: another effect is held there.
+    if (code?.code === "precondition_failed" && code.phase === "preparation")
+      throw new EffectNotHeldError(failure.message);
+    throw failure;
   } finally {
     context.finish();
   }

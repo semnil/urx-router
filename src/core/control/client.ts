@@ -8,15 +8,19 @@ import { nameForUnit, type Plan } from "../plan";
 import { refusedBeforeSending, vdGet, vdGetStr, vdSet } from "../platform";
 import {
   decodedRaw,
+  EffectNotHeldError,
   RefusedReadingError,
   deviceRead,
   deviceReadHeldName,
+  deviceReadRaw,
   deviceReadText,
   sameHeldName,
   type HeldNameValue,
 } from "./device-read";
 import { deviceWrite, deviceWriteName } from "./device-write";
 import { encodeSetting } from "./package-setting";
+import { fxContextSlot, isEffectParameterSetting } from "./effect-setting";
+import { FX_EFFECT_ARRAY_PARAM, FX_EFFECT_TYPE_PARAM } from "./fx-effect";
 import { PARAMS } from "./params";
 import type { ParamSpec } from "./params";
 import {
@@ -238,8 +242,14 @@ export async function readAddressOf(command: VdCommand): Promise<number> {
   // An SSMCS internal value is read as the unit's raw, so that one outside its set is refused with
   // the value the unit answered, which a read through the package words as an invalid response
   // alone; inside its set the raw is the value, as the package's codec has it.
-  if (command.setting && !isSsmcsInternal(command.name))
+  if (command.setting && !isSsmcsInternal(command.name)) {
+    // A value another slot's value lays out (REV-X Reverb Time, by its Room Size) is the unit's raw from the read the
+    // package checked it in: encoded in the plan's layout it is another stop where the layouts differ, or none, and the
+    // unit's layout read again afterwards may have moved in between.
+    if (command.setting.roomSize !== undefined)
+      return (await deviceReadRaw(command.setting, command.paramId, command.x, command.y)).raw;
     return encodeSetting(command.setting, await deviceRead(command.setting, command.paramId, command.x, command.y));
+  }
   // A value the router writes itself and the package reads (a MIX's colour): checked by the package's
   // rule at every instance, so a raw it reads as an invalid response is neither a match nor a difference.
   if (command.readAs) {
@@ -280,6 +290,14 @@ export async function diffPlan(model: DeviceModel, plan: Plan, opts: DiffOptions
         if (command.exact !== undefined) held?.set(cmdAddr(command), current);
       }
     } catch (e) {
+      // An effect parameter where the unit holds another effect: the plan's value is not there, so the command
+      // goes out — after the selector the same write sends first.
+      if (e instanceof EffectNotHeldError) {
+        diffs.push({ command, current: null });
+        matched?.delete(cmdAddr(command));
+        held?.delete(cmdAddr(command));
+        continue;
+      }
       const cause = e instanceof Error ? e.message : String(e);
       const line = `${command.name}${unverifiedGuessNote(model, command.paramId, command.y)}: ${cause}`;
       errors.push(line);
@@ -367,6 +385,59 @@ export class ClipSafeHold {
   }
 }
 
+/** The settings whose write an effect parameter's package write reads first: the Insert-FX selectors, the FX type,
+ *  and an FX array value (REV-X's Room Size, whose stops Reverb Time is read in). */
+const EFFECT_HEADS = new Set(["channel.insert-fx.type", "bus.insert-fx.type", "bus.fx.type", "bus.fx.parameter"]);
+
+/** Whether the control package's write of effect parameter `c` reads address `paramId`/`y` before it plans the
+ *  value: every holder's selector of its domain for an Insert-FX parameter (the holder's own must name the effect,
+ *  and no other holder of the engine may have another layout), its bus's type for an FX parameter, and the Room Size
+ *  REV-X Reverb Time is read in. */
+function readsFirst(c: VdCommand, paramId: number, y: number): boolean {
+  const s = c.setting!;
+  if (s.id === "channel.insert-fx.parameter") return paramId === PARAMS.INSERT_FX.id;
+  if (s.id === "bus.insert-fx.parameter")
+    return paramId === PARAMS.OUTPUT_INSERT_FX_STEREO.id || paramId === PARAMS.OUTPUT_INSERT_FX_MIX.id;
+  const target = s.target as { bus: string; effect: string; parameter: string };
+  const fx = target.bus === "fx-1" ? 0 : 1;
+  if (paramId === FX_EFFECT_TYPE_PARAM[fx]) return y === 0;
+  return (
+    s.roomSize !== undefined &&
+    paramId === FX_EFFECT_ARRAY_PARAM[fx] &&
+    y === fxContextSlot(target.effect, target.parameter)
+  );
+}
+
+/**
+ * The effect hold: `before` waits, ahead of an effect parameter's write, until the unit has announced each value
+ * that write's package check reads first and this hold saw sent — a selector, the FX type, REV-X's Room Size — for
+ * at most `timeoutMs` counted from that value's send; `sending` records each such write by its value and the settle
+ * mark taken immediately before it goes out. A read straight after a write answers the value it replaced until the
+ * write's announcement (settle.ts), the selectors, the FX type and Room Size among them, so without the wait the
+ * package would find the replaced effect and refuse the write.
+ * A sender that writes in one batch holds one per batch; Live sync holds one for the session.
+ */
+export class EffectHold {
+  private readonly sent = new Map<number, { paramId: number; y: number; mark: number; value: number; at: number }>();
+  constructor(private readonly timeoutMs: number = SETTLE_TIMEOUT_MS) {}
+
+  async before(c: VdCommand, signal?: AbortSignal): Promise<void> {
+    if (!c.setting || !isEffectParameterSetting(c.setting.id)) return;
+    for (const [key, head] of this.sent) {
+      if (!readsFirst(c, head.paramId, head.y)) continue;
+      const left = this.timeoutMs - (Date.now() - head.at);
+      if (left > 0) await writeSettle.announcement(key, head.mark, head.value, { timeoutMs: left, signal });
+      // Announced, or past the bound: either way a read now answers what the unit took.
+      this.sent.delete(key);
+    }
+  }
+
+  sending(c: VdCommand, mark: number, value: number = c.vdValue): void {
+    if (c.setting && EFFECT_HEADS.has(c.setting.id))
+      this.sent.set(cmdAddr(c), { paramId: c.paramId, y: c.y, mark, value, at: Date.now() });
+  }
+}
+
 /**
  * Send commands to the connected device, in order, stopping at the first
  * failure. Order matters — a type selector precedes the parameter array it
@@ -399,14 +470,18 @@ export async function sendCommands(
 ): Promise<SendOutcome[]> {
   const outcomes: SendOutcome[] = [];
   const hold = new ClipSafeHold(settleMs);
+  const effects = new EffectHold(settleMs);
   for (const command of commands) {
     signal?.throwIfAborted();
     await hold.before(command, command.vdValue, signal);
+    await effects.before(command, signal);
     // Again after the wait, with nothing awaited between here and the send: a stop that came
     // during it (a Console Lock, which also holds every write) stops the loop rather than
     // failing the send it held.
     signal?.throwIfAborted();
-    hold.sending(command, command.vdValue, writeSettle.mark());
+    const mark = writeSettle.mark();
+    hold.sending(command, command.vdValue, mark);
+    effects.sending(command, mark);
     onSending?.(command);
     let outcome: SendOutcome;
     try {

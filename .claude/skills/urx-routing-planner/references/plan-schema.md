@@ -309,14 +309,22 @@ or inside a group — is written `true` / `false`: a number there loads converte
   IN channels, Pitch Fix another, the two companders a third, and the Multi-Band
   Compressor and companders share one slot across all MIX / STEREO outputs. Two
   nodes selecting into the same slot is a plan the unit cannot run — the app warns
-  on load and `plan_tool.py` warns too. Stereo input channels have no insert FX at
+  on load and `plan_tool.py` warns too. Where the two effects lay the slot out
+  differently (two different guitar amps, or a compander beside the Multi-Band
+  Compressor), the app REFUSES the document instead and `plan_tool.py validate`
+  exits non-zero (`[insertFxLayout] <node> <effect>, <node> <effect>`): the unit
+  keeps both selections and runs the one written last, and the app writes none of
+  that slot's values while both stand. A STEREO-linked pair counts as one node. Stereo input channels have no insert FX at
   all, so an `insertFx` on one is ignored.
   **A MONO IN pair whose `stereoLink` is `true` takes a compander and nothing
   else** (same Effect list: the guitar amps and Pitch Fix "cannot be used when
   Signal Type is stereo"), and the pair holds one effect between its two channels.
   The unit keeps ONE selector, one bypass and one engine for such a pair, so
   **`insertFx`, `insertFxOn` and `insertFxParams` must all three match across the two
-  members** — author them on both or on neither. Omitting one side is not "on
+  members** — author them on both or on neither. The engine values match as the unit takes
+  them: a compander's are written on their step (the nearest step, a tie going to the lower
+  one; the slot's `step` in `models.json`), so two values that reach the unit
+  as one match. Omitting one side is not "on
   neither": the app compares the pair as the fill leaves it, which gives the absent
   member the factory value (No Effect), so the two members disagree. A pair that
   disagrees describes no state the unit can be in, so the app REFUSES the document —

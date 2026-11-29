@@ -46,6 +46,7 @@ import {
   insertFxControl,
   insertFxWireState,
   nameControl,
+  writesInsertFx,
   nodeLeafRules,
   sendControl,
 } from "./control/translate";
@@ -61,6 +62,7 @@ import {
   seedInsertFxParams,
 } from "./control/insert-fx-effect";
 import { hiZOn } from "./input-lock";
+import { insertEffectLayout, insertEffectOf } from "./control/effect-setting";
 import { GEQ_BAND_COUNT, GEQ_MAX_ACTIVE, hasGeq } from "./geq";
 import {
   INSERT_FX_PAIR_KEYS,
@@ -95,6 +97,47 @@ export function insertFxSlotProblems(model: DeviceModel, plan: Plan): InsertFxSl
   return [...insertFxCensus(model, plan)]
     .filter(([, nodes]) => nodes.length > 1)
     .map(([slot, nodes]) => ({ reason: "insertFxSlot" as const, slot, nodes: [...nodes] }));
+}
+
+/** Two holders of one Insert-FX engine given effects of different layouts: two Guitar Amp variants on two inputs,
+ *  or an output Compander beside the Multi-band compressor. Carries the engine, its holders in model order and the
+ *  effect each names. */
+export interface InsertFxLayoutProblem {
+  reason: "insertFxLayout";
+  engine: number;
+  nodes: string[];
+  effects: string[];
+}
+
+/**
+ * Holders of one engine whose effects lay it out differently. The unit keeps both selectors as written and
+ * runs the engine for the one written last (the control package's F06-P-A), so the
+ * document names a state the unit does not hold, and the control package refuses every value of that engine
+ * while it stands — before sending it. So it is a refusal rather than the slot collision's warning:
+ * there is no write of the document that leaves the unit holding it. Two holders of one engine
+ * with the same layout (a Compander on two inputs) stay the slot collision's warning. A linked pair is one
+ * holder, its primary. Like the rest of the load checks it does not run on a device readback.
+ */
+export function insertFxLayoutProblems(model: DeviceModel, plan: Plan): InsertFxLayoutProblem[] {
+  const byEngine = new Map<number, { node: string; effect: string; layout: string }[]>();
+  for (const node of model.nodes) {
+    const ifx = insertFxControl(model, node.id);
+    if (!ifx || !writesInsertFx(model, plan, node.id)) continue;
+    const raw = effectiveInsertFx(model, plan, node.id);
+    const domain = ifx.isOutput ? "output" : "input";
+    const effect = raw === undefined ? undefined : insertEffectOf(domain, raw);
+    const at = effect === undefined ? undefined : insertEffectLayout(domain, effect);
+    if (effect === undefined || at === undefined) continue;
+    byEngine.set(at.engine, [...(byEngine.get(at.engine) ?? []), { node: node.id, effect, layout: at.layout }]);
+  }
+  return [...byEngine]
+    .filter(([, holders]) => new Set(holders.map((h) => h.layout)).size > 1)
+    .map(([engine, holders]) => ({
+      reason: "insertFxLayout" as const,
+      engine,
+      nodes: holders.map((h) => h.node),
+      effects: holders.map((h) => h.effect),
+    }));
 }
 
 /** A STEREO-linked MONO IN pair whose two members do not agree about their one insert
@@ -1004,6 +1047,7 @@ export function applyBooleanParams(plan: Plan, problems: BooleanParamProblem[]):
 export type LoadProblem =
   | PlanProblem
   | InsertFxSlotProblem
+  | InsertFxLayoutProblem
   | InsertFxPairProblem
   | ParamRangeProblem
   | RequiredSourceProblem
@@ -1037,6 +1081,7 @@ export function planProblems(model: DeviceModel, plan: Plan): LoadProblem[] {
     ...booleans,
     ...validatePlan(model, read),
     ...insertFxPairProblems(model, read),
+    ...insertFxLayoutProblems(model, read),
     ...insertFxSlotProblems(model, read),
     ...paramRangeProblems(read),
     ...requiredSourceProblems(model, read),

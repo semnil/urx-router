@@ -28,6 +28,7 @@ import {
   invariantOf,
   WRITE_ASK,
   connectAs,
+  deviceWriteLog,
 } from "./main.device.test-util";
 
 // The same delay time, turned from a MIDI controller, goes to the unit over the session too; and a
@@ -38,10 +39,7 @@ describe("a MIDI control during Live sync", () => {
   const CUE_CC = 28;
   const seed = { [`${PARAMS.FX_EFFECT_TYPE.id}/0/0`]: 1024, "681/0/4": 1, "681/0/6": 5000 };
   const setsOf = (shell: TauriShell, paramId: number): [number, number][] =>
-    shell.invokes.flatMap((cmd, i) => {
-      const a = shell.args[i] as Record<string, number>;
-      return cmd === "vd_set" && a.paramId === paramId ? [[a.y, a.value] as [number, number]] : [];
-    });
+    deviceWriteLog(shell).flatMap((w) => (w.paramId === paramId ? [[w.y, w.value] as [number, number]] : []));
   const bootMidi = async (): Promise<TauriShell> => {
     const shell = (await bootApp({
       seed: {

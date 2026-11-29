@@ -24,7 +24,8 @@ import { applyDeviceState } from "./readback";
 import { planToCommands, planToNameWrites } from "./translate";
 import type { VdCommand } from "./translate";
 import { unwrittenText } from "./device-io.test-util";
-import { PROCESSING_FACTORY_RAW } from "./processing-factory.test-util";
+import { factoryRawAt } from "./processing-factory.test-util";
+import { seedInsertFxParams } from "./insert-fx-effect";
 import {
   BUS_TYPE_OPTIONS,
   denormalizeInsertFx,
@@ -57,12 +58,17 @@ function base(): Plan {
 // Echo the emitted commands back as the device state, then read them into a
 // fresh plan — the emit -> device -> readback round trip.
 function roundTrip(plan: Plan): Promise<Plan> {
+  // The unit fills an engine with the effect a selector names, as the app's selection seeds the plan: the read
+  // takes each engine slot through the control package, which refuses a 0 at some of them.
+  const full = structuredClone(plan);
+  for (const np of Object.values(full.nodeParams))
+    if (np?.insertFx !== undefined) np.insertFxParams = seedInsertFxParams(np.insertFxParams, np.insertFx).params;
   const table = new Map<string, number>();
-  for (const c of planToCommands(model, plan)) table.set(`${c.paramId}:${c.x}:${c.y}`, c.vdValue);
+  for (const c of planToCommands(model, full)) table.set(`${c.paramId}:${c.x}:${c.y}`, c.vdValue);
   vi.mocked(vdGet).mockImplementation((id, x, y) => {
     const k = `${id}:${x}:${y}`;
     return Promise.resolve(
-      table.has(k) ? table.get(k)! : PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : (PROCESSING_FACTORY_RAW[id] ?? 0),
+      table.has(k) ? table.get(k)! : PORT_REF_PARAMS.has(id) ? PORT_REF_NONE : (factoryRawAt(id, x, y) ?? 0),
     );
   });
   const strTable = new Map<string, string>();
@@ -107,8 +113,9 @@ describe("insert-FX: every option encodes and round-trips", () => {
     plan.nodeParams["ch2"] = { insertFx: amp.value };
     // The menu refuses it — the control, so this cannot pass by the lock having gone away.
     expect(insertFxMenu(model, plan, "ch1").find((e) => e.option.value === amp.value)?.lock).toBe("link");
+    // Written once, at the primary: the unit moves the other member with it.
     expect(cmd(plan, "INSERT_FX", 0)!.vdValue).toBe(denormalizeInsertFx(amp.value));
-    expect(cmd(plan, "INSERT_FX", 1)!.vdValue).toBe(denormalizeInsertFx(amp.value));
+    expect(cmd(plan, "INSERT_FX", 1)).toBeUndefined();
     expect((await roundTrip(plan)).nodeParams["ch1"]?.insertFx).toBe(amp.value);
   });
 
@@ -136,11 +143,11 @@ describe("insert-FX ON/OFF (bypass) round-trips", () => {
     expect((await roundTrip(plan)).nodeParams["ch1"]?.insertFxOn).toBe(true);
   });
 
-  it("MIX bypass writes both L/R-linked instances", async () => {
+  it("MIX bypass writes its first instance, the unit moving the second", async () => {
     const plan = base();
     plan.nodeParams["bus.mix1"] = { insertFx: 1792, insertFxOn: true };
     expect(cmd(plan, "INSERT_FX_ON", 0)!.vdValue).toBe(1);
-    expect(cmd(plan, "INSERT_FX_ON", 1)!.vdValue).toBe(1);
+    expect(cmd(plan, "INSERT_FX_ON", 1)).toBeUndefined();
     expect((await roundTrip(plan)).nodeParams["bus.mix1"]?.insertFxOn).toBe(true);
   });
 

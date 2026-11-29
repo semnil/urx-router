@@ -28,20 +28,20 @@ import { applyDeviceState } from "./readback";
 import { perturbedPlan } from "./selftest";
 import { rateAction } from "./client";
 import { unwrittenText } from "./device-io.test-util";
-import { PROCESSING_FACTORY_RAW } from "./processing-factory.test-util";
+import { factoryRawAt } from "./processing-factory.test-util";
 
 const model = getModel("URX44V");
 const SAMPLE_RATE_ID = PARAMS.SAMPLE_RATE.id;
 /** What an address this file does not set answers: 0, except STREAMING's source, whose list
  *  on the unit offers no value that reads as 0 and which starts on STEREO. */
-const unset = (paramId: number): number =>
+const unset = (paramId: number, x = 0, y = 0): number =>
   paramId === PARAMS.STREAM_SRC_L.id
     ? 0x80000100
     : paramId === PARAMS.STREAM_SRC_R.id
       ? 0x80000101
       : paramId === PARAMS.REC_POINT_STEREO.id
         ? REC_POINT_DEFAULT
-        : (PROCESSING_FACTORY_RAW[paramId] ?? 0);
+        : (factoryRawAt(paramId, x, y) ?? 0);
 
 beforeEach(() => {
   vi.mocked(vdGet).mockReset();
@@ -124,8 +124,8 @@ describe("sample rate — readback round-trip", () => {
   it("recovers a non-default device rate onto plan.sampleRate", async () => {
     // The all-default round-trip in readback.test only exercises 48 kHz; pin that
     // a non-default rate survives emit → device table → readback.
-    vi.mocked(vdGet).mockImplementation((paramId: number) =>
-      Promise.resolve(paramId === SAMPLE_RATE_ID ? 96000 : unset(paramId)),
+    vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) =>
+      Promise.resolve(paramId === SAMPLE_RATE_ID ? 96000 : unset(paramId, x, y)),
     );
     const target = emptyPlan("URX44V");
     await applyDeviceState(model, target);
@@ -133,7 +133,9 @@ describe("sample rate — readback round-trip", () => {
   });
 
   it("counts the sample-rate read in the applied total", async () => {
-    vi.mocked(vdGet).mockImplementation((paramId: number) => Promise.resolve(unset(paramId)));
+    vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) =>
+      Promise.resolve(unset(paramId, x, y)),
+    );
     const target = emptyPlan("URX44V");
     const before = target.sampleRate;
     const result = await applyDeviceState(model, target);
@@ -148,9 +150,9 @@ describe("sample rate — readback round-trip", () => {
 
 describe("sample rate — readback failure isolation", () => {
   it("leaves plan.sampleRate untouched and records an error when its read throws", async () => {
-    vi.mocked(vdGet).mockImplementation((paramId: number) => {
+    vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) => {
       if (paramId === SAMPLE_RATE_ID) return Promise.reject(new Error("read timeout"));
-      return Promise.resolve(unset(paramId));
+      return Promise.resolve(unset(paramId, x, y));
     });
     const target = emptyPlan("URX44V");
     target.sampleRate = 88200; // a known pre-read value to prove it is preserved

@@ -10,6 +10,7 @@ import { $, bootApp, deviceCommands, statusText } from "./main.test-util";
 import type { TauriShell } from "./main.test-util";
 import { formatRate } from "./core/constraints";
 import { PARAMS } from "./core/control/params";
+import { fxParams } from "./core/control/fx-effect";
 import { SUPPORTED_SYSTEM_FIRMWARE } from "./core/control/firmware";
 import { defaultPlan } from "./models/initial-state";
 import { EDIT_MENU_EVENT, EDIT_UNDO_ID } from "./core/platform";
@@ -45,7 +46,9 @@ import {
   deviceReads,
   nameWriteLog,
   deviceWriteAt,
+  deviceWriteLog,
 } from "./main.device.test-util";
+import type { DeviceWrite } from "./main.device.test-util";
 
 describe("Write to device", () => {
   // The store answers the unwritten clock with 0, so the device reads as being on a rate
@@ -202,7 +205,7 @@ describe("Write to device", () => {
         () => expect(errors(release)).toEqual([t().status.writeError(refusal(formatRate(0), formatRate(96_000)))]),
         { timeout: 10_000 },
       );
-      expect(release.count("vd_set")).toBe(0);
+      expect(deviceWrites(release)).toBe(0);
     },
   );
 
@@ -266,7 +269,7 @@ describe("Write to device", () => {
    *  separates the epilogue from the write's own diff, which reads the same address before
    *  anything goes out — so counting reads of it passes whether or not the epilogue runs. */
   const readAfterLastWrite = (shell: TauriShell): boolean => {
-    const lastSet = shell.invokes.lastIndexOf("vd_set");
+    const lastSet = shell.invokes.reduce((last, _cmd, i) => (deviceWriteAt(shell, i) !== null ? i : last), -1);
     expect(lastSet).toBeGreaterThan(-1);
     return shell.invokes.some((cmd, i) => {
       if (i <= lastSet || cmd !== "vd_get") return false;
@@ -573,10 +576,19 @@ describe("Write to device", () => {
     const { fullLabel } = await import("./models/types");
     const fxLabel = (id: string): string => fullLabel(getModel("URX44V").nodes.find((n) => n.id === id)!);
 
-    // The unit is holding FX settings of its own, on both channels' selector and array.
+    // The unit is holding FX settings of its own, on both channels' selector and array: an
+    // effect other than the factory one, with that effect's values, since the control package
+    // reads an FX channel only as an effect it offers. Held as the table's own values, so what
+    // the write sends replaces them, as on the unit.
     const FX = new Set([679, 681, 683, 685]);
-    const custom = (a: Record<string, unknown>): number =>
-      FX.has(a.paramId as number) ? 4242 : clockReads(false, 48_000)(a);
+    const unitFx: Record<string, number> = { [`${PARAMS.SAMPLE_RATE.id}/0/0`]: 48_000 };
+    for (const [typeId, arrId, type] of [
+      [679, 681, 1],
+      [683, 685, 1025],
+    ] as const) {
+      unitFx[`${typeId}/0/0`] = type;
+      for (const d of fxParams(type)) unitFx[`${arrId}/0/${d.slot}`] = d.def;
+    }
     // The legacy UNCOMPRESSED link shape, which the codec still decodes: jsdom here has no
     // Blob.stream for the compressed one, and the plan is what this case is about.
     const linkFor = (plan: ReturnType<typeof emptyPlan>): string =>
@@ -584,16 +596,13 @@ describe("Write to device", () => {
     const runWrite = async (plan: ReturnType<typeof emptyPlan>): Promise<TauriShell> => {
       const shell = (await bootApp({
         url: `/?plan=${linkFor(plan)}`,
-        tauri: deviceCommands({ "plugin:dialog|message": "Ok", vd_get: custom }),
+        tauri: deviceCommands({ "plugin:dialog|message": "Ok" }, unitFx),
       }))!;
       $("btn-write").click();
       await invoked(shell, "vd_disconnect");
       return shell;
     };
-    const fxWrites = (shell: TauriShell): Array<Record<string, unknown>> =>
-      shell.invokes
-        .map((cmd, i) => (cmd === "vd_set" ? shell.args[i] : undefined))
-        .filter((a): a is Record<string, unknown> => !!a && FX.has(a.paramId as number));
+    const fxWrites = (shell: TauriShell): DeviceWrite[] => deviceWriteLog(shell).filter((w) => FX.has(w.paramId));
 
     // A plan with something to write and NOTHING about either FX channel.
     const silent = emptyPlan("URX44V");
@@ -602,7 +611,7 @@ describe("Write to device", () => {
     const quiet = await runWrite(silent);
     // The positive control: the write ran and sent something, so what is asserted about the
     // dialog is asserted about a write that reached the device.
-    expect(quiet.count("vd_set")).toBeGreaterThan(0);
+    expect(deviceWrites(quiet)).toBeGreaterThan(0);
     // The contract this case exists for: the fill sends the factory effect, and the confirm
     // said so first, naming the strip the operator never described.
     expect(fxWrites(quiet).length).toBeGreaterThan(0);
@@ -629,7 +638,7 @@ describe("Write to device", () => {
     }
     described.connections = factory.connections.filter((c) => c.from === "bus.fx1:out" || c.from === "bus.fx2:out");
     const told = await runWrite(described);
-    expect(told.count("vd_set"), "the positive control").toBeGreaterThan(0);
+    expect(deviceWrites(told), "the positive control").toBeGreaterThan(0);
     expect(confirms(told).filter((m) => stripsNamed(m).includes(fxLabel("bus.fx1")))).toEqual([]);
   });
 

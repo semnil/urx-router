@@ -40,11 +40,19 @@ import {
   channelControl,
   channelDynamics,
   colorControl,
+  insertFxControl,
   nameControl,
   nodeLeafRules,
   type LeafRule,
 } from "../core/control/translate";
 import { HI_Z_A_GAIN_MAX_DB } from "../core/control/vd";
+import {
+  insertEffectLayout,
+  insertEffectOf,
+  insertParameterAt,
+  ruleOf,
+  type InsertDomain,
+} from "../core/control/effect-setting";
 import { GEQ_BUSES, GEQ_MAX_ACTIVE, hasGeq } from "../core/geq";
 import {
   FX_CHANNEL_NODE_INDEX,
@@ -103,8 +111,19 @@ export interface SkillModel {
       family: string;
       /** Every slot a write can send, with the range it is bounded to, the default the load
        *  gives a slot the document leaves out (`seedInsertFxParams`), the second slot a mirrored
-       *  value also goes to, and whether it is sent under the DRIVER name. */
-      slots: { slot: number; rawMin: number; rawMax: number; def: number; mirror?: number; driver?: true }[];
+       *  value also goes to, whether it is sent under the DRIVER name, and the control package's
+       *  write step where it is coarser than the raw: the unit takes a raw at the nearest
+       *  multiple of `step` (a tie going to the lower), so two raws that round to one are one
+       *  state (`insertFxWireState`). */
+      slots: {
+        slot: number;
+        rawMin: number;
+        rawMax: number;
+        def: number;
+        mirror?: number;
+        driver?: true;
+        step?: number;
+      }[];
       /** The slots the unit drives ITSELF while `gate` is non-zero, which the write then
        *  leaves out, and among them the ones `fixed` at their `def` from the moment the gate goes
        *  on, which the load sets a document's to while the gate is on (`mbcOneKnobProblems`).
@@ -112,6 +131,13 @@ export interface SkillModel {
       driven?: { gate: number; slots: number[]; fixed?: number[] };
     }
   >;
+  /** Each node that holds an Insert FX, with the domain whose menu it takes: the MONO IN channels the input
+   *  effects, STEREO and the MIX buses the output effects. */
+  insertFxHolders: Record<string, "input" | "output">;
+  /** Per domain, per selector raw its menu offers: the engine the effect runs on and its layout there, from the
+   *  control package's rules. Two holders of one engine with different layouts are a document the load refuses
+   *  (`insertFxLayoutProblems`), so the validator groups holders by `engine` and compares `layout`. */
+  insertFxLayouts: Record<"input" | "output", Record<string, { engine: number; layout: string; effect: string }>>;
   /** Per FX-channel node id: the effect types its menu offers, and what each parameter key
    *  ADMITS. Both are what `plan_tool.py` needs to answer the two questions it could not:
    *  a `type` the menu does not offer (dropped on load, since a menu has no nearest member)
@@ -223,6 +249,13 @@ function skillModel(model: DeviceModel): SkillModel {
     requiredSources: { ...model.requiredSources },
     rackSends: model.rules.filter((r) => isRackSend(model, r.from, r.to)).map((r) => `${r.from} -> ${r.to}`),
     insertFxParamSpace: insertFxParamSpaceBySelector(),
+    insertFxHolders: Object.fromEntries(
+      model.nodes.flatMap((n) => {
+        const ifx = insertFxControl(model, n.id);
+        return ifx ? [[n.id, ifx.isOutput ? ("output" as const) : ("input" as const)]] : [];
+      }),
+    ),
+    insertFxLayouts: insertFxLayoutsByDomain(),
     fxChannels: fxChannelCatalogue(),
     rates: {
       rates: [...SAMPLE_RATES],
@@ -397,9 +430,45 @@ function fxChannelCatalogue(): SkillModel["fxChannels"] {
  * Both are derived from the app's own catalogue, so a family renamed or a slot added arrives
  * here with it. Keyed by SELECTOR because that is what a document carries.
  */
+function insertFxLayoutsByDomain(): SkillModel["insertFxLayouts"] {
+  const of = (domain: "input" | "output", options: readonly { value: number }[]) =>
+    Object.fromEntries(
+      options.flatMap((option) => {
+        const effect = insertEffectOf(domain, option.value);
+        const at = effect === undefined ? undefined : insertEffectLayout(domain, effect);
+        return effect === undefined || at === undefined ? [] : [[String(option.value), { ...at, effect }]];
+      }),
+    );
+  return { input: of("input", INSERT_FX_OPTIONS), output: of("output", OUTPUT_INSERT_FX_OPTIONS) };
+}
+
+/** The control package's write step, in raws, of `slot` of the effect selector raw `selector` names on `domain`'s menu,
+ *  or undefined where the package writes every raw of the slot's range as it is. The package plans an engine value on
+ *  its parameter's grid, the nearest step with a tie going to the lower one (`plannedParameter`), so on a grid coarser
+ *  than the raw two raws can reach the unit as one. skill-export.test.ts holds every slot's step to that planning. */
+function insertFxWriteStep(domain: InsertDomain, selector: number, slot: number): number | undefined {
+  const effect = insertEffectOf(domain, selector);
+  const at = effect === undefined ? undefined : insertParameterAt(domain, effect, slot);
+  const rule =
+    at &&
+    ruleOf({
+      id: domain === "input" ? "channel.insert-fx.parameter" : "bus.insert-fx.parameter",
+      effect: effect!,
+      parameter: at.parameter,
+      ...(at.band === undefined ? {} : { band: at.band }),
+    });
+  if (rule?.kind !== "grid" || rule.step === undefined) return undefined;
+  const step = Math.round(rule.scale * rule.step);
+  return step > 1 ? step : undefined;
+}
+
 function insertFxParamSpaceBySelector(): SkillModel["insertFxParamSpace"] {
   const out: SkillModel["insertFxParamSpace"] = {};
-  for (const option of [...INSERT_FX_OPTIONS, ...OUTPUT_INSERT_FX_OPTIONS]) {
+  const menus = [
+    ...INSERT_FX_OPTIONS.map((option) => ["input", option] as const),
+    ...OUTPUT_INSERT_FX_OPTIONS.map((option) => ["output", option] as const),
+  ];
+  for (const [domain, option] of menus) {
     if (String(option.value) in out) continue;
     const family = insertFxFamilyOf(option.value);
     if (!family) continue;
@@ -407,14 +476,19 @@ function insertFxParamSpaceBySelector(): SkillModel["insertFxParamSpace"] {
     const defaults = insertFxDefaults(family, option.value);
     const slots = [...insertFxWritableSlots(family)]
       .sort((a, b) => a.slot - b.slot)
-      .map((s) => ({
-        slot: s.slot,
-        rawMin: s.rawMin,
-        rawMax: s.rawMax,
-        def: defaults[s.slot],
-        ...(s.mirror !== undefined ? { mirror: s.mirror } : {}),
-        ...(drivers.has(s.slot) ? { driver: true as const } : {}),
-      }));
+      .map((s) => {
+        // One entry serves every menu the selector is on; the test holds the step to each.
+        const step = insertFxWriteStep(domain, option.value, s.slot);
+        return {
+          slot: s.slot,
+          rawMin: s.rawMin,
+          rawMax: s.rawMax,
+          def: defaults[s.slot],
+          ...(s.mirror !== undefined ? { mirror: s.mirror } : {}),
+          ...(drivers.has(s.slot) ? { driver: true as const } : {}),
+          ...(step === undefined ? {} : { step }),
+        };
+      });
     // The driven set is decided at write time by ONE slot's value, so what goes out is that
     // slot and the set it gates — asked of the catalogue with the gate on and again with it
     // off, rather than restated here. A family that drives nothing answers the same both

@@ -311,7 +311,7 @@ describe("planToCommands", () => {
     expect(uri(cmds[0])).toBe("/vd/parameters/135:0:0?operation=value");
   });
 
-  it("emits output insert FX on STEREO (single) and MIX (L/R-linked)", () => {
+  it("emits output insert FX once at each output: STEREO, and a MIX at its first instance", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
     plan.nodeParams["bus.stereo"] = { insertFx: 1793 }; // Compander-H
@@ -319,14 +319,12 @@ describe("planToCommands", () => {
     const cmds = planToCommands(model, plan).filter((c) => c.name === "INSERT_FX");
     const stereo = cmds.filter((c) => c.paramId === 578);
     const mix = cmds.filter((c) => c.paramId === 671);
-    // STEREO = 578 single; MIX1 = 671 at y0 and y1 (linked).
+    // STEREO = 578 single; MIX1 = 671 at y0 alone: the unit moves y1 with it (the control package's F03-G).
     expect(stereo.map((c) => uri(c))).toEqual(["/vd/parameters/578:0:0?operation=value"]);
     expect(stereo[0].vdValue).toBe(1793);
-    expect(mix.map((c) => uri(c))).toEqual([
-      "/vd/parameters/671:0:0?operation=value",
-      "/vd/parameters/671:0:1?operation=value",
-    ]);
-    expect(mix.every((c) => c.vdValue === 1792)).toBe(true);
+    expect(mix.map((c) => uri(c))).toEqual(["/vd/parameters/671:0:0?operation=value"]);
+    expect(mix[0].vdValue).toBe(1792);
+    expect(mix[0].setting).toEqual({ model: "URX44V", id: "bus.insert-fx.type", target: { bus: "mix-1" } });
   });
 
   it("uses the URX22 INS FX selector/ON instances", () => {
@@ -367,38 +365,75 @@ describe("planToCommands", () => {
     return plan;
   };
 
-  it("emits a URX22 input selector, then its engine slots, then the bypass intent", () => {
+  // Every holder's selector goes before any engine value, and every engine value before any bypass:
+  // the control package checks each value against every holder's selector, so a selector written
+  // after a value of another holder's engine would leave that check reading the replaced effect.
+  it("emits every insert-FX selector, then every engine value, then every bypass intent", () => {
     const cmds = planToCommands(getModel("URX22"), u22InsertFxPlan());
-    const selector = cmds.findIndex((c) => c.name === "INSERT_FX" && c.paramId === 135 && c.y === 1);
-    const slot = cmds.findIndex((c) => c.paramId === 701 && c.y === 18);
-    const on = cmds.findIndex((c) => c.paramId === 134 && c.y === 1);
-    expect([cmds[selector].vdValue, cmds[slot].vdValue, cmds[on].vdValue]).toEqual([512, 37, 0]);
-    expect(selector).toBeLessThan(slot);
-    expect(slot).toBeLessThan(on);
-    // Nothing else insert-FX lands inside the run, so hoisting the bypass into a second
-    // pass over the nodes fails here rather than satisfying the two comparisons above.
-    const between = cmds.slice(selector + 1, on).filter((c) => c.name.startsWith("INSERT_FX"));
-    expect(between.length).toBeGreaterThan(0);
-    expect(between.every((c) => c.name === "INSERT_FX_EFFECT" && c.paramId === 701)).toBe(true);
+    const at = (pred: (c: VdCommand) => boolean): number[] => cmds.flatMap((c, i) => (pred(c) ? [i] : []));
+    const selectors = at((c) => c.name === "INSERT_FX");
+    const values = at((c) => c.name === "INSERT_FX_EFFECT" || c.name === "INSERT_FX_DRIVER");
+    const ons = at((c) => c.name === "INSERT_FX_ON");
+    expect(selectors.map((i) => [cmds[i].paramId, cmds[i].y, cmds[i].vdValue])).toEqual([
+      [135, 1, 512],
+      [671, 2, 1792],
+    ]);
+    expect(cmds.find((c) => c.paramId === 701 && c.y === 18)?.vdValue).toBe(37);
+    expect(cmds.find((c) => c.paramId === 693 && c.y === 9)?.vdValue).toBe(99);
+    expect(ons.map((i) => [cmds[i].paramId, cmds[i].y, cmds[i].vdValue])).toEqual([
+      [134, 1, 0],
+      [670, 2, 0],
+    ]);
+    // Max and min, so one command out of its group is a failure rather than an average.
+    expect(Math.max(...selectors)).toBeLessThan(Math.min(...values));
+    expect(Math.max(...values)).toBeLessThan(Math.min(...ons));
   });
 
-  it("emits both URX22 output legs' selectors, then the shared engine slot, then both bypass intents", () => {
+  it("writes a MIX's selector and bypass once, at its first instance", () => {
     const cmds = planToCommands(getModel("URX22"), u22InsertFxPlan());
-    const selectors = cmds.filter((c) => c.name === "INSERT_FX" && c.paramId === 671);
-    const slot = cmds.findIndex((c) => c.paramId === 693 && c.y === 9);
-    const ons = cmds.filter((c) => c.paramId === 670);
-    expect(selectors.map((c) => [c.y, c.vdValue])).toEqual([
-      [2, 1792],
-      [3, 1792],
-    ]);
-    expect(cmds[slot].vdValue).toBe(99);
-    expect(ons.map((c) => [c.y, c.vdValue])).toEqual([
-      [2, 0],
-      [3, 0],
-    ]);
-    // Max and min, so a leg that did not move is a failure rather than an average.
-    expect(Math.max(...selectors.map((c) => cmds.indexOf(c)))).toBeLessThan(slot);
-    expect(slot).toBeLessThan(Math.min(...ons.map((c) => cmds.indexOf(c))));
+    expect(cmds.filter((c) => c.paramId === 671).map((c) => c.y)).toEqual([2]);
+    expect(cmds.filter((c) => c.paramId === 670).map((c) => c.y)).toEqual([2]);
+  });
+
+  it("writes a linked MONO IN pair's insert FX at its primary alone, the unit moving the other member", () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    plan.nodeParams.ch3 = { stereoLink: true, insertFx: 1794, insertFxOn: false };
+    plan.nodeParams.ch4 = { insertFx: 1794, insertFxOn: false };
+    const cmds = planToCommands(model, plan);
+    expect(cmds.filter((c) => c.paramId === 135).map((c) => c.y)).toEqual([2]);
+    expect(cmds.filter((c) => c.paramId === 134).map((c) => c.y)).toEqual([2]);
+    // Unlinked, each member writes its own.
+    plan.nodeParams.ch3 = { ...plan.nodeParams.ch3, stereoLink: false };
+    const apart = planToCommands(model, plan);
+    expect(apart.filter((c) => c.paramId === 135).map((c) => c.y)).toEqual([2, 3]);
+  });
+
+  it("carries the control package's parameter setting on every engine value, and writes no Pitch mirror", () => {
+    const cmds = planToCommands(getModel("URX22"), u22InsertFxPlan());
+    const engine = cmds.filter((c) => c.name === "INSERT_FX_EFFECT" || c.name === "INSERT_FX_DRIVER");
+    expect(engine.every((c) => c.setting !== undefined)).toBe(true);
+    expect(cmds.find((c) => c.paramId === 701 && c.y === 18)?.setting).toEqual({
+      model: "URX22",
+      id: "channel.insert-fx.parameter",
+      target: { channel: 2, effect: "pitch-fix", parameter: "speed" },
+    });
+    expect(cmds.find((c) => c.paramId === 693 && c.y === 9)?.setting?.target).toEqual({
+      bus: "mix-2",
+      effect: "multi-band-comp",
+      parameter: "threshold",
+      band: "low",
+    });
+    expect(cmds.some((c) => c.paramId === 701 && [9, 10, 11].includes(c.y))).toBe(false);
+  });
+
+  it("writes REV-X's Room Size before the rest of its array, Reverb Time carrying it", () => {
+    const plan = defaultPlan("URX44V");
+    const cmds = planToCommands(model, plan).filter((c) => c.paramId === 681 || c.paramId === 679);
+    expect(cmds[0]!.paramId).toBe(679);
+    expect(cmds[1]!.y).toBe(12);
+    const time = cmds.find((c) => c.y === 7)!;
+    expect(time.setting).toMatchObject({ id: "bus.fx.parameter", roomSize: cmds[1]!.vdValue });
   });
 
   it("emits COMP/EQ type on mono channels but not stereo", () => {
@@ -2054,17 +2089,14 @@ describe("the insert-FX bypass beside No Effect", () => {
     cmds.filter((c) => c.name.includes("INSERT_FX")).map((c) => `${c.name}=${c.vdValue}`);
 
   it("writes no bypass for No Effect", () => {
-    expect(names(mix1(INSERT_FX_NONE))).toEqual([
-      `INSERT_FX=${INSERT_FX_NONE >>> 0}`,
-      `INSERT_FX=${INSERT_FX_NONE >>> 0}`,
-    ]);
+    expect(names(mix1(INSERT_FX_NONE))).toEqual([`INSERT_FX=${INSERT_FX_NONE >>> 0}`]);
   });
 
   it("writes the OFF after the selector for an effect", () => {
     const mbc = OUTPUT_INSERT_FX_OPTIONS.find((o) => o.label === "M.B.Comp")!.value;
     const cmds = mix1(mbc);
     const on = cmds.filter((c) => c.name === "INSERT_FX_ON");
-    expect(on.map((c) => c.vdValue)).toEqual([0, 0]);
+    expect(on.map((c) => c.vdValue)).toEqual([0]);
     const selector = cmds.findIndex((c) => c.name === "INSERT_FX");
     expect(selector, "the selector is written").toBeGreaterThanOrEqual(0);
     expect(cmds.indexOf(on[0])).toBeGreaterThan(selector);

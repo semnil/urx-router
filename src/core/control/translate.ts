@@ -49,6 +49,7 @@ import { isFixedConnection, monoPairOf, requiresSource, sendTapWritable } from "
 import { jackGainRange } from "../input-lock";
 import { SOURCE_GAIN, type BusTarget, type ChannelBandTarget } from "@urx/device-control/catalog";
 import { channelOf, mixerChannelOf, sourceTokenOf } from "./input-targets";
+import { fxContextSlot, fxEffectOf, fxParameterAt, insertEffectOf, insertParameterAt } from "./effect-setting";
 import {
   encodeSetting,
   plannedValue,
@@ -2047,6 +2048,7 @@ function boundEnum(v: number, options: readonly { value: number }[], def: number
 
 function pushFxEffectCommands(
   out: VdCommand[],
+  model: DeviceModel,
   fxIndex: number,
   fx: FxEffectParams,
   includeDeviceDriven: boolean,
@@ -2058,7 +2060,7 @@ function pushFxEffectCommands(
   // device would take an unknown selector value, and fxFamilyOf would emit
   // delay-family slots with it.
   const type = resolveFxEffectType(fxIndex, fx.type);
-  out.push(rawCommand("FX_EFFECT_TYPE", typeId, "enum", 0, type));
+  out.push(viaPackageRaw(rawCommand("FX_EFFECT_TYPE", typeId, "enum", 0, type), fxTypeSetting(model, fxIndex)));
   // Slots 1 and 2 are NOT sent: the array carries only the selected type's descriptor slots,
   // and the unit keeps whatever it holds there.
   // The slot the unit is computing for itself, skipped for the reason the insert-FX loop
@@ -2067,17 +2069,33 @@ function pushFxEffectCommands(
   // plan's copy does not merely repeat what is there, it takes the delay time off the note
   // value and leaves Sync on with nothing driving it.
   const driven = includeDeviceDriven ? new Set<string>() : new Set(fxRowOwners(type, fx.params).keys());
-  for (const desc of fxParams(type)) {
-    if (driven.has(desc.key)) continue;
+  // The slot another parameter's value is read in goes first — REV-X's Room Size, whose stops Reverb Time is
+  // written in: the control package reads it from the unit before it plans Reverb Time, and the
+  // sender waits for its announcement before that write (`EffectHold`).
+  const descs = fxParams(type).filter((desc) => !driven.has(desc.key));
+  const effect = fxEffectOf(fxBusOf(fxIndex), type);
+  const contextSlots = new Set(
+    descs.flatMap((desc) => {
+      const at = effect === undefined ? undefined : fxParameterAt(effect, desc.slot);
+      const slot = at === undefined ? undefined : fxContextSlot(effect!, at.parameter);
+      return slot === undefined ? [] : [slot];
+    }),
+  );
+  const ordered = [...descs.filter((d) => contextSlots.has(d.slot)), ...descs.filter((d) => !contextSlots.has(d.slot))];
+  const context = ordered.find((d) => contextSlots.has(d.slot));
+  const roomSize = context === undefined ? undefined : fxDescRawToSend(context, fx.params?.[context.key]);
+  for (const desc of ordered) {
     const raw = fxDescRawToSend(desc, fx.params?.[desc.key]);
-    out.push(rawCommand("FX_EFFECT_PARAM", arrId, "raw", desc.slot, raw));
+    const cmd = rawCommand("FX_EFFECT_PARAM", arrId, "raw", desc.slot, raw);
+    const setting = fxParameterSetting(model, fxIndex, type, desc.slot, roomSize);
+    out.push(setting ? viaPackageRaw(cmd, setting) : cmd);
   }
 }
 
 // Insert-FX effect: the engine parameter array for the selected effect family
 // (guitar 697 / pitch 701 / compander 689 / output 693). Slots + defaults from
-// the calibrated catalog; mirror slots (Pitch Coarse/Fine/Formant) get the same
-// raw. The selector (emitted by the caller) binds the engine first.
+// the calibrated catalog; the mirror slots (Pitch Coarse/Fine/Formant) are left to
+// the unit. The selector (emitted by the caller) binds the engine first.
 // Only slots the plan carries are written. A selection and a load put every writable
 // slot of the selected type in the plan at that type's own default
 // (`seedInsertFxParams`), so the plan holds what the screen shows. The slots
@@ -2097,6 +2115,10 @@ const NOTHING_DRIVEN: ReadonlySet<number> = new Set();
 
 function pushInsertFxEffectCommands(
   out: VdCommand[],
+  model: DeviceModel,
+  nodeId: string,
+  isOutput: boolean,
+  effectRaw: number,
   engine: number,
   family: import("./insert-fx-effect").InsertFxFamily,
   params: Record<string, number> | undefined,
@@ -2123,8 +2145,11 @@ function pushInsertFxEffectCommands(
     const raw = insertFxSlotRaw(params[insertFxParamKey(family, s.slot)] ?? params[String(s.slot)], s);
     if (raw === undefined) continue;
     const name = drivers.has(s.slot) ? "INSERT_FX_DRIVER" : "INSERT_FX_EFFECT";
-    out.push(rawCommand(name, engine, "raw", s.slot, raw));
-    if (s.mirror !== undefined) out.push(rawCommand(name, engine, "raw", s.mirror, raw));
+    const cmd = rawCommand(name, engine, "raw", s.slot, raw);
+    const setting = insertFxParameterSetting(model, nodeId, isOutput, effectRaw, s.slot);
+    out.push(setting ? viaPackageRaw(cmd, setting) : cmd);
+    // A mirror slot (Pitch Fix's Coarse, Fine and Formant) is not written: the unit moves it with the slot it
+    // mirrors (the control package's F06-P-A).
   }
 }
 
@@ -2490,6 +2515,77 @@ export function insertFxControl(model: DeviceModel, nodeId: string): InsertFxCon
   return null;
 }
 
+/** Whether node `nodeId` writes its own Insert FX: every holder but the second member of a linked MONO IN pair,
+ *  whose selector and On the unit moves with the primary's, both ways. */
+export function writesInsertFx(model: DeviceModel, plan: Plan, nodeId: string): boolean {
+  return !model.channelPairs.some(
+    ([primary, secondary]) => secondary === nodeId && plan.nodeParams[primary]?.stereoLink === true,
+  );
+}
+
+/** The control package's Insert-FX selector (`type`) or On setting of the holder node `nodeId`; throws for a node
+ *  holding no Insert FX. */
+export function insertFxHeadSetting(model: DeviceModel, nodeId: string, which: "type" | "on"): PackageSetting {
+  const bus = nodeId === "bus.stereo" || MIX_INSERT_FX_INSTANCES[nodeId] ? BUS_TOKEN[nodeId] : undefined;
+  if (bus) return { model: model.id, id: `bus.insert-fx.${which}`, target: { bus } };
+  const channel = channelOf(nodeId);
+  if (channel === undefined || isStereoChannel(nodeId)) throw new Error(`${nodeId} holds no Insert FX`);
+  return { model: model.id, id: `channel.insert-fx.${which}`, target: { channel } };
+}
+
+/** The control package's parameter setting engine slot `slot` of the holder `nodeId` is for the effect selector
+ *  raw `effectRaw`, or undefined for a slot no parameter of that effect names. */
+export function insertFxParameterSetting(
+  model: DeviceModel,
+  nodeId: string,
+  isOutput: boolean,
+  effectRaw: number,
+  slot: number,
+): PackageSetting | undefined {
+  const domain = isOutput ? "output" : "input";
+  const effect = insertEffectOf(domain, effectRaw);
+  const at = effect === undefined || effect === "none" ? undefined : insertParameterAt(domain, effect, slot);
+  if (at === undefined) return undefined;
+  if (isOutput) {
+    const bus = BUS_TOKEN[nodeId]!;
+    const target = { bus, effect, parameter: at.parameter, ...(at.band === undefined ? {} : { band: at.band }) };
+    return { model: model.id, id: "bus.insert-fx.parameter", target } as PackageSetting;
+  }
+  const target = { channel: mixerChannelOf(nodeId), effect, parameter: at.parameter };
+  return { model: model.id, id: "channel.insert-fx.parameter", target } as PackageSetting;
+}
+
+/** The control package's token for FX return `fxIndex` (0 = FX1). */
+const fxBusOf = (fxIndex: number): "fx-1" | "fx-2" => (fxIndex === 0 ? "fx-1" : "fx-2");
+
+/** The control package's FX type setting of FX return `fxIndex`. */
+export function fxTypeSetting(model: Pick<DeviceModel, "id">, fxIndex: number): PackageSetting {
+  return { model: model.id, id: "bus.fx.type", target: { bus: fxBusOf(fxIndex) } };
+}
+
+/** The control package's parameter setting array slot `slot` of FX return `fxIndex` is for type raw `type`, or
+ *  undefined for a slot no parameter of that type names. A parameter read in another slot's value (REV-X Reverb
+ *  Time) carries that value, `context` (Room Size). */
+export function fxParameterSetting(
+  model: Pick<DeviceModel, "id">,
+  fxIndex: number,
+  type: number,
+  slot: number,
+  context?: number,
+): PackageSetting | undefined {
+  const bus = fxBusOf(fxIndex);
+  const effect = fxEffectOf(bus, type);
+  const at = effect === undefined ? undefined : fxParameterAt(effect, slot);
+  if (at === undefined) return undefined;
+  const contextual = fxContextSlot(effect!, at.parameter) !== undefined;
+  return {
+    model: model.id,
+    id: "bus.fx.parameter",
+    target: { bus, effect, parameter: at.parameter },
+    ...(contextual && context !== undefined ? { roomSize: context } : {}),
+  } as PackageSetting;
+}
+
 /** Which parameters a device write / diff covers: everything the plan implies,
  *  or only what the device stores in a scene ("scene" drops the sceneExternal
  *  catalog entries — see params.ts and core/scene-scope.ts). Diagnostics
@@ -2743,7 +2839,18 @@ export function insertFxWireState(model: DeviceModel, plan: Plan, nodeId: string
   const selector = effectiveInsertFx(model, plan, nodeId) ?? INSERT_FX_NONE;
   const out: VdCommand[] = [];
   const fam = insertFxFamilyOf(selector);
-  if (fam) pushInsertFxEffectCommands(out, insertFxEngine(fam, ifx.isOutput), fam, np.insertFxParams, false);
+  if (fam)
+    pushInsertFxEffectCommands(
+      out,
+      model,
+      nodeId,
+      ifx.isOutput,
+      selector,
+      insertFxEngine(fam, ifx.isOutput),
+      fam,
+      np.insertFxParams,
+      false,
+    );
   return {
     selector,
     on: np.insertFxOn !== undefined && selector !== INSERT_FX_NONE ? (np.insertFxOn ? 1 : 0) : null,
@@ -3179,40 +3286,59 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     const fxY = fxChannelIndex(node.id);
     if (fxY === null) continue;
     const fx = plan.nodeParams[node.id]?.fxEffect;
-    if (fx) pushFxEffectCommands(out, fxY, fx, emit.includeDeviceDriven === true);
+    if (fx) pushFxEffectCommands(out, model, fxY, fx, emit.includeDeviceDriven === true);
     own(node.id);
   }
 
-  // Insert FX (enum): mono input channels (135) and output buses (578 / 671).
-  // When the selected effect has editable parameters (guitar amp / pitch fix /
-  // compander / multi-band comp), also emit its engine parameter array. The
-  // selector binds + populates the engine; the array writes override with the
-  // plan's values (absolute state, like the FX-channel effects). The ON/OFF
-  // (bypass) switch is emitted after the selector AND the restored engine slots:
-  // the device auto-engages it on every (re)selection, so the plan's intent must
-  // land last to stick.
-  // With No Effect selected the device ignores the switch, so it is not written.
-  for (const node of model.nodes) {
+  // Insert FX (enum): mono input channels (135) and output buses (578 / 671), each through the control
+  // package. When the selected effect has editable parameters (guitar amp / pitch fix / compander /
+  // multi-band comp), its engine parameter array goes out too: the selector binds and populates the
+  // engine, and the array writes put the plan's values over it (absolute state, like the FX-channel
+  // effects). Every holder's selector goes first, then every engine's values, then every On:
+  // the package checks, before each engine value, that the holder's selector names the
+  // effect and that no other holder of the engine has another layout, so a selector moving an effect
+  // from one holder to another has to be on the unit before the first value — the sender waits for
+  // each selector's announcement (`EffectHold`). The ON/OFF (bypass) switch lands after the values:
+  // the device auto-engages it on every (re)selection, so the plan's intent must land last to stick.
+  // With No Effect selected the device ignores the switch, so it is not written. A MIX writes its
+  // first instance only, and a linked MONO IN pair its primary only: the unit moves the other with it
+  // (the package's F03-G).
+  const insertHolders = model.nodes.flatMap((node) => {
     const ifx = insertFxControl(model, node.id);
     const np = plan.nodeParams[node.id] ?? {};
-    if (!ifx || np.insertFx === undefined) continue;
-    const v = effectiveInsertFx(model, plan, node.id) ?? INSERT_FX_NONE;
-    for (const inst of ifx.instances) out.push(rawCommand("INSERT_FX", ifx.param, "insertFx", inst, v));
-    const fam = insertFxFamilyOf(v);
+    if (!ifx || np.insertFx === undefined || !writesInsertFx(model, plan, node.id)) return [];
+    return [{ id: node.id, ifx, np, v: effectiveInsertFx(model, plan, node.id) ?? INSERT_FX_NONE }];
+  });
+  for (const h of insertHolders) {
+    // Read again here, immediately before the command it goes into, so the command is the read's
+    // (`stampOrigin`): the list above read every holder first.
+    const v = effectiveInsertFx(model, plan, h.id) ?? INSERT_FX_NONE;
+    const cmd = rawCommand("INSERT_FX", h.ifx.param, "insertFx", h.ifx.instances[0]!, v);
+    out.push(viaPackageRaw(cmd, insertFxHeadSetting(model, h.id, "type")));
+    own(h.id);
+  }
+  for (const h of insertHolders) {
+    const fam = insertFxFamilyOf(h.v);
     if (fam)
       pushInsertFxEffectCommands(
         out,
-        insertFxEngine(fam, ifx.isOutput),
+        model,
+        h.id,
+        h.ifx.isOutput,
+        h.v,
+        insertFxEngine(fam, h.ifx.isOutput),
         fam,
-        np.insertFxParams,
+        h.np.insertFxParams,
         emit.includeDeviceDriven === true,
       );
-    if (np.insertFxOn !== undefined && v !== INSERT_FX_NONE) {
-      for (const inst of ifx.instances) {
-        out.push(rawCommand("INSERT_FX_ON", ifx.onParam, "bool", inst, np.insertFxOn ? 1 : 0));
-      }
+    own(h.id);
+  }
+  for (const h of insertHolders) {
+    if (h.np.insertFxOn !== undefined && h.v !== INSERT_FX_NONE) {
+      const cmd = rawCommand("INSERT_FX_ON", h.ifx.onParam, "bool", h.ifx.instances[0]!, h.np.insertFxOn ? 1 : 0);
+      out.push(viaPackageRaw(cmd, insertFxHeadSetting(model, h.id, "on")));
     }
-    own(node.id);
+    own(h.id);
   }
 
   // Output bus EQ Type (V1.5), ahead of EQ ON: switching to Flex12GEQ turns the unit's EQ ON on,

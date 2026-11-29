@@ -2,7 +2,11 @@ import { test, expect, colorToken, contrastRatio, type Page } from "./fixtures";
 import { planParamZ } from "./plan-param";
 import { LIVE_COMMANDS, answerTimingOf, installAnswerQueue, installPackageCalls, untilAnswered } from "./tauri-stub";
 import { pickBand, screenBox } from "./dyn-helpers";
-import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "../src/core/control/processing-factory.test-util";
+import {
+  EFFECT_FACTORY_RAW_AT,
+  FACTORY_RAW_BY_PARAM,
+  PROCESSING_FACTORY_TEXT,
+} from "../src/core/control/processing-factory.test-util";
 import { chooseOption } from "./choose-option";
 import { selectWire } from "./graph-helpers";
 import { en } from "../src/i18n/en";
@@ -145,15 +149,25 @@ const LOCKED_UNDER_A_RUN = [
 /** The Live-sync registrations the shared stub answers, and what the stub answers at an address
  *  nothing wrote where the control package refuses 0 and at a string nothing wrote: the factory
  *  raws, and the SSMCS preset's factory text. */
-const STUB = { extra: LIVE_COMMANDS, factory: PROCESSING_FACTORY_RAW, factoryText: PROCESSING_FACTORY_TEXT };
-type Stub = { extra: Record<string, unknown>; factory: Record<number, number>; factoryText: Record<number, string> };
+const STUB = {
+  extra: LIVE_COMMANDS,
+  factory: FACTORY_RAW_BY_PARAM,
+  factoryAt: EFFECT_FACTORY_RAW_AT,
+  factoryText: PROCESSING_FACTORY_TEXT,
+};
+type Stub = {
+  extra: Record<string, unknown>;
+  factory: Record<number, number>;
+  factoryAt: Record<string, number>;
+  factoryText: Record<number, string>;
+};
 
 test.beforeEach(async ({ page }) => {
   // The Live-sync registrations are taken from the shared stub rather than copied,
   // so this stub cannot fall behind what a session actually asks the shell for.
   await page.context().addInitScript(installAnswerQueue);
   await page.context().addInitScript(installPackageCalls);
-  await page.context().addInitScript(({ extra, factory, factoryText }: Stub) => {
+  await page.context().addInitScript(({ extra, factory, factoryAt, factoryText }: Stub) => {
     localStorage.setItem("urx-lang", "en");
     localStorage.setItem("urx-theme", "dark");
     localStorage.setItem("urx-model", "URX44V");
@@ -302,10 +316,13 @@ test.beforeEach(async ({ page }) => {
           case "vd_get":
             // A stereo channel's Rec Point is PRE EQ or PRE FADER on the unit, and the control
             // package reads 0 there as an invalid response: unwritten, it answers PRE FADER. A
-            // processing address whose 0 the package refuses answers its factory raw (`STUB`).
+            // processing address whose 0 the package refuses answers its factory raw, and an FX
+            // array slot its factory type's (`STUB`).
             return Promise.resolve(
               written.get(`${args.paramId}/${args.x}/${args.y}`) ??
-                (Number(args.paramId) === 264 ? 4 : (factory[Number(args.paramId)] ?? 0)),
+                (Number(args.paramId) === 264
+                  ? 4
+                  : (factoryAt[`${args.paramId}:${args.x}:${args.y}`] ?? factory[Number(args.paramId)] ?? 0)),
             );
           case "vd_set":
             written.set(`${args.paramId}/${args.x}/${args.y}`, args.value as number);

@@ -54,6 +54,8 @@ import {
   deviceWrites,
   readFromDevice,
   nameWriteLog,
+  deviceWriteAt,
+  companderUnitRead,
 } from "./main.device.test-util";
 
 describe("the live session", () => {
@@ -364,9 +366,9 @@ describe("the live session", () => {
       expect(refused, "the park asked the unit, and was refused").toBeGreaterThan(0);
       expect(errors(shell)).toEqual([t().status.liveError(t().error.followReadIncomplete(1))]);
       expect(live().getAttribute("aria-checked")).not.toBe("true");
-      const typeWrites = shell.invokes
-        .slice(at)
-        .filter((cmd, i) => cmd === "vd_set" && shell.args[at + i]?.paramId === PARAMS.FX_EFFECT_TYPE.id);
+      const typeWrites = shell.invokes.filter(
+        (_, i) => i >= at && deviceWriteAt(shell, i)?.paramId === PARAMS.FX_EFFECT_TYPE.id,
+      );
       expect(typeWrites).toEqual([]);
     },
   );
@@ -763,14 +765,11 @@ describe("the live session", () => {
     await quiet(shell);
 
     // The operator clears CH 1's effect at the unit's panel — the address the selection wrote.
-    const selector = shell.invokes.reduce(
-      (last, cmd, i) =>
-        cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.INSERT_FX.id && shell.args[i]?.value === COMPANDER_H
-          ? i
-          : last,
-      -1,
-    );
-    const { x, y } = shell.args[selector] as { x: number; y: number };
+    const selector = shell.invokes.reduce((last, _, i) => {
+      const w = deviceWriteAt(shell, i);
+      return w !== null && w.paramId === PARAMS.INSERT_FX.id && w.value === COMPANDER_H ? i : last;
+    }, -1);
+    const { x, y } = deviceWriteAt(shell, selector)!;
     const none = denormalizeInsertFx(INSERT_FX_NONE);
     const invoke = (
       window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: unknown) => Promise<unknown> } }
@@ -1046,7 +1045,7 @@ describe("the live session", () => {
             ? cleared
               ? denormalizeInsertFx(INSERT_FX_NONE)
               : COMPANDER_H
-            : unwrittenRead(a);
+            : companderUnitRead(a);
       const held = read.take(a);
       return held ? held.then(() => v) : v;
     });
@@ -1095,14 +1094,21 @@ describe("the live session", () => {
     const fullRead = gate(PARAMS.HPF_ON.id, 3);
     const refetch = gate(PARAMS.OSC_ASSIGN_STEREO.id, 0);
     let cleared = false;
+    // What the unit took from a write since, which it answers from then on: the control package
+    // reads CH 1's selector before each of its engine values, so a unit that kept answering the
+    // cleared selector after taking the send-back would refuse those values.
+    const wrote = new Map<string, number>();
+    const addrOf = (a: Record<string, unknown>): string => `${Number(a.paramId)}/${Number(a.x)}/${Number(a.y)}`;
+    shell.answer("vd_set", (a: Record<string, unknown>) => void wrote.set(addrOf(a), Number(a.value)));
     const value = (a: Record<string, unknown>): number =>
-      a.paramId === PARAMS.SAMPLE_RATE.id
+      wrote.get(addrOf(a)) ??
+      (a.paramId === PARAMS.SAMPLE_RATE.id
         ? 48_000
         : a.paramId === PARAMS.INSERT_FX.id && a.y === 0 && cleared
           ? denormalizeInsertFx(INSERT_FX_NONE)
           : a.paramId === PARAMS.INSERT_FX.id && a.y === 0
             ? COMPANDER_H
-            : unwrittenRead(a);
+            : companderUnitRead(a));
     shell.answer("vd_get", (a: Record<string, unknown>) => {
       const wait = fullRead.take(a) ?? refetch.take(a);
       return wait ? wait.then(() => value(a)) : value(a);
@@ -1134,15 +1140,19 @@ describe("the live session", () => {
     await vi.waitFor(() => expect(heldCountFor(statusText(), 2, 0)).not.toBeNaN(), {
       timeout: 25_000,
     });
-
-    // Now the operator clears it by hand, at a rate that runs it, while the refetch is still
-    // open — so the follow read this announcement asks for is the next read of CH 1, held off
-    // until the flush carrying the refetch is done.
-    const status = recordStatus();
-    channel.onmessage([{ param_id: PARAMS.INSERT_FX.id, x: 0, y: 0, value: denormalizeInsertFx(INSERT_FX_NONE) }]);
-    await shell.delivered();
+    // What it kept goes back to the unit behind the flush carrying the refetch, and the unit
+    // takes it: the clearing below is the operator's, made after the app's own write.
+    const sentBack = insertFxWrites(shell).length;
     refetch.release();
     $("dyn-screen-box").querySelector<HTMLButtonElement>(".consent-actions .consent-btn-secondary")!.click();
+    await vi.waitFor(() => expect(insertFxWrites(shell).length).toBeGreaterThan(sentBack), { timeout: 25_000 });
+    await quiet(shell);
+
+    // Now the operator clears it by hand, at a rate that runs it.
+    const status = recordStatus();
+    wrote.set(`${PARAMS.INSERT_FX.id}/0/0`, denormalizeInsertFx(INSERT_FX_NONE));
+    channel.onmessage([{ param_id: PARAMS.INSERT_FX.id, x: 0, y: 0, value: denormalizeInsertFx(INSERT_FX_NONE) }]);
+    await shell.delivered();
     // Whichever the read that took the clearing says first.
     await vi.waitFor(() => expect(status.lines.some((l) => followedLine(l) || heldLine(l))).toBe(true), {
       timeout: 25_000,

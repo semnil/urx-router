@@ -4,10 +4,12 @@ import { MODEL_IDS, getModel } from "./models";
 import { defaultPlan } from "./models/initial-state";
 import {
   FX_CHANNEL_NODE_INDEX,
+  FX_EFFECT_ARRAY_PARAM,
   FX_EFFECT_TYPE_PARAM,
   fxTypeDefaults,
   resolveFxEffectType,
 } from "./core/control/fx-effect";
+import { deviceWrite } from "./core/control/device-write";
 import { takeFxReseeds } from "./app/fx-reseed";
 import type { DeviceModel, ModelId } from "./models/types";
 import { deviceRead } from "./core/control/device-read";
@@ -183,7 +185,6 @@ import {
   vdConnect,
   vdDisconnect,
   vdGet,
-  vdSet,
   vdWatchLink,
   type Connection,
   type DeviceSummary,
@@ -245,6 +246,7 @@ import {
   cueAt,
   cueNotifyAddrs,
   addrKey,
+  fxParameterSetting,
   hpfFreqLeftOut,
   planToCommands,
   planToNameWrites,
@@ -4372,6 +4374,8 @@ function buildPlanReport(model: string, problems: LoadProblem[], refused: boolea
     ...problems.map((p) => {
       if (p.reason === "insertFxSlot") return `[${p.reason}] ${p.slot}: ${p.nodes.join(", ")}`;
       if (p.reason === "insertFxPair") return `[${p.reason}] ${p.nodes.join(" / ")}: ${p.keys.join(", ")}`;
+      if (p.reason === "insertFxLayout")
+        return `[${p.reason}] ${p.nodes.map((n, i) => `${n} ${p.effects[i]}`).join(", ")}`;
       if (p.reason === "linkedPair")
         return `[${p.reason}] ${p.nodes.join(" / ")}: ${[...p.keys, ...p.sends.map((to) => `send -> ${to}`)].join(", ")}`;
       if (p.reason === "paramRange") {
@@ -4786,9 +4790,21 @@ function writeHeldDeviceValue(param: number, y: number, value: number): void {
   cueWrites = cueWrites
     .then(async () => {
       await live?.idle();
-      if (liveSessionUp) await vdSet(param, 0, y, value);
+      if (liveSessionUp) await deviceWrite(heldWriteCommand(param, y), value);
     })
     .catch((err: unknown) => sessionWriteFailed(err));
+}
+
+/** The command a value the unit drives goes out as: an FX return's array value — the delay time under tempo Sync —
+ *  through the control package, as the flush writes the array, under the type the plan holds; any other
+ *  value as `vdSet`. */
+function heldWriteCommand(param: number, y: number): Parameters<typeof deviceWrite>[0] {
+  const fx = (FX_EFFECT_ARRAY_PARAM as readonly number[]).indexOf(param);
+  if (fx < 0) return { paramId: param, x: 0, y };
+  const node = Object.keys(FX_CHANNEL_NODE_INDEX).find((id) => FX_CHANNEL_NODE_INDEX[id] === fx);
+  const type = resolveFxEffectType(fx, node === undefined ? undefined : plan.nodeParams[node]?.fxEffect?.type);
+  const setting = fxParameterSetting(getModel(modelId), fx, type, y);
+  return { paramId: param, x: 0, y, ...(setting ? { setting } : {}) };
 }
 
 /** What the microSD recorder refuses a clock change with during a session, by what it holds. */
@@ -7186,9 +7202,11 @@ if (!DEMO) {
                           ? t().status.selfTestRefusedInputGain
                           : report.refusal === "processingUnwritable"
                             ? t().status.selfTestRefusedProcessing
-                            : report.refusal === "consoleLock"
-                              ? t().status.selfTestRefusedLock
-                              : t().status.selfTestRefused
+                            : report.refusal === "effectUnwritable"
+                              ? t().status.selfTestRefusedEffect
+                              : report.refusal === "consoleLock"
+                                ? t().status.selfTestRefusedLock
+                                : t().status.selfTestRefused
                   : !report.restored
                     ? t().status.selfTestRestoreFail
                     : report.unverified.length

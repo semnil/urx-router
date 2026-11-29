@@ -539,7 +539,7 @@ describe("importing a settings file", () => {
       const from = await importNow(shell);
       await vi.waitFor(() => expect(statusText()).toBe(t().status.canceled), { timeout: 15_000 });
       expect(
-        shell.invokes.slice(from).filter((cmd) => cmd === "vd_set"),
+        shell.invokes.slice(from).filter((_, i) => deviceWriteAt(shell, from + i) !== null),
         "nothing was written",
       ).toEqual([]);
       expect($<HTMLSelectElement>("rate-picker").value).toBe("48000");
@@ -555,7 +555,7 @@ describe("importing a settings file", () => {
         timeout: 15_000,
       });
       expect(
-        shell.invokes.slice(from).filter((cmd) => cmd === "vd_set"),
+        shell.invokes.slice(from).filter((_, i) => deviceWriteAt(shell, from + i) !== null),
         "nothing was written",
       ).toEqual([]);
     });
@@ -569,8 +569,8 @@ describe("importing a settings file", () => {
         "asked as the toolbar asks",
       ).toBe(true);
       expect(written(shell, FOLLOW, from)).toEqual([1]);
-      const sets = shell.invokes.map((cmd, i) => (i >= from && cmd === "vd_set" ? i : -1)).filter((i) => i >= 0);
-      expect((shell.args[sets[0]] as Record<string, number>).paramId, "Follow USB goes first").toBe(FOLLOW);
+      const sets = shell.invokes.map((_, i) => (i >= from && deviceWriteAt(shell, i) ? i : -1)).filter((i) => i >= 0);
+      expect(deviceWriteAt(shell, sets[0]!)?.paramId, "Follow USB goes first").toBe(FOLLOW);
     });
 
     // A Follow USB write that fails ends the session with the error, and the file is not imported.
@@ -616,9 +616,7 @@ describe("importing a settings file", () => {
       ).toBe(true);
       await vi.waitFor(() => expect(written(shell, RATE, from)).toContain(96_000), { timeout: 15_000 });
       const first = (id: number): number =>
-        shell.invokes.findIndex(
-          (cmd, i) => i >= from && cmd === "vd_set" && (shell.args[i] as Record<string, number>).paramId === id,
-        );
+        shell.invokes.findIndex((_, i) => i >= from && deviceWriteAt(shell, i)?.paramId === id);
       expect(first(FOLLOW), "Follow USB is off first").toBeLessThan(first(RATE));
     });
 
@@ -630,9 +628,14 @@ describe("importing a settings file", () => {
       });
       expect(confirms(shell).some((m) => m.startsWith(reclock))).toBe(false);
       // A rate the session took would lead the flush that writes the rest.
-      await vi.waitFor(() => expect(shell.invokes.slice(from), "the import's flush").toContain("vd_set"), {
-        timeout: 15_000,
-      });
+      await vi.waitFor(
+        () =>
+          expect(
+            shell.invokes.some((_, i) => i >= from && deviceWriteAt(shell, i) !== null),
+            "the import's flush",
+          ).toBe(true),
+        { timeout: 15_000 },
+      );
       expect(written(shell, RATE, from)).toEqual([]);
     });
 
@@ -859,9 +862,7 @@ describe("importing a settings file", () => {
             timeout: 15_000,
           });
           // From the rate's write on: the confirm ahead of it reads the count as well, for the drop it names.
-          const sentAt = shell.invokes.findIndex(
-            (cmd, i) => i >= at && cmd === "vd_set" && (shell.args[i] as Record<string, number>).paramId === RATE,
-          );
+          const sentAt = shell.invokes.findIndex((_, i) => i >= at && deviceWriteAt(shell, i)?.paramId === RATE);
           const firstRead = shell.invokes.findIndex(
             (cmd, i) => i > sentAt && cmd === "vd_get" && (shell.args[i] as Record<string, number>).paramId === COUNT,
           );
@@ -1254,7 +1255,7 @@ describe("importing a settings file", () => {
     await vi.waitFor(() => expect(statusText()).toBe(t().status.canceled), { timeout: 15_000 });
     expect(ended, "the session ended behind the confirm").toBe(true);
     expect(
-      shell.invokes.slice(from).filter((cmd) => cmd === "vd_set"),
+      shell.invokes.slice(from).filter((_, i) => deviceWriteAt(shell, from + i) !== null),
       "nothing was written",
     ).toEqual([]);
   });

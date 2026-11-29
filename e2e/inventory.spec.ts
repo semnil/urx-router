@@ -391,7 +391,7 @@ test("the load report shows all three framings and both Copy faces", async ({ pa
     version: 1,
     modelId: "URX44V",
     connections: [],
-    nodeParams: { ch1: { insertFx: 256 }, ch2: { insertFx: 257 } },
+    nodeParams: { ch1: { insertFx: 256 }, ch2: { insertFx: 256 } },
   };
   await page.goto(`/?plan=${planParam(slotPlan)}`);
   await expect(page.locator("#load-report-proceed")).toBeVisible();

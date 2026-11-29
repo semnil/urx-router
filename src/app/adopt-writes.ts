@@ -81,8 +81,10 @@ function confirmedNodeLeaves(
 
 /**
  * The values the plan may take back after a converge, given the addresses the device confirmed:
- * an FX channel's effect parameter, and any node-param leaf the write bounds — an insert-FX
- * engine raw a device read stored as the unit reported it is the one a plan reaches here with.
+ * an FX channel's effect parameter, and any node-param leaf the write bounds. What a plan reaches
+ * here with is a leaf a device read stored as the unit reported it — the oscillator's, an output
+ * bus's EQ, STREAMING's DELAY Frame rate; an FX or Insert-FX value outside what the app writes is
+ * read through the control package, which refuses it, so none arrives that way.
  *
  * `sent` is the plan the converge ran against and `live` the plan the values would be written
  * into. They are the same object on the write path and DIFFERENT on the live one, which clones

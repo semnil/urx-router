@@ -28,6 +28,8 @@ import {
   quiet,
   flowInvokes,
   readFromDevice,
+  deviceReadAt,
+  deviceWriteAt,
   deviceWrites,
 } from "./main.device.test-util";
 
@@ -60,6 +62,16 @@ describe("an EFFECT TYPE change while a session is live", () => {
    *  against it files every value under a key the Rev-X emit does not read. */
   const MONO_DELAY = fxEffectTypes(0).find((o) => o.family === "delay")!.value;
   const at = (a: Record<string, unknown> | undefined): string => `${a?.paramId}:${a?.x}:${a?.y}`;
+  // A write or a read the shell received, whichever way it went: `vd_set` / `vd_get`, or the control package's
+  // request (the FX types, arrays and Insert-FX heads and engines go through it).
+  const wroteAt = (shell: TauriShell, i: number): string | undefined => {
+    const w = deviceWriteAt(shell, i);
+    return w ? `${w.paramId}:${w.x}:${w.y}` : undefined;
+  };
+  const readAt = (shell: TauriShell, i: number): string | undefined => {
+    const r = deviceReadAt(shell, i);
+    return r ? `${r.paramId}:${r.x}:${r.y}` : undefined;
+  };
 
   /** FX1 on Rev-X Hall with its factory array, and a rate to read. Seeded from the
    *  catalogue rather than by hand: a slot the table has not been told about reads 0,
@@ -165,8 +177,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
 
     // Waited on the WRITE, not on the readout: the read lands a flush window ahead of the
     // selector, so a wait that ends at the plan returns with nothing having gone out yet.
-    const typeSent = (): number =>
-      shell.invokes.findIndex((cmd, i) => cmd === "vd_set" && at(shell.args[i]) === FX1_TYPE && i >= gesture);
+    const typeSent = (): number => shell.invokes.findIndex((cmd, i) => wroteAt(shell, i) === FX1_TYPE && i >= gesture);
     await vi.waitFor(() => expect(typeSent()).toBeGreaterThan(-1), { timeout: 20_000 });
     // The unit's own value is what the app is holding now, and it is what the emit draws
     // from — the plan is the writer's only source for this slot.
@@ -176,12 +187,10 @@ describe("an EFFECT TYPE change while a session is live", () => {
     // The positive control: the type really went out, so what is asserted about the order
     // is asserted about a write that happened.
     expect(typeAt, "the type write went out").toBeGreaterThan(-1);
-    expect(shell.args[typeAt]?.value).toBe(REVX_HALL);
+    expect(deviceWriteAt(shell, typeAt)?.value).toBe(REVX_HALL);
     // …and the read is IN FRONT of it, which is the claim: afterwards the unit's array
     // holds the incoming type's factory values and there is nothing left to read.
-    const parkAt = shell.invokes.findIndex(
-      (cmd, i) => cmd === "vd_get" && at(shell.args[i]) === FX1_HPF && i >= gesture,
-    );
+    const parkAt = shell.invokes.findIndex((cmd, i) => readAt(shell, i) === FX1_HPF && i >= gesture);
     expect(parkAt, "the park read the outgoing array").toBeGreaterThan(-1);
     expect(parkAt).toBeLessThan(typeAt);
   });
@@ -213,9 +222,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
       $("btn-view-graph").click();
     };
     const arrayWrites = (from: number): number =>
-      shell.invokes.filter(
-        (cmd, i) => cmd === "vd_set" && i >= from && [679, 681].includes(Number(shell.args[i]?.paramId)),
-      ).length;
+      shell.invokes.filter((_, i) => i >= from && [679, 681].includes(deviceWriteAt(shell, i)?.paramId ?? -1)).length;
 
     const gesture = shell.invokes.length;
     fromConsole(REVX_HALL);
@@ -255,10 +262,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
     gate = new Promise<void>((r) => (open = r));
     pickType(MONO_DELAY);
     await vi.waitFor(
-      () =>
-        expect(shell.invokes.some((cmd, i) => cmd === "vd_get" && at(shell.args[i]) === FX1_TYPE && i >= gesture)).toBe(
-          true,
-        ),
+      () => expect(shell.invokes.some((cmd, i) => readAt(shell, i) === FX1_TYPE && i >= gesture)).toBe(true),
       { timeout: 20_000 },
     );
     pickType(PING_PONG);
@@ -269,7 +273,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
 
     const sentTo = (addr: string): unknown[] =>
       shell.invokes.flatMap((cmd, i) =>
-        cmd === "vd_set" && at(shell.args[i]) === addr && i >= gesture ? [shell.args[i]?.value] : [],
+        wroteAt(shell, i) === addr && i >= gesture ? [deviceWriteAt(shell, i)?.value] : [],
       );
     // The premise, asserted rather than assumed: the window coalesced the two selections, so
     // every park read the Rev-X array the operator tuned, while the plan held a delay.
@@ -300,7 +304,9 @@ describe("an EFFECT TYPE change while a session is live", () => {
     const gesture = shell.invokes.length;
     pickType(REVX_ROOM);
     const after = (cmd: string, addr: string): number[] =>
-      shell.invokes.flatMap((c, i) => (c === cmd && at(shell.args[i]) === addr && i >= gesture ? [i] : []));
+      shell.invokes.flatMap((_, i) =>
+        (cmd === "vd_set" ? wroteAt(shell, i) : readAt(shell, i)) === addr && i >= gesture ? [i] : [],
+      );
     await vi.waitFor(() => expect(after("vd_set", FX1_TYPE).length).toBeGreaterThan(0), { timeout: 20_000 });
     await quiet(shell);
 
@@ -308,7 +314,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
     const parkAt = after("vd_get", FX1_HPF)[0];
     expect(parkAt, "the park read the outgoing array").toBeDefined();
     expect(parkAt).toBeLessThan(after("vd_set", FX1_TYPE)[0]);
-    const sent = after("vd_set", FX1_HPF).map((i) => shell.args[i]?.value);
+    const sent = after("vd_set", FX1_HPF).map((i) => deviceWriteAt(shell, i)?.value);
     expect(sent, "the panel's value for the outgoing type never went out").not.toContain(TUNED);
     expect(shownHpf()).toBe(HPF.format!(roomHpf, {}));
   });
@@ -326,7 +332,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
     pickType(REVX_ROOM);
     pickType(REVX_HALL);
     await quiet(shell);
-    const typeWrites = shell.invokes.flatMap((c, i) => (c === "vd_set" && at(shell.args[i]) === FX1_TYPE ? [i] : []));
+    const typeWrites = shell.invokes.flatMap((c, i) => (wroteAt(shell, i) === FX1_TYPE ? [i] : []));
     expect(typeWrites, "the premise: the two selections sent no type").toEqual([]);
 
     move(TUNED);
@@ -339,11 +345,11 @@ describe("an EFFECT TYPE change while a session is live", () => {
     await settled(shell);
 
     expect(
-      shell.invokes.some((c, i) => c === "vd_get" && at(shell.args[i]) === FX1_HPF && i >= gesture),
+      shell.invokes.some((c, i) => readAt(shell, i) === FX1_HPF && i >= gesture),
       "the positive control: a later park read the moved slot",
     ).toBe(true);
     const sent = shell.invokes.flatMap((c, i) =>
-      c === "vd_set" && at(shell.args[i]) === FX1_HPF && i >= gesture ? [shell.args[i]?.value] : [],
+      wroteAt(shell, i) === FX1_HPF && i >= gesture ? [deviceWriteAt(shell, i)?.value] : [],
     );
     expect(sent, "the plan's old default was not sent over the panel's value").not.toContain(HPF.def);
     expect(shownHpf()).toBe(HPF.format!(TUNED, {}));
@@ -394,13 +400,12 @@ describe("an EFFECT TYPE change while a session is live", () => {
     // The positive control: the converge really ran over this scope, so the write below is
     // one it would have made.
     expect(
-      shell.invokes.some((cmd, i) => cmd === "vd_get" && at(shell.args[i]) === FX1_HPF && i >= gesture),
+      shell.invokes.some((cmd, i) => readAt(shell, i) === FX1_HPF && i >= gesture),
       "the converge's scope reached the FX array",
     ).toBe(true);
     expect(
       shell.invokes.some(
-        (cmd, i) =>
-          cmd === "vd_set" && at(shell.args[i]) === FX1_HPF && shell.args[i]?.value === HPF.def && i >= gesture,
+        (cmd, i) => wroteAt(shell, i) === FX1_HPF && deviceWriteAt(shell, i)?.value === HPF.def && i >= gesture,
       ),
       "no stale array value went back out",
     ).toBe(false);
@@ -422,10 +427,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
     const gesture = shell.invokes.length;
     undoEdit(shell);
     await vi.waitFor(
-      () =>
-        expect(shell.invokes.some((cmd, i) => cmd === "vd_set" && at(shell.args[i]) === FX1_TYPE && i >= gesture)).toBe(
-          true,
-        ),
+      () => expect(shell.invokes.some((cmd, i) => wroteAt(shell, i) === FX1_TYPE && i >= gesture)).toBe(true),
       { timeout: 25_000 },
     );
 
@@ -436,8 +438,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
       () =>
         expect(
           shell.invokes.some(
-            (cmd, i) =>
-              cmd === "vd_set" && at(shell.args[i]) === FX1_HPF && shell.args[i]?.value === TUNED && i >= gesture,
+            (cmd, i) => wroteAt(shell, i) === FX1_HPF && deviceWriteAt(shell, i)?.value === TUNED && i >= gesture,
           ),
           "the converge restored the array",
         ).toBe(true),
@@ -470,7 +471,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
     // The positive control: the park ran and reached the nodes it could, so the refusal is
     // what stopped it rather than a flush that never got there.
     expect(
-      shell.invokes.some((cmd, i) => cmd === "vd_get" && at(shell.args[i]).startsWith("681:") && i >= gesture),
+      shell.invokes.some((cmd, i) => (readAt(shell, i)?.startsWith("681:") ?? false) && i >= gesture),
       "the park read the node it could reach",
     ).toBe(true);
     // A.Gain is in the converge's write scope and in no park (readback.test.ts pins that),
@@ -534,7 +535,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
     // The positive control: the park did read the bypass after the edit, so what is asserted
     // below is the guard's answer rather than a read that never happened.
     expect(
-      shell.invokes.some((cmd, i) => cmd === "vd_get" && at(shell.args[i]) === bypassAt && i > gestureAt),
+      shell.invokes.some((cmd, i) => readAt(shell, i) === bypassAt && i > gestureAt),
       "the park read the bypass",
     ).toBe(true);
     // Read back off the panel: what the park merged into the plan is what a rebuild draws…
@@ -542,7 +543,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
     expect(insertFxOnFace(), "the operator's own edit, not the value it was made against").toBe("OFF");
     // …and what the next flush sends.
     const writes = shell.invokes.flatMap((cmd, i) =>
-      cmd === "vd_set" && at(shell.args[i]) === bypassAt && i > gestureAt ? [shell.args[i]!.value] : [],
+      wroteAt(shell, i) === bypassAt && i > gestureAt ? [deviceWriteAt(shell, i)!.value] : [],
     );
     expect(writes.at(-1), "the edit reached the unit").toBe(0);
   });
@@ -577,7 +578,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
     // …and it never reached the unit, which is what the plan holding it now means: the next
     // session's own readback is what settles the two.
     expect(
-      shell.invokes.some((cmd, i) => cmd === "vd_set" && at(shell.args[i]) === FX1_TYPE && i >= gesture),
+      shell.invokes.some((cmd, i) => wroteAt(shell, i) === FX1_TYPE && i >= gesture),
       "and no type went out over a session that was ending",
     ).toBe(false);
   });
@@ -600,7 +601,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
     // The session goes down, which is the signal the read failed at all.
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 20_000 });
     expect(
-      shell.invokes.some((cmd, i) => cmd === "vd_set" && at(shell.args[i]) === FX1_TYPE && i >= gesture),
+      shell.invokes.some((cmd, i) => wroteAt(shell, i) === FX1_TYPE && i >= gesture),
       "no type reached the unit",
     ).toBe(false);
     // The plan keeps what the operator chose: the read that failed is what stops the WRITE,
@@ -633,8 +634,7 @@ describe("an EFFECT TYPE change while a session is live", () => {
       () =>
         expect(
           shell.invokes.some(
-            (cmd, i) =>
-              cmd === "vd_set" && at(shell.args[i]) === FX1_HPF && shell.args[i]?.value === AGAIN && i >= gesture,
+            (cmd, i) => wroteAt(shell, i) === FX1_HPF && deviceWriteAt(shell, i)?.value === AGAIN && i >= gesture,
           ),
           "the unit was given back what it was holding when the undo was pressed",
         ).toBe(true),
@@ -669,14 +669,12 @@ describe("an EFFECT TYPE change while a session is live", () => {
     pickInsertFx();
     const ifx = insertFxControl(getModel("URX44V"), "ch1")!;
     const selectorAt = (): number =>
-      shell.invokes.findIndex(
-        (cmd, i) => cmd === "vd_set" && at(shell.args[i]) === `${ifx.param}:0:${ifx.instances[0]}` && i >= gesture,
-      );
+      shell.invokes.findIndex((cmd, i) => wroteAt(shell, i) === `${ifx.param}:0:${ifx.instances[0]}` && i >= gesture);
     await vi.waitFor(() => expect(selectorAt()).toBeGreaterThan(-1), { timeout: 25_000 });
 
     const engines = new Set([689, 693, 697, 701]);
     const engineAt = shell.invokes.findIndex(
-      (cmd, i) => cmd === "vd_get" && engines.has(Number(shell.args[i]?.paramId)) && i >= gesture,
+      (_, i) => engines.has(deviceReadAt(shell, i)?.paramId ?? -1) && i >= gesture,
     );
     expect(engineAt, "the outgoing engine array was read").toBeGreaterThan(-1);
     expect(engineAt, "before the selector reached the unit").toBeLessThan(selectorAt());
@@ -688,11 +686,18 @@ describe("an EFFECT TYPE change while a session is live", () => {
 // and keeps Sync on — so the FX screen opens the row and the value is written to the unit directly.
 
 describe("the delay time tempo Sync drives, during Live sync", () => {
-  const seed = { [`${PARAMS.FX_EFFECT_TYPE.id}/0/0`]: 1024, "681/0/4": 1, "681/0/6": 5000 };
+  // FX 1 on Mono Delay with every slot at its factory value, tempo Sync on: the read takes each slot through the
+  // control package, which refuses the Rev-X factory values a slot it does not name would otherwise answer.
+  const seed = {
+    ...Object.fromEntries(fxParams(1024).map((d) => [`681/0/${d.slot}`, d.def])),
+    [`${PARAMS.FX_EFFECT_TYPE.id}/0/0`]: 1024,
+    "681/0/4": 1,
+    "681/0/6": 5000,
+  };
   const setsOf = (shell: TauriShell, paramId: number): [number, number][] =>
-    shell.invokes.flatMap((cmd, i) => {
-      const a = shell.args[i] as Record<string, number>;
-      return cmd === "vd_set" && a.paramId === paramId ? [[a.y, a.value] as [number, number]] : [];
+    shell.invokes.flatMap((_, i) => {
+      const w = deviceWriteAt(shell, i);
+      return w && w.paramId === paramId ? [[w.y, w.value] as [number, number]] : [];
     });
   /** The FX 1 screen's delay time row, open on the screen. */
   const delayRow = (): HTMLInputElement | null => {

@@ -398,15 +398,15 @@ describe("insert-fx effect emission", () => {
     expect(eng.get(11)).toBe(1200); // width
   });
 
-  it("pitch: coarse mirrors slot 6 -> slot 9, formant mirrors 8 -> 11", () => {
+  it("pitch: writes coarse and formant at their own slots only, the unit moving the mirrors 9 and 11", () => {
     const plan = emptyPlan("URX44V");
     plan.nodeParams[monoInput] = { insertFx: 512, insertFxParams: { "6": 7, "8": 100 } };
     const cmds = planToCommands(model, plan);
     const eng = engineWrites(cmds, ENGINE_PITCH);
     expect(eng.get(6)).toBe(7);
-    expect(eng.get(9)).toBe(7); // coarse mirror
+    expect(eng.has(9)).toBe(false);
     expect(eng.get(8)).toBe(100);
-    expect(eng.get(11)).toBe(100); // formant mirror
+    expect(eng.has(11)).toBe(false);
   });
 
   it("guitar amp: writes to engine 697", () => {
@@ -745,7 +745,7 @@ describe("insert-fx effect round-trip (emit∘readback fixed point)", () => {
     expect(eng.get(8)).toBe(10000);
   });
 
-  it("pitch reads primary slots then re-emits both primary and mirror", async () => {
+  it("pitch reads primary slots then re-emits the primaries alone", async () => {
     const table = new Map<string, number>();
     table.set("135:0:0", 512); // pitch selector on the mono input instance
     // Readback iterates writable slots by primary slot only; seed coarse/fine/formant
@@ -764,9 +764,9 @@ describe("insert-fx effect round-trip (emit∘readback fixed point)", () => {
     expect(plan.nodeParams[owner!].insertFxParams?.["6"]).toBe(5);
     const eng = engineWrites(planToCommands(model, plan), ENGINE_PITCH);
     expect(eng.get(6)).toBe(5);
-    expect(eng.get(9)).toBe(5); // coarse mirror
+    expect(eng.has(9)).toBe(false); // the unit moves the coarse mirror
     expect(eng.get(8)).toBe(90);
-    expect(eng.get(11)).toBe(90); // formant mirror
+    expect(eng.has(11)).toBe(false); // and the formant mirror
   });
 
   it("MBC on the STEREO master round-trips per-band + global engine 693 slots", async () => {
@@ -778,7 +778,12 @@ describe("insert-fx effect round-trip (emit∘readback fixed point)", () => {
     table.set(`${ENGINE_OUTPUT}:0:23`, 50); // L-M crossover
     table.set(`${ENGINE_OUTPUT}:0:17`, 1); // MID Bypass — a toggle, which carries no raw
     // bounds of its own and is the shape a "sliders only" narrowing of either loop drops
-    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(`${id}:${x}:${y}`) ?? 0));
+    // Every other engine slot at the effect's factory value: the read takes each through the control
+    // package, which reads a 0 at a crossover as no value of it.
+    const defaults = insertFxDefaults("mbc", 1792);
+    vi.mocked(vdGet).mockImplementation((id, x, y) =>
+      Promise.resolve(table.get(`${id}:${x}:${y}`) ?? (id === ENGINE_OUTPUT ? defaults[y] : undefined) ?? 0),
+    );
     const plan = emptyPlan("URX44V");
     await applyDeviceState(model, plan);
     expect(plan.nodeParams[stereo]?.insertFx).toBe(1792);

@@ -10,6 +10,7 @@ import {
   booleanParamProblems,
   compOneKnobProblems,
   insertFxPairProblems,
+  insertFxLayoutProblems,
   insertFxSlotProblems,
   isRefusal,
   mbcOneKnobProblems,
@@ -83,10 +84,54 @@ describe("insertFxSlotProblems", () => {
       expect(problems[0].reason).toBe("insertFxSlot");
       expect(problems[0].slot).toBe(slot);
       expect([...problems[0].nodes].sort()).toEqual(["ch1", "ch3"]);
-      // The wire validator knows nothing about slots; the loader composes the two.
+      // The wire validator knows nothing about slots; the loader composes the two — with the refusal of
+      // two effects laying one engine out differently, where the slot's two ends are such a pair.
       expect(validatePlan(u44v, plan)).toEqual([]);
-      expect(planProblems(u44v, plan)).toEqual(problems);
+      expect(planProblems(u44v, plan)).toEqual([...insertFxLayoutProblems(u44v, plan), ...problems]);
     }
+  });
+
+  // Two holders of one engine with different layouts are a refusal: the unit keeps both
+  // selections and runs the one written last, and the control package writes none of that engine's values.
+  describe("insertFxLayoutProblems", () => {
+    const u22 = getModel("URX22");
+    it("refuses two guitar amp variants on two inputs, and not one variant on both", () => {
+      const plan = emptyPlan("URX22");
+      plan.nodeParams.ch1 = { insertFx: 256 };
+      plan.nodeParams.ch2 = { insertFx: 257 };
+      const problems = insertFxLayoutProblems(u22, plan);
+      expect(problems).toEqual([
+        { reason: "insertFxLayout", engine: 697, nodes: ["ch1", "ch2"], effects: ["clean", "crunch"] },
+      ]);
+      expect(problems.every(isRefusal)).toBe(true);
+      plan.nodeParams.ch2 = { insertFx: 256 };
+      expect(insertFxLayoutProblems(u22, plan)).toEqual([]);
+    });
+
+    it("takes the two Companders for one layout, and leaves their slot collision the warning", () => {
+      const plan = emptyPlan("URX44V");
+      plan.nodeParams.ch1 = { insertFx: 1793 };
+      plan.nodeParams.ch2 = { insertFx: 1794 };
+      expect(insertFxLayoutProblems(u44v, plan)).toEqual([]);
+      expect(planProblems(u44v, plan).map((p) => p.reason)).toEqual(["insertFxSlot"]);
+    });
+
+    it("refuses an output Compander beside the Multi-band compressor", () => {
+      const plan = emptyPlan("URX44V");
+      plan.nodeParams["bus.stereo"] = { insertFx: 1794 };
+      plan.nodeParams["bus.mix2"] = { insertFx: 1792 };
+      expect(insertFxLayoutProblems(u44v, plan).map((p) => p.effects)).toEqual([["compander-s", "multi-band-comp"]]);
+    });
+
+    it("counts a linked pair once, and an effect off a holder's menu as No Effect", () => {
+      const plan = emptyPlan("URX44V");
+      plan.nodeParams.ch1 = { stereoLink: true, insertFx: 256 };
+      plan.nodeParams.ch2 = { insertFx: 256 };
+      plan.nodeParams.ch3 = { insertFx: 1792 };
+      expect(insertFxLayoutProblems(u44v, plan)).toEqual([]);
+      plan.nodeParams.ch3 = { insertFx: 258 };
+      expect(insertFxLayoutProblems(u44v, plan).map((p) => p.nodes)).toEqual([["ch1", "ch3"]]);
+    });
   });
 
   it("reports the output buses sharing their one slot", () => {

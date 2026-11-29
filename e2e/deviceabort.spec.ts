@@ -1,6 +1,7 @@
 import { test, expect } from "./fixtures";
 import type { Page } from "./fixtures";
 import { faceplate } from "./graph-helpers";
+import { FX_EFFECT_ARRAY_PARAM } from "../src/core/control/fx-effect";
 import { PARAMS } from "../src/core/control/params";
 import {
   dialogsOf,
@@ -157,6 +158,42 @@ test("a fetch takes a send's source and a MIX whose values the package cannot re
   await expect(page.locator("#statusbar")).not.toContainText("not read");
   await expect(unread("ch2")).toHaveCount(0);
   await expect(unread("bus.mix2")).toHaveCount(0);
+});
+
+// The Insert FX and the FX returns are read through the control package too, as strictly: an input's
+// selector holding an effect only the outputs offer, and an FX return's Room Size off its range, leave that
+// channel and that return unread. The same fetch with both put right reads them, which is what makes the badges
+// the refusal's doing.
+test("a fetch takes a channel whose Insert FX and an FX return whose array the package cannot read as nodes it did not read", async ({
+  page,
+}) => {
+  await stubTauriDevice(page, { confirm: "Ok", values: { [PARAMS.SAMPLE_RATE.id]: 48000 } });
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  const unread = (id: string) => page.locator(`#graph-host g.node[data-id="${id}"] text:text-is("?")`);
+  // Both nodes on, so the board shows the unread badge rather than the MUTE tag that outranks it.
+  await setDeviceValue(page, PARAMS.CH_ON.id, 1, 1);
+  await setDeviceValue(page, PARAMS.FX_CHANNEL_ON.id, 0, 1);
+  // CH 2's selector (CH 2 is the mono channel at index 1) at the Multi-band compressor, and FX 1's Room Size
+  // (array slot 12) past its last value.
+  await setDeviceValue(page, PARAMS.INSERT_FX.id, 1, 1792);
+  await setDeviceValue(page, FX_EFFECT_ARRAY_PARAM[0], 12, 99);
+  await page.click("#btn-device"); // the device actions live in a menu
+  await page.click("#btn-fetch");
+  await expect(page.locator("#statusbar")).toContainText("2 nodes not read", { timeout: 20_000 });
+  await expect(unread("ch2")).toHaveCount(1);
+  await expect(unread("bus.fx1")).toHaveCount(1);
+  await expect(unread("ch1")).toHaveCount(0);
+  await expect(unread("bus.fx2")).toHaveCount(0);
+
+  await setDeviceValue(page, PARAMS.INSERT_FX.id, 1, 4294967295);
+  await setDeviceValue(page, FX_EFFECT_ARRAY_PARAM[0], 12, 29);
+  await page.click("#btn-device");
+  await page.click("#btn-fetch");
+  await expect(page.locator("#statusbar")).toContainText("Fetched", { timeout: 20_000 });
+  await expect(page.locator("#statusbar")).not.toContainText("not read");
+  await expect(unread("ch2")).toHaveCount(0);
+  await expect(unread("bus.fx1")).toHaveCount(0);
 });
 
 // A switch to the unit's model replaces the plan only once the read into the new plan has

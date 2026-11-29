@@ -2,6 +2,8 @@
 // control package reads as an invalid response: a fake unit answers this there rather than 0, as the
 // unit never holds 0 at these addresses. No test-runner import, so the E2E stub can take it too.
 
+import { FX_EFFECT_ARRAY_PARAM, FX_EFFECT_TYPE_DEFAULT, FX_EFFECT_TYPE_PARAM, fxParams } from "./fx-effect";
+
 /**
  * The factory raw at each such address, by parameter id — the same at every instance and on every
  * model: `defaultPlan`'s emit, and for the SSMCS strip, which the default plan's COMP→EQ mode does
@@ -52,3 +54,47 @@ export const PROCESSING_FACTORY_RAW: Readonly<Record<number, number>> = {
 export const PROCESSING_FACTORY_TEXT: Readonly<Record<number, string>> = {
   91: "0001",
 };
+
+/**
+ * What the unit holds before anything writes it at each Insert-FX and FX-return address whose raw 0 the control
+ * package reads as an invalid response: No Effect at every Insert-FX selector and FX2's factory type, by parameter
+ * id (`EFFECT_FACTORY_RAW_BY_PARAM`); and each FX array's slots at its factory type's values (`fxParams`' defaults,
+ * which `defaultPlan`'s emit sends), by `"<paramId>:0:<y>"` (`EFFECT_FACTORY_RAW_AT`). An engine array holds no
+ * factory value of its own — the unit fills it with the effect a selector names — so it is not here.
+ * `effect-setting.test.ts` holds both to the package.
+ */
+export const EFFECT_FACTORY_RAW_BY_PARAM: Readonly<Record<number, number>> = {
+  ...Object.fromEntries([135, 578, 671].map((id) => [id, 4294967295])),
+  [FX_EFFECT_TYPE_PARAM[1]]: FX_EFFECT_TYPE_DEFAULT[1],
+};
+
+export const EFFECT_FACTORY_RAW_AT: Readonly<Record<string, number>> = Object.fromEntries(
+  [0, 1].flatMap((fx) =>
+    fxParams(FX_EFFECT_TYPE_DEFAULT[fx]!).map((d) => [`${FX_EFFECT_ARRAY_PARAM[fx]}:0:${d.slot}`, d.def]),
+  ),
+);
+
+/** Every unwritten raw a fake unit answers by parameter id: the processing table and the effect heads. */
+export const FACTORY_RAW_BY_PARAM: Readonly<Record<number, number>> = {
+  ...PROCESSING_FACTORY_RAW,
+  ...EFFECT_FACTORY_RAW_BY_PARAM,
+};
+
+/** The raw a fake unit answers at an FX array slot nothing wrote: the value of the type it holds for that FX there
+ *  (`typeHeld` answers the type address, undefined for the factory type), since the unit fills the array for the
+ *  type it runs. Undefined for any other address, and for a slot the type does not use. */
+export function fxArrayRawAt(
+  paramId: number,
+  x: number,
+  y: number,
+  typeHeld: (typeParam: number) => number | undefined,
+): number | undefined {
+  const fx = FX_EFFECT_ARRAY_PARAM.indexOf(paramId as (typeof FX_EFFECT_ARRAY_PARAM)[number]);
+  if (fx < 0 || x !== 0) return undefined;
+  const type = typeHeld(FX_EFFECT_TYPE_PARAM[fx]!) ?? FX_EFFECT_TYPE_DEFAULT[fx]!;
+  return fxParams(type).find((d) => d.slot === y)?.def;
+}
+
+/** The factory raw a fake unit answers at `paramId`/`x`/`y` where nothing wrote it, or undefined where that is 0. */
+export const factoryRawAt = (paramId: number, x: number, y: number): number | undefined =>
+  EFFECT_FACTORY_RAW_AT[`${paramId}:${x}:${y}`] ?? FACTORY_RAW_BY_PARAM[paramId];

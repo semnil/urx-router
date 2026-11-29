@@ -78,6 +78,7 @@ import type { ParamName } from "./params";
 import { writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
 import { FX_EFFECT_ARRAY_PARAM, FX_EFFECT_TYPE_PARAM, fxParams } from "./fx-effect";
+import { fxContextSlot, fxEffectOf, fxParameterAt } from "./effect-setting";
 import {
   insertFxEngine,
   insertFxFamilyOf,
@@ -117,6 +118,10 @@ import {
   unverifiedGuessNote,
   inputNodeForPort,
   insertFxControl,
+  insertFxHeadSetting,
+  insertFxParameterSetting,
+  fxParameterSetting,
+  fxTypeSetting,
   isStereoChannel,
   MIX_FADER_INSTANCES,
   nodeForPort,
@@ -167,7 +172,7 @@ export interface ParamSource {
    *  source: a read of it keeps the plan's value. Absent on the live device. */
   keeps?(paramId: number, x: number, y: number): boolean;
   /** A setting the control package owns (the input stage, a channel's basic controls and its
-   *  processing, the sends and the bus controls), at the address given: read from the
+   *  processing, the sends and the bus controls, the Insert FX and the FX returns), at the address given: read from the
    *  unit with the package's `readSetting` where the source reads the unit. Absent where the
    *  source answers raws of its own (a settings file), which `readSettingFrom` then decodes with
    *  the package's codec. */
@@ -176,6 +181,10 @@ export interface ParamSource {
    *  `readSetting`: its text, or the preset the unit names it with. Absent where the source holds
    *  names as strings. */
   name?(setting: PackageSetting, paramId: number, y: number): Promise<HeldNameValue>;
+  /** Under an overlay that answers the plan's value where the unit holds what was sent (`sentOverlay`): the
+   *  source the unit's own values come from. A value read in another one's (REV-X Reverb Time, in its Room
+   *  Size) is read by the control package in the unit's, so that is the one it is taken in. */
+  held?: ParamSource;
 }
 
 /** `setting` at its address from `source`: through the source's own package read where it has
@@ -547,21 +556,15 @@ function sentOverlay(
   const mine = new Map<number, number>();
   if (sent) for (const c of planToCommands(model, plan)) mine.set(cmdAddr(c), c.vdValue);
   return {
-    // What the overlay does not answer is the source's own, the names included.
+    // What the overlay does not answer — a raw value, a name — is the source's own: every value the park reads
+    // (`applySilentState`) is one of the package's settings.
     ...source,
-    get: async (paramId, x, y) => {
-      const addr = addrKey(paramId, x, y);
-      const head = heads?.get(addr);
-      if (head !== undefined) return head;
-      const raw = await source.get(paramId, x, y);
-      if (!sent || !sent(paramId, x, y, raw)) return raw;
-      const ours = mine.get(addr);
-      return ours === undefined ? raw : ours;
-    },
-    getStr: (paramId, x, y) => source.getStr(paramId, x, y),
-    // The package's settings the same way: the unit's value, or the plan's where the unit still
-    // holds what was last sent. No layout head is a package setting, so `heads` answers none.
+    held: source.held ?? source,
+    // The unit's value, or the plan's where the unit still holds what was last sent. A layout head (an Insert-FX
+    // selector, an FX type) answers from `heads`.
     setting: async (setting, paramId, x, y) => {
+      const head = heads?.get(addrKey(paramId, x, y));
+      if (head !== undefined) return decodedRaw(setting, head, paramId, x, y);
       const value = await readSettingFrom(source, setting, paramId, x, y);
       const ours = sent?.(paramId, x, y, encodeSetting(setting, value)) ? mine.get(addrKey(paramId, x, y)) : undefined;
       return ours === undefined ? value : decodedRaw(setting, ours, paramId, x, y);
@@ -620,7 +623,20 @@ async function readWithStableHead(
 ): Promise<FamilyRead> {
   let prev: FamilyRead | null = null;
   for (let attempt = 0; attempt < FAMILY_READ_ATTEMPTS; attempt++) {
-    const got = await read();
+    let got: FamilyRead;
+    try {
+      got = await read();
+    } catch (e) {
+      // A value read strictly under a head that moved during the attempt can be one the moved head's
+      // layout refuses — through the control package, a value read while the head names another effect
+      // is refused outright — so an attempt that failed after its head is discarded like one the head
+      // moved under, where the head has moved since; under the same head the failure is the node's own.
+      if (!(e instanceof HeadedReadError)) throw e;
+      const now = await recheck.get(head[0], head[1], head[2]);
+      if (now === e.head) throw e.cause;
+      onMoved?.(now);
+      continue;
+    }
     const now = await recheck.get(head[0], head[1], head[2]);
     // An attempt the head moved under is no candidate, and it needs no bookkeeping of its
     // own: `seen` opens with the head, so nothing read under another one can pair with it.
@@ -634,17 +650,37 @@ async function readWithStableHead(
   throw new Error(`the ${what} did not hold still while the values behind it were read`);
 }
 
-/** Read one layout head and record it, so the family read behind it takes this answer
- *  rather than asking the link for the same address a second time. */
+/** A family read's failure after its head was read: the head it read the values under, and the failure. */
+class HeadedReadError extends Error {
+  constructor(
+    readonly head: number,
+    override readonly cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause));
+  }
+}
+
+/** `values`, with a failure of it carrying `head` (`HeadedReadError`). */
+async function underHead<T>(head: number, values: () => Promise<T>): Promise<T> {
+  try {
+    return await values();
+  } catch (e) {
+    throw new HeadedReadError(head, e);
+  }
+}
+
+/** Read one layout head through the control package (`setting`: an Insert-FX selector, an FX
+ *  type) and record it, so the family read behind it takes this answer rather than asking the
+ *  link for the same address a second time. */
 async function readHead(
   source: ParamSource,
   heads: Map<number, number>,
+  setting: PackageSetting,
   paramId: number,
-  x: number,
   y: number,
 ): Promise<number> {
-  const raw = await source.get(paramId, x, y);
-  heads.set(addrKey(paramId, x, y), raw);
+  const raw = await readRawFrom(source, setting, paramId, y);
+  heads.set(addrKey(paramId, 0, y), raw);
   return raw;
 }
 
@@ -761,14 +797,20 @@ export async function applySilentState(
     attempted.add(node.id);
     try {
       if (fxHead !== null) {
-        const type = await readHead(base, heads, fxHead, 0, 0);
+        const type = await readHead(base, heads, fxTypeSetting(model, fxY!), fxHead, 0);
         asUnit.nodeParams[node.id] = {
           ...asUnit.nodeParams[node.id],
           fxEffect: { ...asUnit.nodeParams[node.id]?.fxEffect, type },
         };
       }
       if (insertHead) {
-        const raw = await readHead(base, heads, insertHead.param, 0, insertHead.instances[0]);
+        const raw = await readHead(
+          base,
+          heads,
+          insertFxHeadSetting(model, node.id, "type"),
+          insertHead.param,
+          insertHead.instances[0]!,
+        );
         asUnit.nodeParams[node.id] = { ...asUnit.nodeParams[node.id], insertFx: normalizeInsertFx(raw) };
       }
     } catch (e) {
@@ -815,7 +857,7 @@ export async function applySilentState(
     attempted.add(node.id);
     try {
       const got = await staged([FX_EFFECT_TYPE_PARAM[fxY], 0, 0], "EFFECT TYPE", (laidOut) =>
-        readFxEffectInto(source, node.id, fxY, scope?.keepHeads, laidOut, scope?.keepFx?.get(node.id)),
+        readFxEffectInto(source, model, node.id, fxY, scope?.keepHeads, laidOut, scope?.keepFx?.get(node.id)),
       );
       got.apply(plan);
       applied++;
@@ -832,7 +874,7 @@ export async function applySilentState(
     attempted.add(node.id);
     try {
       const got = await staged([ifx.param, 0, ifx.instances[0]], "insert-FX selector", (laidOut) =>
-        readInsertFxInto(source, node.id, ifx, scope?.keepHeads, laidOut),
+        readInsertFxInto(source, model, node.id, ifx, scope?.keepHeads, laidOut),
       );
       got.apply(plan);
       applied++;
@@ -1141,7 +1183,7 @@ async function readPass(
     attempted.add(node.id);
     try {
       const got = await readWithStableHead(source, [FX_EFFECT_TYPE_PARAM[fxY], 0, 0], "EFFECT TYPE", () =>
-        readFxEffectInto(source, node.id, fxY),
+        readFxEffectInto(source, model, node.id, fxY),
       );
       got.apply(plan);
       applied++;
@@ -1309,7 +1351,7 @@ async function readPass(
     attempted.add(node.id);
     try {
       const got = await readWithStableHead(source, [ifx.param, 0, ifx.instances[0]], "insert-FX selector", () =>
-        readInsertFxInto(source, node.id, ifx),
+        readInsertFxInto(source, model, node.id, ifx),
       );
       got.apply(plan);
       applied++;
@@ -2435,21 +2477,45 @@ async function readSsmcsBand(
 // The type picks the family, then each family slot is read raw. fxIndex 0 / 1.
 async function readFxEffect(
   source: ParamSource,
+  model: DeviceModel,
   fxIndex: number,
   slots: ParamSource = source,
 ): Promise<FxEffectParams & { type: number }> {
-  const { vdGet } = readers(source);
   const laidOut = readers(slots).vdGet;
   const arrId = FX_EFFECT_ARRAY_PARAM[fxIndex];
-  const type = await vdGet(FX_EFFECT_TYPE_PARAM[fxIndex], 0, 0);
+  // Through the control package, strictly: a type off this return's menu fails the read.
+  const type = await readRawFrom(source, fxTypeSetting(model, fxIndex), FX_EFFECT_TYPE_PARAM[fxIndex], 0);
   const params: Record<string, number> = {};
   // The type's own descriptors are what the head lays out, so they come from `slots`; the
   // head itself stays on the caller's ordinary source. Slots 1 and 2 are not read: nothing
   // writes them, so a value carried back would be plan state no surface shows and no command
-  // sends.
-  for (const desc of fxParams(type)) {
-    params[desc.key] = await laidOut(arrId, 0, desc.slot);
-  }
+  // sends. A slot another one's value is read in (REV-X's Room Size, for Reverb Time) is read
+  // first, and the value read in it carries it.
+  const effect = fxEffectOf(fxIndex === 0 ? "fx-1" : "fx-2", type);
+  const descs = fxParams(type);
+  const contextSlots = new Set(
+    descs.flatMap((desc) => {
+      const at = effect === undefined ? undefined : fxParameterAt(effect, desc.slot);
+      const slot = at === undefined ? undefined : fxContextSlot(effect!, at.parameter);
+      return slot === undefined ? [] : [slot];
+    }),
+  );
+  let context: number | undefined;
+  await underHead(type, async () => {
+    for (const desc of [
+      ...descs.filter((d) => contextSlots.has(d.slot)),
+      ...descs.filter((d) => !contextSlots.has(d.slot)),
+    ]) {
+      const setting = fxParameterSetting(model, fxIndex, type, desc.slot, context);
+      params[desc.key] = setting
+        ? await readRawFrom(slots, setting, arrId, desc.slot)
+        : await laidOut(arrId, 0, desc.slot);
+      // The unit's own, under an overlay that may have answered the plan's: the control package reads the
+      // value it lays out (Reverb Time) in the unit's.
+      if (contextSlots.has(desc.slot))
+        context = slots.held && setting ? await readRawFrom(slots.held, setting, arrId, desc.slot) : params[desc.key];
+    }
+  });
   return { type, params };
 }
 
@@ -2466,13 +2532,14 @@ async function readFxEffect(
  */
 async function readFxEffectInto(
   source: ParamSource,
+  model: DeviceModel,
   nodeId: string,
   fxIndex: number,
   keepHead = false,
   slots: ParamSource = source,
   keep?: ReadonlySet<string>,
 ): Promise<FamilyRead> {
-  const read = await readFxEffect(source, fxIndex, slots);
+  const read = await readFxEffect(source, model, fxIndex, slots);
   return {
     head: read.type,
     seen: JSON.stringify([read.type, read.params]),
@@ -2515,18 +2582,27 @@ async function readInputGain(
  */
 async function readInsertFxInto(
   source: ParamSource,
+  model: DeviceModel,
   nodeId: string,
   ifx: NonNullable<ReturnType<typeof insertFxControl>>,
   keepHead = false,
   engineSource: ParamSource = source,
 ): Promise<FamilyRead> {
-  const { vdGet } = readers(source);
   const laidOut = readers(engineSource).vdGet;
-  const selector = await vdGet(ifx.param, 0, ifx.instances[0]);
+  // The selector, the bypass and each engine slot through the control package, strictly: a
+  // raw the package reads as an invalid response fails the read, and so does an engine value
+  // read while the unit's selector names another effect, or while another holder of the
+  // engine holds another layout.
+  const instance = ifx.instances[0]!;
+  const selector = await readRawFrom(source, insertFxHeadSetting(model, nodeId, "type"), ifx.param, instance);
   const insertFx = normalizeInsertFx(selector);
   // The bypass is its own param, not an engine slot: which family the selector names does
   // not change what it means, so it stays on the caller's ordinary source.
-  const insertFxOn = vdToBool(await vdGet(ifx.onParam, 0, ifx.instances[0]));
+  const insertFxOn = vdToBool(
+    await underHead(selector, () =>
+      readRawFrom(source, insertFxHeadSetting(model, nodeId, "on"), ifx.onParam, instance),
+    ),
+  );
   const fam = insertFxFamilyOf(insertFx);
   const read: Record<number, number> = {};
   if (fam) {
@@ -2534,9 +2610,14 @@ async function readInsertFxInto(
     // Every slot the app can write is one it has to be able to read, the slots the unit
     // is currently DRIVING included: the emit path skips those, and a refetch after a
     // write that set the unit computing is the only thing that brings its result back.
-    for (const s of insertFxReadableSlots(fam)) {
-      read[s.slot] = await laidOut(engine, 0, s.slot);
-    }
+    await underHead(selector, async () => {
+      for (const s of insertFxReadableSlots(fam)) {
+        const setting = insertFxParameterSetting(model, nodeId, ifx.isOutput, selector, s.slot);
+        read[s.slot] = setting
+          ? await readRawFrom(engineSource, setting, engine, s.slot)
+          : await laidOut(engine, 0, s.slot);
+      }
+    });
   }
   return {
     head: selector,
