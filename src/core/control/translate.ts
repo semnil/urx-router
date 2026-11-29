@@ -233,6 +233,14 @@ export interface VdCommand {
   /** Encoded broker value. */
   vdValue: number;
   /**
+   * The control package's setting a command the router writes itself is read back as, where the
+   * package holds that value's rule (a MIX's colour, which the router writes at both instances): at
+   * the address the package reads (`readsThrough`) with its `readSetting`, at any other as the raw
+   * the unit holds, decoded with the setting's codec. A raw the package reads as an invalid response
+   * fails the read at either (`readAddressOf` in client.ts).
+   */
+  readAs?: { setting: PackageSetting; readsThrough: boolean };
+  /**
    * The raw the plan's value stands for exactly, where the control package sends that value on a
    * coarser step than the plan holds it (`vdValue`): an input gain or a ducker level the unit holds
    * between whole dB. A unit holding it holds what the plan says, though no write could put it
@@ -3531,8 +3539,13 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     if (channelOf(node.id) !== undefined)
       for (const inst of cc.instances)
         out.push(viaChannelRaw(rawCommand(cc.name, cc.param, "raw", inst, index), model, "channel.color", node.id));
-    else if (PAIRED_IDENTITY.has(node.id))
-      for (const inst of cc.instances) out.push(rawCommand(cc.name, cc.param, "raw", inst, index));
+    else if (PAIRED_IDENTITY.has(node.id)) {
+      // Read back as the package reads the colour, at its first instance through the package.
+      const setting = busSetting(model, node.id, "bus.color");
+      cc.instances.forEach((inst, i) =>
+        out.push({ ...rawCommand(cc.name, cc.param, "raw", inst, index), readAs: { setting, readsThrough: i === 0 } }),
+      );
+    }
     // Any other bus's colour through the control package, once at its first instance: STREAMING's
     // second follows on the unit.
     else

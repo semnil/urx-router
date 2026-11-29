@@ -63,14 +63,14 @@ import {
 } from "./translate";
 import { defaultPlan } from "../../models/initial-state";
 import { FX_EFFECT_TYPE_DEFAULT, fxParams } from "./fx-effect";
-import { NODE_NAME_MAX_CHARS, PARAMS } from "./params";
+import { COLOR_PALETTE, NODE_NAME_MAX_CHARS, PARAMS } from "./params";
 import { unwrittenRaw } from "./device-io.test-util";
 
 // What the fake unit answers at an address nothing wrote: the shared answer of every fake
 // (device-io.test-util.ts).
 import type { ParamSpec } from "./params";
 import { writeSettle } from "./settle";
-import { deviceReadHeldName, deviceReadText, type HeldNameValue } from "./device-read";
+import { deviceRead, deviceReadHeldName, deviceReadText, type HeldNameValue } from "./device-read";
 
 const model = getModel("URX44V");
 
@@ -1656,6 +1656,76 @@ describe("a failed read at a guessed address", () => {
     expect((await comparePlan(commands, undefined, m44)).errors).toEqual([
       "HA_GAIN (unverified mapping jack-axis): timeout",
     ]);
+  });
+});
+
+// A MIX's colour is the router's own write at both instances, and is read as the control package
+// reads it: at its first instance through the package, at its second as the raw, checked by the same
+// rule. An index outside the palette is neither a match nor a difference, in a comparison, a diff
+// before a write or the re-read after it.
+describe("a MIX's colour, read as the control package reads it", () => {
+  const coloured = (): Plan => {
+    const plan = basePlan();
+    plan.nodeColors["bus.mix1"] = COLOR_PALETTE[1]!.hex;
+    return plan;
+  };
+  const colourAt = (y: number): string => `${PARAMS.MIX_COLOR.id}:0:${y}`;
+  const addrOf = (c: VdCommand): string => `${c.paramId}:${c.x}:${c.y}`;
+  const unitHolding = (plan: Plan, edit: Record<string, number>): void => {
+    const table = deviceTableFor(plan);
+    for (const [k, v] of Object.entries(edit)) table.set(k, v);
+    vi.mocked(vdGet).mockImplementation((id, x, y) =>
+      Promise.resolve(table.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id)),
+    );
+  };
+
+  it.each([0, 1])("fails the comparison at instance %i on an index outside the palette", async (y) => {
+    const plan = coloured();
+    unitHolding(plan, { [colourAt(y)]: 11 });
+    const { entries, errors } = await comparePlan(planToCommands(model, plan));
+    expect(errors).toEqual([expect.stringContaining(`broker-bad-response: ${colourAt(y)}`)]);
+    expect(entries.some((e) => addrOf(e.command) === colourAt(y))).toBe(false);
+  });
+
+  it("takes a palette index as a match or a difference at either instance", async () => {
+    const plan = coloured();
+    unitHolding(plan, { [colourAt(1)]: 0 });
+    vi.mocked(deviceRead).mockClear();
+    const { entries, errors } = await comparePlan(planToCommands(model, plan));
+    // Through the package at the first instance alone: the package reads the colour there, and the
+    // second is read at its own address.
+    const viaPackage = vi.mocked(deviceRead).mock.calls.filter(([setting]) => setting.id === "bus.color");
+    expect(viaPackage.map(([, p, x, y]) => `${p}:${x}:${y}`)).toEqual([colourAt(0)]);
+    expect(errors).toEqual([]);
+    const at = (y: number) => entries.find((e) => addrOf(e.command) === colourAt(y));
+    expect(at(0)?.match).toBe(true);
+    expect(at(1)).toMatchObject({ match: false, device: 0 });
+  });
+
+  it("leaves an index outside the palette out of the diff a write sends", async () => {
+    const plan = coloured();
+    unitHolding(plan, { [colourAt(0)]: -1, [colourAt(1)]: 11 });
+    const { diffs, errors, unread } = await diffPlan(model, plan);
+    expect(diffs.filter((d) => d.command.name === "MIX_COLOR")).toEqual([]);
+    expect(errors).toHaveLength(2);
+    expect(unread.map(addrOf).sort()).toEqual([colourAt(0), colourAt(1)]);
+  });
+
+  it("stops a converge whose re-read finds an index outside the palette, and sends it no more", async () => {
+    const plan = coloured();
+    const table = deviceTableFor(plan);
+    table.set(colourAt(1), 10);
+    vi.mocked(vdGet).mockImplementation((id, x, y) =>
+      Promise.resolve(table.get(`${id}:${x}:${y}`) ?? unwrittenRaw(id)),
+    );
+    // The unit takes the write at the second instance and answers 11 there from then on.
+    vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
+      table.set(`${id}:${x}:${y}`, `${id}:${x}:${y}` === colourAt(1) ? 11 : v);
+      return Promise.resolve();
+    });
+    const r = await sendConverging(model, plan, { settleMs: 0 });
+    expect(r.outcomes.filter((o) => addrOf(o.command) === colourAt(1))).toHaveLength(1);
+    expect(r.readErrors).toEqual([expect.stringContaining(`broker-bad-response: ${colourAt(1)}`)]);
   });
 });
 

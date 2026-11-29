@@ -45,7 +45,7 @@ import type { PlanPatch, PlanWriteWitness } from "../plan-history";
 import { carriedByOn, readRefusedSwitches, unsentRefusedSwitches } from "../input-lock";
 import type { SwitchSession } from "../input-lock";
 import { vdGet as vdGetLive, vdGetStr as vdGetStrLive } from "../platform";
-import { deviceRead, deviceReadHeldName, type HeldNameValue } from "./device-read";
+import { decodedRaw, deviceRead, deviceReadHeldName, type HeldNameValue } from "./device-read";
 import { nameTick } from "./name-clock";
 import { channelOf, sourceTokenOf } from "./input-targets";
 import type { SourceToken } from "@urx/device-control/catalog";
@@ -178,14 +178,6 @@ export interface ParamSource {
   name?(setting: PackageSetting, paramId: number, y: number): Promise<HeldNameValue>;
 }
 
-/** `raw` of `setting` at its address, decoded with the package's codec; a raw the codec refuses
- *  fails as the package reads one, an invalid response worded as the shell words it. */
-function decodedInput(setting: PackageSetting, raw: number, paramId: number, x: number, y: number): PackageValue {
-  const value = decodeSetting(setting, raw);
-  if (value === undefined) throw new Error(`broker-bad-response: ${paramId}:${x}:${y}`);
-  return value;
-}
-
 /** `setting` at its address from `source`: through the source's own package read where it has
  *  one, otherwise its raw decoded with the package's codec. */
 async function readSettingFrom(
@@ -196,7 +188,7 @@ async function readSettingFrom(
   y: number,
 ): Promise<PackageValue> {
   if (source.setting) return source.setting(setting, paramId, x, y);
-  return decodedInput(setting, await source.get(paramId, x, y), paramId, x, y);
+  return decodedRaw(setting, await source.get(paramId, x, y), paramId, x, y);
 }
 
 /**
@@ -258,7 +250,7 @@ function answering(
     setting: async (setting, paramId, x, y) => {
       const raw = answer(paramId, x, y);
       if (raw === undefined) return readSettingFrom(source, setting, paramId, x, y);
-      return decodedInput(setting, raw, paramId, x, y);
+      return decodedRaw(setting, raw, paramId, x, y);
     },
   };
 }
@@ -565,7 +557,7 @@ function sentOverlay(
     setting: async (setting, paramId, x, y) => {
       const value = await readSettingFrom(source, setting, paramId, x, y);
       const ours = sent?.(paramId, x, y, encodeSetting(setting, value)) ? mine.get(addrKey(paramId, x, y)) : undefined;
-      return ours === undefined ? value : decodedInput(setting, ours, paramId, x, y);
+      return ours === undefined ? value : decodedRaw(setting, ours, paramId, x, y);
     },
   };
 }

@@ -6,7 +6,14 @@
 import type { DeviceModel } from "../../models/types";
 import { nameForUnit, type Plan } from "../plan";
 import { refusedBeforeSending, vdGet, vdGetStr, vdSet } from "../platform";
-import { deviceRead, deviceReadHeldName, deviceReadText, sameHeldName, type HeldNameValue } from "./device-read";
+import {
+  decodedRaw,
+  deviceRead,
+  deviceReadHeldName,
+  deviceReadText,
+  sameHeldName,
+  type HeldNameValue,
+} from "./device-read";
 import { deviceWrite, deviceWriteName } from "./device-write";
 import { encodeSetting } from "./package-setting";
 import { PARAMS } from "./params";
@@ -238,6 +245,15 @@ export async function readAddressOf(command: VdCommand): Promise<number> {
   // alone; inside its set the raw is the value, as the package's codec has it.
   if (command.setting && !isSsmcsInternal(command.name))
     return encodeSetting(command.setting, await deviceRead(command.setting, command.paramId, command.x, command.y));
+  // A value the router writes itself and the package reads (a MIX's colour): checked by the package's
+  // rule at every instance, so a raw it reads as an invalid response is neither a match nor a difference.
+  if (command.readAs) {
+    const { setting, readsThrough } = command.readAs;
+    if (readsThrough) return encodeSetting(setting, await deviceRead(setting, command.paramId, command.x, command.y));
+    const raw = await vdGet(command.paramId, command.x, command.y);
+    decodedRaw(setting, raw, command.paramId, command.x, command.y);
+    return raw;
+  }
   const value = await vdGet(command.paramId, command.x, command.y);
   const refusal = ssmcsInternalReadRefusal(command.name, value);
   if (refusal !== null) throw new RefusedReadingError(value, refusal);

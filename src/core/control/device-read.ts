@@ -6,7 +6,13 @@
 import { OperationContext, readSetting } from "@urx/device-control/operations";
 import { packageTransport } from "../package-transport";
 import { writeErrorOf } from "./device-write";
-import { textOfSetting, type PackageSetting, type PackageSettingId, type PackageValue } from "./package-setting";
+import {
+  decodeSetting,
+  textOfSetting,
+  type PackageSetting,
+  type PackageSettingId,
+  type PackageValue,
+} from "./package-setting";
 
 /** `readSetting` for a setting held as data rather than spelled at the call. */
 const readHeldSetting = readSetting as unknown as (
@@ -30,6 +36,15 @@ export async function deviceRead(
   } finally {
     context.finish();
   }
+}
+
+/** `raw` of `setting`, read at `paramId`/`x`/`y` without the package, decoded with the package's codec;
+ *  a raw the codec refuses fails as the package reads one, an invalid response worded as the shell
+ *  words it. */
+export function decodedRaw(setting: PackageSetting, raw: number, paramId: number, x: number, y: number): PackageValue {
+  const value = decodeSetting(setting, raw);
+  if (value === undefined) throw new Error(`broker-bad-response: ${paramId}:${x}:${y}`);
+  return value;
 }
 
 /** `readSetting` of a channel's or a bus's name, whose value is its text or a preset's index. */
