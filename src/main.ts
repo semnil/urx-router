@@ -3630,7 +3630,7 @@ const inspectorActions = {
     const stored = normalizeNodeName(name);
     if (stored) plan.nodeNames[id] = stored;
     else delete plan.nodeNames[id];
-    live?.noteNameEdit(id);
+    live?.noteNameEdit(id, stored);
     markChanged();
     graph.repaintNodes();
   },
@@ -5232,11 +5232,13 @@ planHistory = new PlanHistory({
   onStatus: (msg) => setStatus(msg),
   onAuthored: (names) => {
     markAuthored(plan, names, seededDefaults);
-    // A name an undo or redo moves is the operator's edit for Live sync as a rename is.
-    for (const name of names) {
-      const node = nodeOfNameContest(name);
-      if (node !== undefined) live?.noteNameEdit(node);
-    }
+    // A name an undo or redo moves is the operator's edit for Live sync as a rename is. The hook
+    // runs just before the step is applied (ui/history.ts), so the name it ends on is read after.
+    const renamed = names.flatMap((name) => nodeOfNameContest(name) ?? []);
+    if (renamed.length)
+      queueMicrotask(() => {
+        for (const node of renamed) live?.noteNameEdit(node, plan.nodeNames[node]);
+      });
   },
   // A device read merges into `plan` across many awaits and re-bases the live snapshot
   // from its own copy, and a file flow can replace the plan outright: patching under

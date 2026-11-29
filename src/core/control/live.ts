@@ -251,10 +251,11 @@ export class LiveSync {
   // another form — a bus's two sides apart, a character this app does not send — is the unit's
   // until then.
   private readonly nameShown = new Map<string, string>();
-  // The nodes the operator renamed whose rename has not yet reached every address: an edit whatever
-  // name it ends on — one back to the name a read took during it included, which the shown name
-  // alone cannot tell from no edit.
-  private readonly nameEdits = new Set<string>();
+  // The nodes the operator renamed whose rename has not yet reached every address, with the name it
+  // gave: an edit whatever name that is — one back to the name a read took during it included, which
+  // the shown name alone cannot tell from no edit — for as long as the plan still holds it. A cleared
+  // name has nothing to send and ends it, and so does a rename the unit announces in its place.
+  private readonly nameEdits = new Map<string, string>();
   // Name address -> owner node. Kept apart from `index` because a name is not a
   // VdCommand: it has no catalog entry, no follow strategy and no value in the
   // numeric snapshot. Registering the addresses without this map would make every
@@ -1165,7 +1166,11 @@ export class LiveSync {
     this.nameSnapshot.set(k, value);
     // The plan takes the name for the node (`main.ts` applyName, bounded as every name entering it
     // is), so the node's name is no edit at any of its addresses.
-    if (node !== undefined) this.nameShown.set(node, normalizeNodeName(value));
+    if (node !== undefined) {
+      this.nameShown.set(node, normalizeNodeName(value));
+      // The unit's rename replaces an edit of the node the plan has not sent yet.
+      this.nameEdits.delete(node);
+    }
     this.nameJournal.set(k, { value, node, at: ++this.directSeq, tick: nameTick() });
   }
 
@@ -1176,15 +1181,17 @@ export class LiveSync {
     const k = nameKey(w);
     if (this.nameSnapshot.get(k) === value) return false;
     if (w.name !== undefined || w.node === undefined) return true;
-    if (this.nameEdits.has(w.node)) return true;
+    if (this.nameEdits.get(w.node) === (shown ?? "")) return true;
     const confirmed = this.nameShown.get(w.node);
     return confirmed === undefined || confirmed !== (shown ?? "");
   }
 
-  /** The operator renamed `node` — in the inspector, or by an undo or redo that moves its name: its
-   *  name is an edit until every address of it holds what the plan sends. */
-  noteNameEdit(node: string): void {
-    this.nameEdits.add(node);
+  /** The operator renamed `node` to `name` — in the inspector, or by an undo or redo that moves its
+   *  name: an edit until every address of it holds what the plan sends, while the plan holds `name`.
+   *  An empty name, which sends nothing, ends any edit of the node. */
+  noteNameEdit(node: string, name: string | undefined): void {
+    if (name) this.nameEdits.set(node, name);
+    else this.nameEdits.delete(node);
   }
 
   private async flush(): Promise<void> {

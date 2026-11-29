@@ -1895,7 +1895,7 @@ describe("LiveSync late echo of a write the snapshot has moved past", () => {
     const since = live.directMark();
     const asked = nameTick();
     plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "InitL" };
-    live.noteNameEdit("bus.mix1");
+    live.noteNameEdit("bus.mix1", "InitL");
     live.resync(clonePlanState(plan), since, undefined, {
       heldNames: new Map([
         [keys.L, "InitL"],
@@ -1914,6 +1914,108 @@ describe("LiveSync late echo of a write the snapshot has moved past", () => {
     live.noteDirectName(param!, y!, "R9");
     setCh1Fader(plan, -3);
     expect(await flushNames(live), "the unit's rename sends nothing").toEqual([`${keys.R}=InitL`]);
+  });
+
+  // An edit ends when the plan no longer holds what it gave: cleared, which sends nothing, or replaced by
+  // a rename the unit announced before the edit went out. A name the unit gives one side afterwards
+  // is the unit's, and the other side keeps its own.
+  it("ends an edit the operator cleared or the unit's rename replaced", async () => {
+    for (const how of ["cleared", "replaced"]) {
+      for (const side of [0, 1]) {
+        vi.mocked(vdSetStr).mockClear();
+        const plan = basePlan();
+        plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Left" };
+        const live = liveFor(plan);
+        const keys = [nameKeyOf("bus.mix1"), nameKeyOf("bus.mix1", 1)];
+        live.begin(clonePlanState(plan), {
+          heldNames: new Map([
+            [keys[0]!, "Left"],
+            [keys[1]!, "Right"],
+          ]),
+        });
+        const [param, y] = keys[side]!.split(":").map(Number);
+        if (how === "cleared") {
+          const { "bus.mix1": _gone, ...rest } = plan.nodeNames;
+          plan.nodeNames = rest;
+          live.noteNameEdit("bus.mix1", undefined);
+          expect(await flushNames(live), "the premise: a cleared name sends nothing").toEqual([]);
+        } else {
+          plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Mine" };
+          live.noteNameEdit("bus.mix1", "Mine");
+        }
+        plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Panel" };
+        live.noteDirectName(param!, y!, "Panel");
+        setCh1Fader(plan, -6);
+        expect(await flushNames(live), `${how}, then the unit names side ${side}`).toEqual([]);
+      }
+    }
+    // And replaced by a read before the edit went out: the read's merge put the unit's name in the
+    // plan, so the edit's name is no longer there to send.
+    vi.mocked(vdSetStr).mockClear();
+    const plan = basePlan();
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Left" };
+    const live = liveFor(plan);
+    const keys = [nameKeyOf("bus.mix1"), nameKeyOf("bus.mix1", 1)];
+    live.begin(clonePlanState(plan), {
+      heldNames: new Map([
+        [keys[0]!, "Left"],
+        [keys[1]!, "Right"],
+      ]),
+    });
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Mine" };
+    live.noteNameEdit("bus.mix1", "Mine");
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Panel" };
+    live.resync(clonePlanState(plan), live.directMark(), undefined, {
+      heldNames: new Map([
+        [keys[0]!, "Panel"],
+        [keys[1]!, "Right"],
+      ]),
+    });
+    setCh1Fader(plan, -6);
+    expect(await flushNames(live), "replaced by a read").toEqual([]);
+  });
+
+  // A name the unit announced at an address no node is named by is recorded there and journaled for
+  // no node; an empty one the plan holds as no name, which is no edit either.
+  it("records an announcement at an address no node holds, and an empty one as no name", async () => {
+    const plan = basePlan();
+    plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "Main" };
+    const live = liveFor(plan);
+    const [l, r] = [nameKeyOf("bus.mix1"), nameKeyOf("bus.mix1", 1)];
+    live.begin(clonePlanState(plan), {
+      heldNames: new Map([
+        [l, "Main"],
+        [r, "Main"],
+      ]),
+    });
+    live.noteDirectName(9999, 0, "Stray");
+    expect(live.isEchoName(9999, 0, "Stray"), "recorded at its address").toBe(true);
+
+    const since = live.directMark();
+    const [param, y] = l.split(":").map(Number);
+    const { "bus.mix1": _gone, ...rest } = plan.nodeNames;
+    plan.nodeNames = rest;
+    live.noteDirectName(param!, y!, "");
+    live.resync(clonePlanState({ ...plan, nodeNames: { ...plan.nodeNames, "bus.mix1": "Main" } }), since);
+    setCh1Fader(plan, -6);
+    expect(await flushNames(live)).toEqual([]);
+  });
+
+  // A name the plan drops while the name loop runs has nothing left to send.
+  it("sends nothing for a name the plan drops during the flush", async () => {
+    const plan = basePlan();
+    plan.nodeNames = { ...plan.nodeNames, ch1: "One", ch2: "Two" };
+    const live = liveFor(plan);
+    live.begin(clonePlanState(plan));
+    plan.nodeNames = { ...plan.nodeNames, ch1: "OneB", ch2: "TwoB" };
+    const k1 = nameKeyOf("ch1");
+    vi.mocked(vdSetStr).mockImplementationOnce(async () => {
+      // While the first name is on the wire, a capture rebuilds the record and the second name goes.
+      const { ch2: _dropped, ...rest } = plan.nodeNames;
+      plan.nodeNames = rest;
+      live.resync(clonePlanState(plan), live.directMark());
+    });
+    expect(await flushNames(live)).toEqual([`${k1}=OneB`]);
   });
 
   // A rename the unit announced is the plan's name too (main.ts `applyName`): no address of the node
