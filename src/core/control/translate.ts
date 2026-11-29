@@ -556,7 +556,7 @@ const BUS_TOKEN: Partial<Record<string, BusTarget["bus"]>> = {
 };
 
 /** The MIX buses, whose name and colour the router writes at both instances: one write there does not
- *  move the other (measured on the URX22 and the URX44V), so the control package writes neither. */
+ *  move the other, so the control package writes neither. */
 const PAIRED_IDENTITY = new Set(["bus.mix1", "bus.mix2"]);
 
 /** Whether the control package addresses the bus node `busId`. */
@@ -3104,8 +3104,8 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   // constant and its on/off lives in conn.params.on (SEND_ON = params.on ?? true);
   // a pair the plan is missing a wire for (an old plan loaded without the fixed
   // seed) is treated as off. Params: level / pan(BAL) / PRE-POST tap. Each goes through the control
-  // package once, at the send's L slot: a send into a MIX moves its R slot on the unit (measured on
-  // the URX22 and the URX44V; the URX44 is taken to behave as the URX44V).
+  // package once, at the send's L slot: a send into a MIX moves its R slot on the unit (the URX44 is
+  // taken to behave as the URX44V).
   for (const node of model.nodes) {
     if (node.kind !== "channel" && fxChannelIndex(node.id) === null) continue;
     for (const bus of model.nodes) {
