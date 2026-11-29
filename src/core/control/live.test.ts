@@ -1826,6 +1826,53 @@ describe("LiveSync late echo of a write the snapshot has moved past", () => {
     }
   });
 
+  // A rename announced at one side between the read's requests of the two sides, which that side's
+  // read then answers with: the read drops it as read at that address, but the plan took it, so the
+  // bus's name is the unit's and a flush for anything else writes no name.
+  it("takes a rename the unit announced between a bus's two requests as no edit", async () => {
+    for (const order of [["R"], ["L", "R"]]) {
+      vi.mocked(vdSetStr).mockClear();
+      const plan = basePlan();
+      plan.nodeNames = { ...plan.nodeNames, "bus.mix1": "InitL" };
+      const live = liveFor(plan);
+      const keys = { L: nameKeyOf("bus.mix1"), R: nameKeyOf("bus.mix1", 1) };
+      live.begin(clonePlanState(plan), {
+        heldNames: new Map([
+          [keys.L, "InitL"],
+          [keys.R, "InitR"],
+        ]),
+      });
+      const since = live.directMark();
+      const askedL = nameTick();
+      const held = new Map([
+        [keys.L, "InitL"],
+        [keys.R, "InitR"],
+      ]);
+      order.forEach((side, i) => {
+        const [param, y] = keys[side as "L" | "R"].split(":").map(Number);
+        const name = `${side}${i}`;
+        plan.nodeNames = { ...plan.nodeNames, "bus.mix1": name };
+        live.noteDirectName(param!, y!, name);
+        if (side === "R") held.set(keys.R, name);
+      });
+      const askedR = nameTick();
+      live.resync(
+        clonePlanState({ ...plan, nodeNames: { ...plan.nodeNames, "bus.mix1": "InitL" } }),
+        since,
+        undefined,
+        {
+          heldNames: held,
+          heldNameTicks: new Map([
+            [keys.L, askedL],
+            [keys.R, askedR],
+          ]),
+        },
+      );
+      setCh1Fader(plan, -6);
+      expect(await flushNames(live), order.join("")).toEqual([]);
+    }
+  });
+
   // A rename the unit announced is the plan's name too (main.ts `applyName`): no address of the node
   // reads as edited, so the other side of a bus keeps its own name.
   it("takes a rename the unit announced as no edit at the node's other address", async () => {
@@ -1876,7 +1923,9 @@ describe("LiveSync late echo of a write the snapshot has moved past", () => {
       plan.nodeNames = { ...plan.nodeNames, ch1: "New" };
       live.noteDirectName(param!, y!, "New");
       const asked2 = nameTick();
-      live.resync(clonePlanState({ ...plan, nodeNames: { ...plan.nodeNames, ch1: "Later" } }), since2, nodes, {
+      // The read's merge puts its newer answer in the plan; the operator then names it "New".
+      plan.nodeNames = { ...plan.nodeNames, ch1: "Later" };
+      live.resync(clonePlanState(plan), since2, nodes, {
         heldNames: new Map([[k, "Later"]]),
         heldNameTicks: new Map([[k, asked2]]),
       });

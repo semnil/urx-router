@@ -1014,16 +1014,22 @@ export class LiveSync {
       }
       // And a rename the unit announced after the read asked for that name, over the name the read
       // took: at an address the read asked, by the name ordering; elsewhere, after the read was issued.
-      // The node's shown name is the newest of those, whichever address announced it.
-      const newest = new Map<string, { value: string; tick: number }>();
       for (const [k, entry] of this.nameJournal) {
         const asked = read?.heldNameTicks?.get(k);
         if (asked === undefined ? entry.at <= since : entry.tick <= asked) continue;
         this.nameSnapshot.set(k, entry.value);
-        if (entry.node !== undefined && entry.tick > (newest.get(entry.node)?.tick ?? -1))
-          newest.set(entry.node, entry);
       }
-      for (const [node, entry] of newest) this.nameShown.set(node, normalizeNodeName(entry.value));
+      // The plan took each rename the unit announced since the read was issued (`main.ts`
+      // applyName), whatever the read then answered at that address or took at the node's other one:
+      // while the plan still shows the newest of them, the node's name is the unit's, no edit.
+      const announced = new Map<string, { value: string; tick: number }>();
+      for (const entry of this.nameJournal.values())
+        if (entry.at > since && entry.node !== undefined && entry.tick > (announced.get(entry.node)?.tick ?? -1))
+          announced.set(entry.node, entry);
+      for (const [node, entry] of announced) {
+        const shown = normalizeNodeName(entry.value);
+        if ((plan.nodeNames[node] ?? "") === shown) this.nameShown.set(node, shown);
+      }
     }
     // An announcement the read behind this capture was issued after, on a node that read
     // covered (`nodes`; absent = the whole device), is carried by the rebuilt snapshot. One
