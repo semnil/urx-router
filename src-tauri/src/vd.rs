@@ -1074,6 +1074,8 @@ mod imp {
     /// from device-lost: the unit may well be attached and fine — it is the broker that
     /// has stopped talking to us.
     pub(super) const BROKER_UNRESPONSIVE: &str = "broker-unresponsive";
+    /// What a command of a session already being let go fails with, as one after it closed does.
+    const NOT_CONNECTED: &str = "not-connected";
 
     /// The handler each kind's notifications go to, with the token whose addresses it
     /// carries. A notification reaches a handler only when that handler's token is among
@@ -1372,34 +1374,52 @@ mod imp {
         }
     }
 
+    /// The connection generation of each worker request and registration handed to the transport,
+    /// in order: a case reads from it that one is queued, behind whatever holds the wire slot.
+    #[cfg(test)]
+    static QUEUED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
     /// One request, waited for, its result adopted at once; with `gate`, asked just before its
-    /// first byte whether it may go out (`Connection::submit_gated`).
-    fn request(connection: &Connection, request: Request, gate: Option<SendGate>) -> Outcome {
+    /// first byte whether it may go out (`Connection::submit_gated`). Its operation is enlisted
+    /// with the session's link while it runs, so the session's teardown cancels it
+    /// (`PackageLink::enlist`); None, with nothing sent, once that teardown has begun.
+    fn request(
+        connection: &Connection,
+        package: &PackageLink,
+        request: Request,
+        gate: Option<SendGate>,
+    ) -> Option<Outcome> {
         let operation = match connection.create_operation() {
-            Ok(operation) => operation,
+            Ok(operation) => Arc::new(operation),
             Err(failure) => {
-                return Outcome::Failure {
+                return Some(Outcome::Failure {
                     failure,
                     evidence: Evidence::NotSent,
-                }
+                })
             }
         };
+        let _enlisted = package.enlist(&operation)?;
         let (tx, rx) = mpsc::channel();
         let done = move |outcome, adoption: urx_device_transport::connection::ResultAdoption| {
             adoption.adopt();
             let _ = tx.send(outcome);
         };
-        match gate {
+        match package.send_gate(gate) {
             Some(gate) => connection.submit_gated(&operation, request, gate, done),
             None => connection.submit(&operation, request, done),
         }
-        rx.recv().unwrap_or(Outcome::Failure {
+        #[cfg(test)]
+        QUEUED
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(connection.generation());
+        Some(rx.recv().unwrap_or(Outcome::Failure {
             failure: RequestFailure::Cause {
                 code: RequestCause::InternalError,
                 phase: urx_device_transport::request::RequestPhase::Delivery,
             },
             evidence: Evidence::Unconfirmed,
-        })
+        }))
     }
 
     fn address(param_id: u32, x: i64, y: i64) -> ParameterAddress {
@@ -1476,11 +1496,27 @@ mod imp {
             gate: Option<LockGate>,
         ) -> Result<Option<ReadValue>, String> {
             let write = matches!(req, Request::SetNumeric(..) | Request::SetText(..));
+            // A command still queued when the session began to be let go is not sent: the session
+            // is over for whoever asked (`PackageLink::tear_down`). A write says it was not sent, as
+            // the page's `refusedBeforeSending` reads it.
+            let not_sent = || {
+                if write {
+                    format!("{NOT_SENT}: {NOT_CONNECTED}")
+                } else {
+                    NOT_CONNECTED.to_string()
+                }
+            };
             let (send_gate, hold) = match gate {
                 Some(LockGate { gate, id }) => (Some(gate), Some(id)),
                 None => (None, None),
             };
-            let outcome = request(&self.connection, req, send_gate);
+            let Some(outcome) = request(&self.connection, &self.package, req, send_gate) else {
+                return Err(not_sent());
+            };
+            // And one already handed to the transport is cancelled before its first byte.
+            if self.package.stopping() && package::cancelled_unsent(&outcome) {
+                return Err(not_sent());
+            }
             #[cfg(test)]
             self.outbox.after_request();
             match outcome {
@@ -1574,6 +1610,13 @@ mod imp {
                     "a registration",
                 )
             })?;
+            // Enlisted until the activation settles, so the session's teardown cancels it: the
+            // transport checks the cancellation before each address it registers. A registration
+            // still queued when the session began to be let go is not sent.
+            let operation = Arc::new(operation);
+            let Some(enlisted) = self.package.enlist(&operation) else {
+                return Err(NOT_CONNECTED.to_string());
+            };
             let new = {
                 let mut routes = self.routes.lock().unwrap_or_else(|p| p.into_inner());
                 let new = self
@@ -1587,8 +1630,21 @@ mod imp {
             new.activate(&operation, move |outcome| {
                 let _ = tx.send(outcome);
             });
-            let activated = match rx.recv() {
+            #[cfg(test)]
+            QUEUED
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(self.connection.generation());
+            let settled = rx.recv();
+            drop(enlisted);
+            let activated = match settled {
                 Ok(Ok(())) => Ok(()),
+                // Stopped by the teardown: the session is over for whoever asked, and its close
+                // releases what it still holds.
+                Ok(Err(LifecycleFailure {
+                    failure: Failure::Cancelled { .. },
+                    ..
+                })) if self.package.stopping() => return Err(NOT_CONNECTED.to_string()),
                 Ok(Err(failure)) => Err(self.lifecycle_failed(&failure)),
                 Err(_) => Err(CONTROL_WORKER_GONE.to_string()),
             };
@@ -2248,11 +2304,33 @@ mod imp {
         fn connected(
             answer: impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static,
         ) -> (mpsc::Sender<Cmd>, Unit, Arc<LinkCounters>) {
+            connected_within(answer, DEADLINE)
+        }
+
+        /// `connected` with a request deadline of the case's own: a long one, for a case whose
+        /// verdict is about the order of two events and not about the deadline.
+        fn connected_within(
+            answer: impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static,
+            deadline: Duration,
+        ) -> (mpsc::Sender<Cmd>, Unit, Arc<LinkCounters>) {
             let unit = Unit::start("<device-id-a>", answer);
             let list = device_list(&[(&unit, "URX44V")]);
-            let (tx, summary, counters) = start(list, "URX44V");
+            let (tx, summary, counters) = start_within(list, "URX44V", deadline);
             summary.expect("the unit opens");
             (tx, unit, counters)
+        }
+
+        /// A request deadline no case here reaches: longer than `GATE_HELD_AT_MOST`, so a gate a
+        /// failing case leaves shut lets the unit answer before the deadline would.
+        const LONG: Duration = Duration::from_secs(10);
+
+        /// Waits for `done`, for as long as `GATE_HELD_AT_MOST`; fails the case if it never holds.
+        fn until(what: &str, done: impl Fn() -> bool) {
+            let started = Instant::now();
+            while !done() {
+                assert!(started.elapsed() < GATE_HELD_AT_MOST, "never: {what}");
+                thread::sleep(Duration::from_millis(1));
+            }
         }
 
         thread_local! {
@@ -3279,7 +3357,8 @@ mod imp {
         // waits for the adoption.
         #[test]
         fn a_package_result_keeps_the_wire_slot_until_the_page_adopts_it() {
-            let (tx, unit, _) = connected(plain);
+            // A deadline the worker's request cannot reach while it waits for the adoption.
+            let (tx, unit, _) = connected_within(plain, LONG);
             let link = package();
             let read = link
                 .request(
@@ -3294,14 +3373,25 @@ mod imp {
                 serde_json::to_value(&read).unwrap(),
                 json!({ "record": { "kind": "success", "value": "7", "evidence": { "state": "read" } } })
             );
+            let generation = link.generation().unwrap();
+            let before = queued_on(generation);
             let worker = {
                 let tx = tx.clone();
                 thread::spawn(move || get(tx, 2, 0, 0))
             };
-            thread::sleep(Duration::from_millis(50));
+            until("the worker's request queued", || {
+                queued_on(generation) > before
+            });
             assert!(
                 !worker.is_finished(),
                 "the worker's request waits for the slot"
+            );
+            assert!(
+                !unit
+                    .seen()
+                    .iter()
+                    .any(|uri| uri.starts_with("/vd/parameters/2:0:0")),
+                "and has not gone out"
             );
             assert!(link.adopt("request-1"));
             assert_eq!(worker.join().unwrap(), Ok(7));
@@ -3370,7 +3460,7 @@ mod imp {
             // Shorter than the worker's own response deadline in these cases, so the end is the
             // hold's and not the deadline's.
             let hold = Duration::from_millis(80);
-            let (tx, _unit, _) = connected(plain);
+            let (tx, _unit, _) = connected_within(plain, LONG);
             let link = package();
             link.hold_for(hold);
             link.request(
@@ -3381,24 +3471,25 @@ mod imp {
                 package_call(Method::GetNumeric, 1.0, None),
             )
             .unwrap();
-            let started = std::time::Instant::now();
             assert_eq!(
                 get(tx.clone(), 2, 0, 0),
                 Err(crate::vd::package::ENDED.to_string())
             );
-            let waited = started.elapsed();
+            // From the reply's record to the end, as the hold thread saw it: how long the unit took
+            // to answer is not in it. The upper bound only catches a hold that never ends.
+            let held = link.expired_holds();
+            assert_eq!(held.len(), 1, "{held:?}");
             assert!(
-                waited >= hold - Duration::from_millis(20) && waited < Duration::from_secs(2),
-                "{waited:?}"
+                held[0] >= hold && held[0] < Duration::from_secs(2),
+                "{held:?}"
             );
             assert!(
                 !link.adopt("request-1"),
                 "the slot went with the connection"
             );
 
-            let (tx, _unit, _) = connected(plain);
+            let (tx, _unit, _) = connected_within(plain, LONG);
             let link = package();
-            link.hold_for(hold);
             link.request(
                 1,
                 "request-1",
@@ -3408,6 +3499,9 @@ mod imp {
             )
             .unwrap();
             assert!(link.adopt("request-1"));
+            // Shortened once the result is adopted, so the adoption cannot come too late; the hold is
+            // read at each check, so a slot the adoption had not released would end at it.
+            link.hold_for(hold);
             thread::sleep(hold * 2);
             assert_eq!(
                 get(tx.clone(), 2, 0, 0),
@@ -3416,12 +3510,46 @@ mod imp {
             );
         }
 
-        /// `plain`, each reply sent `after` the request arrives.
-        fn slow(after: Duration) -> impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static {
+        /// The address the control-package requests in these cases read and write.
+        const PACKAGE_AT: &str = "/vd/parameters/1:0:0";
+
+        /// `plain`, the reply to a read or write of `PACKAGE_AT` held until `gate` opens; every other
+        /// request — the session's opening, a registration, the worker's own — answered at once.
+        fn gated(gate: Gate) -> impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static {
+            gated_at(gate, PACKAGE_AT)
+        }
+
+        /// `gated`, holding the reply to a read or write of `at` instead.
+        fn gated_at(
+            gate: Gate,
+            at: &'static str,
+        ) -> impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static {
             move |request: &Value| {
-                thread::sleep(after);
+                let uri = request["vdp"]["uri"].as_str().unwrap_or("");
+                if uri.split('?').next() == Some(at) && !uri.contains("regist") {
+                    gate.wait();
+                }
                 plain(request)
             }
+        }
+
+        /// How many worker requests the session on connection `generation` has handed to the
+        /// transport: one counted here is queued, behind whatever holds the wire slot.
+        fn queued_on(generation: u64) -> usize {
+            super::QUEUED
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .filter(|&&g| g == generation)
+                .count()
+        }
+
+        /// Whether the unit has received the read or write of `PACKAGE_AT`: the request is then on
+        /// its way, and its ticket open.
+        fn package_request_at_unit(unit: &Unit) -> bool {
+            unit.seen()
+                .iter()
+                .any(|uri| uri.split('?').next() == Some(PACKAGE_AT) && !uri.contains("regist"))
         }
 
         // A resend of a request — Tauri sends one again when the page could not read its reply —
@@ -3429,7 +3557,8 @@ mod imp {
         // first is out, once it is in, and once the page has adopted it.
         #[test]
         fn a_resent_package_request_reaches_the_unit_once_and_keeps_its_record() {
-            let (_tx, unit, _) = connected(slow(Duration::from_millis(100)));
+            let gate = Gate::new();
+            let (_tx, unit, _) = connected_within(gated(gate.clone()), LONG);
             let link = package();
             let write = |link: Arc<PackageLink>| {
                 thread::spawn(move || {
@@ -3444,8 +3573,13 @@ mod imp {
                 })
             };
             let first = write(Arc::clone(&link));
-            thread::sleep(Duration::from_millis(30));
+            until("the first write at the unit", || writes_to(&unit, 1) == 1);
+            // The first is out, its reply held; the resend waits for it.
             let resent = write(Arc::clone(&link));
+            until("the resend waiting for the first reply", || {
+                link.reply_waits() == 1
+            });
+            gate.open();
             let (first, resent) = (first.join().unwrap(), resent.join().unwrap());
             assert_eq!(
                 resent, first,
@@ -3548,7 +3682,8 @@ mod imp {
                 Err(crate::vd::package::ENDED.to_string())
             );
 
-            let (tx, _unit, _) = connected(slow(Duration::from_millis(100)));
+            let gate = Gate::new();
+            let (tx, unit, _) = connected_within(gated(gate.clone()), LONG);
             let link = package();
             let on_its_way = {
                 let link = Arc::clone(&link);
@@ -3562,7 +3697,9 @@ mod imp {
                     )
                 })
             };
-            thread::sleep(Duration::from_millis(30));
+            until("the first read at the unit", || {
+                package_request_at_unit(&unit)
+            });
             let passed = {
                 let link = Arc::clone(&link);
                 thread::spawn(move || {
@@ -3575,6 +3712,10 @@ mod imp {
                     )
                 })
             };
+            // Both tickets open: the second's floor has passed the first while its result is still
+            // held at the unit.
+            until("the floor passed the first ticket", || link.kept().0 == 2);
+            gate.open();
             on_its_way.join().unwrap().unwrap();
             let _ = passed.join().unwrap();
             assert_eq!(
@@ -3593,7 +3734,8 @@ mod imp {
         // way, waits for it and ends the connection with the slot it holds.
         #[test]
         fn a_package_result_reported_undelivered_while_on_its_way_ends_the_connection() {
-            let (tx, _unit, _) = connected(slow(Duration::from_millis(100)));
+            let gate = Gate::new();
+            let (tx, unit, _) = connected_within(gated(gate.clone()), LONG);
             let link = package();
             let reading = {
                 let link = Arc::clone(&link);
@@ -3608,8 +3750,17 @@ mod imp {
                     .unwrap()
                 })
             };
-            thread::sleep(Duration::from_millis(30));
-            assert!(link.fail_delivery("request-1"));
+            until("the read at the unit", || package_request_at_unit(&unit));
+            // The report waits for the result, so it is made on a thread of its own.
+            let reported = {
+                let link = Arc::clone(&link);
+                thread::spawn(move || link.fail_delivery("request-1"))
+            };
+            until("the report waiting for the result", || {
+                link.end_waits() == 1
+            });
+            gate.open();
+            assert!(reported.join().unwrap());
             reading.join().unwrap();
             assert_eq!(
                 get(tx.clone(), 2, 0, 0),
@@ -3622,7 +3773,8 @@ mod imp {
         // arrives after the teardown, and the worker waiting behind it still reaches its shutdown.
         #[test]
         fn a_session_let_go_while_a_package_request_is_on_its_way_still_shuts_down() {
-            let (tx, _unit, _) = connected(slow(Duration::from_millis(150)));
+            let gate = Gate::new();
+            let (tx, unit, _) = connected_within(gated(gate.clone()), LONG);
             let link = package();
             let reading = {
                 let link = Arc::clone(&link);
@@ -3636,14 +3788,30 @@ mod imp {
                     )
                 })
             };
-            thread::sleep(Duration::from_millis(30));
+            until("the read at the unit", || package_request_at_unit(&unit));
+            let generation = link.generation().unwrap();
+            let before = queued_on(generation);
             let (params, _seen) = subscriber();
             let registering = {
                 let tx = tx.clone();
                 thread::spawn(move || params_subscribe(tx, vec![(1, 0, 0)], params))
             };
-            thread::sleep(Duration::from_millis(30));
+            until("the registration queued behind the read", || {
+                queued_on(generation) > before
+            });
+            // The reply lands after the teardown and before its close has run: its slot goes to the
+            // close, so the registration behind it is not sent meanwhile.
+            let (release_close, close_held) = mpsc::channel();
+            link.hold_close_until(close_held);
             link.tear_down();
+            gate.open();
+            let _ = reading.join();
+            assert_eq!(
+                link.closing_pending(),
+                1,
+                "the reply's slot waits for the close rather than being let go"
+            );
+            let _ = release_close.send(());
             let (done, closed) = mpsc::channel();
             tx.send(Cmd::Shutdown {
                 done: Some((done, Instant::now() + Duration::from_secs(3))),
@@ -3653,10 +3821,360 @@ mod imp {
                 closed.recv_timeout(Duration::from_secs(3)).is_ok(),
                 "the worker reaches its shutdown"
             );
-            let _ = reading.join();
             assert!(
                 registering.join().unwrap().is_err(),
                 "the teardown started the close: the registration waiting behind the request is not sent"
+            );
+            assert!(
+                !unit
+                    .seen()
+                    .contains(&"/vd/parameters/1:0:0?operation=regist".to_string()),
+                "nor did it reach the unit"
+            );
+        }
+
+        // A session let go while one of the worker's own reads is out sends nothing queued behind it:
+        // not the worker's write, read and registration still in its queue, and not the page's write
+        // already handed to the transport. Each is told the session is over, and the read already
+        // out is answered.
+        #[test]
+        fn a_session_let_go_behind_a_worker_read_sends_nothing_queued_behind_it() {
+            const READ_AT: &str = "/vd/parameters/2:0:0";
+            let gate = Gate::new();
+            let (tx, unit, _) = connected_within(gated_at(gate.clone(), READ_AT), LONG);
+            let link = package();
+            let reading = {
+                let tx = tx.clone();
+                thread::spawn(move || get(tx, 2, 0, 0))
+            };
+            until("the read at the unit", || {
+                unit.seen()
+                    .iter()
+                    .any(|uri| uri.split('?').next() == Some(READ_AT))
+            });
+            // Queued in the worker's own queue, behind the read it is waiting on.
+            let (write_reply, write_waits) = mpsc::channel();
+            tx.send(Cmd::Set {
+                param_id: 3,
+                x: 0,
+                y: 0,
+                value: 5,
+                reply: write_reply,
+            })
+            .unwrap();
+            let (read_reply, read_waits) = mpsc::channel();
+            tx.send(Cmd::Get {
+                param_id: 4,
+                x: 0,
+                y: 0,
+                reply: read_reply,
+            })
+            .unwrap();
+            let (params, _seen) = subscriber();
+            let (registration_reply, registration_waits) = mpsc::channel();
+            tx.send(Cmd::ParamsSubscribe {
+                addrs: vec![(5, 0, 0)],
+                handler: params,
+                reply: registration_reply,
+            })
+            .unwrap();
+            // And the page's write, handed to the transport behind the read.
+            let submitted = link.submitted();
+            let page = {
+                let link = Arc::clone(&link);
+                thread::spawn(move || {
+                    link.request(
+                        1,
+                        "request-1",
+                        0,
+                        0,
+                        package_call(Method::SetNumeric, 6.0, Some("5")),
+                    )
+                    .unwrap()
+                })
+            };
+            until("the page's write queued", || link.submitted() > submitted);
+
+            // The close the teardown starts is held, so nothing here rides on the connection being
+            // closed already: each of them is held back by the stop itself.
+            let (release_close, close_held) = mpsc::channel();
+            link.hold_close_until(close_held);
+            link.tear_down();
+            gate.open();
+            assert_eq!(
+                reading.join().unwrap(),
+                Ok(7),
+                "the read already out is answered"
+            );
+            assert_eq!(
+                write_waits.recv().unwrap(),
+                Err(format!("{NOT_SENT}: {}", super::NOT_CONNECTED)),
+                "the write, which says it was not sent"
+            );
+            assert_eq!(
+                read_waits.recv().unwrap(),
+                Err(super::NOT_CONNECTED.to_string()),
+                "the read"
+            );
+            assert_eq!(
+                registration_waits.recv().unwrap(),
+                Err(super::NOT_CONNECTED.to_string()),
+                "the registration"
+            );
+            assert_eq!(
+                serde_json::to_value(&page.join().unwrap().record).unwrap(),
+                json!({
+                    "kind": "failure",
+                    "failure": { "kind": "cause", "code": "not_connected", "phase": "admission" },
+                    "evidence": { "state": "not_sent" },
+                }),
+                "the page's write"
+            );
+            let seen = unit.seen();
+            for at in ["3:0:0", "4:0:0", "5:0:0", "6:0:0"] {
+                let at = format!("/vd/parameters/{at}");
+                assert!(
+                    !seen
+                        .iter()
+                        .any(|uri| uri.split('?').next() == Some(at.as_str())),
+                    "{at} reached the unit"
+                );
+            }
+            let _ = release_close.send(());
+            let (done, closed) = mpsc::channel();
+            tx.send(Cmd::Shutdown {
+                done: Some((done, Instant::now() + Duration::from_secs(3))),
+            })
+            .unwrap();
+            assert!(
+                closed.recv_timeout(Duration::from_secs(3)).is_ok(),
+                "the worker reaches its shutdown"
+            );
+        }
+
+        // A request that has passed its send gate when the session is let go has started its first
+        // byte by the time the teardown returns: the teardown's cancellation is accepted under the
+        // gate the transport holds from that check to the write, so nothing goes out after it.
+        #[test]
+        fn a_teardown_returns_only_once_a_worker_read_past_its_gate_has_gone_out() {
+            let (tx, _unit, _) = connected_within(plain, LONG);
+            let link = package();
+            let (arrived_tx, arrived) = mpsc::channel();
+            let (release, released) = mpsc::channel();
+            link.hold_next_gate(arrived_tx, released);
+            // Read before the read is held: the count is read under the gate the held read keeps.
+            let before = link.sent_gets().unwrap();
+            let reading = {
+                let tx = tx.clone();
+                thread::spawn(move || get(tx, 2, 0, 0))
+            };
+            arrived
+                .recv_timeout(LONG)
+                .expect("the read at its send gate");
+            let (returned_tx, returned) = mpsc::channel();
+            let tearing = {
+                let link = Arc::clone(&link);
+                thread::spawn(move || {
+                    link.tear_down();
+                    // Told first: the count is read under the gate a held read keeps.
+                    let _ = returned_tx.send(None);
+                    let _ = returned_tx.send(link.sent_gets());
+                })
+            };
+            until("the teardown begun", || link.stopping());
+            assert!(
+                returned.recv_timeout(Duration::from_millis(500)).is_err(),
+                "the teardown waits for the read past its gate"
+            );
+            let _ = release.send(());
+            assert_eq!(
+                returned.recv_timeout(LONG).expect("the teardown returns"),
+                None
+            );
+            assert_eq!(
+                returned.recv_timeout(LONG).unwrap(),
+                Some(before + 1),
+                "the read went out before the teardown returned"
+            );
+            tearing.join().unwrap();
+            assert_eq!(reading.join().unwrap(), Ok(7), "and it is answered");
+            let (done, closed) = mpsc::channel();
+            tx.send(Cmd::Shutdown {
+                done: Some((done, Instant::now() + Duration::from_secs(3))),
+            })
+            .unwrap();
+            assert!(
+                closed.recv_timeout(Duration::from_secs(3)).is_ok(),
+                "the worker reaches its shutdown"
+            );
+        }
+
+        // The same for the page's read through the control package.
+        #[test]
+        fn a_teardown_returns_only_once_a_package_read_past_its_gate_has_gone_out() {
+            let (tx, _unit, _) = connected_within(plain, LONG);
+            let link = package();
+            let (arrived_tx, arrived) = mpsc::channel();
+            let (release, released) = mpsc::channel();
+            link.hold_next_gate(arrived_tx, released);
+            // Read before the read is held: the count is read under the gate the held read keeps.
+            let before = link.sent_gets().unwrap();
+            let reading = {
+                let link = Arc::clone(&link);
+                thread::spawn(move || {
+                    link.request(
+                        1,
+                        "request-1",
+                        0,
+                        0,
+                        package_call(Method::GetNumeric, 1.0, None),
+                    )
+                })
+            };
+            arrived
+                .recv_timeout(LONG)
+                .expect("the read at its send gate");
+            // The close the teardown starts for the read on its way is held, so the read's reply is
+            // not cut short by it.
+            let (release_close, close_held) = mpsc::channel();
+            link.hold_close_until(close_held);
+            let (returned_tx, returned) = mpsc::channel();
+            let tearing = {
+                let link = Arc::clone(&link);
+                thread::spawn(move || {
+                    link.tear_down();
+                    // Told first: the count is read under the gate a held read keeps.
+                    let _ = returned_tx.send(None);
+                    let _ = returned_tx.send(link.sent_gets());
+                })
+            };
+            until("the teardown begun", || link.stopping());
+            assert!(
+                returned.recv_timeout(Duration::from_millis(500)).is_err(),
+                "the teardown waits for the read past its gate"
+            );
+            let _ = release.send(());
+            assert_eq!(
+                returned.recv_timeout(LONG).expect("the teardown returns"),
+                None
+            );
+            assert_eq!(
+                returned.recv_timeout(LONG).unwrap(),
+                Some(before + 1),
+                "the read went out before the teardown returned"
+            );
+            tearing.join().unwrap();
+            let _ = reading.join().unwrap();
+            let _ = release_close.send(());
+            let (done, closed) = mpsc::channel();
+            tx.send(Cmd::Shutdown {
+                done: Some((done, Instant::now() + Duration::from_secs(3))),
+            })
+            .unwrap();
+            assert!(
+                closed.recv_timeout(Duration::from_secs(3)).is_ok(),
+                "the worker reaches its shutdown"
+            );
+        }
+
+        // A worker read waiting in the transport behind a slot the page holds when the session is
+        // let go is cancelled there, and is told the session is over.
+        #[test]
+        fn a_worker_read_the_teardown_cancels_is_told_the_session_is_over() {
+            let (tx, unit, _) = connected_within(plain, LONG);
+            let link = package();
+            // The page's read, whose result holds the wire slot: never adopted.
+            link.request(
+                1,
+                "request-1",
+                0,
+                0,
+                package_call(Method::GetNumeric, 1.0, None),
+            )
+            .unwrap();
+            let generation = link.generation().unwrap();
+            let before = queued_on(generation);
+            let reading = {
+                let tx = tx.clone();
+                thread::spawn(move || get(tx, 2, 0, 0))
+            };
+            until("the read queued behind the slot", || {
+                queued_on(generation) > before
+            });
+            // The close the teardown starts is held, so the read is stopped by the cancellation.
+            let (release_close, close_held) = mpsc::channel();
+            link.hold_close_until(close_held);
+            link.tear_down();
+            assert_eq!(
+                reading.join().unwrap(),
+                Err(super::NOT_CONNECTED.to_string()),
+                "the read is told the session is over"
+            );
+            assert!(
+                !unit
+                    .seen()
+                    .iter()
+                    .any(|uri| uri.split('?').next() == Some("/vd/parameters/2:0:0")),
+                "and it never reached the unit"
+            );
+            let _ = release_close.send(());
+            let (done, closed) = mpsc::channel();
+            tx.send(Cmd::Shutdown {
+                done: Some((done, Instant::now() + Duration::from_secs(3))),
+            })
+            .unwrap();
+            assert!(
+                closed.recv_timeout(Duration::from_secs(3)).is_ok(),
+                "the worker reaches its shutdown"
+            );
+        }
+
+        // A registration under way when the session is let go registers none of its later
+        // addresses: the transport checks the teardown's cancellation before each of them.
+        #[test]
+        fn a_teardown_stops_a_registrations_later_addresses() {
+            const FIRST: &str = "/vd/parameters/1:0:0?operation=regist";
+            let gate = Gate::new();
+            let answer = {
+                let gate = gate.clone();
+                move |request: &Value| {
+                    if request["vdp"]["uri"].as_str() == Some(FIRST) {
+                        gate.wait();
+                    }
+                    plain(request)
+                }
+            };
+            let (tx, unit, _) = connected_within(answer, LONG);
+            let link = package();
+            let (params, _seen) = subscriber();
+            let registering = {
+                let tx = tx.clone();
+                thread::spawn(move || params_subscribe(tx, vec![(1, 0, 0), (2, 0, 0)], params))
+            };
+            until("the first registration at the unit", || {
+                unit.seen().contains(&FIRST.to_string())
+            });
+            link.tear_down();
+            gate.open();
+            assert_eq!(
+                registering.join().unwrap(),
+                Err(super::NOT_CONNECTED.to_string()),
+                "the registration is told the session is over"
+            );
+            assert!(
+                !unit
+                    .seen()
+                    .contains(&"/vd/parameters/2:0:0?operation=regist".to_string()),
+                "its second address never reached the unit"
+            );
+            let (done, closed) = mpsc::channel();
+            tx.send(Cmd::Shutdown {
+                done: Some((done, Instant::now() + Duration::from_secs(3))),
+            })
+            .unwrap();
+            assert!(
+                closed.recv_timeout(Duration::from_secs(3)).is_ok(),
+                "the worker reaches its shutdown"
             );
         }
 
@@ -3664,7 +4182,8 @@ mod imp {
         // adopt still ends: the teardown closes the connection outside the worker's queue.
         #[test]
         fn a_session_let_go_behind_an_unadopted_slot_still_shuts_down() {
-            let (tx, _unit, _) = connected(plain);
+            // A deadline the registration cannot reach while it waits behind the slot.
+            let (tx, _unit, _) = connected_within(plain, LONG);
             let link = package();
             link.request(
                 1,
@@ -3674,12 +4193,16 @@ mod imp {
                 package_call(Method::GetNumeric, 1.0, None),
             )
             .unwrap();
+            let generation = link.generation().unwrap();
+            let before = queued_on(generation);
             let (params, _seen) = subscriber();
             let registering = {
                 let tx = tx.clone();
                 thread::spawn(move || params_subscribe(tx, vec![(1, 0, 0)], params))
             };
-            thread::sleep(Duration::from_millis(50));
+            until("the registration queued behind the slot", || {
+                queued_on(generation) > before
+            });
             assert!(
                 !registering.is_finished(),
                 "the premise: the registration waits behind the slot"

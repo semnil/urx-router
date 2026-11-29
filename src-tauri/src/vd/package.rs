@@ -16,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use urx_device_transport::connection::{Connection, Operation, ResultAdoption};
+use urx_device_transport::connection::{Connection, Operation, ResultAdoption, SendGate};
 use urx_device_transport::i64_text;
 use urx_device_transport::request::{
     Evidence, Outcome, ReadValue, Request, RequestCause, RequestFailure, RequestPhase,
@@ -255,6 +255,18 @@ impl Record {
     }
 }
 
+/// Whether `outcome` is a cancelled request's: stopped before its first byte, as a teardown's
+/// cancellation of its operation stops it (`PackageLink::tear_down`).
+pub fn cancelled_unsent(outcome: &Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Failure {
+            failure: RequestFailure::Cancelled { .. },
+            evidence: Evidence::NotSent,
+        }
+    )
+}
+
 /// A refusal decided here, before anything is handed to the transport.
 fn refused(code: RequestCause, phase: RequestPhase) -> Outcome {
     Outcome::Failure {
@@ -418,6 +430,10 @@ struct Book {
     /// The oldest operation owner the page has not finished, as it last said.
     owner_floor: u64,
     torn_down: bool,
+    /// The slots the teardown lets go once the connection's close has run, while that close is still
+    /// to come (`tear_down`): a result completing in that window adds its slot here rather than
+    /// releasing it, so nothing queued behind it goes out before the connection refuses it.
+    closing: Option<Arc<Mutex<Option<Vec<ResultAdoption>>>>>,
 }
 
 impl Book {
@@ -498,11 +514,19 @@ fn watch(link: &Weak<PackageLink>, book: &Arc<(Mutex<Book>, Condvar)>) {
             .collect();
         if !expired.is_empty() {
             let mut held = Vec::new();
+            #[cfg(test)]
+            let mut holds = Vec::new();
             for n in expired {
                 if let Some(ticket) = guard.open.remove(&n) {
+                    #[cfg(test)]
+                    holds.extend(ticket.held_since.map(|at| now - at));
                     held.extend(ticket.slot);
                     guard.end_ticket(n);
                 }
+            }
+            #[cfg(test)]
+            if let Some(link) = link.upgrade() {
+                lock(&link.probes.expired_holds).extend(holds);
             }
             drop(guard);
             match link.upgrade() {
@@ -547,6 +571,45 @@ pub const FINISHED: &str =
     "control-worker-gone: the request names a ticket the page has finished with";
 
 /// The control package's request side of one session (module doc).
+/// What a case reads of the link's waits and ends, so it can order its steps on them rather than on
+/// a delay.
+#[cfg(test)]
+#[derive(Default)]
+struct Probes {
+    /// Resends that have started waiting for the first call's reply (`reply_of`).
+    reply_waits: std::sync::atomic::AtomicUsize,
+    /// Reports and terminates that have started waiting for a result on its way (`end_for`).
+    end_waits: std::sync::atomic::AtomicUsize,
+    /// Holds the teardown's close until the case sends on it (`hold_close_until`).
+    close_hold: Mutex<Option<mpsc::Receiver<()>>>,
+    /// How long each result the hold deadline ended had held its slot, from its reply to the end.
+    expired_holds: Mutex<Vec<Duration>>,
+    /// Requests handed to the transport (`request`).
+    submitted: std::sync::atomic::AtomicUsize,
+    /// Holds the next request's send gate until the case sends on it (`hold_next_gate`).
+    gate_hold: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+}
+
+/// The operations of the session's requests and registrations still running, which a teardown
+/// cancels (`PackageLink::enlist`).
+#[derive(Default)]
+struct Live {
+    next: u64,
+    operations: HashMap<u64, Arc<Operation>>,
+}
+
+/// An operation enlisted with the link: a teardown cancels it until this is dropped.
+pub struct Enlisted<'a> {
+    live: &'a Mutex<Live>,
+    id: u64,
+}
+
+impl Drop for Enlisted<'_> {
+    fn drop(&mut self) {
+        lock(self.live).operations.remove(&self.id);
+    }
+}
+
 pub struct PackageLink {
     connection: OnceLock<Arc<Connection>>,
     /// A result the page could not take has ended the connection.
@@ -556,9 +619,15 @@ pub struct PackageLink {
     /// The hold thread runs (`attach`): without it no request is sent, since a result could then
     /// hold the slot past the deadline.
     watched: AtomicBool,
+    /// The session is being let go (`tear_down`): from then on no request of the session goes out,
+    /// the worker's or the page's, whatever it is queued behind. Set under `live`'s lock.
+    stopping: AtomicBool,
+    live: Mutex<Live>,
     book: Arc<(Mutex<Book>, Condvar)>,
     counters: Arc<LinkCounters>,
     outbox: Arc<Outbox>,
+    #[cfg(test)]
+    probes: Probes,
 }
 
 impl PackageLink {
@@ -569,9 +638,13 @@ impl PackageLink {
             ended: AtomicBool::new(false),
             hold_ms: AtomicU64::new(HOLD_DEADLINE.as_millis() as u64),
             watched: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
+            live: Mutex::new(Live::default()),
             book: Arc::new((Mutex::new(Book::default()), Condvar::new())),
             counters,
             outbox,
+            #[cfg(test)]
+            probes: Probes::default(),
         }
     }
 
@@ -603,6 +676,47 @@ impl PackageLink {
         self.hold_ms
             .store(hold.as_millis() as u64, Ordering::SeqCst);
         self.book.1.notify_all();
+    }
+
+    /// Whether the session is being let go (`tear_down`).
+    pub fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
+    /// Enlists `operation`, whose request or registration is about to be handed to the transport,
+    /// for as long as the guard is held: a teardown cancels it, which stops whatever of it has not
+    /// started its first byte (`tear_down`). None once the session is being let go, when nothing
+    /// more is sent.
+    pub fn enlist(&self, operation: &Arc<Operation>) -> Option<Enlisted<'_>> {
+        let mut live = lock(&self.live);
+        if self.stopping() {
+            return None;
+        }
+        live.next += 1;
+        let id = live.next;
+        live.operations.insert(id, Arc::clone(operation));
+        Some(Enlisted {
+            live: &self.live,
+            id,
+        })
+    }
+
+    /// `gate`, as a request is handed to the transport with it; a case may hold the next one
+    /// (`hold_next_gate`).
+    pub fn send_gate(&self, gate: Option<SendGate>) -> Option<SendGate> {
+        #[cfg(test)]
+        if let Some(hold) = lock(&self.probes.gate_hold).take() {
+            let hold = Mutex::new(Some(hold));
+            return Some(Box::new(move || {
+                // Held the first time it is asked only: it is asked again before each try.
+                if let Some((arrived, release)) = lock(&hold).take() {
+                    let _ = arrived.send(());
+                    let _ = release.recv_timeout(Duration::from_secs(5));
+                }
+                gate.as_ref().is_none_or(|gate| gate())
+            }));
+        }
+        gate
     }
 
     fn hold(&self) -> Duration {
@@ -815,14 +929,25 @@ impl PackageLink {
                 }
             }
         };
-        let hold = if method.writes() {
-            let (gate, id) = super::lock_gate(&self.outbox);
-            connection.submit_gated(&owner, request, gate, done);
-            Some(id)
-        } else {
-            connection.submit(&owner, request, done);
-            None
+        // Enlisted until its outcome is in, so a teardown cancels it: unsent, it never goes out.
+        let Some(enlisted) = self.enlist(&owner) else {
+            return Ok(self.complete(
+                number,
+                reply(refused(RequestCause::NotConnected, RequestPhase::Admission)),
+            ));
         };
+        let (gate, hold) = if method.writes() {
+            let (lock, id) = super::lock_gate(&self.outbox);
+            (Some(lock), Some(id))
+        } else {
+            (None, None)
+        };
+        match self.send_gate(gate) {
+            Some(gate) => connection.submit_gated(&owner, request, gate, done),
+            None => connection.submit(&owner, request, done),
+        }
+        #[cfg(test)]
+        self.probes.submitted.fetch_add(1, Ordering::SeqCst);
         let outcome = rx.recv().unwrap_or(Outcome::Failure {
             failure: RequestFailure::Cause {
                 code: RequestCause::InternalError,
@@ -830,6 +955,14 @@ impl PackageLink {
             },
             evidence: Evidence::Unconfirmed,
         });
+        drop(enlisted);
+        // Cancelled because the session is being let go: unsent, and refused as a session that is
+        // no longer connected.
+        let outcome = if self.stopping() && cancelled_unsent(&outcome) {
+            refused(RequestCause::NotConnected, RequestPhase::Admission)
+        } else {
+            outcome
+        };
         if matches!(
             outcome,
             Outcome::Failure {
@@ -868,7 +1001,18 @@ impl PackageLink {
                 book.open.remove(&number);
                 book.end_ticket(number);
                 if torn_down {
-                    released = slot;
+                    // Let go with the teardown's close while that is still to come, so the worker's
+                    // next request finds the connection closed rather than the slot free.
+                    released = match (slot, book.closing.clone()) {
+                        (Some(slot), Some(closing)) => match lock(&closing).as_mut() {
+                            Some(pending) => {
+                                pending.push(slot);
+                                None
+                            }
+                            None => Some(slot),
+                        },
+                        (slot, _) => slot,
+                    };
                 } else {
                     given_up.extend(slot);
                 }
@@ -889,6 +1033,8 @@ impl PackageLink {
     /// The reply of open ticket `number`, once it has one: what a resend answers.
     fn reply_of(&self, number: u64) -> Result<Reply, String> {
         let mut book = self.book();
+        #[cfg(test)]
+        let mut counted = false;
         loop {
             match book.open.get(&number) {
                 Some(Ticket {
@@ -898,6 +1044,10 @@ impl PackageLink {
                     abandoned: false, ..
                 }) => {}
                 _ => return Err(FINISHED.to_string()),
+            }
+            #[cfg(test)]
+            if !std::mem::replace(&mut counted, true) {
+                self.probes.reply_waits.fetch_add(1, Ordering::SeqCst);
             }
             book = self.book.1.wait(book).unwrap_or_else(|p| p.into_inner());
         }
@@ -957,6 +1107,8 @@ impl PackageLink {
             return unknown_is_done;
         };
         let mut book = self.book();
+        #[cfg(test)]
+        let mut counted = false;
         let held = loop {
             if book.settled(number) {
                 return true;
@@ -976,6 +1128,10 @@ impl PackageLink {
                     if *abandoned {
                         return true;
                     }
+                    #[cfg(test)]
+                    if !std::mem::replace(&mut counted, true) {
+                        self.probes.end_waits.fetch_add(1, Ordering::SeqCst);
+                    }
                     book = self.book.1.wait(book).unwrap_or_else(|p| p.into_inner());
                 }
                 Some(ticket) => {
@@ -991,15 +1147,37 @@ impl PackageLink {
         true
     }
 
-    /// The session is being let go (`super::stop`): nothing more is submitted, and while a package
+    /// The session is being let go (`super::stop`): nothing more is submitted, every enlisted
+    /// operation is cancelled so nothing of it not yet started goes out, and while a package
     /// request is on its way or holds the wire slot — which the page that would adopt it no longer
     /// will — the connection's close is started from a thread of its own, outside the worker's
     /// queue, so a worker waiting behind it reaches its shutdown. A request completing after this
-    /// lets its slot go (`complete`). Where no thread can be started, the held slots are let go
-    /// instead, which frees the worker the same way.
+    /// and before that close has run hands its slot to the close, so nothing queued behind it goes
+    /// out meanwhile; one completing after the close lets its slot go (`complete`). Where no thread
+    /// can be started, the held slots are let go instead, which frees the worker the same way.
     pub fn tear_down(&self) {
+        // Marked under the lock every operation is enlisted under, so each is either refused there
+        // or cancelled here.
+        let enlisted: Vec<Arc<Operation>> = {
+            let live = lock(&self.live);
+            self.stopping.store(true, Ordering::SeqCst);
+            live.operations.values().cloned().collect()
+        };
+        // The transport accepts a cancellation under the gate each write holds from its last check
+        // to the start of its first byte, and checks it there before every request and before each
+        // address of a registration (`Operation::cancel`). So once these return, nothing of theirs
+        // that had not started goes out: a request already past that check has started.
+        for operation in enlisted {
+            operation.cancel();
+        }
         self.book.1.notify_all();
-        let (held, waiting): (Vec<ResultAdoption>, bool) = {
+        let connection = self.connection.get().cloned();
+        // The slots the close lets go once it has run: those held now, and any a result completing
+        // before then adds (`complete`). Set up under the same lock that marks the link torn down, so
+        // no completion sees the one without the other.
+        let closing: Arc<Mutex<Option<Vec<ResultAdoption>>>> = Arc::new(Mutex::new(None));
+        // Slots let go at once where no close starts, outside the book's lock as every release is.
+        let unclosed: Vec<ResultAdoption> = {
             let mut book = self.book();
             book.torn_down = true;
             let completed: Vec<u64> = book
@@ -1016,24 +1194,33 @@ impl PackageLink {
                 book.ended.insert(n);
             }
             let waiting = !book.open.is_empty();
-            (held, waiting)
+            if (held.is_empty() && !waiting) || connection.is_none() {
+                held
+            } else {
+                *lock(&closing) = Some(held);
+                book.closing = Some(Arc::clone(&closing));
+                Vec::new()
+            }
         };
-        if held.is_empty() && !waiting {
-            return;
-        }
-        let Some(connection) = self.connection.get().cloned() else {
+        let Some(connection) = connection.filter(|_| lock(&closing).is_some()) else {
+            drop(unclosed);
             return;
         };
-        let held = Arc::new(Mutex::new(Some(held)));
-        let closing = Arc::clone(&held);
+        #[cfg(test)]
+        let close_hold = lock(&self.probes.close_hold).take();
+        let pending = Arc::clone(&closing);
         let started = std::thread::Builder::new()
             .name("vd-package-teardown".to_owned())
             .spawn(move || {
+                #[cfg(test)]
+                if let Some(hold) = close_hold {
+                    let _ = hold.recv_timeout(Duration::from_secs(5));
+                }
                 connection.close(FATAL_TEARDOWN);
-                drop(lock(&closing).take());
+                drop(lock(&pending).take());
             });
         if started.is_err() {
-            for adoption in lock(&held).take().into_iter().flatten() {
+            for adoption in lock(&closing).take().into_iter().flatten() {
                 adoption.adopt();
             }
         }
@@ -1053,6 +1240,69 @@ impl PackageLink {
     #[cfg(test)]
     pub fn torn_down(&self) -> bool {
         self.book().torn_down
+    }
+
+    /// How many resends have waited for a first call's reply.
+    #[cfg(test)]
+    pub fn reply_waits(&self) -> usize {
+        self.probes.reply_waits.load(Ordering::SeqCst)
+    }
+
+    /// How many reports and terminates have waited for a result on its way.
+    #[cfg(test)]
+    pub fn end_waits(&self) -> usize {
+        self.probes.end_waits.load(Ordering::SeqCst)
+    }
+
+    /// Holds the next teardown's close until `release` is sent on (or dropped, or five seconds pass).
+    #[cfg(test)]
+    pub fn hold_close_until(&self, release: mpsc::Receiver<()>) {
+        *lock(&self.probes.close_hold) = Some(release);
+    }
+
+    /// How long each result the hold deadline ended had held its slot.
+    #[cfg(test)]
+    pub fn expired_holds(&self) -> Vec<Duration> {
+        lock(&self.probes.expired_holds).clone()
+    }
+
+    /// How many requests the link has handed to the transport.
+    #[cfg(test)]
+    pub fn submitted(&self) -> usize {
+        self.probes.submitted.load(Ordering::SeqCst)
+    }
+
+    /// Holds the next request's send gate when it is first asked: `arrived` is told, and the gate
+    /// answers once the case sends on `release`.
+    #[cfg(test)]
+    pub fn hold_next_gate(&self, arrived: mpsc::Sender<()>, release: mpsc::Receiver<()>) {
+        *lock(&self.probes.gate_hold) = Some((arrived, release));
+    }
+
+    /// The parameter reads the connection has written whole (`Connection::sent_frames`).
+    #[cfg(test)]
+    pub fn sent_gets(&self) -> Option<u64> {
+        self.connection
+            .get()
+            .map(|connection| connection.sent_frames().gets)
+    }
+
+    /// How many slots wait for the teardown's close to let them go.
+    #[cfg(test)]
+    pub fn closing_pending(&self) -> usize {
+        self.book()
+            .closing
+            .as_ref()
+            .and_then(|closing| lock(closing).as_ref().map(Vec::len))
+            .unwrap_or(0)
+    }
+
+    /// The generation of the connection the link is attached to.
+    #[cfg(test)]
+    pub fn generation(&self) -> Option<u64> {
+        self.connection
+            .get()
+            .map(|connection| connection.generation())
     }
 }
 
