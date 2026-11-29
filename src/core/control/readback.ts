@@ -167,13 +167,14 @@ export interface ParamSource {
    *  source: a read of it keeps the plan's value. Absent on the live device. */
   keeps?(paramId: number, x: number, y: number): boolean;
   /** A setting the control package owns (the input stage, a channel's basic controls and its
-   *  processing), at the address given: read from the
+   *  processing, the sends and the bus controls), at the address given: read from the
    *  unit with the package's `readSetting` where the source reads the unit. Absent where the
    *  source answers raws of its own (a settings file), which `readSettingFrom` then decodes with
    *  the package's codec. */
   setting?(setting: PackageSetting, paramId: number, x: number, y: number): Promise<PackageValue>;
-  /** A mixer channel's name, read from the unit with the package's `readSetting`: its text, or the
-   *  preset the unit names it with. Absent where the source holds names as strings. */
+  /** A mixer channel's name, or a bus's at its first address, read from the unit with the package's
+   *  `readSetting`: its text, or the preset the unit names it with. Absent where the source holds
+   *  names as strings. */
   name?(setting: PackageSetting, paramId: number, y: number): Promise<HeldNameValue>;
 }
 

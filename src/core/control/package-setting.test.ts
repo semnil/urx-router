@@ -1,4 +1,5 @@
-// The control package's codec for the input stage and the basic channel controls, as the router
+// The control package's codec for the families the router takes from it (the input stage, the basic
+// channel controls, a channel's processing, the sends and the bus controls), as the router
 // keeps the raw value beside a command: what a raw decodes to, what the package writes for a value,
 // and whether a raw the unit holds is one the package writes back as it is.
 import { describe, expect, it } from "vitest";
@@ -156,44 +157,47 @@ describe("mixerChannelOf", () => {
   });
 });
 
+type Rule = { kind: string } & Record<string, unknown>;
+const definitions = settingDefinitions as unknown as Record<string, { rule: { value: Rule; bands?: string[] } }>;
+
+/** A value of each kind the rule `rule` takes, at `model`: its ends, its sentinel, its every choice. */
+const samples = (rule: Rule, model: string): PackageValue[] => {
+  switch (rule.kind) {
+    case "switch":
+      return [true, false];
+    case "choice":
+      return [...(rule.choices as string[])];
+    case "grid": {
+      const out: PackageValue[] = [rule.min as number, rule.max as number];
+      if (rule.sentinel) out.push((rule.sentinel as { value: string }).value);
+      return out;
+    }
+    case "stops": {
+      const stops = rule.stops as number[];
+      const out: PackageValue[] = stops.map((s) => s / (rule.scale as number));
+      if (rule.sentinel) out.push((rule.sentinel as { value: string }).value);
+      return out;
+    }
+    case "numeric-set":
+      return [...(rule.values as number[])];
+    case "port-choice": {
+      const tokens = ((rule.byModel as Record<string, { token: string }[]>)[model] ?? []).map((c) => c.token);
+      const writes = rule.writes as string[] | undefined;
+      return [...tokens, (rule.none as { value: string }).value].filter((t) => !writes || writes.includes(t));
+    }
+    default:
+      throw new Error(`no samples for a ${rule.kind} rule`);
+  }
+};
+
 // The channel processing (K35 "Channel processing"): every value of every setting the family
 // holds, on every channel of every model, encodes to a raw the package reads back as that value.
 // The values are taken from the rules themselves, so a rule kind the encode does not know fails
 // here rather than in an emit.
 describe("the channel processing", () => {
-  type Rule = { kind: string } & Record<string, unknown>;
-  const definitions = settingDefinitions as unknown as Record<string, { rule: { value: Rule; bands?: string[] } }>;
   const ids = Object.keys(definitions).filter(
     (id) => /^channel\.(processing-mode|hpf|gate|comp|eq|ssmcs|ducker)/.test(id) && id !== "channel.ssmcs.preset",
   ) as PackageSetting["id"][];
-  const samples = (rule: Rule, model: string): PackageValue[] => {
-    switch (rule.kind) {
-      case "switch":
-        return [true, false];
-      case "choice":
-        return [...(rule.choices as string[])];
-      case "grid": {
-        const out: PackageValue[] = [rule.min as number, rule.max as number];
-        if (rule.sentinel) out.push((rule.sentinel as { value: string }).value);
-        return out;
-      }
-      case "stops": {
-        const stops = rule.stops as number[];
-        const out: PackageValue[] = stops.map((s) => s / (rule.scale as number));
-        if (rule.sentinel) out.push((rule.sentinel as { value: string }).value);
-        return out;
-      }
-      case "numeric-set":
-        return [...(rule.values as number[])];
-      case "port-choice": {
-        const tokens = ((rule.byModel as Record<string, { token: string }[]>)[model] ?? []).map((c) => c.token);
-        const writes = rule.writes as string[] | undefined;
-        return [...tokens, (rule.none as { value: string }).value].filter((t) => !writes || writes.includes(t));
-      }
-      default:
-        throw new Error(`no samples for a ${rule.kind} rule`);
-    }
-  };
 
   it("encode every value of every setting the way the package decodes it", () => {
     let checked = 0;
@@ -292,6 +296,62 @@ describe("the channel processing", () => {
       }
     expect(checked).toBeGreaterThan(0);
     expect(Object.keys(PROCESSING_FACTORY_TEXT).map(Number)).toEqual([PARAMS.SWEET_SPOT_DATA.id]);
+  });
+});
+
+// The sends and the bus controls (K35 "Sends and buses"): every value of every setting, at every
+// send and every bus the package addresses on every model, encodes to a raw the package reads back
+// as that value. A bus's name is text, which no raw carries.
+describe("the sends and the bus controls", () => {
+  const ids: PackageSetting["id"][] = [
+    "send.on",
+    "send.level",
+    "send.pan",
+    "send.tap",
+    "bus.on",
+    "bus.fader",
+    "bus.balance",
+    "bus.type",
+    "bus.pan-link",
+    "bus.stereo-assign",
+    "bus.color",
+  ];
+  const buses = ["stereo", "mix-1", "mix-2", "fx-1", "fx-2", "stream", "monitor-1", "monitor-2"] as const;
+
+  it("encode every value of every setting the way the package decodes it", () => {
+    let checked = 0;
+    for (const model of ["URX22", "URX44", "URX44V"] as const) {
+      const sources = [...MONO_CHANNELS[model], ...STEREO_CHANNELS[model]].map((c) => `channel-${c}`);
+      sources.push("fx-1", "fx-2");
+      const targets = ids.flatMap((id): Pick<PackageSetting, "id" | "target">[] =>
+        id.startsWith("send.")
+          ? sources.flatMap((source) => buses.map((destination) => ({ id, target: { source, destination } })))
+          : buses.map((bus) => ({ id, target: { bus } })),
+      );
+      for (const { id, target } of targets) {
+        const setting = { model, id, target } as PackageSetting;
+        let rule: Rule;
+        try {
+          rule = ruleFor(setting) as unknown as Rule;
+        } catch {
+          continue; // the send or the bus lacks the setting
+        }
+        for (const value of samples(rule, model)) {
+          let planned: PackageValue;
+          try {
+            planned = plannedValue(setting, value);
+          } catch {
+            continue; // a value the package does not write there
+          }
+          const raw = encodeSetting(setting, planned);
+          expect(decodeSetting(setting, raw), `${model} ${id} ${JSON.stringify(target)} ${String(planned)}`).toBe(
+            planned,
+          );
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(500);
   });
 });
 

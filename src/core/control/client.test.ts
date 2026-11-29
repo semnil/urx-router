@@ -70,7 +70,7 @@ import { unwrittenRaw } from "./device-io.test-util";
 // (device-io.test-util.ts).
 import type { ParamSpec } from "./params";
 import { writeSettle } from "./settle";
-import { deviceReadHeldName, type HeldNameValue } from "./device-read";
+import { deviceReadHeldName, deviceReadText, type HeldNameValue } from "./device-read";
 
 const model = getModel("URX44V");
 
@@ -1723,7 +1723,7 @@ describe("compareNames", () => {
           : `${writes.find((w) => w.param === param && w.y === y)?.value ?? ""}  `,
       ),
     );
-    const { entries, errors } = await compareNames(planToNameWrites(model, plan));
+    const { entries, errors } = await compareNames(model, planToNameWrites(model, plan));
     expect(errors).toEqual([]);
     expect(entries).toHaveLength(writes.length);
     expect(entries[0]).toEqual({ write: writes[0], device: "DEVICE", match: false });
@@ -1736,19 +1736,44 @@ describe("compareNames", () => {
     vi.mocked(vdGetStr).mockImplementation((param, _x, y) =>
       param === writes[0].param && y === writes[0].y ? Promise.reject(new Error("timeout")) : Promise.resolve(""),
     );
-    const { entries, errors } = await compareNames(planToNameWrites(model, plan));
+    const { entries, errors } = await compareNames(model, planToNameWrites(model, plan));
     expect(errors).toEqual([`name ${writes[0].param}:${writes[0].y}: timeout`]);
     expect(entries).toHaveLength(writes.length - 1);
   });
 
   it("renders a non-Error rejection as a string", async () => {
     vi.mocked(vdGetStr).mockRejectedValue("link-down");
-    const { errors } = await compareNames(planToNameWrites(model, namedPlan()));
+    const { errors } = await compareNames(model, planToNameWrites(model, namedPlan()));
     expect(errors[0]).toContain(": link-down");
   });
 
+  // A MIX's name is the router's write at both addresses, and read through the control package at its
+  // first as the readback reads it; STREAMING's goes through the package at its first alone.
+  it("reads a bus's first name address through the package", async () => {
+    const plan = basePlan();
+    plan.nodeNames["bus.mix1"] = "MixA";
+    plan.nodeNames["bus.stream"] = "Live";
+    vi.mocked(vdGetStr).mockResolvedValue("");
+    vi.mocked(deviceReadText).mockClear();
+    const writes = planToNameWrites(model, plan);
+    const { errors } = await compareNames(model, writes);
+    expect(errors).toEqual([]);
+    const viaPackage = vi.mocked(deviceReadText).mock.calls.map(([setting, , y]) => [setting.target, y]);
+    const mix = nameControl(model, "bus.mix1")!.instances;
+    const stream = nameControl(model, "bus.stream")!.instances;
+    expect(viaPackage).toEqual([
+      [{ bus: "mix-1" }, mix[0]],
+      [{ bus: "stream" }, stream[0]],
+    ]);
+    expect(writes.map((w) => [w.node, w.y])).toEqual([
+      ["bus.mix1", mix[0]],
+      ["bus.mix1", mix[1]],
+      ["bus.stream", stream[0]],
+    ]);
+  });
+
   it("reads nothing for a plan that names no node", async () => {
-    expect(await compareNames(planToNameWrites(model, basePlan()))).toEqual({ entries: [], errors: [] });
+    expect(await compareNames(model, planToNameWrites(model, basePlan()))).toEqual({ entries: [], errors: [] });
     expect(vi.mocked(vdGetStr)).not.toHaveBeenCalled();
   });
 });

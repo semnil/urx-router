@@ -1,6 +1,6 @@
 // The one funnel every parameter write goes through (`sendCommands`, Live sync's flush): a command
 // the control package owns (`VdCommand.setting` under K35: the input stage, a channel's basic
-// controls and its processing) is written with the
+// controls and its processing, the sends and the bus controls) is written with the
 // package's `writeSetting` over the shell's transport (`package-transport.ts`); every other goes out
 // as `vdSet`. A package write passes the page's holds first, as `vdSet` does, and its failure reaches
 // the caller worded and marked as `vdSet`'s would be, so a refusal, an unsent write and the unit's
@@ -89,9 +89,9 @@ async function writePackage(setting: PackageSetting, raw: number, where: string)
   }
 }
 
-/** A string write through the control package. A channel's name: the router has already cut it to
- *  the unit's length and dropped its trailing spaces (`normalizeNodeName`), and the package sends it
- *  as it is. The SSMCS preset: its four digits, handed over as the index they stand for. */
+/** A string write through the control package. A channel's or a bus's name: the router has already
+ *  dropped what the package refuses, cut it to the unit's length and dropped its trailing spaces
+ *  (`nameForUnit`), and the package sends it as it is. The SSMCS preset: its four digits, handed over as the index they stand for. */
 async function writePackageName(setting: PackageSetting, text: string, where: string): Promise<void> {
   const refused = pageWriteRefusal();
   if (refused) return refused;
@@ -106,8 +106,8 @@ async function writePackageName(setting: PackageSetting, text: string, where: st
   }
 }
 
-/** One string write: through the control package for a channel's name and the SSMCS preset,
- *  `vdSetStr` otherwise. */
+/** One string write: through the control package for a channel's name, a bus's the package writes and
+ *  the SSMCS preset, `vdSetStr` otherwise (a MIX's name). */
 export function deviceWriteName(
   write: { readonly param: number; readonly y: number; readonly setting?: PackageSetting },
   value: string,

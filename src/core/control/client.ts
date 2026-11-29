@@ -4,7 +4,7 @@
 // (Rust vd commands); this module sequences and reports the writes.
 
 import type { DeviceModel } from "../../models/types";
-import { channelNameForUnit, type Plan } from "../plan";
+import { nameForUnit, type Plan } from "../plan";
 import { refusedBeforeSending, vdGet, vdGetStr, vdSet } from "../platform";
 import { deviceRead, deviceReadHeldName, deviceReadText, sameHeldName, type HeldNameValue } from "./device-read";
 import { deviceWrite, deviceWriteName } from "./device-write";
@@ -507,7 +507,7 @@ export async function diffNames(
   for (const write of planToNameWrites(model, plan)) {
     signal?.throwIfAborted();
     try {
-      const current = (await readName(write)).trimEnd();
+      const current = (await readName(model, write)).trimEnd();
       if (current !== write.value) writes.push(write);
     } catch (e) {
       errors.push(`name ${write.param}:${write.y}: ${e instanceof Error ? e.message : String(e)}`);
@@ -587,7 +587,7 @@ export async function diffHeldNames(
     const setting = at?.write;
     const text = typeof was === "string" ? was : "";
     // Every name is sent without the control characters the package refuses (`planToNameWrites`).
-    const value = channelNameForUnit(text);
+    const value = nameForUnit(text);
     const write: NameWrite = { param: nc.param, y, value, node, ...(setting ? { setting } : {}) };
     try {
       const current = at ? await deviceReadHeldName(at.read, nc.param, y) : await vdGetStr(nc.param, 0, y);
@@ -603,10 +603,13 @@ export async function diffHeldNames(
   return { writes, errors, unwritable };
 }
 
-/** The name `write` is compared with: a channel's through the control package, any other's as the
- *  string the unit holds. */
-const readName = (write: NameWrite): Promise<string> =>
-  write.setting ? deviceReadText(write.setting, write.param, write.y) : vdGetStr(write.param, 0, write.y);
+/** The name `write` is compared with: through the control package where the package reads that name
+ *  address (`nameSettingAt`; a MIX's first address as well, whose write is the router's own), and the
+ *  preset as the preset it names; any other as the string the unit holds. */
+const readName = (model: DeviceModel, write: NameWrite): Promise<string> => {
+  const setting = write.setting ?? (write.node ? nameSettingAt(model, write.node, write.y)?.read : undefined);
+  return setting ? deviceReadText(setting, write.param, write.y) : vdGetStr(write.param, 0, write.y);
+};
 
 /**
  * Send CH SETTING name writes (string params, via the string IPC). Separate from
@@ -1179,13 +1182,14 @@ export async function comparePlan(
 /** The CH SETTING name analogue of comparePlan (string params, via the string IPC), over a
  *  plan's `planToNameWrites`. */
 export async function compareNames(
+  model: DeviceModel,
   writes: readonly NameWrite[],
 ): Promise<{ entries: NameCompareEntry[]; errors: string[] }> {
   const entries: NameCompareEntry[] = [];
   const errors: string[] = [];
   for (const write of writes) {
     try {
-      const device = (await readName(write)).trimEnd();
+      const device = (await readName(model, write)).trimEnd();
       entries.push({ write, device, match: device === write.value });
     } catch (e) {
       errors.push(`name ${write.param}:${write.y}: ${e instanceof Error ? e.message : String(e)}`);

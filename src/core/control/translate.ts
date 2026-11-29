@@ -22,7 +22,7 @@ import type {
   SsmcsBand,
   SsmcsParams,
 } from "../plan";
-import { channelNameForUnit, incomingConnection, SEND_LEVEL_UNNAMED_DB, SSMCS_INITIAL } from "../plan";
+import { nameForUnit, incomingConnection, SEND_LEVEL_UNNAMED_DB, SSMCS_INITIAL } from "../plan";
 import type { JackSide, NodeParams } from "../plan";
 import { connParamContestKey, nodeColorContestKey, nodeParamContestPath } from "../plan-history";
 import type { ParamRangeProblem } from "../plan-validate";
@@ -3750,7 +3750,7 @@ export function planToNameWrites(model: DeviceModel, plan: Plan): NameWrite[] {
         : BUS_TOKEN[node.id] && !PAIRED_IDENTITY.has(node.id)
           ? busSetting(model, node.id, "bus.name")
           : undefined;
-    const value = channelNameForUnit(name);
+    const value = nameForUnit(name);
     const instances = setting && channel === undefined ? nc.instances.slice(0, 1) : nc.instances;
     for (const y of instances) out.push({ param: nc.param, y, value, node: node.id, ...(setting ? { setting } : {}) });
   }
