@@ -76,7 +76,7 @@ describe("the model the device turns out to be", () => {
     expect(statusText()).toBe(t().status.canceled);
     // What the decline left behind: the plan on screen unreplaced, and a sweep that never
     // started.
-    expect(shell.count("vd_get")).toBe(0);
+    expect(deviceReads(shell)).toBe(0);
     expect($<HTMLSelectElement>("model-picker").value).toBe("URX44V");
   });
 
@@ -142,7 +142,7 @@ describe("the model the device turns out to be", () => {
     // prompt it stays green over a build that drops the confirm and switches outright.
     expect(confirms(shell)).toEqual([t().confirm.switchModel("URX22", "URX44V")]);
     expect($<HTMLSelectElement>("model-picker").value).toBe("URX22");
-    expect(shell.count("vd_get")).toBeGreaterThan(50);
+    expect(deviceReads(shell)).toBeGreaterThan(50);
     // The whole frame: `fetchPartial` and `fetchedUnread` also name the model, so a read
     // that landed on either must not pass as a clean one.
     await vi.waitFor(
