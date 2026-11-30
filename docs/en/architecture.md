@@ -5779,8 +5779,8 @@ incompatible, while Dependabot labels it semver-minor. The exception is cargo's 
 an npm package below 1.0, such as esbuild, merges on its own like any other. So does an update of the
 `vendor/urx-lcd-sim` submodule, which `.github/dependabot.yml` moves to the newest commit of urx-lcd-sim's
 default branch with no cooldown: the update is a commit, and fetch-metadata gives it no semver type.
-The `vendor/urx-device` submodule is the exception: it moves only to a published release, in a pull request
-a person opens, so `.github/dependabot.yml` ignores it and the workflow never enables auto-merge for it.
+The `vendor/urx-device` submodule is the exception: it moves only to a published release, in an adoption pull
+request a person or a Claude session opens, so `.github/dependabot.yml` ignores it and the workflow never enables auto-merge for it.
 `.github/workflows/dependabot-auto-merge.yml` reads each updated dependency with
 `dependabot/fetch-metadata` and, when all of them qualify and the pull request is one commit — the head,
 written by `dependabot[bot]`, committed by GitHub (web-flow) and with a verified signature, since the

@@ -222,6 +222,17 @@ MSI をやめた理由: [#221](https://github.com/semnil/urx-router/pull/221) �
 - 自動マージを personal access token で有効にする。マージが `main` で `ci.yml`・`docs.yml`・
   `post-merge.yml` を起こすようになる。
 
+## The urx-device submodule moves in an adoption pull request a session may open
+
+**決定 (2026-12-01・操作者)。** `vendor/urx-device` を公開済みのリリースへ進めるプルリクエストは、人だけでなく
+Claude のセッションも開いてよい。これまでは人だけが開いていた。変わらないこと: submodule は公開済みのリリースへ、
+それを採用するプルリクエストでだけ進む。`.github/dependabot.yml` はこれを無視し、自動マージのワークフローは
+これに自動マージを有効にしない。
+
+**理由。** 操作者の指示。urx-device のリリースを採用するセッションが、submodule を自分で進められるようにする。
+
+**覆す条件。** 操作者が求めたとき。
+
 ## The recorded macOS platform version is declared in the repository
 
 **決定 (2026-08-16)。** バイナリが記録する版は、`src-tauri/.cargo/config.toml` の `-platform_version`
