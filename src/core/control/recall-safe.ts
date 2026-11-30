@@ -10,9 +10,10 @@
 // selection, laid out by the kind of row.
 
 import type { DeviceModel } from "../../models/types";
-import { vdGet, vdSet } from "../platform";
 import { simStripId } from "../sim-map-base";
-import { addrKey, recallSafeRows, type RecallSafeKind, type RecallSafeRow } from "./translate";
+import { deviceRead } from "./device-read";
+import { deviceWrite } from "./device-write";
+import { addrKey, recallSafeRows, recallSafeSetting, type RecallSafeKind, type RecallSafeRow } from "./translate";
 import { writeSettle } from "./settle";
 
 /** A parameter column of the RECALL SAFE screen, by urx-lcd-sim's name. */
@@ -56,15 +57,13 @@ export interface SafeRowState {
 /** What the session holds of RECALL SAFE, by the row's node id. */
 export type RecallSafeState = ReadonlyMap<string, SafeRowState>;
 
-/** Read every row's [Safe] and selection. The caller must have connected first. */
-export async function readRecallSafe(
-  model: DeviceModel,
-  get: (paramId: number, x: number, y: number) => Promise<number> = vdGet,
-): Promise<Map<string, SafeRowState>> {
+/** Read every row's [Safe] and selection, through the control package: a value its codec does not
+ *  take fails the read. The caller must have connected first. */
+export async function readRecallSafe(model: DeviceModel): Promise<Map<string, SafeRowState>> {
   const out = new Map<string, SafeRowState>();
   for (const r of recallSafeRows(model)) {
-    const safe = (await get(r.safe, 0, r.y)) !== 0;
-    const select = (await get(r.select, 0, r.y)) >>> 0;
+    const safe = (await deviceRead(recallSafeSetting(model, r, "recall-safe.safe"), r.safe, 0, r.y)) === true;
+    const select = await readRecallSafeSelect(model, r);
     out.set(r.node, { safe, select });
   }
   return out;
@@ -242,16 +241,17 @@ export function recallSafeGlassEdit(
  *  it did not take; the caller reads the row back then (`readRecallSafeSelect`). A selection the unit
  *  announces in between, pressed on its panel, does not end the wait, so the next write to the row is
  *  made from what the unit holds after this one. The caller must have connected first. */
-export async function writeRecallSafeSelect(row: RecallSafeRow, raw: number): Promise<boolean> {
+export async function writeRecallSafeSelect(model: DeviceModel, row: RecallSafeRow, raw: number): Promise<boolean> {
   const mark = writeSettle.mark();
-  await vdSet(row.select, 0, row.y, raw);
+  await deviceWrite(
+    { paramId: row.select, x: 0, y: row.y, setting: recallSafeSetting(model, row, "recall-safe.selection") },
+    raw,
+  );
   return writeSettle.announcement(addrKey(row.select, 0, row.y), mark, raw);
 }
 
-/** Read one row's selection from the unit. The caller must have connected first. */
-export function readRecallSafeSelect(
-  row: RecallSafeRow,
-  get: (paramId: number, x: number, y: number) => Promise<number> = vdGet,
-): Promise<number> {
-  return get(row.select, 0, row.y);
+/** Read one row's selection from the unit, through the control package. The caller must have
+ *  connected first. */
+export async function readRecallSafeSelect(model: DeviceModel, row: RecallSafeRow): Promise<number> {
+  return Number(await deviceRead(recallSafeSetting(model, row, "recall-safe.selection"), row.select, 0, row.y));
 }

@@ -1508,7 +1508,7 @@ function flushRecallSafeWrites(): void {
         };
         let announced: boolean;
         try {
-          announced = await writeRecallSafeSelect(row, raw);
+          announced = await writeRecallSafeSelect(getModel(modelId), row, raw);
         } catch (err) {
           // A write the lock refused leaves the row as the unit held it, copy included.
           if (stoppedByConsoleLock(err)) restore();
@@ -1520,7 +1520,7 @@ function flushRecallSafeWrites(): void {
         // read back, and what the unit announces for it while the read is out is kept instead.
         if (!liveSessionUp || liveEpoch !== epoch) return;
         const since = recallSafeVersions.get(key);
-        const select = await readRecallSafeSelect(row);
+        const select = await readRecallSafeSelect(getModel(modelId), row);
         if (!liveSessionUp || liveEpoch !== epoch || !unitRecallSafe) return;
         if (recallSafeVersions.get(key) !== since) return;
         if (recallSafeUnread.has(key) && select !== raw) {
