@@ -298,8 +298,9 @@ for: each item must name the external thing its observation needs (`[hardware]` 
 the pull request rather than one to declare — the body is outside the repository and stops being
 visible the moment it merges, so a deferral written there is followed by nothing.
 
-A tagged item also needs an entry under it saying how it was settled — a `Result` entry, or a
-`Left open by the operator` entry quoting the instruction to open the pull request with it open —
+A tagged item also needs an entry under it saying how it was settled — a `Result` entry stating the
+measured fact or the spec it came to, or a `Left open` entry saying what stays open, and neither naming
+who decided or when —
 since a tag describes a deferral rather than ending one. It reads `PR_BODY` (or `--file <path>`,
 which is how it is run by hand) and REFUSES a run given neither, since a command that prints a
 verdict having read no body is one a contributor takes for an answer about the body they are about

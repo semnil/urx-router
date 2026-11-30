@@ -146,9 +146,9 @@ CI diffs the generated files, so an out-of-date bundle fails the build.
   its observation needs — `[hardware]` a reading off the unit, `[operator]` someone's own
   hands or eyes, `[other-checkout]` a machine this one is not — and an observation needing
   none of the three has no tag to write: take it and drop the line, or answer "none".
-  A tagged item is settled before the pull request is opened as well, and what settled it
-  goes under the item as a `Result` entry (or, where the maintainer asked for the pull
-  request with the item still open, a `Left open by the operator` entry quoting that).
+  A tagged item is settled before the pull request is opened as well, and the measured fact
+  or the spec it came to goes under the item as a `Result` entry (or, where the pull request
+  is opened with the item still open, a `Left open` entry saying what stays open).
   `pnpm check:pr-assumptions` refuses an untagged item and a tagged one with neither entry,
   and it reads what is written there whether or not the box beside it is ticked.
 - A merge waits for `ci-required`, `docs-required`, `format`, `race-required` and `auto-merge`, and
