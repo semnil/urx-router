@@ -1148,21 +1148,25 @@ export async function runSelfTest(
     // copies one side onto the other — so neither the captured plan nor a later reading is one the restore can be sure
     // of putting back whole, and the run declines before its first write. A value the capture could not read is the
     // write-back's, as everywhere else.
+    // The same question of a value the check could not read and the pre-sweep read got: a move either way stops the run.
     // A band gain the capture took as held — off the steps, or outside its Limit — differs from the command the restore
-    // sends without having moved; that one is the check below.
-    const geqMoved = held.diffs
-      .filter(
-        ({ command: c, current }) =>
-          isGeqValue(c) &&
-          c.node !== undefined &&
-          !cap.unreadNodes.has(c.node) &&
-          !(
-            c.setting?.id === "bus.geq.gain" &&
-            current !== null &&
-            capturedGeqGain(c, original) === valueOfRaw(c.setting, current)
-          ),
-      )
-      .map(({ command: c }) => `${c.name} ${formatAddrKey(cmdAddr(c))}`);
+    // sends without having moved, so a gain is compared with the captured plan's gain through the package's decode.
+    const movedFromCapture = (c: VdCommand, raw: number): boolean =>
+      c.setting?.id === "bus.geq.gain"
+        ? capturedGeqGain(c, original) !== valueOfRaw(c.setting, raw)
+        : captured.get(cmdAddr(c))?.value !== undefined && captured.get(cmdAddr(c))?.value !== raw;
+    const readByCapture = (c: VdCommand): boolean =>
+      isGeqValue(c) && c.node !== undefined && !cap.unreadNodes.has(c.node);
+    const geqMoved = [
+      ...held.diffs
+        .filter(({ command: c, current }) => current !== null && readByCapture(c) && movedFromCapture(c, current))
+        .map(({ command: c }) => c),
+      ...[...writeBack]
+        .filter(([addr, c]) => readByCapture(c) && preSweep.has(addr) && movedFromCapture(c, preSweep.get(addr)!))
+        .map(([, c]) => c),
+    ]
+      .filter((c, k, all) => all.findIndex((o) => cmdAddr(o) === cmdAddr(c)) === k)
+      .map((c) => `${c.name} ${formatAddrKey(cmdAddr(c))}`);
     if (geqMoved.length) {
       report.errors.push(
         `refusing to sweep: the unit's Flex12GEQ ${geqMoved.join(", ")} changed after the capture, so the restore could not be sure of putting the bank back`,

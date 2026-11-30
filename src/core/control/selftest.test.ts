@@ -1143,6 +1143,42 @@ describe("runSelfTest", () => {
       expect(vi.mocked(deviceWrite)).not.toHaveBeenCalled();
     });
 
+    // The check before the sweep may fail to read the address; the pre-sweep read then gets it, and a move found there
+    // stops the run the same way.
+    it.each([
+      ["a gain moved between the steps", 2, band1k, 25, 0],
+      ["the side's Limit narrowed under a gain", 0, limit1, 2, 1000],
+    ] as const)(
+      "does not start when the check misses %s and the pre-sweep read finds it",
+      async (_, limit, at, raw, gain) => {
+        const seed = defaultPlan("URX44V");
+        onGeq(limit)(seed);
+        const table = installMockDevice(seed);
+        if (gain) table.set(band1k, gain);
+        const read = vi.mocked(vdGet).getMockImplementation()!;
+        let reads = 0;
+        vi.mocked(vdGet).mockImplementation((id, x, y) => {
+          if (`${id}:${x}:${y}` === at) {
+            reads++;
+            // The capture reads it; the check before the sweep times out on it; the pre-sweep read finds it moved.
+            if (reads === 2) return Promise.reject(new Error("broker-timeout: vd_get"));
+            if (reads === 3) table.set(at, raw);
+          }
+          return read(id, x, y);
+        });
+        vi.mocked(deviceWrite).mockClear();
+
+        const report = await runSelfTest(model, 0);
+
+        expect(reads, "the premise: the capture, the missed check and the pre-sweep read").toBeGreaterThanOrEqual(3);
+        expect(report.phase).toBe("refused");
+        expect(report.refusal).toBe("geqMoved");
+        expect(report.errors.join("\n")).toContain(at);
+        expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
+        expect(vi.mocked(deviceWrite)).not.toHaveBeenCalled();
+      },
+    );
+
     it("starts on a unit holding every gain on a step inside its Limit", async () => {
       const seed = defaultPlan("URX44V");
       onGeq(2)(seed);
