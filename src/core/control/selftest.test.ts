@@ -1110,6 +1110,53 @@ describe("runSelfTest", () => {
       expect(table).toEqual(before);
     });
 
+    // A gain that moves after the capture is not what the restore writes from the captured plan: the check before the
+    // sweep finds the unit away from the capture, reads the gain again just before the first write and writes that
+    // reading back at the end. The same steps and Limit apply to that reading, so the run declines before writing.
+    it.each([
+      ["between the 0.5 dB steps", 0, 25, "0.25"],
+      ["outside the side's Limit", 2, 1000, "10"],
+    ] as const)("does not start when a gain moves %s after the capture", async (_, limit, raw, value) => {
+      const seed = defaultPlan("URX44V");
+      onGeq(limit)(seed);
+      const table = installMockDevice(seed);
+      const read = vi.mocked(vdGet).getMockImplementation()!;
+      let reads = 0;
+      vi.mocked(vdGet).mockImplementation((id, x, y) => {
+        // The capture reads the gain first; from the next read on, the unit holds the moved value.
+        if (`${id}:${x}:${y}` === band1k && ++reads === 2) table.set(band1k, raw);
+        return read(id, x, y);
+      });
+      vi.mocked(deviceWrite).mockClear();
+
+      const report = await runSelfTest(model, 0);
+
+      expect(reads, "the premise: read at the capture and again before the sweep").toBeGreaterThanOrEqual(2);
+      expect(report.phase).toBe("refused");
+      expect(report.refusal).toBe("geqUnwritable");
+      expect(report.errors.join("\n")).toContain(`${band1k} (${value} dB)`);
+      expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
+      expect(vi.mocked(deviceWrite)).not.toHaveBeenCalled();
+    });
+
+    it("starts when a gain moves after the capture to a step inside its Limit", async () => {
+      const seed = defaultPlan("URX44V");
+      onGeq(2)(seed);
+      const table = installMockDevice(seed);
+      const read = vi.mocked(vdGet).getMockImplementation()!;
+      let reads = 0;
+      vi.mocked(vdGet).mockImplementation((id, x, y) => {
+        if (`${id}:${x}:${y}` === band1k && ++reads === 2) table.set(band1k, 550);
+        return read(id, x, y);
+      });
+
+      const report = await runSelfTest(model, 0);
+
+      expect(reads, "the premise: read at the capture and again before the sweep").toBeGreaterThanOrEqual(2);
+      expect(report.refusal).not.toBe("geqUnwritable");
+      expect(report.phase).not.toBe("refused");
+    });
+
     it("starts on a unit holding every gain on a step inside its Limit", async () => {
       const seed = defaultPlan("URX44V");
       onGeq(2)(seed);
