@@ -1504,9 +1504,8 @@ the unit are only read. The router's own waits, echoes, gates and stops stay aro
   so a rate written after the router turned Follow USB off — the settle's release arm, an import that turns it off
   — waits for that announcement first, for at most the settle bound counted from the Follow USB write
   (`FollowUsbHold` in `client.ts`, in `sendCommands` and in Live sync's flush). Follow USB itself goes through the
-  package on the URX22, whose write reads nothing first; on a URX44 / URX44V the pinned package's write would first refuse a
-  recorder that is playing or recording, which the unit does not need, so it stays the router's own write
-  (`setFollowUsb`) until the router adopts a release whose write does not read the recorder.
+  package on every model (`setFollowUsb`): its write reads nothing first, so a recorder that is playing or recording
+  does not stop it, as it does not stop the unit.
 - **A settings file's rate under Follow USB on.** During Live sync, an import made while the unit's Follow USB is
   on — the file's own, turned on by the import, or turned on at the unit while the import's confirms were up —
   writes no rate: the unit takes its clock from the computer, and the package refuses a rate written then. The rest of the file is imported, and the status line says the rate was
