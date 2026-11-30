@@ -161,32 +161,18 @@ describe("clock state", () => {
   // Through the control package where its write reads nothing first (the URX22, which has no recorder). On a
   // URX44 / URX44V the package's write first refuses a recorder holding a file, which is not measured there, so the
   // router's own write stays.
-  it("writes Follow USB as 1 / 0 on its own address, through the package on a URX22 alone", async () => {
+  it("writes Follow USB as 1 / 0 on its own address, through the package on every model", async () => {
     vi.mocked(vdSet).mockResolvedValue(undefined);
-    vi.mocked(deviceWrite).mockClear();
-    await setFollowUsb("URX22", true);
-    await setFollowUsb("URX22", false);
-    expect(vi.mocked(deviceWrite).mock.calls).toEqual([
-      [
-        { paramId: PARAMS.FOLLOW_USB.id, x: 0, y: 0, setting: { model: "URX22", id: "device.follow-usb", target: {} } },
-        1,
-      ],
-      [
-        { paramId: PARAMS.FOLLOW_USB.id, x: 0, y: 0, setting: { model: "URX22", id: "device.follow-usb", target: {} } },
-        0,
-      ],
-    ]);
-    for (const model of ["URX44", "URX44V"]) {
+    for (const model of ["URX22", "URX44", "URX44V"]) {
       vi.mocked(deviceWrite).mockClear();
       await setFollowUsb(model, true);
-      expect(vi.mocked(deviceWrite), model).not.toHaveBeenCalled();
+      await setFollowUsb(model, false);
+      const setting = { model, id: "device.follow-usb", target: {} };
+      expect(vi.mocked(deviceWrite).mock.calls, model).toEqual([
+        [{ paramId: PARAMS.FOLLOW_USB.id, x: 0, y: 0, setting }, 1],
+        [{ paramId: PARAMS.FOLLOW_USB.id, x: 0, y: 0, setting }, 0],
+      ]);
     }
-    expect(vi.mocked(vdSet).mock.calls).toEqual([
-      [PARAMS.FOLLOW_USB.id, 0, 0, 1],
-      [PARAMS.FOLLOW_USB.id, 0, 0, 0],
-      [PARAMS.FOLLOW_USB.id, 0, 0, 1],
-      [PARAMS.FOLLOW_USB.id, 0, 0, 1],
-    ]);
   });
 
   it("propagates a failed Follow USB write rather than reporting success", async () => {

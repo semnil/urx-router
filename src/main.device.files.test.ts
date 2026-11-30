@@ -628,11 +628,17 @@ describe("importing a settings file", () => {
     // A Follow USB write that fails ends the session with the error, and the file is not imported.
     it("imports nothing when the Follow USB write fails, and ends the session with the error", SLOW, async () => {
       const shell = await liveImport(file(true, 48_000), unit(false));
-      shell.failOnce("vd_set", new Error("write refused"));
+      shell.failOnce("vd_set", new Error(`broker-rejected: ${PARAMS.FOLLOW_USB.id}:0:0 response_code 400`));
       await importNow(shell);
-      await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.liveError("write refused")]), {
-        timeout: 15_000,
-      });
+      await vi.waitFor(
+        () =>
+          expect(errors(shell)).toEqual([
+            t().status.liveError(t().error.shell.brokerRejected(`${PARAMS.FOLLOW_USB.id}:0:0 response_code 400`)),
+          ]),
+        {
+          timeout: 15_000,
+        },
+      );
       expect(live().getAttribute("aria-checked")).toBe("false");
       // The "?" badge is drawn from the unread set an import leaves, and this file leaves one.
       const flagged = [...$("graph-host").querySelectorAll("g.node[data-id]")].filter((g) =>

@@ -5,7 +5,7 @@
 
 import type { DeviceModel } from "../../models/types";
 import { nameForUnit, type Plan } from "../plan";
-import { refusedBeforeSending, vdGet, vdGetStr, vdSet } from "../platform";
+import { refusedBeforeSending, vdGet, vdGetStr } from "../platform";
 import {
   decodedRaw,
   EffectNotHeldError,
@@ -19,7 +19,7 @@ import {
 } from "./device-read";
 import { deviceSetting } from "./device-settings";
 import { deviceWrite, deviceWriteName } from "./device-write";
-import { decodeSetting, encodeSetting, isGeqSetting, readsUnitFirst, type PackageSetting } from "./package-setting";
+import { decodeSetting, encodeSetting, isGeqSetting, type PackageSetting } from "./package-setting";
 import { OUTPUT_EQ_RULES } from "@urx/device-control/catalog";
 import { fxContextSlot, isEffectParameterSetting } from "./effect-setting";
 import { FX_EFFECT_ARRAY_PARAM, FX_EFFECT_TYPE_PARAM } from "./fx-effect";
@@ -151,10 +151,8 @@ export function rateAction(planRate: number, clock: ClockState): RateAction {
  * Turn the device's Follow USB policy on or off. A single write, outside the plan (see
  * params.ts FOLLOW_USB). The caller must have connected first.
  *
- * Through the control package on a model whose recorder the package's write does not read
- * first (the URX22, which has none). On a URX44 / URX44V the pinned package's write would first
- * refuse a recorder that is playing or recording, which the unit does not need, so it stays the
- * router's own `vdSet` there until the router adopts a release whose write does not read the recorder.
+ * Through the control package on every model: its write reads nothing first, so a recorder that is playing or
+ * recording does not stop it, as it does not stop the unit.
  *
  * Recorded in the Follow USB hold as it goes out (`followUsbHold`): the sample rate's
  * write reads Follow USB first, and a read straight after this write answers the value it
@@ -165,7 +163,6 @@ export async function setFollowUsb(model: string, on: boolean): Promise<void> {
   const [paramId, x, y] = FOLLOW_USB_ADDR;
   const raw = on ? 1 : 0;
   followUsbHold.sending(paramId, x, y, writeSettle.mark(), raw);
-  if (readsUnitFirst(setting)) return vdSet(paramId, x, y, raw);
   return deviceWrite({ paramId, x, y, setting }, raw);
 }
 

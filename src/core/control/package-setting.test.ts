@@ -533,13 +533,13 @@ describe("the device controls", () => {
   });
 
   // The rate's write reads Follow USB first on every model, and the recorder on a URX44 / URX44V; Follow USB's reads
-  // the recorder there. The package previews neither: the plan is the exact value, checked without traffic.
+  // nothing first. The package does not preview the rate: the plan is the exact value, checked without traffic.
   it("plan a write that reads the unit first as its exact value, refusing one off the setting", () => {
     for (const model of MODELS) {
       const rate: PackageSetting = { model, id: "device.sample-rate", target: {} };
       const follow: PackageSetting = { model, id: "device.follow-usb", target: {} };
       expect(readsUnitFirst(rate), model).toBe(true);
-      expect(readsUnitFirst(follow), model).toBe(model !== "URX22");
+      expect(readsUnitFirst(follow), model).toBe(false);
       for (const hz of [44100, 48000, 88200, 96000, 176400, 192000]) expect(plannedValue(rate, hz)).toBe(hz);
       for (const hz of [0, 47999, 48000.5, 32000]) expect(() => plannedValue(rate, hz), `${hz}`).toThrow();
       expect(plannedValue(follow, true)).toBe(true);
