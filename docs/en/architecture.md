@@ -1543,7 +1543,8 @@ stay the router's own reads and writes (`vdGet`, `vdSet`):
   rate settle's two questions (`readTrackCount` and `readSdRecorderHold` in `client.ts`) take the package's value:
   the Track Count in tracks, the state as one of the six the unit reports. The readback reads the Track Count through
   its source (`readRawFrom` in `readback.ts`), which a settings import during a session answers with the plan's own
-  count.
+  count once the file's own is one the package reads — a count the file carries wrong is refused as it is outside a
+  session. The Scene only scope does not read it: the Track Count is outside a scene, and the plan keeps its own.
 - **A refused reading.** A Track Count that is none of 2 … 16 — the unit holds one after the write
   [known-issues.md](known-issues.md) "SD Rec Track Count cannot be set from software" describes as outside its range,
   and its Track Count screen then has nothing selected — and a state that is none of the six fail the read. The rate

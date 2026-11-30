@@ -1233,8 +1233,9 @@ recorder observations」)。アプリはどれも書かない。シーンの番�
 - **読み取り。** どちらもパッケージの `readSetting` で、レコーダーを持つ機種でだけ読む — URX22 には問い合わせない。
   レートの settle の 2 つの問い (`client.ts` の `readTrackCount` と `readSdRecorderHold`) は、パッケージの値を
   受け取る: Track Count はトラックの数、状態は本体が知らせる 6 つのうちの 1 つ。読み戻しは Track Count を読み戻しの
-  読み口 (`readback.ts` の `readRawFrom`) を通して読み、セッション中の設定ファイルの取り込みは、そこにプラン自身の
-  数を答える。
+  読み口 (`readback.ts` の `readRawFrom`) を通して読み、セッション中の設定ファイルの取り込みは、ファイル自身の値を
+  パッケージが読めるときに、そこにプラン自身の数を答える。ファイルが誤った数を持つときは、セッションの外と同じく
+  断られる。Scene only の範囲では読まない: Track Count はシーンの外にあり、プランは自分の数を保つ。
 - **断られた読み。** 2 〜 16 のどれでもない Track Count — [known-issues.md](known-issues.md)「SD Rec の Track Count は
   ソフトウェアから設定できない」が範囲の外と書く書き込みの後に本体が持ち、本体の Track Count の画面は何も選ばれて
   いない状態になる — と、6 つのどれでもない状態は、読み取りの失敗になる。そのときレートの settle は、ほかの読み取りの
