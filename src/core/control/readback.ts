@@ -104,6 +104,8 @@ import {
   nameControl,
   planToCommands,
   processingSettingAt,
+  outputSettingAt,
+  phonesLevelSetting,
   nameSettingAt,
   busSetting,
   packageBus,
@@ -172,10 +174,10 @@ export interface ParamSource {
    *  source: a read of it keeps the plan's value. Absent on the live device. */
   keeps?(paramId: number, x: number, y: number): boolean;
   /** A setting the control package owns (the input stage, a channel's basic controls and its
-   *  processing, the sends and the bus controls, the Insert FX and the FX returns), at the address given: read from the
-   *  unit with the package's `readSetting` where the source reads the unit. Absent where the
-   *  source answers raws of its own (a settings file), which `readSettingFrom` then decodes with
-   *  the package's codec. */
+   *  processing, the sends and the bus controls, the Insert FX and the FX returns, the outputs), at
+   *  the address given: read from the unit with the package's `readSetting` where the source reads
+   *  the unit. Absent where the source answers raws of its own (a settings file), which
+   *  `readSettingFrom` then decodes with the package's codec. */
   setting?(setting: PackageSetting, paramId: number, x: number, y: number): Promise<PackageValue>;
   /** A mixer channel's name, or a bus's at its first address, read from the unit with the package's
    *  `readSetting`: its text, or the preset the unit names it with. Absent where the source holds
@@ -209,10 +211,29 @@ async function readSettingFrom(
  * source's own.
  */
 function processingSource(source: ParamSource, model: DeviceModel, nodeId: string): ParamSource {
+  return throughPackage(source, (paramId) => processingSettingAt(model, nodeId, paramId));
+}
+
+/**
+ * `source` for the outputs of the bus node `nodeId`, read through the control package (K35 "Outputs
+ * and monitoring") as `processingSource` reads a channel's processing: an output bus's EQ Type, EQ
+ * ON, PEQ bands and 1-knob, the STREAMING delay, and a MONITOR's MONO, CUE interrupt and PHONES
+ * level (`outputSettingAt`). Every other address, the Flex12GEQ bank's among them, is the source's own.
+ */
+function outputSource(source: ParamSource, model: DeviceModel, nodeId: string): ParamSource {
+  return throughPackage(source, (paramId, y) => outputSettingAt(model, nodeId, paramId, y));
+}
+
+/** `source`, with each address `settingAt` names a setting for read as that setting
+ *  (`readSettingFrom`) and handed on as the raw the package sends for its value. */
+function throughPackage(
+  source: ParamSource,
+  settingAt: (paramId: number, y: number) => PackageSetting | undefined,
+): ParamSource {
   return {
     ...source,
     get: async (paramId, x, y) => {
-      const setting = processingSettingAt(model, nodeId, paramId);
+      const setting = settingAt(paramId, y);
       if (!setting) return source.get(paramId, x, y);
       return encodeSetting(setting, await readSettingFrom(source, setting, paramId, x, y));
     },
@@ -1361,7 +1382,8 @@ async function readPass(
     }
   }
 
-  // Output bus EQ ON: STEREO (498) and MIX (591); read the first instance.
+  // Output bus EQ ON: STEREO (498) and MIX (591); read the first instance, through the control
+  // package. So are the PEQ bands, the 1-knob and the EQ Type below (`outputSource`).
   for (const node of model.nodes) {
     signal?.throwIfAborted();
     if (node.kind !== "bus") continue;
@@ -1370,9 +1392,10 @@ async function readPass(
     if (!eq) continue;
     attempted.add(node.id);
     try {
+      const { vdGet: outGet } = readers(outputSource(source, model, node.id));
       plan.nodeParams[node.id] = {
         ...plan.nodeParams[node.id],
-        eqOn: vdToBool(await vdGet(eq.param, 0, eq.instances[0])),
+        eqOn: vdToBool(await outGet(eq.param, 0, eq.instances[0]!)),
       };
       applied++;
     } catch (e) {
@@ -1390,9 +1413,10 @@ async function readPass(
     if (!oeq) continue;
     attempted.add(node.id);
     try {
-      const np = { ...plan.nodeParams[node.id], eqBands: await readEqBands(source, oeq) };
+      const out = outputSource(source, model, node.id);
+      const np = { ...plan.nodeParams[node.id], eqBands: await readEqBands(out, oeq) };
       const ok = eqOneKnob(model, node.id, 0);
-      if (ok) np.eqOneKnob = await readEqOneKnob(source, ok);
+      if (ok) np.eqOneKnob = await readEqOneKnob(out, ok);
       plan.nodeParams[node.id] = np;
       applied++;
     } catch (e) {
@@ -1414,7 +1438,7 @@ async function readPass(
     try {
       plan.nodeParams[node.id] = {
         ...plan.nodeParams[node.id],
-        ...(await readGeq(source, geq, plan.nodeParams[node.id]?.geq)),
+        ...(await readGeq(outputSource(source, model, node.id), geq, plan.nodeParams[node.id]?.geq)),
       };
       applied++;
     } catch (e) {
@@ -1508,15 +1532,17 @@ async function readPass(
     if (!want(id)) continue;
     attempted.add(id);
     try {
-      // ON and level through the control package; a value it refuses leaves the whole monitor
-      // unread, the later family's values read beside them included.
+      // Every value through the control package — ON and level as the sends' family's bus controls,
+      // CUE interrupt, MONO and the PHONES level as the outputs' (`outputSource`); a value it refuses
+      // leaves the whole monitor unread.
       const on = vdToBool(await readRawFrom(source, busSetting(model, id, "bus.on"), PARAMS.MONITOR_ON.id, y));
       const level = vdToLevel(
         await readRawFrom(source, busSetting(model, id, "bus.fader"), PARAMS.MONITOR_LEVEL.id, y),
       );
-      const cueInterrupt = vdToBool(await vdGet(PARAMS.MONITOR_CUE_INTERRUPT.id, 0, y));
-      const mono = vdToBool(await vdGet(PARAMS.MONITOR_MONO.id, 0, y));
-      const phonesLevel = vdToPhonesLevel(await vdGet(PARAMS.PHONES_LEVEL.id, 0, y));
+      const { vdGet: outGet } = readers(outputSource(source, model, id));
+      const cueInterrupt = vdToBool(await outGet(PARAMS.MONITOR_CUE_INTERRUPT.id, 0, y));
+      const mono = vdToBool(await outGet(PARAMS.MONITOR_MONO.id, 0, y));
+      const phonesLevel = vdToPhonesLevel(await outGet(PARAMS.PHONES_LEVEL.id, 0, y));
       plan.nodeParams[id] = { ...plan.nodeParams[id], on, level, cueInterrupt, mono, phonesLevel };
       applied++;
     } catch (e) {
@@ -1546,14 +1572,15 @@ async function readPass(
     }
   }
 
-  // STREAMING DELAY (bus.stream): on / time / frame rate.
+  // STREAMING DELAY (bus.stream): on / time / frame rate, through the control package.
   if (want("bus.stream")) {
     attempted.add("bus.stream");
     try {
+      const { vdGet: outGet } = readers(outputSource(source, model, "bus.stream"));
       const delay = {
-        on: vdToBool(await vdGet(PARAMS.STREAM_DELAY_ON.id, 0, 0)),
-        time: vdToDelayTime(await vdGet(PARAMS.STREAM_DELAY_TIME.id, 0, 0)),
-        frameRate: await vdGet(PARAMS.STREAM_DELAY_FRAME_RATE.id, 0, 0),
+        on: vdToBool(await outGet(PARAMS.STREAM_DELAY_ON.id, 0, 0)),
+        time: vdToDelayTime(await outGet(PARAMS.STREAM_DELAY_TIME.id, 0, 0)),
+        frameRate: await outGet(PARAMS.STREAM_DELAY_FRAME_RATE.id, 0, 0),
       };
       plan.nodeParams["bus.stream"] = { ...plan.nodeParams["bus.stream"], delay };
       applied++;
@@ -2349,9 +2376,14 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
       setMain({ on: toSt === true });
       return true;
     }
-    case "PHONES_LEVEL":
-      setNp({ phonesLevel: vdToPhonesLevel(raw) });
+    case "PHONES_LEVEL": {
+      // By the package's codec, as the MONITOR's ON and level above.
+      const setting = phonesLevelSetting({ id: plan.modelId }, node);
+      const level = setting && decodeSetting(setting, raw);
+      if (level === undefined) return false;
+      setNp({ phonesLevel: Number(level) });
       return true;
+    }
     case "OSC_ON":
       setNp({ osc: { ...plan.nodeParams[node]?.osc, on: vdToBool(raw) } });
       return true;
