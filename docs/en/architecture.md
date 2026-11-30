@@ -1285,8 +1285,10 @@ it fed: for two sources the other half stays, and for a swap, which is one wire,
 receiver's input selects the wire feeding its L half. A change of lanes
 replaces the wire whole in the undo history, and an undo or redo that would leave lanes the receiver cannot hold is
 held back like one that overfills a receiver (`wireShapeBroken`). The SIM view's source selects read such a
-receiver as none of their choices, since each choice is one source on both halves, and a choice made there is
-drawn in place of the lanes. The inspector shows a lane's wire as any other wire; an analog output's MONO row
+receiver as none of their choices, since each choice is one source on both halves, and show its field blank — as
+the unit's own screen showed one — rather than the screen's factory source; a MONO IN pair at MAIN / LINE, which
+the analog list does not offer, reads the same. A choice made there is drawn in place of the lanes, and None
+removes every wire into the receiver. The inspector shows a lane's wire as any other wire; an analog output's MONO row
 reads the MONITOR of the first wire into the output.
 
 ### The input stage: on the jack and the source
