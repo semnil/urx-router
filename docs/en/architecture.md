@@ -464,8 +464,9 @@ carries a one-line map of the same directories and points here.
       `vdSet`'s; every other goes out as `vdSet`. The self-test's write-back goes through it too, and a channel's
       name, a bus's the package writes and the SSMCS Sweet Spot preset go through `deviceWriteName` beside it (a
       MIX's name as `vdSetStr`), a User Defined Knob's three strings through `deviceWriteKnob`. `device-read.ts`
-      is the read beside it: the readback, and the converge's reading of a command's address (`readAddressOf`),
-      read a package setting from the unit with the package's `readSetting` (a channel's name, a bus's at its
+      is the read beside it: the readback, the converge's reading of a command's address (`readAddressOf`) and
+      the rate settle's reading of the microSD recorder ("The recorder's state and Track Count: through the
+      control package") read a package setting from the unit with the package's `readSetting` (a channel's name, a bus's at its
       first address and the preset as text with `deviceReadText`), its failure worded as `vdGet`'s, while the
       readback's overlays and a settings file answer what they hold.
       `package-setting.ts` is the setting a command carries and the package's codec for the raw value
@@ -1531,6 +1532,27 @@ the unit are only read. The router's own waits, echoes, gates and stops stay aro
   while it runs — or a value at the lock that is neither locked nor unlocked — latches the guard's stop, which never
   clears, and the router stops the run at its next command and holds every write as it does for a lock ("Console
   Lock"). The app never writes the lock.
+
+### The recorder's state and Track Count: through the control package
+
+The microSD recorder's state, its Track Count and whether a card is in are read through the control package (K35
+"Scene and recorder observations"); the app writes none of them. The scene number and cursor and the record sources
+stay the router's own reads and writes (`vdGet`, `vdSet`):
+
+- **Read.** Both with the package's `readSetting`, on a model with a recorder only — the URX22 is never asked. The
+  rate settle's two questions (`readTrackCount` and `readSdRecorderHold` in `client.ts`) take the package's value:
+  the Track Count in tracks, the state as one of the six the unit reports. The readback reads the Track Count through
+  its source (`readRawFrom` in `readback.ts`), which a settings import during a session answers with the plan's own
+  count.
+- **A refused reading.** A Track Count that is none of 2 … 16 — the unit holds one after the write
+  [known-issues.md](known-issues.md) "SD Rec Track Count cannot be set from software" describes as outside its range,
+  and its Track Count screen then has nothing selected — and a state that is none of the six fail the read. The rate
+  settle then stops the write with nothing sent, as it does on any failed read; a state outside the six was held as a
+  playback before. The readback leaves the SD Rec header unread and keeps the plan's count, where a failed read used
+  to be an error alone.
+- **The card.** Read at a session's start and again behind the unit's writes (`readCardPresent` in `client.ts`): a
+  value that is no switch's fails the read, which ends the session as any failed read does. An announced value the
+  package refuses is taken from nothing, and the card is read back instead (`cardPresentOfNotify`).
 
 ## Localization (i18n)
 
