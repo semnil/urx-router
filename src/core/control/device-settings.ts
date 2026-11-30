@@ -68,7 +68,8 @@ export function deviceControlSettingAt(
  * The reason a value the unit announced at one of the family's numeric addresses cannot be taken: the address and
  * the value, where the control package reads that value as an invalid response — a switch neither on nor off, a
  * choice off the menu, a rate outside its set, a knob bank outside 1 to 4, a Console Lock neither locked nor
- * unlocked. Null for a value it reads, for a string, and for any other address or one `model` does not have.
+ * unlocked — and a string, which the shell hands on with a 0 beside it and none of these addresses holds. Null for
+ * a value it reads, and for any other address or one `model` does not have.
  */
 export function refusedAnnouncement(
   model: DeviceModel,
@@ -80,7 +81,6 @@ export function refusedAnnouncement(
     readonly valueStr?: string;
   },
 ): string | null {
-  if (p.valueStr !== undefined) return null;
   const setting = deviceControlSettingAt(model, p.paramId, p.x, p.y);
   if (!setting) return null;
   let value;
@@ -90,5 +90,8 @@ export function refusedAnnouncement(
     // A setting this model does not have (the date and time on a URX22, HDMI off a URX44V): not one of its own.
     return null;
   }
-  return value === undefined ? `${p.paramId}:${p.x}:${p.y} = ${p.value}` : null;
+  const where = `${p.paramId}:${p.x}:${p.y}`;
+  // Not the number beside it: a string is not a value of a numeric setting, so the 0 says nothing.
+  if (p.valueStr !== undefined) return `${where} = ${JSON.stringify(p.valueStr)}`;
+  return value === undefined ? `${where} = ${p.value}` : null;
 }

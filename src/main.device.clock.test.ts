@@ -1055,6 +1055,24 @@ describe("the sample rate during Live sync", () => {
     expect(errors(shell)).toEqual([t().status.liveError(t().error.announcedRefused(`${at}:0:0 = ${value}`))]);
   });
 
+  // A string at one of these numeric addresses is not a value of the setting, whatever 0 the shell hands on beside
+  // it: after a lock or a Follow USB on, it stops the session rather than reading as unlocked or off.
+  it.each([PARAMS.CONSOLE_LOCK.id, PARAMS.FOLLOW_USB.id])(
+    "stops Live sync on a string announced at %i, after the value 1 there",
+    SLOW,
+    async (at) => {
+      const shell = await bootDevice({}, true, SEED);
+      await goLive();
+      notifyChannel(shell).onmessage([{ param_id: at, x: 0, y: 0, value: 1 }]);
+      await shell.delivered();
+      expect(live().getAttribute("aria-checked"), "the premise: the value 1 is taken").toBe("true");
+      notifyChannel(shell).onmessage([{ param_id: at, x: 0, y: 0, value: 0, value_str: "bad" }]);
+      await shell.delivered();
+      await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 10_000 });
+      expect(errors(shell)).toEqual([t().status.liveError(t().error.announcedRefused(`${at}:0:0 = "bad"`))]);
+    },
+  );
+
   // The control: a value it reads is taken, and the session goes on.
   it("goes on through an announced Follow USB the control package reads", SLOW, async () => {
     const shell = await bootDevice({}, true, SEED);

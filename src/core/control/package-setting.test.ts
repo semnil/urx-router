@@ -625,6 +625,12 @@ describe("the device controls", () => {
     ] as const)
       expect(refusedAnnouncement(v, p(paramId, value)), `${paramId} = ${value}`).toBeNull();
     expect(refusedAnnouncement(v, p(PARAMS.UDK_FUNCTION.id, 0, "Warp Drive")), "a knob's string").toBeNull();
+    for (const paramId of [PARAMS.CONSOLE_LOCK.id, PARAMS.FOLLOW_USB.id, PARAMS.SAMPLE_RATE.id])
+      expect(refusedAnnouncement(v, p(paramId, 0, "bad")), `a string at ${paramId}`).toBe(`${paramId}:0:0 = "bad"`);
+    expect(
+      refusedAnnouncement(u22, p(PARAMS.TIME_ZONE.id, 0, "bad")),
+      "a string at a setting the model lacks",
+    ).toBeNull();
     expect(refusedAnnouncement(v, p(PARAMS.CH_ON.id, 7)), "an address of the plan's").toBeNull();
     expect(refusedAnnouncement(v, { ...p(PARAMS.FOLLOW_USB.id, 2), y: 1 }), "another instance").toBeNull();
     expect(refusedAnnouncement(u22, p(PARAMS.TIME_ZONE.id, 200)), "a setting the model lacks").toBeNull();
