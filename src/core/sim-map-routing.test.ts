@@ -110,8 +110,8 @@ describe("a source select on the SIM", () => {
 });
 
 // Each choice on the simulator's list is one source on both halves, so an output whose halves the
-// plan holds apart (`lanes`) reads as none of them, and any choice is drawn in place of the lanes —
-// the same source a lane comes from included.
+// plan holds apart (`lanes`) reads as none of them — a blank field, never the screen's factory
+// source — and any choice is drawn in place of the lanes, the same source a lane comes from included.
 describe("an output's halves held apart, on the SIM", () => {
   const holding = (to: string, ...wires: Plan["connections"]): Plan => {
     const plan = defaultPlan("URX44V");
@@ -120,26 +120,26 @@ describe("an output's halves held apart, on the SIM", () => {
     return plan;
   };
 
-  it("reads a swap and two sources as no choice", () => {
+  it("reads a swap and two sources as a blank field", () => {
     const swap = holding("out.main:in", {
       from: "bus.stereo:out",
       to: "out.main:in",
       kind: "patch",
       lanes: { L: "R", R: "L" },
     });
-    expect(read(swap, "setup.outputPatch.mainOut")).toBeUndefined();
+    expect(read(swap, "setup.outputPatch.mainOut")).toBe("");
     const two = holding(
       "out.usbsub:in",
       { from: "ch1:out", to: "out.usbsub:in", kind: "patch", lanes: { L: "M" } },
       { from: "ch2:out", to: "out.usbsub:in", kind: "patch", lanes: { R: "M" } },
     );
-    expect(read(two, "setup.outputPatch.usbSub")).toBeUndefined();
+    expect(read(two, "setup.outputPatch.usbSub")).toBe("");
     const track = holding(
       "out.sdrec.t1:in",
       { from: "ch2:out", to: "out.sdrec.t1:in", kind: "record", lanes: { L: "M" } },
       { from: "ch1:out", to: "out.sdrec.t1:in", kind: "record", lanes: { R: "M" } },
     );
-    expect(read(track, "sd.track.0")).toBeUndefined();
+    expect(read(track, "sd.track.0")).toBe("");
     // CH 1 on both tracks is not the pair "CH 1/2" either.
     const both = holding("out.sdrec.t1:in", {
       from: "ch1:out",
@@ -147,7 +147,22 @@ describe("an output's halves held apart, on the SIM", () => {
       kind: "record",
       lanes: { L: "M", R: "M" },
     });
-    expect(read(both, "sd.track.0")).toBeUndefined();
+    expect(read(both, "sd.track.0")).toBe("");
+    // A MONO IN pair at MAIN OUT, which the unit takes over the link and its analog list does not offer,
+    // reads blank too, and None clears both of its wires.
+    const pair = holding(
+      "out.main:in",
+      { from: "ch1:out", to: "out.main:in", kind: "patch" },
+      { from: "ch2:out", to: "out.main:in", kind: "patch" },
+    );
+    expect(read(pair, "setup.outputPatch.mainOut")).toBe("");
+    expect(binding("setup.outputPatch.mainOut").write!(pair, "None")).toEqual({
+      kind: "steps",
+      steps: [
+        { kind: "disconnect", from: "ch1:out", to: "out.main:in" },
+        { kind: "disconnect", from: "ch2:out", to: "out.main:in" },
+      ],
+    });
     expect(write(both, "sd.track.0", "CH 1/2")).toEqual({
       kind: "connect",
       from: "ch1:out",

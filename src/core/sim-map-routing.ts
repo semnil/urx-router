@@ -54,6 +54,9 @@ import {
 } from "./sim-map-base";
 
 const NONE = "None";
+/** A source field naming none of the list's choices: blank, as the unit's own screen shows a source its list does
+ *  not offer. It is a reading, never a choice the glass can make. */
+const NO_CHOICE = "";
 
 /** The simulator's channel colours, in the unit's palette order: index i is `COLOR_PALETTE[i]`. */
 const SIM_COLORS = [
@@ -130,10 +133,11 @@ interface Choice {
 }
 
 /** An input that takes one source, read as the label of the wire into it. Choosing another
- *  draws that wire in place of the one there; None removes it, except where the unit never
- *  leaves the input without a source. An input whose halves the plan holds apart (`lanes`)
- *  reads as none of the choices, since each choice is one source on both halves, and any
- *  choice is drawn in place of the lanes. */
+ *  draws that wire in place of the one there; None removes every wire into it, except where the
+ *  unit never leaves the input without a source. An input whose wires name none of the choices —
+ *  halves held apart (`lanes`), each choice being one source on both halves, or an output's MONO IN
+ *  pair, which an analog output's list does not offer — reads as a blank field, as the unit's own
+ *  screen shows such a source, and any choice is drawn in place of those wires. */
 function sourceSelect(model: DeviceModel, to: string, choices: readonly Choice[], moves?: string[]): SimBinding {
   return {
     values: choices.map((c) => c.label),
@@ -141,8 +145,8 @@ function sourceSelect(model: DeviceModel, to: string, choices: readonly Choice[]
     read: (plan) => {
       const wires = plan.connections.filter((c) => c.to === to);
       if (wires.length === 0) return choices.some((c) => c.from === null) ? NONE : undefined;
-      if (wires.length > 1 || wires[0].lanes) return undefined;
-      return choices.find((c) => c.from === wires[0].from)?.label;
+      if (wires.length > 1 || wires[0].lanes) return NO_CHOICE;
+      return choices.find((c) => c.from === wires[0].from)?.label ?? NO_CHOICE;
     },
     write: (plan, v) => {
       if (v === NONE && requiresSource(model, to)) return refused("required");
@@ -153,9 +157,7 @@ function sourceSelect(model: DeviceModel, to: string, choices: readonly Choice[]
       if (choice.from === null) {
         if (wires.length === 0) return UNCHANGED;
         if (wires.length === 1) return { kind: "disconnect", from: wires[0].from, to };
-        return laned
-          ? { kind: "steps", steps: wires.map((c): SimEdit => ({ kind: "disconnect", from: c.from, to })) }
-          : refused("unreachable");
+        return { kind: "steps", steps: wires.map((c): SimEdit => ({ kind: "disconnect", from: c.from, to })) };
       }
       if (!laned && wires.length === 1 && wires[0].from === choice.from) return UNCHANGED;
       return connectEdit(model, choice.from, to);
@@ -213,13 +215,13 @@ function usbRoute(model: DeviceModel, plan: Plan, to: string, want: readonly str
 
 /** A USB output's patch: one source, or the two channels of a MONO IN pair under one label,
  *  each taken in one choice as the unit's own list takes it — by as many drops and deletes on
- *  the board as it needs. Halves the plan holds apart read as no choice. */
+ *  the board as it needs. Halves the plan holds apart read as a blank field (`NO_CHOICE`). */
 function usbPatch(model: DeviceModel, to: string, choices: readonly { label: string; froms: string[] }[]): SimBinding {
   return {
     values: choices.map((c) => c.label),
     read: (plan) => {
       const held = heldChoice(plan.connections, to);
-      return held === null ? undefined : choices.find((c) => sameSet(c.froms, held))?.label;
+      return held === null ? NO_CHOICE : (choices.find((c) => sameSet(c.froms, held))?.label ?? NO_CHOICE);
     },
     write: (plan, v) => {
       const choice = choices.find((c) => c.label === v);
