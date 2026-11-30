@@ -2738,6 +2738,29 @@ describe("applyDeviceState and the sends and bus controls", () => {
   });
 });
 
+// A frequency the unit holds between whole Hz — written there over the link — is read as it is held, at the
+// oscillator and at a PEQ band of a channel and of an output bus, so a write that leaves it unedited sends it back.
+describe("applyDeviceState and a frequency held between whole Hz", () => {
+  it.each([
+    ["the oscillator", "bus.osc", "OSC_FREQ"],
+    ["a channel's PEQ band", "ch1", "EQ_BAND_FREQ"],
+    ["an output bus's PEQ band", "bus.mix2", "EQ_BAND_FREQ"],
+  ] as const)("keeps %s at the 0.1 Hz the unit holds", async (_, node, name) => {
+    const plan = defaultPlan("URX44V");
+    const table = deviceTableFor(plan);
+    const at = planToCommands(model, plan).find((c) => c.node === node && c.name === name)!;
+    expect(at, "the premise: the plan sends that frequency").toBeDefined();
+    table.set(`${at.paramId}:${at.x}:${at.y}`, 10004);
+    mockVdGetFrom(table);
+    const target = emptyPlan("URX44V");
+    ensureFixedConnections(model, target);
+    const result = await applyDeviceState(model, target);
+    expect(result.errors).toEqual([]);
+    const sent = planToCommands(model, target).find((c) => c.paramId === at.paramId && c.x === at.x && c.y === at.y)!;
+    expect(sent.vdValue).toBe(10004);
+  });
+});
+
 // The outputs are read through the control package too, strictly: an output bus's EQ Type, EQ ON, PEQ
 // bands and 1-knob leave the bus unread on a raw the package reads as an invalid response, a delay
 // value STREAMING, and a MONITOR's MONO, CUE interrupt or PHONES level the whole MONITOR.

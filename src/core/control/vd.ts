@@ -343,13 +343,11 @@ export function eqFreqToVd(hz: number): number {
   return clamp(Math.round(hz * 10), EQ_FREQ_MIN_HZ * 10, EQ_FREQ_MAX_HZ * 10);
 }
 
-// Broker 0.1 Hz units → plan EQ band frequency (Hz). The round is a no-op for
-// real device values: the device's native EQ-frequency resolution is whole Hz
-// (raws in multiples of 10), fine grid points such as 112 / 1180 / 2360 Hz
-// included, so the round-trip is already a fixed point. Defensive clamping of the
-// broker's finer 0.1 Hz unit.
+// Broker 0.1 Hz units → plan frequency (Hz) of a PEQ band or the oscillator, at the 0.1 Hz the unit holds. A
+// frequency written between whole Hz over the link stays there on the unit, so a plan read off it keeps it and a
+// write that leaves it unedited sends it back as it was (`eqFreqToVd`). Clamped to the 20 Hz … 20 kHz window.
 export function vdToEqFreq(value: number): number {
-  return clamp(Math.round(value / 10), EQ_FREQ_MIN_HZ, EQ_FREQ_MAX_HZ);
+  return clamp(Math.round(value) / 10, EQ_FREQ_MIN_HZ, EQ_FREQ_MAX_HZ);
 }
 
 /** Plan EQ Q (0.50 … 16.00) → broker ×100. */
