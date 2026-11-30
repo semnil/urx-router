@@ -117,6 +117,30 @@ describe("the control package's transport", () => {
     );
   });
 
+  // The package orders a Recall Safe row's writes per connection (`Transport.connection`), and the page makes a
+  // transport per operation: every transport of one connection gives the same object, a new connection a new one.
+  it("gives every transport of one connection the same connection object", async () => {
+    let epoch = 3;
+    installShell({
+      vd_connect: () => ({ model: "URX44V", label: "URX44V", firmware: "", epoch: epoch++ }),
+      vd_params_subscribe: () => undefined,
+      vd_notifications: () => new Promise(() => {}),
+      vd_disconnect: () => undefined,
+    });
+    vi.resetModules();
+    const fresh = await import("./platform");
+    const { packageTransport: transportOf } = await import("./package-transport");
+    await fresh.vdConnect("URX44V");
+    const a = transportOf().connection;
+    const b = transportOf().connection;
+    expect(a).toBeDefined();
+    expect(b).toBe(a);
+    await fresh.vdConnect("URX44V");
+    const c = transportOf().connection;
+    expect(c).not.toBe(a);
+    expect(transportOf().connection).toBe(c);
+  });
+
   it("sends a write's value as I64Text, and a text write's as the string", async () => {
     const shell = installShell({ vd_package_request: () => ({ record: accepted }), vd_package_adopt: () => true });
     const context = new OperationContext(packageTransport(), "URX44V");

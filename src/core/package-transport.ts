@@ -165,8 +165,18 @@ export function packageTransport(): Transport {
   return new ShellTransport(connectedEpoch() ?? 0);
 }
 
+/** The connection the transports of `epoch` stand for (`Transport.connection`): one object per
+ *  connection, the same for every transport the page makes on it, so the package orders the writes
+ *  of one Recall Safe row across them. A new connection gets a new object. */
+let connectionNow: { readonly epoch: number; readonly connection: object } | undefined;
+function connectionOf(epoch: number): object {
+  if (connectionNow?.epoch !== epoch) connectionNow = { epoch, connection: {} };
+  return connectionNow.connection;
+}
+
 class ShellTransport implements Transport {
   readonly #epoch: number;
+  readonly connection: object;
   /** Tickets whose record the page made itself: they hold no slot in the shell. */
   readonly #local = new Set<RequestTicket>();
   /** The operations this transport made; no other is forwarded to the shell. */
@@ -174,6 +184,7 @@ class ShellTransport implements Transport {
 
   constructor(epoch: number) {
     this.#epoch = epoch;
+    this.connection = connectionOf(epoch);
   }
 
   createOperation(): TransportOperation {
