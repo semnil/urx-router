@@ -429,7 +429,7 @@ L に STEREO の R 側・R に L 側、L にチャンネル・R に MIX 1 の R 
   インスペクタのメニューとセルフテストの掃引も同じものを使う): 一覧に無い段は PRE FADER、SSMCS モードの
   PRE EQ は PRE COMP として送り、そうした段を持つ文書を読み込むとそこで開いて報告する。
   - **USB MAIN / SUB・MAIN / LINE・MONITOR・microSD Rec へのチャンネルダイレクトアウトはこの Rec Point で
-    タップする** (= フェーダー・Ducker より前段)。MONITOR・MAIN OUT・LINE OUT では測った: チャンネルのフェーダーを
+    タップする** (= フェーダー・Ducker より前段)。MONITOR・MAIN OUT・LINE OUT では URX44V と URX22 で測った: チャンネルのフェーダーを
     −∞ にし ON を切っても、出力はそのチャンネルを運び、レベルは Rec Point の段に従う (PRE GATE では閉じたゲートの
     前から出て、PRE COMP では無音)。フェーダー / Ducker を通した信号をこれらの出力へ送るには
     STEREO / MIX Bus を経由する必要がある (Bus は Ducker 後段)。プランナーはこれを注記で示す

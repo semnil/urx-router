@@ -455,7 +455,7 @@ one (a file, a `?plan=` link) is refused at load.
   self-test's sweep): a stage it does not offer goes out as PRE FADER, a PRE EQ in SSMCS mode
   as PRE COMP, and a loaded document holding one opens there, reported.
   - **A channel direct out to USB MAIN / SUB, MAIN / LINE, a MONITOR or microSD Rec is tapped at this
-    Rec Point** (i.e. before the fader and Ducker). At a MONITOR, MAIN OUT and LINE OUT this was measured:
+    Rec Point** (i.e. before the fader and Ducker). At a MONITOR, MAIN OUT and LINE OUT this was measured, on the URX44V and the URX22:
     with the channel's fader at −∞ and its ON off, the output still carries the channel, and the level
     follows the Rec Point's stage (ahead of a shut gate at PRE GATE, silent at PRE COMP). To send a
     fader/Ducker-processed signal to those outputs you must route via a STEREO / MIX bus (the bus is
