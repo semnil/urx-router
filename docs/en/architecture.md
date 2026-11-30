@@ -1458,11 +1458,14 @@ meter addresses are the package's:
   (`readRawFrom` in `readback.ts`). A raw the package reads as an invalid response fails the read: a generator
   value's leaves the oscillator unread; an assign switch's is reported and leaves the plan's wire, as a failed
   assign read always has. A follow decodes an announced ON or level with the package's codec and leaves one it
-  cannot decode to the oscillator's read (`applyDirect`).
+  cannot decode to the oscillator's read (`applyDirect`). The frequency is taken at the 0.1 Hz the unit holds it at,
+  as a PEQ band's is (`vdToEqFreq` in `vd.ts`): one written between whole Hz over the link stays there on the unit, and
+  a write that leaves it unedited sends it back as it was.
 - **Meters.** Every level tap and reduction meter the CONSOLE and the tuning screens subscribe to is a point the
   package's catalog names, by channel number, bus or point (`meters.ts`), so the router keeps each tap's node, key
   and label and takes its address from the package. The subscription stays the shell's (`vd_meters_subscribe`), and
-  the decode of a meter frame stays the router's (`decodeMeterDb`, `decodeGrDb`).
+  a meter frame's level and reduction readings are decoded with the package's codec (`decodeMeterDb` and
+  `decodeGrDb` call it).
 
 ## Localization (i18n)
 
