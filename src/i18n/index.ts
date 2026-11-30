@@ -99,6 +99,8 @@ export const SHELL_CODES: Record<string, keyof Messages["error"]["shell"]> = {
   "broker-bad-response": "brokerBadResponse",
   "broker-io": "brokerIo",
   "effect-mismatch": "effectMismatch",
+  "geq-type-mismatch": "geqTypeMismatch",
+  "geq-limit-refused": "geqLimitRefused",
   "notifications-lost": "notificationsLost",
   "file-not-found": "fileNotFound",
   "file-denied": "fileDenied",

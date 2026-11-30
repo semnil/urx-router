@@ -9,6 +9,7 @@
 
 import { OperationContext, operationFailureOf, writeSetting } from "@urx/device-control/operations";
 import {
+  isGeqSetting,
   valueOfRaw,
   valueOfText,
   type PackageSetting,
@@ -29,8 +30,9 @@ const writeHeldSetting = writeSetting as unknown as (
 /** Where a write goes, as the shell names an address in its failures. */
 const at = (paramId: number, x: number, y: number): string => `${paramId}:${x}:${y}`;
 
-/** A package write's failure, worded and marked as the shell words and marks `vdSet`'s (vd.rs `request_text`). */
-export function writeErrorOf(error: unknown, where: string): Error {
+/** A package write's failure, worded and marked as the shell words and marks `vdSet`'s (vd.rs `request_text`). `id`
+ *  is the setting the write was for, where its refusal is worded by the setting (a Flex12GEQ write's). */
+export function writeErrorOf(error: unknown, where: string, id?: PackageSettingId): Error {
   const failure = operationFailureOf(error);
   if (!failure) return error instanceof Error ? error : new Error(String(error));
   const progress = (failure.progress ?? {}) as { outcome?: unknown; responseCode?: unknown };
@@ -59,9 +61,10 @@ export function writeErrorOf(error: unknown, where: string): Error {
       break;
     case "precondition_failed":
       // The package's own check before an effect parameter's write: the unit's selector names
-      // another effect, or another holder of the engine holds another layout. Nothing was sent.
+      // another effect, or another holder of the engine holds another layout. Before a Flex12GEQ
+      // write: the unit's bus is not on Flex12GEQ. Nothing was sent.
       if (failure.phase === "preparation") {
-        text = `effect-mismatch: ${where}`;
+        text = id !== undefined && isGeqSetting(id) ? `geq-type-mismatch: ${where}` : `effect-mismatch: ${where}`;
         break;
       }
       // A write the shell held for the unit's Console Lock: the page has handed the announcement
@@ -71,7 +74,9 @@ export function writeErrorOf(error: unknown, where: string): Error {
         : `broker-io: ${where} refused locally`;
       break;
     case "invalid_input":
-      text = `broker-bad-response: ${where} could not be framed`;
+      // A band gain outside the GEQ Limit the unit holds on that side, which the package reads before the write.
+      text =
+        id === "bus.geq.gain" ? `geq-limit-refused: ${where}` : `broker-bad-response: ${where} could not be framed`;
       break;
     case "connection_lost":
       // The record does not say what ended the link — the unit going offline or Device Center
@@ -92,7 +97,7 @@ async function writePackage(setting: PackageSetting, raw: number, where: string)
   try {
     await writeHeldSetting(context, setting.id, setting.target, valueOfRaw(setting, raw));
   } catch (error) {
-    throw writeErrorOf(error, where);
+    throw writeErrorOf(error, where, setting.id);
   } finally {
     context.finish();
   }

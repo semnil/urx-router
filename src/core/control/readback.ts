@@ -217,23 +217,23 @@ function processingSource(source: ParamSource, model: DeviceModel, nodeId: strin
 /**
  * `source` for the outputs of the bus node `nodeId`, read through the control package (K35 "Outputs
  * and monitoring") as `processingSource` reads a channel's processing: an output bus's EQ Type, EQ
- * ON, PEQ bands and 1-knob, the STREAMING delay, and a MONITOR's MONO, CUE interrupt and PHONES
- * level (`outputSettingAt`). Every other address, the Flex12GEQ bank's among them, is the source's own.
+ * ON, PEQ bands and 1-knob, its Flex12GEQ bank, the STREAMING delay, and a MONITOR's MONO, CUE
+ * interrupt and PHONES level (`outputSettingAt`). Every other address is the source's own.
  */
 function outputSource(source: ParamSource, model: DeviceModel, nodeId: string): ParamSource {
-  return throughPackage(source, (paramId, y) => outputSettingAt(model, nodeId, paramId, y));
+  return throughPackage(source, (paramId, y, x) => outputSettingAt(model, nodeId, paramId, y, x));
 }
 
 /** `source`, with each address `settingAt` names a setting for read as that setting
  *  (`readSettingFrom`) and handed on as the raw the package sends for its value. */
 function throughPackage(
   source: ParamSource,
-  settingAt: (paramId: number, y: number) => PackageSetting | undefined,
+  settingAt: (paramId: number, y: number, x: number) => PackageSetting | undefined,
 ): ParamSource {
   return {
     ...source,
     get: async (paramId, x, y) => {
-      const setting = settingAt(paramId, y);
+      const setting = settingAt(paramId, y, x);
       if (!setting) return source.get(paramId, x, y);
       return encodeSetting(setting, await readSettingFrom(source, setting, paramId, x, y));
     },

@@ -268,7 +268,8 @@ import {
   CUE_MODE_ADDR,
   CueEchoes,
   CueSet,
-  cueModeOf,
+  cueFlagOfNotify,
+  cueModeOfNotify,
   cueModeRaw,
   readCueMode,
   readCues,
@@ -900,7 +901,7 @@ function rereadCues(): void {
       if (!liveSessionUp) return;
       const set = cues;
       const since = set.version;
-      const mode = await readCueMode();
+      const mode = await readCueMode(model);
       const got = await readCues(model);
       // The set a session's end or a model change replaced starts again at version 0, so the
       // set itself is compared as well as its version. A read taken between two writes answers
@@ -922,7 +923,7 @@ function writeCue(node: string, on: boolean): void {
       // A session that ended while this waited has nothing to write to.
       if (!liveSessionUp) return;
       cueEchoes.note(addr.param, addr.y, value);
-      await writeCueFlag(addr, on);
+      await writeCueFlag(model, addr, on);
     })
     .catch((err: unknown) => {
       const guess = unverifiedGuessAt(model, addr.param, addr.y);
@@ -975,7 +976,7 @@ function setCueMode(mode: CueMode): void {
       // A session that ended while this waited has nothing to write to.
       if (!liveSessionUp) return;
       cueModeEchoes.note(cueModeRaw(mode));
-      await writeCueMode(mode);
+      await writeCueMode({ id: modelId }, mode);
     })
     .catch((err: unknown) => sessionWriteFailed(err))
     .finally(() => {
@@ -2789,8 +2790,12 @@ const follow =
           // A [CUE] flag: the unit answering a write of this app's, a mirror it sets beside a
           // flag, or a press on its panel. Only the last changes anything.
           // [CUE Mode]: the unit answering a switch of this app's, or a switch on its panel.
+          // A value the control package does not read is taken from nothing: the flags and the mode are read
+          // back, strictly, and a refusal there ends the session as any failed read does.
           if (at(CUE_MODE_ADDR)) {
-            if (!cueModeEchoes.take(p.value)) takeCueMode(cueModeOf(p.value));
+            const mode = cueModeOfNotify({ id: modelId }, p.value);
+            if (mode === null) rereadCues();
+            else if (!cueModeEchoes.take(p.value)) takeCueMode(mode);
             return true;
           }
           // [Console Lock], locked or unlocked on the unit's panel. The app never writes it, so
@@ -2802,8 +2807,10 @@ const follow =
           }
           const cue = cueAt(getModel(modelId), p.paramId, p.x, p.y);
           if (cue) {
-            if (!cue.mirror && !cueEchoes.take(cue.addr.param, cue.addr.y, p.value))
-              setCue(cue.addr.node, p.value !== 0, "device");
+            if (cue.mirror) return true;
+            const on = cueFlagOfNotify({ id: modelId }, cue.addr, p.value);
+            if (on === null) rereadCues();
+            else if (!cueEchoes.take(cue.addr.param, cue.addr.y, p.value)) setCue(cue.addr.node, on, "device");
             return true;
           }
           if (!at(FOLLOW_USB_ADDR)) return false;
@@ -2950,7 +2957,8 @@ async function reconcileAllNow(edits?: PlanWriteWatch): Promise<void> {
     "device-follow readback",
     async (into, signal) => {
       const result = await applyDeviceStateScoped(into, signal, pending);
-      if (!result.errors.length) cueGot = { mode: await readCueMode(), nodes: await readCues(getModel(modelId)) };
+      if (!result.errors.length)
+        cueGot = { mode: await readCueMode(getModel(modelId)), nodes: await readCues(getModel(modelId)) };
       return result;
     },
     edits,
@@ -6497,7 +6505,7 @@ if (!DEMO) {
               }
               // On the device's model: a read that carries a switch reads for the plan it
               // switches to.
-              cueModeRead = await readCueMode();
+              cueModeRead = await readCueMode(getModel(switchTo ? switchTo.modelId : modelId));
               cueRead = await readCues(getModel(switchTo ? switchTo.modelId : modelId));
               // A locked unit is followed like any other, and the session sends it nothing.
               lockRead = await readConsoleLock();
@@ -7211,9 +7219,11 @@ if (!DEMO) {
                             ? t().status.selfTestRefusedProcessing
                             : report.refusal === "effectUnwritable"
                               ? t().status.selfTestRefusedEffect
-                              : report.refusal === "consoleLock"
-                                ? t().status.selfTestRefusedLock
-                                : t().status.selfTestRefused
+                              : report.refusal === "geqUnwritable"
+                                ? t().status.selfTestRefusedGeq
+                                : report.refusal === "consoleLock"
+                                  ? t().status.selfTestRefusedLock
+                                  : t().status.selfTestRefused
                   : !report.restored
                     ? t().status.selfTestRestoreFail
                     : report.unverified.length

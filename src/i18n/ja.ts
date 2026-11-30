@@ -836,6 +836,8 @@ export const ja: Messages = {
       "セルフテストを開始しませんでした — 本体のチャンネルの処理系の設定に、アプリが書き込む刻みから外れた値があるため、復元できません。先に本体でその刻みに合わせてください。デバイスには何も書き込んでいません。",
     selfTestRefusedEffect:
       "セルフテストを開始しませんでした — 本体の Insert FX か FX の値 (Compander の設定か、Ping Pong のディレイタイム) に、アプリが書き込む刻みから外れた値があるため、復元できません。先に本体でその刻みに合わせてください。デバイスには何も書き込んでいません。",
+    selfTestRefusedGeq:
+      "セルフテストを開始しませんでした — 本体の Flex12GEQ のバンドのゲインに、アプリが書き込む 0.5 dB の刻みから外れた値か、その側の GEQ の Limit の外の値があるため、復元できません。先に本体で Limit の中の刻みに合わせてください。デバイスには何も書き込んでいません。",
     selfTestModelMismatch: (device: string, model: string): string =>
       `セルフテストを開始しませんでした — 接続中のデバイスは ${device} で、${model} ではありません。デバイスには触れていません。`,
     selfTestCancelled: "セルフテストを中止しました — デバイスは無音状態です。元に戻すには再度取得してください",
@@ -1181,6 +1183,10 @@ export const ja: Messages = {
       brokerIo: (detail: string): string => `Device Center との通信に失敗しました (${detail})`,
       effectMismatch: (detail: string): string =>
         `本体のそのインサート、またはエンジンを共有する別のインサートに別のエフェクトが入っているため、値を送りませんでした (${detail})`,
+      geqTypeMismatch: (detail: string): string =>
+        `本体のそのバスが Flex12GEQ になっていないため、GEQ の値を送りませんでした (${detail})`,
+      geqLimitRefused: (detail: string): string =>
+        `本体がその側に持つ GEQ の Limit の外のゲインなので、送りませんでした (${detail})`,
       notificationsLost:
         "デバイスが知らせた変更を取得できなかったため、この接続ではこれ以上何も送りません。もう一度始めてください。",
       fileNotFound: "そのパスにファイルがありません",

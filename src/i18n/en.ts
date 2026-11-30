@@ -1089,6 +1089,9 @@ export const en = {
     selfTestRefusedEffect: tr(
       "Self-test did not start — an Insert FX or FX value on the unit (a Compander setting, or a Ping Pong delay time) is between the steps the app writes it on, so the run could not restore it. Set it to one of those steps on the unit first. The device was not touched.",
     ),
+    selfTestRefusedGeq: tr(
+      "Self-test did not start — a Flex12GEQ band gain on the unit is between the 0.5 dB steps the app writes, or outside the GEQ Limit of its side, so the run could not restore it. Set it to one of those steps inside the Limit on the unit first. The device was not touched.",
+    ),
     selfTestModelMismatch: (device: string, model: string): string =>
       `Self-test did not start — the connected device is ${device}, not ${model}. The device was not touched.`,
     selfTestCancelled: tr("Self-test canceled — device left silent; fetch again to restore your state"),
@@ -1526,6 +1529,10 @@ export const en = {
       brokerIo: (detail: string): string => `the connection to Device Center failed (${detail})`,
       effectMismatch: (detail: string): string =>
         `the unit holds another effect on that insert, or on another insert sharing its engine, so the value was not sent (${detail})`,
+      geqTypeMismatch: (detail: string): string =>
+        `the unit's bus is not on Flex12GEQ, so the GEQ value was not sent (${detail})`,
+      geqLimitRefused: (detail: string): string =>
+        `the gain lies outside the GEQ Limit the unit holds on that side, so it was not sent (${detail})`,
       notificationsLost: tr(
         "the changes the device announced could not be fetched, so the app sends nothing more on this connection. Start it again.",
       ),

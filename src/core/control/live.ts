@@ -30,7 +30,7 @@ import type { SharedOwners, NameWrite, VdCommand, WriteScope } from "./translate
 import type { HeldNameValue } from "./device-read";
 import { nameTick } from "./name-clock";
 import { normalizeNodeName } from "../plan";
-import { ClipSafeHold, confirmedAddrs, EffectHold, reachedAndFailed, sendConverging } from "./client";
+import { ClipSafeHold, confirmedAddrs, PrerequisiteHold, reachedAndFailed, sendConverging } from "./client";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
 import { consoleLockAbort, stoppedByConsoleLock } from "./console-lock";
@@ -314,9 +314,9 @@ export class LiveSync {
   // The A.Gain writes a Clip Safe OFF waits behind, for the session: an OFF in one flush waits
   // for an A.Gain another flush sent (`ClipSafeHold`). Replaced by end().
   private clipSafeHold = new ClipSafeHold();
-  // An effect parameter's write waits for the selector, FX type or Room Size another flush sent to be announced
-  // (`EffectHold`). Replaced by end().
-  private effectHold = new EffectHold();
+  // An effect parameter's write waits for the selector, FX type or Room Size another flush sent to be announced, and a
+  // Flex12GEQ write for its bus's EQ Type, Limit or Link (`PrerequisiteHold`). Replaced by end().
+  private effectHold = new PrerequisiteHold();
   // A switch ON the exclusion held back is still waiting in the plan, and the A.Gain it
   // lowered with it (`carrierOf`). Whatever can move the view it was held against — an
   // announcement, a capture — schedules a flush to ask again, since no edit will. A read that
@@ -555,7 +555,7 @@ export class LiveSync {
    *  itself is device truth (no read spanned an await). */
   begin(deviceView?: Plan, read?: NamesRead): void {
     this.clipSafeHold = new ClipSafeHold();
-    this.effectHold = new EffectHold();
+    this.effectHold = new PrerequisiteHold();
     this.directJournal.clear();
     this.nameJournal.clear();
     this.nameEdits.clear();
@@ -841,7 +841,7 @@ export class LiveSync {
     this.holds = 0;
     this.heldAsk = false;
     this.clipSafeHold = new ClipSafeHold();
-    this.effectHold = new EffectHold();
+    this.effectHold = new PrerequisiteHold();
     this.sessionGen++;
     this.sessionAbort.abort();
     this.announced.clear();
@@ -1435,7 +1435,8 @@ export class LiveSync {
         // A Clip Safe OFF behind an A.Gain write this session sent to the same jack waits for
         // the unit to announce that A.Gain.
         await this.clipSafeHold.before(c, value, signal);
-        // An effect parameter waits for the selector, FX type or Room Size its package write reads first.
+        // An effect parameter waits for the selector, FX type or Room Size its package write reads first, and a
+        // Flex12GEQ write for its bus's EQ Type, Limit or Link.
         await this.effectHold.before(c, signal);
         if (this.sessionGen !== gen) return;
         // Asked again after the waits above: a lock that arrived during one stops this command

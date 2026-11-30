@@ -48,8 +48,10 @@ import {
 import { isFixedConnection, monoPairOf, requiresSource, sendTapWritable } from "../routing";
 import { jackGainRange } from "../input-lock";
 import {
+  GEQ_BANDS,
   SOURCE_GAIN,
   type BusBandTarget,
+  type BusSideBandTarget,
   type BusTarget,
   type ChannelBandTarget,
   type OutputTarget,
@@ -68,6 +70,7 @@ import {
   type ProcessingSettingId,
   type BusBandSettingId,
   type BusSettingId,
+  type GeqSettingId,
   type SendSettingId,
 } from "./package-setting";
 import {
@@ -648,10 +651,13 @@ export function outputSettingAt(
   nodeId: string,
   paramId: number,
   y: number,
+  x = 0,
 ): PackageSetting | undefined {
   const bus = BUS_TOKEN[nodeId];
   if (!bus) return undefined;
   const of = (id: BusSettingId): PackageSetting => ({ model: model.id, id, target: { bus } });
+  const geq = geqSettingAt(model, nodeId, paramId, x, y);
+  if (geq) return geq;
   const monitorY = MONITOR_Y[nodeId];
   if (monitorY !== undefined) {
     if (y !== monitorY) return undefined;
@@ -680,10 +686,40 @@ export function outputSettingAt(
   return undefined;
 }
 
+/**
+ * The control package's Flex12GEQ setting at an address of the bus node `nodeId`, or undefined where it holds none:
+ * the Link at the bus's first instance, and at each side's instance the [GEQ] button, the Limit and a band's gain —
+ * STEREO's band on x, a MIX's on its own parameter.
+ */
+function geqSettingAt(
+  model: Pick<DeviceModel, "id">,
+  nodeId: string,
+  paramId: number,
+  x: number,
+  y: number,
+): PackageSetting | undefined {
+  const bus = BUS_TOKEN[nodeId];
+  const geq = busGeq(nodeId);
+  if (!bus || !geq) return undefined;
+  if (paramId === geq.link.param)
+    return y === geq.sides[0] && x === 0 ? { model: model.id, id: "bus.geq.link", target: { bus } } : undefined;
+  const s = geq.sides.indexOf(y);
+  if (s < 0) return undefined;
+  const side = s === 0 ? "left" : "right";
+  const of = (id: GeqSettingId): PackageSetting => ({ model: model.id, id, target: { bus, side } });
+  if (paramId === geq.on.param) return x === 0 ? of("bus.geq.on") : undefined;
+  if (paramId === geq.limit.param) return x === 0 ? of("bus.geq.limit") : undefined;
+  const band =
+    nodeId === "bus.stereo" ? (paramId === geq.band(0).param ? x : -1) : x === 0 ? paramId - geq.band(0).param : -1;
+  if (band < 0 || band >= GEQ_BANDS.length) return undefined;
+  const target: BusSideBandTarget = { bus, side, band: GEQ_BANDS[band]! };
+  return { model: model.id, id: "bus.geq.gain", target };
+}
+
 /** `cmd`, an output command of the bus node `nodeId`, written through the control package
  *  (`outputSettingAt`); throws for an address the package holds no output setting at. */
 function viaOutput(cmd: VdCommand, model: DeviceModel, nodeId: string): VdCommand {
-  const setting = outputSettingAt(model, nodeId, cmd.paramId, cmd.y);
+  const setting = outputSettingAt(model, nodeId, cmd.paramId, cmd.y, cmd.x);
   if (!setting) throw new Error(`${cmd.name} ${cmd.paramId}:${cmd.y} is no output setting of ${nodeId}`);
   return viaPackageRaw(cmd, setting);
 }
@@ -2165,7 +2201,7 @@ function pushFxEffectCommands(
   const driven = includeDeviceDriven ? new Set<string>() : new Set(fxRowOwners(type, fx.params).keys());
   // The slot another parameter's value is read in goes first — REV-X's Room Size, whose stops Reverb Time is
   // written in: the control package reads it from the unit before it plans Reverb Time, and the
-  // sender waits for its announcement before that write (`EffectHold`).
+  // sender waits for its announcement before that write (`PrerequisiteHold`).
   const descs = fxParams(type).filter((desc) => !driven.has(desc.key));
   const effect = fxEffectOf(fxBusOf(fxIndex), type);
   const contextSlots = new Set(
@@ -3394,7 +3430,7 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   // the package checks, before each engine value, that the holder's selector names the
   // effect and that no other holder of the engine has another layout, so a selector moving an effect
   // from one holder to another has to be on the unit before the first value — the sender waits for
-  // each selector's announcement (`EffectHold`). The ON/OFF (bypass) switch lands after the values:
+  // each selector's announcement (`PrerequisiteHold`). The ON/OFF (bypass) switch lands after the values:
   // the device auto-engages it on every (re)selection, so the plan's intent must land last to stick.
   // With No Effect selected the device ignores the switch, so it is not written. A MIX writes its
   // first instance only, and a linked MONO IN pair its primary only: the unit moves the other with it
@@ -3496,11 +3532,14 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   // Sent only while the bus is on Flex12GEQ — that is the state a write of them is known to land
   // in — so a bus on 4band PEQ keeps the unit's own, and a switch sends the plan's after the type.
   // Left out above 48 kHz, where the unit offers no Flex12GEQ.
+  // Through the control package, which reads the unit's EQ Type before each of them and its side's Limit before a
+  // gain: the sender holds each behind the announcement of a Type, Limit or Link it sent first (`PrerequisiteHold`).
   for (const node of model.nodes) {
     if (node.kind !== "bus") continue;
     const geq = busGeq(node.id);
     const np = plan.nodeParams[node.id];
     if (!geq || !np?.geq || np.eqType !== EQ_TYPE_GEQ || geqUnavailable(plan.sampleRate)) continue;
+    const first = out.length;
     const linkRule = menuRule(GEQ_LINK_OPTIONS, geqLinkFactory(node.id));
     if (np.geq.link !== undefined)
       out.push(rawCommand(geq.link.name, geq.link.param, "enum", geq.sides[0], admitLeaf(linkRule, np.geq.link)));
@@ -3520,6 +3559,7 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
         out.push(rawCommand(at.name, at.param, "centiDb", inst, admitLeaf(gainRule, gain)));
       }
     });
+    wrapOutput(out, first, model, node.id);
     own(node.id);
   }
 
@@ -4076,6 +4116,21 @@ export function cueAddrs(model: DeviceModel): readonly CueAddr[] {
   cueAddrCache.set(model, list);
   return list;
 }
+
+/** The control package's setting of a strip's [CUE] flag: a mixer channel's by its number, an FX channel's or an
+ *  output bus's by the bus, at the representative the address names (a MIX's and STREAMING's mirrors are the unit's). */
+export function cueSetting(model: Pick<DeviceModel, "id">, addr: CueAddr): PackageSetting {
+  const bus = BUS_TOKEN[addr.node];
+  if (bus) return { model: model.id, id: "bus.cue", target: { bus } };
+  return { model: model.id, id: "channel.cue", target: { channel: mixerChannelOf(addr.node) } };
+}
+
+/** The control package's setting of the unit's [CUE Mode], which is device-wide. */
+export const cueModeSetting = (model: Pick<DeviceModel, "id">): PackageSetting => ({
+  model: model.id,
+  id: "cue.mode",
+  target: {},
+});
 
 export function cueAddrOf(model: DeviceModel, node: string): CueAddr | undefined {
   return cueAddrs(model).find((a) => a.node === node);

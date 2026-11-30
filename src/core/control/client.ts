@@ -18,7 +18,8 @@ import {
   type HeldNameValue,
 } from "./device-read";
 import { deviceWrite, deviceWriteName } from "./device-write";
-import { encodeSetting } from "./package-setting";
+import { encodeSetting, isGeqSetting } from "./package-setting";
+import { OUTPUT_EQ_RULES } from "@urx/device-control/catalog";
 import { fxContextSlot, isEffectParameterSetting } from "./effect-setting";
 import { FX_EFFECT_ARRAY_PARAM, FX_EFFECT_TYPE_PARAM } from "./fx-effect";
 import { PARAMS } from "./params";
@@ -385,9 +386,37 @@ export class ClipSafeHold {
   }
 }
 
-/** The settings whose write an effect parameter's package write reads first: the Insert-FX selectors, the FX type,
- *  and an FX array value (REV-X's Room Size, whose stops Reverb Time is read in). */
-const EFFECT_HEADS = new Set(["channel.insert-fx.type", "bus.insert-fx.type", "bus.fx.type", "bus.fx.parameter"]);
+/** The settings whose write another setting's package write reads first: the Insert-FX selectors, the FX type and an
+ *  FX array value (REV-X's Room Size, whose stops Reverb Time is read in), which an effect parameter's write reads; an
+ *  output bus's EQ Type, which each of its Flex12GEQ writes reads; and a side's GEQ Limit and the bus's GEQ Link, which
+ *  a band gain's write reads (the Link copies one side's Limit to the other). */
+const HEADS = new Set([
+  "channel.insert-fx.type",
+  "bus.insert-fx.type",
+  "bus.fx.type",
+  "bus.fx.parameter",
+  "bus.eq.type",
+  "bus.geq.limit",
+  "bus.geq.link",
+]);
+
+/** Where the package reads each output bus's EQ Type and a side's GEQ Limit for a Flex12GEQ write, and where the Link
+ *  is. */
+const GEQ_READS = OUTPUT_EQ_RULES["bus.geq.gain"].address;
+const GEQ_LINK = OUTPUT_EQ_RULES["bus.geq.link"].address;
+
+/** Whether the control package's write of Flex12GEQ setting `c` reads address `paramId`/`y` before it plans the
+ *  value: its bus's EQ Type for each of them, and for a band gain its side's Limit and its bus's Link. */
+function geqReadsFirst(c: VdCommand, paramId: number, y: number): boolean {
+  const s = c.setting!;
+  const bus = (s.target as { bus: keyof typeof GEQ_READS }).bus;
+  const at = GEQ_READS[bus];
+  if (!at) return false;
+  if (paramId === at.eqType.paramId && y === at.eqType.y) return true;
+  if (s.id !== "bus.geq.gain") return false;
+  const link = GEQ_LINK[bus];
+  return (paramId === at.limit && y === c.y) || (link !== undefined && paramId === link.paramId && y === link.y);
+}
 
 /** Whether the control package's write of effect parameter `c` reads address `paramId`/`y` before it plans the
  *  value: every holder's selector of its domain for an Insert-FX parameter (the holder's own must name the effect,
@@ -395,6 +424,7 @@ const EFFECT_HEADS = new Set(["channel.insert-fx.type", "bus.insert-fx.type", "b
  *  REV-X Reverb Time is read in. */
 function readsFirst(c: VdCommand, paramId: number, y: number): boolean {
   const s = c.setting!;
+  if (isGeqSetting(s.id)) return geqReadsFirst(c, paramId, y);
   if (s.id === "channel.insert-fx.parameter") return paramId === PARAMS.INSERT_FX.id;
   if (s.id === "bus.insert-fx.parameter")
     return paramId === PARAMS.OUTPUT_INSERT_FX_STEREO.id || paramId === PARAMS.OUTPUT_INSERT_FX_MIX.id;
@@ -409,20 +439,21 @@ function readsFirst(c: VdCommand, paramId: number, y: number): boolean {
 }
 
 /**
- * The effect hold: `before` waits, ahead of an effect parameter's write, until the unit has announced each value
- * that write's package check reads first and this hold saw sent — a selector, the FX type, REV-X's Room Size — for
- * at most `timeoutMs` counted from that value's send; `sending` records each such write by its value and the settle
- * mark taken immediately before it goes out. A read straight after a write answers the value it replaced until the
- * write's announcement (settle.ts), the selectors, the FX type and Room Size among them, so without the wait the
- * package would find the replaced effect and refuse the write.
+ * The prerequisite hold: `before` waits, ahead of an effect parameter's or a Flex12GEQ setting's write, until the unit
+ * has announced each value that write's package check reads first and this hold saw sent — a selector, the FX type,
+ * REV-X's Room Size; an output bus's EQ Type, a side's GEQ Limit, the bus's GEQ Link — for at most `timeoutMs` counted
+ * from that value's send; `sending` records each such write by its value and the settle mark taken immediately before
+ * it goes out. A read straight after a write answers the value it replaced until the write's announcement (settle.ts),
+ * every one of these among them, so without the wait the package would find the replaced effect, EQ Type or Limit and
+ * refuse the write.
  * A sender that writes in one batch holds one per batch; Live sync holds one for the session.
  */
-export class EffectHold {
+export class PrerequisiteHold {
   private readonly sent = new Map<number, { paramId: number; y: number; mark: number; value: number; at: number }>();
   constructor(private readonly timeoutMs: number = SETTLE_TIMEOUT_MS) {}
 
   async before(c: VdCommand, signal?: AbortSignal): Promise<void> {
-    if (!c.setting || !isEffectParameterSetting(c.setting.id)) return;
+    if (!c.setting || !(isEffectParameterSetting(c.setting.id) || isGeqSetting(c.setting.id))) return;
     for (const [key, head] of this.sent) {
       if (!readsFirst(c, head.paramId, head.y)) continue;
       const left = this.timeoutMs - (Date.now() - head.at);
@@ -433,7 +464,7 @@ export class EffectHold {
   }
 
   sending(c: VdCommand, mark: number, value: number = c.vdValue): void {
-    if (c.setting && EFFECT_HEADS.has(c.setting.id))
+    if (c.setting && HEADS.has(c.setting.id))
       this.sent.set(cmdAddr(c), { paramId: c.paramId, y: c.y, mark, value, at: Date.now() });
   }
 }
@@ -470,7 +501,7 @@ export async function sendCommands(
 ): Promise<SendOutcome[]> {
   const outcomes: SendOutcome[] = [];
   const hold = new ClipSafeHold(settleMs);
-  const effects = new EffectHold(settleMs);
+  const effects = new PrerequisiteHold(settleMs);
   for (const command of commands) {
     signal?.throwIfAborted();
     await hold.before(command, command.vdValue, signal);

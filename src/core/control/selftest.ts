@@ -58,6 +58,7 @@ import { stoppedByNotificationsLost, vdConnect, vdDisconnect, vdGet, vdGetStr } 
 import { deviceRead, deviceReadHeldName, type HeldNameValue } from "./device-read";
 import { deviceWrite } from "./device-write";
 import { encodeSetting, isProcessingSetting, valueOfRaw, writesBackAsIs, type PackageSetting } from "./package-setting";
+import { GEQ_BANDS } from "@urx/device-control/catalog";
 import { isEffectParameterSetting } from "./effect-setting";
 import {
   BUS_TYPE_OPTIONS,
@@ -287,6 +288,7 @@ export interface SelfTestReport {
     | "inputGainUnwritable"
     | "processingUnwritable"
     | "effectUnwritable"
+    | "geqUnwritable"
     | "consoleLock";
   /** True when the unit went into Console Lock while the run was going: it stopped at the next
    *  command, as a cancel stops it (`aborted` is true with it). */
@@ -1140,6 +1142,18 @@ export async function runSelfTest(
       report.refusal = "effectUnwritable";
       return report;
     }
+    // A Flex12GEQ band gain the unit holds off the 0.5 dB steps, or outside the Limit it holds on that side: the
+    // control package writes a gain on those steps and inside the unit's Limit only, so the restore could not put it
+    // back either.
+    const geqOff = geqRestoredOtherwise(restoreCommands, original);
+    if (geqOff.length) {
+      report.errors.push(
+        `refusing to sweep: the unit holds ${geqOff.join(", ")} off the steps or outside the Limit the control package writes a Flex12GEQ gain in, so the restore could not put it back`,
+      );
+      report.phase = "refused";
+      report.refusal = "geqUnwritable";
+      return report;
+    }
     pending = { model: model.id, original, captured, unrestorable, writeBack, preSweep, heldNames: startNames.held };
 
     // 2. Sweep: each pass writes a silent perturbed plan (converging, so params
@@ -1680,6 +1694,22 @@ function leftRounded(
     if (!writesBackAsIs(c.setting, raw)) out.set(addr, line({ ...c, setting: c.setting }, addr, raw));
   }
   return [...out.values()];
+}
+
+/** The Flex12GEQ band gains the restore would write as a value other than the one the captured plan holds — a gain
+ *  off the 0.5 dB steps, or outside its side's Limit — each named with what the unit holds. */
+function geqRestoredOtherwise(restore: readonly VdCommand[], original: Plan): string[] {
+  const out: string[] = [];
+  for (const c of restore) {
+    if (c.setting?.id !== "bus.geq.gain" || !c.node) continue;
+    const target = c.setting.target as { side: "left" | "right"; band: (typeof GEQ_BANDS)[number] };
+    const held =
+      original.nodeParams[c.node]?.geq?.sides?.[target.side === "left" ? 0 : 1]?.bands?.[GEQ_BANDS.indexOf(target.band)]
+        ?.gain;
+    if (held !== undefined && held !== valueOfRaw(c.setting, c.vdValue))
+      out.push(`${c.name} ${formatAddrKey(cmdAddr(c))} (${held} dB)`);
+  }
+  return out;
 }
 
 /** An input gain, A.Gain or D.Gain, which the control package writes in whole dB. */
