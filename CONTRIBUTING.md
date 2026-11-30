@@ -148,7 +148,8 @@ CI diffs the generated files, so an out-of-date bundle fails the build.
   none of the three has no tag to write: take it and drop the line, or answer "none".
   A tagged item is settled before the pull request is opened as well, and the measured fact
   or the spec it came to goes under the item as a `Result` entry (or, where the pull request
-  is opened with the item still open, a `Left open` entry saying what stays open).
+  is opened with the item still open because the maintainer explicitly asked for that, a `Left open`
+  entry saying what stays open).
   `pnpm check:pr-assumptions` refuses an untagged item and a tagged one with neither entry,
   and it reads what is written there whether or not the box beside it is ticked.
 - A merge waits for `ci-required`, `docs-required`, `format`, `race-required` and `auto-merge`, and

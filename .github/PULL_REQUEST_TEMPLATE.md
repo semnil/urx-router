@@ -23,8 +23,8 @@
      machine this one is not — or answer "none". An observation needing none of the three
      is one to take before opening this, so it has no tag to write. A tagged item is settled
      before this is opened too: write the measured fact or the spec it came to as a "Result"
-     entry under the item, or — where this is opened with the item still open — a "Left open"
-     entry saying what stays open. Who decided and when stays out of the body. check:pr-assumptions
+     entry under the item, or — only where you were explicitly told to open this with the item
+     still open — a "Left open" entry saying what stays open. Who decided and when stays out of the body. check:pr-assumptions
      reads what is written here whether or not the box beside it is ticked. -->
 
 - [ ] Verified on hardware — model and System firmware:

@@ -41,7 +41,8 @@ const LABEL = /^- \[[ xX]\]\s*Assumptions this PR rests on/;
 const EMPTY = /^(none|none\.|無し|なし)$/i;
 
 /** The sub-entry that says how a tagged item was settled, read from its start. */
-const SETTLED = /^(result|left open)\b/i;
+// The older label is matched whole ahead of the newer, so none of its words is read as an answer.
+const SETTLED = /^(result|left open by the operator|left open)\b/i;
 
 /**
  * The assumption items a body lists, or null when the field is absent altogether. An item
@@ -219,7 +220,8 @@ function main() {
     console.error(
       `\n${open.length} tagged assumption(s) carry no "Result" or "Left open" entry.\n` +
         "Settle each before opening the pull request and write the fact or the spec it came to under it,\n" +
-        "or, where it is opened with the item still open, write what stays open under a Left open entry.",
+        "or, only where you were explicitly told to open it with the item still open, write what stays open\n" +
+        "under a Left open entry.",
     );
   process.exitCode = 1;
 }
