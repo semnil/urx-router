@@ -1496,7 +1496,8 @@ the unit are only read. The router's own waits, echoes, gates and stops stay aro
   LCD selection only for a stereo channel — the package would write the first two at any time.
 - **The sample rate and Follow USB.** The package's rate write reads Follow USB first, and the microSD recorder on a
   model with one, and refuses while Follow USB is on or the recorder holds a file, with nothing sent
-  (`follow-usb-on`, `recorder-busy`; a value there it does not read names the address it was read at). The rate
+  (`follow-usb-on`, `recorder-busy`; a value there it does not read names the address it was read at, and so does a
+  read there that fails, with the code the unit refused it with). The rate
   settle has asked both before anything is sent ("Sample rate and Follow USB"); the package's read is the last word.
   A read straight after this app's own Follow USB write answers the value it replaced until the unit announces it,
   so a rate written after the router turned Follow USB off — the settle's release arm, an import that turns it off
@@ -1506,8 +1507,8 @@ the unit are only read. The router's own waits, echoes, gates and stops stay aro
   recorder that is playing or recording, which the unit does not need, so it stays the router's own write
   (`setFollowUsb`) until the router adopts a release whose write does not read the recorder.
 - **A settings file's rate under Follow USB on.** During Live sync, an import made while the unit's Follow USB is
-  on — the file's own, or turned on by the import — writes no rate: the unit takes its clock from the computer, and
-  the package refuses a rate written then. The rest of the file is imported, and the status line says the rate was
+  on — the file's own, turned on by the import, or turned on at the unit while the import's confirms were up —
+  writes no rate: the unit takes its clock from the computer, and the package refuses a rate written then. The rest of the file is imported, and the status line says the rate was
   not written (`status.settingsRateFollowUsb`).
 - **Read.** Each is read with the package's `readSetting`, and a value it reads as an invalid response fails the
   read it is part of: Device setup's read does not open the screen, the readback's rate is a failed read
@@ -1518,7 +1519,8 @@ the unit are only read. The router's own waits, echoes, gates and stops stay aro
   screen no longer opens on it. A knob is three reads, one per string; a failure of any fails the knob's, and so
   the screen's; the strings come back as the unit holds them, and the screen trims the unit's right padding.
 - **An announced value.** During Live sync a value the unit announces at any of these addresses is read with the
-  package's codec, and one it reads as an invalid response stops the session with that address and value
+  package's codec, and one it reads as an invalid response — a string among them, whatever number the shell hands
+  on beside it — stops the session with that address and value
   (`refusedAnnouncement` in `device-settings.ts`, `error.announcedRefused`): the session cannot say what the unit
   holds there.
 - **Console Lock outside a session.** A write outside a session — Write to device, Device setup's Apply, the Follow
