@@ -667,6 +667,34 @@ describe("outputMono", () => {
     expect(outputMono(plan, "out.main")).toEqual({ via: "monitor", monitorId: "bus.mon1", on: true });
   });
 
+  // Halves held apart: the row reads the source of the L half, whichever order the document
+  // lists the wires in, so the same halves always read the same.
+  it("reads the MONITOR of the L half, whatever order the wires are in", () => {
+    const lanes = (from: string, l: Record<string, string>) => ({
+      from: ref(from, "out"),
+      to: ref("out.main", "in"),
+      kind: "patch" as const,
+      lanes: l,
+    });
+    for (const [other, otherOn] of [
+      ["bus.mix1", false],
+      ["bus.mon2", false],
+    ] as const) {
+      const wires = [lanes("bus.mon1", { L: "L" }), lanes(other, { R: "R" })];
+      for (const order of [wires, [...wires].reverse()]) {
+        const plan = emptyPlan("URX44V");
+        plan.nodeParams["bus.mon1"] = { mono: true };
+        plan.nodeParams["bus.mon2"] = { mono: otherOn };
+        plan.connections.push(...order);
+        expect(outputMono(plan, "out.main"), other).toEqual({ via: "monitor", monitorId: "bus.mon1", on: true });
+      }
+    }
+    // Nothing on the L half: nothing there to switch.
+    const r = emptyPlan("URX44V");
+    r.connections.push(lanes("bus.mon1", { R: "R" }));
+    expect(outputMono(r, "out.main")).toEqual({ via: "none" });
+  });
+
   // The value reaches the device as `np.mono ? 1 : 0` (translate.ts) and the load funnel
   // lets a finite numeric leaf through unchecked, so a plan authored elsewhere can carry
   // `mono: 1`. That unit IS summing to mono; a strict `=== true` here would report OFF

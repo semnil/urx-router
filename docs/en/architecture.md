@@ -1289,7 +1289,8 @@ receiver as none of their choices, since each choice is one source on both halve
 the unit's own screen showed one — rather than the screen's factory source; a MONO IN pair at MAIN / LINE, which
 the analog list does not offer, reads the same. A choice made there is drawn in place of the lanes, and None
 removes every wire into the receiver. The inspector shows a lane's wire as any other wire; an analog output's MONO row
-reads the MONITOR of the first wire into the output.
+reads the MONITOR of the wire feeding the output's L half, whatever order the document lists the wires in, and
+nothing to switch where no wire feeds L.
 
 ### The input stage: on the jack and the source
 
