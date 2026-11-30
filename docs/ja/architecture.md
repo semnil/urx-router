@@ -109,7 +109,7 @@ flowchart TD
   一方、理由を行に名指しするコンソールは理由ごとに分岐と専用メッセージが要る。
   「ロックされている」だけを知ればよい面は無料で追従し、「なぜか」を言う面はそうならない。多数のメニューを一度に描く呼び出し元は
   ノードごとに払う代わりに `insertFxCensus` の一括集計を 1 回渡す)。そして Ducker バイパスの検出
-  (`channelDuckerOn` = PRE send の注記、`duckerBypassWarnings` = USB ダイレクトアウトの pre-fader タップ警告。
+  (`channelDuckerOn` = PRE send の注記、`duckerBypassWarnings` = ダイレクトアウトの pre-fader タップ警告。
   microSD Rec は意図的に除外。`duckerBypassCandidates` はその警告自身の判定式から on 状態を外したもので、
   インスペクタの再描画フットプリントがタップの判定を写しではなくカードと同じ式に問えるよう export して
   ある)、およびアナログ出力の MONO が何を示すか (`outputMono` / `canPatchFromMonitor`。
@@ -304,7 +304,7 @@ flowchart TD
       その上) ので、ノード全体の代入が数百 ms から数十秒の窓の内側でなされたジェスチャを上書きすることはない。
       **単一入力レシーバのソースは、線 1 本ずつではなくレシーバ単位で裁定する** (`sourceChoiceHoldKeys`。
       device-follow の読み・Fetch・ライブ同期開始のいずれも `readIntoPlan` の `hold` へ渡す)。この種の
-      レシーバが取る選択は 1 つ — 線 1 本、または USB 出力なら MONO IN ペアの 2 チャンネル
+      レシーバが取る選択は 1 つ — 線 1 本、または出力パッチなら MONO IN ペアの 2 チャンネル
       (`isSingleInput` と `monoPairsInto`) — だが、マージの他の部分は線 1 本ずつ裁定する。置き換えの
       ドロップは、退けた線の削除と自分の線の追加を名指す。線単位では削除だけが操作者のものとして patch から
       外れ、同じレシーバへ向かう読み出し自身のソースを止めるものが残らない: 両方が並んで立ち、emit は
@@ -902,8 +902,8 @@ flowchart TD
 - `legalTargets(model, plan, fromRef)` — ある出力ポートから結線可能な入力ポート集合を返す。
 - `legalSources(model, plan, toRef)` — 逆方向。ある入力ポートへ結線可能な出力ポート集合を返す。入力側からのドラッグ結線に使う。
 - `possibleTargets(model, fromRef)` / `possibleSources(model, toRef)` — plan を考慮せず規則のみで接続先/元を返す `legalTargets`/`legalSources` の superset。占有済みの single-input ポートも含むため、「規則はあるが既に埋まっている」結線先を示せる。
-- `canConnect(model, plan, fromRef, toRef)` — 規則の有無と受け口多重度 (`source`/`patch`/`key`/`record` は1本、`send`/`sendSwitch` は複数) を判定。single-input ポートの占有は既存結線の種別を問わず数えるため、壊れた/異種 kind を持つ手編集ファイルでも単一入力の不変条件をすり抜けられない。**唯一の例外は USB 出力**で、MONO IN ペアの片チャンネルを受けているときは相方の結線を 2 本目として受け、それ以外の 2 本目と 3 本目は `singleInput` ではなく `monoPairOnly` で拒否する (アナログ出力・チャンネル入力・Ducker キー・SD Rec トラックは `singleInput` のまま)。盤面はどちらの理由で拒否されるドロップも置き換えとして受け取り (下記)、読み込み時の検査 (`validatePlan`) はどちらを持つドキュメントも引き続き拒否する。結線が `lanes` を持つ受け口は本数ではなくレーンで検査する — レーンを持つ 2 本は 2 つの半分に入る 2 つのソースである — `validatePlan` は持てないレーンを `laneShape` で拒否し、その受け口へのドロップは、レーンが来ているソースのものも含めて置き換えである (「出力の L と R を別々に持つ」)。`wireShapeBroken(model, before, after)` は、変更が `before` に無かった過剰な受け口 — `requiredSources` の受け口なら空 — を残すとき、その受け口を返す。アンドゥ / リドゥはこれで拒否する。`monoPairsInto(model, toRef)` は受け口が受けるペアを返し (両チャンネルがその受け口への `patch` 規則を持つ `channelPairs` の組すべて。これを持つのは USB 出力だけ)、`monoPairOf(model, toRef, fromRefs)` は結線の組が成すペアを並び順に関わらず primary を先にして返す (成さなければ null)。`validatePlan` は読み込んだプランを同じ組で検査する。デバイスへの変換と読み戻しも `monoPairOf` でペアを読む: ペアについて何を書き何を読むかは [device-model.md](device-model.md) §6。
-- `partnerChannel(model, nodeId)` — MONO IN ペアのもう一方のチャンネルを返す。`source` 結線時に同一ソースを相方へミラーし、削除時も連動させる (UI: `graph.ts`)。USB 出力のペアはこのミラーを**通らない**: 2 本は互いに独立した `patch` 結線で、削除も 1 本ずつであり、両方を出力へ入れる操作はリストの下で述べるリンク済みペアの描画である。Ducker のキーソースは `source` ではなく `key` 種別なのでこのミラーリングを通らない (モノペア非所属という偶然ではなく型で保証)。
+- `canConnect(model, plan, fromRef, toRef)` — 規則の有無と受け口多重度 (`source`/`patch`/`key`/`record` は1本、`send`/`sendSwitch` は複数) を判定。single-input ポートの占有は既存結線の種別を問わず数えるため、壊れた/異種 kind を持つ手編集ファイルでも単一入力の不変条件をすり抜けられない。**唯一の例外は出力パッチ (USB・MAIN・LINE OUT)** で、MONO IN ペアの片チャンネルを受けているときは相方の結線を 2 本目として受け、それ以外の 2 本目と 3 本目は `singleInput` ではなく `monoPairOnly` で拒否する (MONITOR と STREAMING のソース・チャンネル入力・Ducker キー・SD Rec トラックは `singleInput` のまま)。盤面はどちらの理由で拒否されるドロップも置き換えとして受け取り (下記)、読み込み時の検査 (`validatePlan`) はどちらを持つドキュメントも引き続き拒否する。結線が `lanes` を持つ受け口は本数ではなくレーンで検査する — レーンを持つ 2 本は 2 つの半分に入る 2 つのソースである — `validatePlan` は持てないレーンを `laneShape` で拒否し、その受け口へのドロップは、レーンが来ているソースのものも含めて置き換えである (「出力の L と R を別々に持つ」)。`wireShapeBroken(model, before, after)` は、変更が `before` に無かった過剰な受け口 — `requiredSources` の受け口なら空 — を残すとき、その受け口を返す。アンドゥ / リドゥはこれで拒否する。`monoPairsInto(model, toRef)` は受け口が受けるペアを返し (両チャンネルがその受け口への `patch` 規則を持つ `channelPairs` の組すべて。これを持つのは出力パッチ (USB・MAIN・LINE OUT) だけ)、`monoPairOf(model, toRef, fromRefs)` は結線の組が成すペアを並び順に関わらず primary を先にして返す (成さなければ null)。`validatePlan` は読み込んだプランを同じ組で検査する。デバイスへの変換と読み戻しも `monoPairOf` でペアを読む: ペアについて何を書き何を読むかは [device-model.md](device-model.md) §6。
+- `partnerChannel(model, nodeId)` — MONO IN ペアのもう一方のチャンネルを返す。`source` 結線時に同一ソースを相方へミラーし、削除時も連動させる (UI: `graph.ts`)。出力のペアはこのミラーを**通らない**: 2 本は互いに独立した `patch` 結線で、削除も 1 本ずつであり、両方を出力へ入れる操作はリストの下で述べるリンク済みペアの描画である。Ducker のキーソースは `source` ではなく `key` 種別なのでこのミラーリングを通らない (モノペア非所属という偶然ではなく型で保証)。
 - `isStereoLinkedPair(model, plan, id)` / `mirrorLinkedPair(model, plan, id)` — MONO IN ペアの Signal Type が STEREO のとき、片 ch の編集を相方へミラーする (位相反転を除くノードパラメーター + 各 Send の LEVEL/PRE-POST/ON。位相反転は各メンバー自身の値で、入力段は各メンバーが読むジャック・ソースにあり、ミラーは届かない — 下の「入力段: ジャックとソースに置く」。Signal Type/PAN-BAL フラグは primary のみ保持)。どれを共有するかは `pairSharesNodeKey` が 1 箇所で答え、ミラー本体・MIDI のミラー identity・各ファネルの書き込み証跡がそれを読む。コピーが相方に残したキーを証跡が申告することはない。**判定は PAN/BAL モードではなく Signal Type** で、これは実機の挙動に合わせたものである ([device-model.md](device-model.md))。モードが決めるのはその上の 1 パラメーター、pan だけ: `isBalLinkedPair` が pan を判定し、BAL ではペア共有のバランス 1 値、PAN では各 ch 自身の値となる。BALANCE 表示が問うているのも同じ問いである。各編集 funnel から呼ぶ: グラフ/インスペクタは `main.ts` の `onUpdateParams`/`onUpdateNodeParams`、CONSOLE は `console.ts` の `commit`。GRAPH/CONSOLE で同一関数を共有し挙動を一致させる。
 - **チャンネル調整画面はこのペアを 1 チャンネルとしてメーターする**。判定は PAN/BAL ではなく Signal Type だけで、全レベルレーンが両メンバーのアドレスを持ち、リダクションレーンは 1 本のまま。規則と根拠、および唯一届かない画面 (DUCKER の KEY レーン) は [channel-tuning.md](channel-tuning.md)「Signal Type = STEREO の MONO IN ペア」。
 - **ペアの insert FX を解除するのは Signal Type の遷移だけである**。実機では、この遷移は**どちらの向きでも**、どちらのメンバーが保持していたかに関わらず**両メンバー**のセレクタと ON を解除する。エンジン配列の値は残る (再シードはセレクタ書込のみ)。一方でリンク**中**はセレクタが双方向にミラーし、両メンバーが 1 つのエンジン instance を指す — つまりリンク済みペアは insert エフェクトを 1 つ共同保持する (各 1 つではない)。このミラーは **PAN/BAL に依存しない**: 両モードで成り立ち、PAN⇄BAL の切替だけではエフェクトは消えない。したがって insert FX はノードのミラーとは別に自前のミラー (`mirrorLinkedInsertFx`) を 1 パス持つ: 2 つは `stereoLink` という同じ判定を共有し同じ値を書くが、別パスであることが、編集が何に触れたかに関わらずペアの 3 キーをその編集自身の書き込みとして申告する役を担う。`applyPairTransition` は遷移時に両メンバーの `insertFx` を No Effect に、`insertFxOn` をオフにし、`insertFxParams` を消し (セレクタが無いと書込はそこへ何も送らない)、ミラーはリンク中であれば常にこれらを運び、1 枠のセンサス (`insertFxCensus`) はリンク済みペアを 1 保持者として数える — 規則の写しを 2 つ持たず、実機がすることに追従する ([アプリがモデル化するもの・実機に任せるもの](#アプリがモデル化するもの実機に任せるもの))。この遷移は**書いたキーを全て**編集ファネルの write witness に申告する。どれも値が動くとは限らないためである: エフェクトを持たないメンバーへの 3 つの削除は何も変えず、BAL ペアのリンク解除は既にセンターにある pan をセンターへ書く。実行中のデバイス読み出しはまさにその理由で値ではなく著作で調停しており、何も申告しない操作は両方を巻き戻される — 実機が落としたばかりのエフェクトが選び直され、センターにしたばかりの pan が読み出し時点の値へ戻る。**リンク済みペアが取れるのは Compander だけである**。ギターアンプと Pitch Fix はモノチャンネル専用のエフェクトで (ユーザーガイドのエフェクトリストに基づく `INSERT_FX_OPTIONS` の `monoOnly`)、`insertFxMenu` はリンク中、両メンバーでこの 5 つを `"link"` としてロックする。3 種類のロックのうち 2 番目で、判定順も 2 番目 — レートの後である: 全上限を超えたレートではリンク済みペアも全エントリでレートを報告しなければならず、さもないと `insertFxAllRateLocked` がそのペアに答えられなくなり、レート警告と強制 OFF のバイパスも一緒に失われる。他の 2 つと同じく UI 限定だが、ここではそれが取り決めではなく実機の振る舞いである: 実機はリンク済みペアへの mono-only セレクタを**受理**し、両メンバーへミラーしてエンジンを束縛する — ペアのミラー自体がそれで確定した。実機自身のパネルからは選べない。URX22 の 48 kHz では、CH 1・CH 2 の一覧に Clean・Crunch・Lead・Drive・Pitch Fix が薄い表示で残り、Compander-H・Compander-S は通常表示になる。PAN と BAL で同じ表示である。この状態に持ち込めるのはソフトウェアだけであり、そうした値を持つプラン (ファイル・`?plan=` リンク・旧版が書いた実機の読み出し) は送出経路で黙って書き換えず従来どおり送る。実機の DSP がそれをどう扱うかは分かっていない。
@@ -4286,9 +4286,9 @@ Bus と違い色ピッカーを持たない。
 ## Rec Point タップジャック
 
 チャンネルは信号が出て行く場所を 2 つ持つため、ソース側のジャックも 2 つ持つ。右端の出力はミキサー段
-(Bus send・Ducker キー) へ、上辺の **Rec Point タップ** はダイレクトアウト (USB MAIN / SUB) と microSD Rec
-トラックへつながる。後者はブロックダイアグラム上 **フェーダーと Ducker より前段** で取られる (`device-model.md`
-を参照)。配線の判定は `core/routing.ts` の `directOutTarget` で、キャンバス はその経路が実際に出て行くジャック
+(Bus send・Ducker キー) へ、上辺の **Rec Point タップ** はダイレクトアウト (USB MAIN / SUB と、制御リンク経由の
+MAIN / LINE・MONITOR) と microSD Rec トラックへつながる。後者はブロックダイアグラム上 **フェーダーと Ducker より前段**
+で取られる (`device-model.md` を参照。MONITOR での測定もそこにある)。配線の判定は `core/routing.ts` の `directOutTarget` で、キャンバス はその経路が実際に出て行くジャック
 から描くだけである。
 
 タップが付くのは、そのノードに実際にこの種の経路がある場合である。ノードの kind ではなくルールから判定する
@@ -4300,7 +4300,7 @@ Ducker を目に見えて迂回するため、インスペクタが文章で述�
 抜け方が完全に隠れてしまう。
 
 2 つのジャックは 1 つのポートに生えた 2 つの取っ手ではなく、**独立した起点**である。タップからのドラッグは
-USB と microSD Rec のみを、右端出力からのドラッグはそれ以外のみを提示し、USB の入力側から逆向きにドラッグ
+ダイレクトアウトと microSD Rec のみを、右端出力からのドラッグはそれ以外のみを提示し、USB の入力側から逆向きにドラッグ
 した場合は各チャンネルの出力ではなくタップがハイライトされる。誤ったジャックからの確定は、使うべきジャックを
 示すメッセージとともに拒否される — ただしその経路が存在する場合に限る。どちらのジャックでも繋がらない宛先は、
 経路が無いことをそのまま伝える。Ducker キーは実機上は同じ Rec Point 段で取られるが右端出力のままとし、
@@ -4369,9 +4369,9 @@ STREAMING からのパッチは持たない。
 ホバーでも出す。2 つの経路が一致しているかは見た目に兆候が出ないので、`e2e/directout.spec.ts` が
 パネル側のヒントを読んで線の `<title>` と突き合わせる形 (リテラル比較ではなく) で pin している。
 
-行を MAIN / LINE に限るのは、配線変更でロックを外せる唯一の出力だからである。USB 出力は MONITOR を
-ソースに選べない (`device-model.md` §6) ため、そこに常設の注記を置くと外しようのないロックの表示に
-なる。
+行を MAIN / LINE に限るのは、実機の出力の一覧が MONITOR を出す出力だからである。USB 出力と録音トラックも
+制御リンク経由で MONITOR を受ける (`device-model.md` §6・§8) が、行は持たない: `canPatchFromMonitor` は
+MAIN / LINE OUT を名指してから規則に問う。
 
 **警告カードは意図的に作っていない**。ここが、その他の点では対応関係にある Ducker バイパスとの
 分岐点になる。あちらは plan 内の矛盾 (`duckerOn` が ON かつライブ出力への pre-fader タップ) で

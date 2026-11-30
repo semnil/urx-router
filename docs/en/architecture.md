@@ -113,7 +113,7 @@ carries a one-line map of the same directories and points here.
   for each. A surface that only has to know THAT an entry is locked
   follows for free; one that says WHY does not. A caller rendering many menus at
   once passes in one `insertFxCensus` sweep instead of paying it per node). And Ducker bypass detection
-  (`channelDuckerOn` = PRE-send notes, `duckerBypassWarnings` = pre-fader tap warnings for USB direct outs;
+  (`channelDuckerOn` = PRE-send notes, `duckerBypassWarnings` = pre-fader tap warnings for direct outs;
   microSD Rec intentionally excluded; `duckerBypassCandidates` is that warning's own predicate without the
   on-state, exported so the inspector's repaint footprint asks the tap question the card asks rather than a
   second copy of it), and what an analog output's MONO reads as (`outputMono` /
@@ -332,7 +332,7 @@ carries a one-line map of the same directories and points here.
       seconds wide. **A single-input receiver's source is arbitrated per RECEIVER rather than per wire**
       (`sourceChoiceHoldKeys`, handed to `readIntoPlan`'s `hold` by the follow read, the Fetch and the
       Live-sync start alike): such a receiver takes one choice — one wire, or the two channels of a MONO IN
-      pair on a USB output (`isSingleInput` with `monoPairsInto`) — while the rest of the merge arbitrates
+      pair on an output patch (`isSingleInput` with `monoPairsInto`) — while the rest of the merge arbitrates
       one wire at a time, and a replacing drop names the removal of the wire it took the place of and the
       addition of its own. Per wire, the removal is the operator's and leaves the patch with them, and the
       read's own source into the same receiver has nothing left to stop it landing beside theirs: both then
@@ -994,10 +994,11 @@ The constraint core (`core/routing.ts`):
 - `canConnect(model, plan, fromRef, toRef)` — checks rule existence and receiver multiplicity
   (`source` / `patch` / `key` / `record` accept one wire; `send` / `sendSwitch` accept many). A
   single-input port's occupancy counts any existing wire into it regardless of kind, so a hand-edited
-  file carrying a malformed / mismatched kind cannot slip a second input past the guard. **A USB output
-  is the one exception**: holding one channel of a MONO IN pair, it takes the partner's wire as its
-  second, and it refuses any other second wire — and any third — with `monoPairOnly` rather than
-  `singleInput`, which the analog outputs, channel inputs, ducker keys and SD Rec tracks keep. The board
+  file carrying a malformed / mismatched kind cannot slip a second input past the guard. **An output
+  patch (USB, MAIN or LINE OUT) is the one exception**: holding one channel of a MONO IN pair, it takes
+  the partner's wire as its second, and it refuses any other second wire — and any third — with
+  `monoPairOnly` rather than `singleInput`, which the MONITOR and STREAMING sources, channel inputs,
+  ducker keys and SD Rec tracks keep. The board
   takes a drop either reason refuses as a replacement (below); the load-time check (`validatePlan`)
   still refuses a document carrying either. A receiver whose wires carry `lanes` is held to its lanes instead
   of to the count — two laned wires are two sources on two halves — and `validatePlan` refuses lanes it cannot
@@ -1006,14 +1007,14 @@ The constraint core (`core/routing.ts`):
   a change leaves overfilled — or, for one in `requiredSources`, empty — that `before` did not, which is
   what an undo / redo is refused on.
   `monoPairsInto(model, toRef)` names the pairs a receiver takes — every `channelPairs` entry both of
-  whose channels have a `patch` rule into it, which only a USB output has — and
+  whose channels have a `patch` rule into it, which only an output patch (USB, MAIN or LINE OUT) has — and
   `monoPairOf(model, toRef, fromRefs)` names the pair a set of wires makes, primary first whatever order
   they are in, or null. `validatePlan` holds a loaded plan to the same sets. The device translation and
   the readback read the pair through `monoPairOf` as well: what is written and read for it is in
   [device-model.md](device-model.md) §6.
 - `partnerChannel(model, nodeId)` — returns the other channel of the MONO IN pair. A `source` wire is
   mirrored onto the partner (and removed together with it) so a channel pair always shares one input
-  source (UI: `graph.ts`). A USB output's pair is **not** mirrored this way: its two wires are
+  source (UI: `graph.ts`). An output's pair is **not** mirrored this way: its two wires are
   independent `patch` wires, each deleted on its own, and the gesture that puts both on the output is
   the linked-pair draw described below the list.
   A ducker key source is the `key` kind, not `source`, so it never enters this mirroring — guaranteed by the
@@ -4964,8 +4965,9 @@ buses — they carry no color picker.
 
 A channel carries two source jacks, because it has two places a signal leaves it. The right-edge
 output feeds the mixer stage — the bus sends and a ducker key — while the **Rec Point tap** on the top
-edge feeds the direct outs (USB MAIN / SUB) and the microSD Rec tracks, which the block diagram takes
-**ahead of the fader and the Ducker** (see `device-model.md`). Classifying a wire is `directOutTarget`
+edge feeds the direct outs (USB MAIN / SUB, and over the link MAIN / LINE and the MONITORs) and the
+microSD Rec tracks, which the block diagram takes **ahead of the fader and the Ducker** (see
+`device-model.md`, which records the MONITOR measurement). Classifying a wire is `directOutTarget`
 in `core/routing.ts`; the canvas simply draws from whichever jack the route actually leaves.
 
 A node gets a tap when the model actually gives it such a route — read from the rules, not from its
@@ -4978,7 +4980,7 @@ geometry. A single cubic bent upward would dive back through the
 channel's own faceplate whenever the destination sits below, hiding the exit entirely.
 
 The two jacks are **separate origins**, not two handles on one port: a drag from the tap offers only
-USB and microSD Rec, a drag from the output offers everything else, and dragging back from a USB input
+the direct outs and microSD Rec, a drag from the output offers everything else, and dragging back from a USB input
 highlights each channel's tap rather than its output. Committing a route from the wrong jack is
 refused with a message naming the one to use — but only when that route exists at all, so a target
 neither jack can reach still reports plainly that there is no such route. A ducker key stays on the
@@ -5050,9 +5052,9 @@ on hover as when selected, as the taps do. Nothing on screen tells whether the t
 `e2e/directout.spec.ts` pins it by reading the panel's hint and comparing the wire's `<title>` against it
 rather than against a literal.
 
-The row is scoped to MAIN / LINE because they are the only outputs whose lock a routing change can
-remove: a USB output cannot take a MONITOR source at all (`device-model.md` §6), so a standing note
-there would be a lock nothing can unlock.
+The row is scoped to MAIN / LINE because they are the outputs whose own source list on the unit offers a
+MONITOR. A USB output and a record track take a MONITOR over the link too (`device-model.md` §6, §8), and
+carry no row: `canPatchFromMonitor` names MAIN / LINE OUT and then asks the rules.
 
 **There is deliberately no warning card**, which is where this parts company with the Ducker bypass it
 otherwise mirrors. That one fires on a contradiction inside the plan (`duckerOn` true *and* a pre-fader

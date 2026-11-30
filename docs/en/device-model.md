@@ -84,9 +84,9 @@ flowchart LR
   OSC -->|ON/OFF| STEREO & MIX1 & MIX2 & FX1 & FX2
   STEREO & MIX1 & MIX2 --> STREAM & MON
   STEREO & MIX1 & MIX2 --> MAIN & LINE & USBOUT & SDREC
-  STREAM --> MAIN & LINE & USBOUT
-  MON --> MAIN & LINE
-  MONO & ST -->|direct out| USBOUT & SDREC
+  STREAM --> MON
+  STREAM & MON --> MAIN & LINE & USBOUT & SDREC
+  MONO & ST -->|direct out| MAIN & LINE & USBOUT & SDREC & MON
   MONO & ST & STEREO & MIX1 & MIX2 -->|key| DUCK
 ```
 
@@ -100,8 +100,9 @@ Connection kinds (`kind`):
 
 - `source` — the receiver accepts **only one wire** (a selector). Channel input-source selection and
   bus source selection.
-- `patch` — the receiver accepts **only one wire** (output patch / Signal Assign), **except a USB
-  output**, which also takes the two channels of a MONO IN pair as two wires (see §6).
+- `patch` — the receiver accepts **only one wire** (output patch / Signal Assign), **except that an
+  output** (MAIN / LINE and the USB outputs) also takes the two channels of a MONO IN pair as two wires
+  (see §5, §6).
 - `key` — the receiver accepts **only one wire** (ducker sidechain-trigger select). A selector like
   `source`, but it never carries the mono-pair source mirroring, so it is its own kind (see §10).
 - `record` — the receiver accepts **only one wire** (a microSD Rec track pair's source select, see §8).
@@ -110,8 +111,8 @@ Connection kinds (`kind`):
 - `sendSwitch` — the receiver accepts **many** but the send is **ON/OFF only** (no per-wire level/pan). Used for the MIX→STEREO "TO ST" send.
 
 > A `source` / `patch` / `key` / `record` receiver rejects a second selector wire (only one source can
-> feed it). The one exception is a USB output holding one channel of a MONO IN pair: it takes that
-> channel's partner as its second wire, and no other second wire and no third (§6). STREAMING's
+> feed it). The one exception is an output (MAIN / LINE or a USB output) holding one channel of a MONO IN
+> pair: it takes that channel's partner as its second wire, and no other second wire and no third (§5, §6). STREAMING's
 > source is held to exactly one wire rather than at most one — its list on the unit has no None (§4).
 > The `key` wire shares the blue selector color with `source` on the canvas.
 
@@ -267,7 +268,8 @@ dotted line** so the live routing stands out, and a toolbar **"Hide off sends"**
 ### 4. Streaming / monitor source (`source`, one receiver)
 
 - STREAMING input source ← STEREO OUT / MIX 1 OUT / MIX 2 OUT (with DELAY)
-- MONITOR 1–2 source ← STEREO OUT / MIX 1 OUT / MIX 2 OUT (MONO)
+- MONITOR 1–2 source ← STEREO OUT / MIX 1 OUT / MIX 2 OUT (MONO) on the unit's own list; also STREAMING,
+  the other MONITOR and every channel, written over the control link (below)
 
 **STREAMING always has exactly one source.** The unit's own source sheet for STREAMING offers STEREO,
 MIX 1 and MIX 2 and no None, while MONITOR's offers None as well. The app keeps STREAMING the same
@@ -289,8 +291,10 @@ the unit keeps its state until a source is drawn onto STREAMING.
 
 **Each of these sources is stored as two halves, L and R.** The unit holds whatever pair of halves a write
 over the control link gives it — STEREO's R side on L and its L side on R, MIX 1's L side on both, one half
-cleared — though its own source sheet offers only one source in order. A read takes both halves and holds any
-such shape as wires carrying lanes ([architecture.md](architecture.md), "An output's halves held apart"), and
+cleared — though its own source sheet offers only one source in order. A MONITOR also takes and holds, written
+over the link, a source its own sheet does not offer: a channel, STREAMING, or the other MONITOR (never its own
+output, which would route it back into itself), on either half; the app's rules take these as MONITOR sources. A
+read takes both halves and holds any such shape as wires carrying lanes ([architecture.md](architecture.md), "An output's halves held apart"), and
 the write sends each half back from its own lane. At STREAMING a half naming a source the list does not offer
 (a channel's slot) is not taken, as a whole source is not.
 
@@ -308,8 +312,13 @@ Source selection for the analog outputs (MAIN / LINE).
 
 | Output | Selectable sources | URX22 | URX44/44V |
 | --- | --- | --- | --- |
-| MAIN OUT | STEREO / MIX1 / MIX2 / STREAM / MONITOR1 / MONITOR2 | ✓ | ✓ |
+| MAIN OUT | STEREO / MIX1 / MIX2 / STREAM / MONITOR1 / MONITOR2 (the unit's own list); CH 1–N OUT / a MONO IN pair (over the link) | ✓ | ✓ |
 | LINE OUT | same as above | — | ✓ |
+
+The unit's own list offers the buses alone, and the unit takes and holds every channel as well when it is written
+over the control link, on either half. The app's rules take a channel at MAIN / LINE as they take it at a USB
+output: one wire, or the two channels of a MONO IN pair as two wires, written L = the primary's slot, R = the
+partner's (§6).
 
 The patch is stored as two halves, L and R, and the unit holds whatever pair of halves a write over the
 control link gives it: STEREO's R side on L and its L side on R, a channel on L and MIX 1's R side on R, one
@@ -324,8 +333,11 @@ half back from its own lane ([architecture.md](architecture.md), "An output's ha
 
 | Output | Selectable sources |
 | --- | --- |
-| USB MAIN OUT A / B / C | STEREO OUT / STREAM OUT / MIX1 OUT / MIX2 OUT / CH 1–N OUT / a MONO IN pair |
+| USB MAIN OUT A / B / C | STEREO OUT / STREAM OUT / MIX1 OUT / MIX2 OUT / CH 1–N OUT / a MONO IN pair (the unit's own list); MONITOR 1 / MONITOR 2 (over the link) |
 | USB SUB OUT | same as above |
+
+The unit takes and holds a MONITOR as well when it is written over the control link, on either half; the app's
+rules take it.
 
 The unit's own list offers each MONO IN pair beside the single channels. The pairs are the model's mono
 channel pairs: **CH 1/2 and CH 3/4 on the URX44 / URX44V, CH 1/2 alone on the URX22**, whose CH 3/4 is a
@@ -374,7 +386,8 @@ one (a file, a `?plan=` link) is refused at load.
 - microSD Rec records up to **16 tracks** as **8 stereo track pairs** (1/2, 3/4, … 15/16). Each pair
   selects **one** record source — a **channel pair** (CH 1/2 … CH 11/12), **STEREO**, or a **MIX**
   bus (block diagram: "SD Rec Signal Assign"; RECORDER menu = Track Count + per-pair Source select +
-  a read-only level meter).
+  a read-only level meter). Written over the control link, every track also takes and holds STREAMING and
+  MONITOR 1 / 2, which the unit's own list does not offer; the app's rules take them.
 - It is a **single source select** (`record`), not a summing send: there is **no per-source level /
   pan / PRE-POST**. The recorded tap is the channel's **Rec Point**.
 - The SD Rec node (`out.sdrec`) is a header; the 8 track-pair slots (`out.sdrec.t1` … `t8`) hang
@@ -441,12 +454,16 @@ one (a file, a `?plan=` link) is refused at load.
   (`recPointOptionsFor` in `core/control/params.ts`, shared by the Inspector's menu and the
   self-test's sweep): a stage it does not offer goes out as PRE FADER, a PRE EQ in SSMCS mode
   as PRE COMP, and a loaded document holding one opens there, reported.
-  - **A channel direct out to USB MAIN / SUB or microSD Rec is tapped at this Rec Point** (i.e.
-    before the fader and Ducker). To send a fader/Ducker-processed signal to those outputs you must
-    route via a STEREO / MIX bus (the bus is post-Ducker). The planner surfaces this
-    (`directOutTarget` in `core/routing.ts`): a channel → USB/SD direct-out wire is annotated as a
-    Rec Point tap, and **a channel whose Ducker is on and is wired to a USB direct out raises a
-    warning at the top of the inspector** (`duckerBypassWarnings`). microSD Rec is excluded from the
+  - **A channel direct out to USB MAIN / SUB, MAIN / LINE, a MONITOR or microSD Rec is tapped at this
+    Rec Point** (i.e. before the fader and Ducker). At a MONITOR this was measured: with the channel's fader
+    at −∞ and its ON off, the MONITOR still carries the channel at the level its input reads, and the level
+    follows the Rec Point's stage (ahead of a shut gate at PRE GATE, silent at PRE COMP). MAIN / LINE take
+    the same channel value as the USB outputs and the MONITORs and have no meter of their own. To send a
+    fader/Ducker-processed signal to those outputs you must route via a STEREO / MIX bus (the bus is
+    post-Ducker). The planner surfaces this (`directOutTarget` in `core/routing.ts`): a channel's
+    direct-out wire is annotated as a Rec Point tap, and **a channel whose Ducker is on and is wired to a
+    direct out other than microSD Rec raises a warning at the top of the inspector**
+    (`duckerBypassWarnings`). microSD Rec is excluded from the
     warning — dry recording is a valid workflow — and gets a neutral note pointing at Rec Point.
     On the canvas these routes leave a dedicated **Rec Point tap jack on the channel's top edge**
     rather than its right-edge output, so the bypass is visible in the diagram itself; see the

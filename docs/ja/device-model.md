@@ -82,9 +82,9 @@ flowchart LR
   OSC -->|ON/OFF| STEREO & MIX1 & MIX2 & FX1 & FX2
   STEREO & MIX1 & MIX2 --> STREAM & MON
   STEREO & MIX1 & MIX2 --> MAIN & LINE & USBOUT & SDREC
-  STREAM --> MAIN & LINE & USBOUT
-  MON --> MAIN & LINE
-  MONO & ST -->|ダイレクトアウト| USBOUT & SDREC
+  STREAM --> MON
+  STREAM & MON --> MAIN & LINE & USBOUT & SDREC
+  MONO & ST -->|ダイレクトアウト| MAIN & LINE & USBOUT & SDREC & MON
   MONO & ST & STEREO & MIX1 & MIX2 -->|key| DUCK
 ```
 
@@ -96,8 +96,8 @@ flowchart LR
 接続種別 (`kind`):
 
 - `source` — 受け口は **1 本のみ** (セレクタ)。チャンネルの入力ソース選択、Bus のソース選択。
-- `patch` — 受け口は **1 本のみ** (出力パッチ / Signal Assign)。**ただし USB 出力は例外**で、MONO IN
-  ペアの 2 チャンネルを 2 本の結線として受ける (後述 §6)。
+- `patch` — 受け口は **1 本のみ** (出力パッチ / Signal Assign)。**ただし出力** (MAIN / LINE と USB 出力)
+  **は例外**で、MONO IN ペアの 2 チャンネルを 2 本の結線として受ける (後述 §5・§6)。
 - `key` — 受け口は **1 本のみ** (Ducker のサイドチェイントリガ選択)。`source` と同じセレクタだが、
   モノペアのソースミラーリングを持たないため独立した種別とする (後述 §10)。
 - `record` — 受け口は **1 本のみ** (microSD Rec のトラックペアごとのソース選択、後述 §8)。
@@ -106,8 +106,8 @@ flowchart LR
 - `sendSwitch` — 受け口は **複数可** だが **ON/OFF のみ** (個別のレベル/パンを持たない Send)。MIX→STEREO の「TO ST」Send。
 
 > `source` / `patch` / `key` / `record` の受け口は選択ワイヤを 2 本受け付けない (ソースは 1 本のみ)。
-> 唯一の例外は MONO IN ペアの片チャンネルを受けている USB 出力で、そのチャンネルの相方を 2 本目として
-> 受ける。それ以外の 2 本目と 3 本目は受けない (§6)。STREAMING のソースは「1 本まで」ではなく
+> 唯一の例外は MONO IN ペアの片チャンネルを受けている出力 (MAIN / LINE か USB 出力) で、そのチャンネルの相方を
+> 2 本目として受ける。それ以外の 2 本目と 3 本目は受けない (§5・§6)。STREAMING のソースは「1 本まで」ではなく
 > 「ちょうど 1 本」に保つ — 本体のリストに None が無いためである (§4)。
 > `key` のワイヤはキャンバス 上で `source` と同じ青のセレクタ色で描画される。
 
@@ -255,7 +255,8 @@ STEREO 主フェーダー (= CH → STEREO のレベル) より前 (PRE) で取�
 ### 4. ストリーミング / モニタソース (`source`, 受け口 1 本)
 
 - STREAMING 入力ソース ← STEREO OUT / MIX 1 OUT / MIX 2 OUT (DELAY あり)
-- MONITOR 1–2 ソース ← STEREO OUT / MIX 1 OUT / MIX 2 OUT (MONO)
+- MONITOR 1–2 ソース ← STEREO OUT / MIX 1 OUT / MIX 2 OUT (MONO) が実機の一覧。ほかに制御リンクから書いた STREAMING・
+  もう片方の MONITOR・全チャンネル (後述)
 
 **STREAMING のソースは常にちょうど 1 つである。** 本体の STREAMING のソース選択シートは STEREO・MIX 1・
 MIX 2 だけを出し、None を持たない (MONITOR のシートは None も出す)。アプリも STREAMING を同じように保つ
@@ -276,7 +277,9 @@ STREAMING へソースを描画するまで実機は現状を保つ。
 
 **これらのソースはどれも L と R の 2 つの半分として保存される。** 実機の選択シートが出すのは 1 つのソースを順に
 並べたものだけだが、実機は制御リンク経由の書き込みが与えた半分の組をそのまま保持する — L に STEREO の R 側・R に
-L 側、両半分に MIX 1 の L 側、片半分を空。読み出しは両半分を読み、そのような形をレーンを持つ結線として持ち
+L 側、両半分に MIX 1 の L 側、片半分を空。MONITOR は、実機のシートに無いソース — チャンネル・STREAMING・もう片方の
+MONITOR (自分の出力は自分へ戻る回り道になるので除く) — も、制御リンクから書けばどちらの半分でも受けて保持する。アプリの
+規則はこれらを MONITOR のソースとして受ける。読み出しは両半分を読み、そのような形をレーンを持つ結線として持ち
 ([architecture.md](architecture.md) 「出力の L と R を別々に持つ」)、書き込みは各半分をそれぞれのレーンから
 書き戻す。STREAMING では、リストに無いソース (チャンネルのスロット) を名指す半分は、ソース全体と同じく取らない。
 
@@ -293,8 +296,12 @@ STREAMING チャンネルは **DELAY** を持つ (DELAY 画面、STREAMING チ�
 
 | 出力 | 選択可能ソース | URX22 | URX44/44V |
 | --- | --- | --- | --- |
-| MAIN OUT | STEREO / MIX1 / MIX2 / STREAM / MONITOR1 / MONITOR2 | ✓ | ✓ |
+| MAIN OUT | STEREO / MIX1 / MIX2 / STREAM / MONITOR1 / MONITOR2 (実機の一覧)、CH 1–N OUT / MONO IN ペア (制御リンク経由) | ✓ | ✓ |
 | LINE OUT | 同上 | — | ✓ |
+
+実機の一覧が出すのは Bus だけだが、実機は制御リンクから書いたチャンネルも、どちらの半分でも受けて保持する。アプリの
+規則は MAIN / LINE のチャンネルを USB 出力と同じに扱う: 結線 1 本か、MONO IN ペアの 2 チャンネルを 2 本の結線として
+受け、L = 主チャンネルのスロット・R = 相方のスロットで書く (§6)。
 
 パッチは L と R の 2 つの半分として保存され、実機は制御リンク経由の書き込みが与えた半分の組をそのまま保持する:
 L に STEREO の R 側・R に L 側、L にチャンネル・R に MIX 1 の R 側、片半分を空。読み出しは両半分を読み、そのような
@@ -309,8 +316,10 @@ L に STEREO の R 側・R に L 側、L にチャンネル・R に MIX 1 の R 
 
 | 出力 | 選択可能ソース |
 | --- | --- |
-| USB MAIN OUT A / B / C | STEREO OUT / STREAM OUT / MIX1 OUT / MIX2 OUT / CH 1–N OUT / MONO IN ペア |
+| USB MAIN OUT A / B / C | STEREO OUT / STREAM OUT / MIX1 OUT / MIX2 OUT / CH 1–N OUT / MONO IN ペア (実機の一覧)、MONITOR 1 / MONITOR 2 (制御リンク経由) |
 | USB SUB OUT | 同上 |
+
+実機は制御リンクから書いた MONITOR も、どちらの半分でも受けて保持する。アプリの規則はこれを受ける。
 
 実機の一覧は、単独のチャンネルと並べて各 MONO IN ペアを項目として持つ。ペアは機種のモノ CH ペアで、
 **URX44 / URX44V は CH 1/2 と CH 3/4、URX22 は CH 1/2 のみ** (URX22 の CH 3/4 はステレオチャンネルで、
@@ -355,7 +364,8 @@ L に STEREO の R 側・R に L 側、L にチャンネル・R に MIX 1 の R 
 - microSD Rec は最大 **16 トラック** を **8 つのステレオトラックペア** (1/2, 3/4, … 15/16) として
   録音する。各ペアは録音ソースを **1 つ**選択する — **チャンネルペア** (CH 1/2 … CH 11/12)・
   **STEREO**・**MIX** Bus のいずれか (ブロックダイアグラム "SD Rec Signal Assign"・RECORDER メニュー
-  = Track Count + ペア毎の Source 選択 + 読取専用レベルメーター)。
+  = Track Count + ペア毎の Source 選択 + 読取専用レベルメーター)。制御リンクから書けば、どのトラックも実機の一覧に
+  無い STREAMING と MONITOR 1 / 2 を受けて保持する。アプリの規則はこれらを受ける。
 - **単一ソース選択** (`record`) であり加算 Send ではない: **ソース毎の level / pan / PRE-POST を
   持たない**。録音されるタップ位置はチャンネルの **Rec Point**。
 - SD Rec ノード (`out.sdrec`) はヘッダで、8 つのトラックペアスロット (`out.sdrec.t1` … `t8`) がその下に
@@ -418,12 +428,15 @@ L に STEREO の R 側・R に L 側、L にチャンネル・R に MIX 1 の R 
   書込はチャンネル自身の一覧にある段だけを送る (`core/control/params.ts` の `recPointOptionsFor`。
   インスペクタのメニューとセルフテストの掃引も同じものを使う): 一覧に無い段は PRE FADER、SSMCS モードの
   PRE EQ は PRE COMP として送り、そうした段を持つ文書を読み込むとそこで開いて報告する。
-  - **USB MAIN / SUB・microSD Rec へのチャンネルダイレクトアウトはこの Rec Point でタップする**
-    (= フェーダー・Ducker より前段)。フェーダー / Ducker を通した信号をこれらの出力へ送るには
+  - **USB MAIN / SUB・MAIN / LINE・MONITOR・microSD Rec へのチャンネルダイレクトアウトはこの Rec Point で
+    タップする** (= フェーダー・Ducker より前段)。MONITOR では測った: チャンネルのフェーダーを −∞ にし ON を
+    切っても、MONITOR は入力メーターと同じレベルでそのチャンネルを運び、レベルは Rec Point の段に従う (PRE GATE
+    では閉じたゲートの前から出て、PRE COMP では無音)。MAIN / LINE は USB 出力・MONITOR と同じチャンネルの値を
+    受け、出力ごとのメーターを持たない。フェーダー / Ducker を通した信号をこれらの出力へ送るには
     STEREO / MIX Bus を経由する必要がある (Bus は Ducker 後段)。プランナーはこれを注記で示す
-    (`core/routing.ts` の `directOutTarget`): チャンネル → USB/SD のダイレクトアウト結線には
-    Rec Point タップである旨を表示し、**Ducker が ON のチャンネルが USB ダイレクトアウトへ結線されて
-    いる場合はインスペクタ上部に警告**を出す (`duckerBypassWarnings`)。microSD Rec はドライ収録が正当な
+    (`core/routing.ts` の `directOutTarget`): チャンネルのダイレクトアウト結線には Rec Point タップである旨を
+    表示し、**Ducker が ON のチャンネルが microSD Rec 以外のダイレクトアウトへ結線されている場合はインスペクタ
+    上部に警告**を出す (`duckerBypassWarnings`)。microSD Rec はドライ収録が正当な
     ため警告対象外で、Rec Point で段を選べる旨の中立な注記に留める。キャンバス 上、これらの経路は右端の
     出力ではなく**チャンネル上辺の専用 Rec Point タップジャック**から出るため、迂回が図からも読み取れる。
     詳細は `architecture.md` の「Rec Point タップジャック」節を参照。
