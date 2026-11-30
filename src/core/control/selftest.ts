@@ -1599,7 +1599,18 @@ export function idleEngineOnCommands(model: DeviceModel, plan: Plan, unreadNodes
   }
   return engines
     .filter((engine) => !held.has(engine))
-    .map((engine) => ({ name: "INSERT_FX_EFFECT", paramId: engine, x: 0, y: 1, planValue: 0, vdValue: 0 }));
+    .map((engine) => ({
+      name: "INSERT_FX_EFFECT",
+      paramId: engine,
+      x: 0,
+      y: 1,
+      planValue: 0,
+      vdValue: 0,
+      // The package's own setting for the Guitar engine's On while no input holds the engine.
+      ...(engine === ENGINE_GUITAR
+        ? { setting: { model: model.id, id: "insert-fx.guitar-engine.on" as const, target: {} } }
+        : {}),
+    }));
 }
 
 /**
