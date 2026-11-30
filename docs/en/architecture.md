@@ -4967,7 +4967,7 @@ A channel carries two source jacks, because it has two places a signal leaves it
 output feeds the mixer stage — the bus sends and a ducker key — while the **Rec Point tap** on the top
 edge feeds the direct outs (USB MAIN / SUB, and over the link MAIN / LINE and the MONITORs) and the
 microSD Rec tracks, which the block diagram takes **ahead of the fader and the Ducker** (see
-`device-model.md`, which records the MONITOR measurement). Classifying a wire is `directOutTarget`
+`device-model.md`, which records the measurement at the MONITORs and MAIN / LINE). Classifying a wire is `directOutTarget`
 in `core/routing.ts`; the canvas simply draws from whichever jack the route actually leaves.
 
 A node gets a tap when the model actually gives it such a route — read from the rules, not from its

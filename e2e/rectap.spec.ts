@@ -92,9 +92,9 @@ test("a USB direct out cannot be wired from the channel's mixer output", async (
   await expect(page.locator("#statusbar")).toContainText("Rec Point tap");
 });
 
-// The unit takes a channel at MAIN OUT and at a MONITOR when it is written over the link, and a
-// MONITOR carries the channel's Rec Point (fader and ON ahead of it make no difference), so those
-// routes leave the tap as a USB output's does.
+// The unit takes a channel at MAIN OUT and at a MONITOR when it is written over the link, and both
+// carry the channel's Rec Point (fader and ON ahead of it make no difference), so those routes leave
+// the tap as a USB output's does.
 test("a channel reaches MAIN OUT and a MONITOR from its Rec Point tap only", async ({ page }) => {
   for (const to of ["out.main:in", "bus.mon1:in"]) {
     await drag(page, port(page, CH), port(page, to));

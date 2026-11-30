@@ -4288,7 +4288,7 @@ Bus と違い色ピッカーを持たない。
 チャンネルは信号が出て行く場所を 2 つ持つため、ソース側のジャックも 2 つ持つ。右端の出力はミキサー段
 (Bus send・Ducker キー) へ、上辺の **Rec Point タップ** はダイレクトアウト (USB MAIN / SUB と、制御リンク経由の
 MAIN / LINE・MONITOR) と microSD Rec トラックへつながる。後者はブロックダイアグラム上 **フェーダーと Ducker より前段**
-で取られる (`device-model.md` を参照。MONITOR での測定もそこにある)。配線の判定は `core/routing.ts` の `directOutTarget` で、キャンバス はその経路が実際に出て行くジャック
+で取られる (`device-model.md` を参照。MONITOR と MAIN / LINE での測定もそこにある)。配線の判定は `core/routing.ts` の `directOutTarget` で、キャンバス はその経路が実際に出て行くジャック
 から描くだけである。
 
 タップが付くのは、そのノードに実際にこの種の経路がある場合である。ノードの kind ではなくルールから判定する

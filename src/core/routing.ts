@@ -226,8 +226,8 @@ export function sendTapWritable(model: DeviceModel, from: string, to: string): b
 // MONITOR is `source`, a channel → microSD Rec is `record` — so callers read the concept
 // here rather than re-deriving it from node-id spelling. (A bus → an output is `patch` too,
 // hence the source-kind test; the DAW Rec 1:1 taps share this trait but are fixed, so they
-// are not editable.) A channel's lane at a MONITOR carries the same Rec Point, and follows
-// its choice of stage, as a USB output's does.
+// are not editable.) A channel's lane at a MONITOR or MAIN / LINE carries the same Rec Point,
+// and follows its choice of stage, as a USB output's does.
 // A MONO IN pair's second channel into a microSD Rec track pair, a route only a lane takes
 // (`laneOnlyKind`), is one too: it leaves that channel's own tap.
 export function directOutTarget(model: DeviceModel, from: string, to: string): "out" | "sdRec" | null {

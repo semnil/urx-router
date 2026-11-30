@@ -455,10 +455,9 @@ one (a file, a `?plan=` link) is refused at load.
   self-test's sweep): a stage it does not offer goes out as PRE FADER, a PRE EQ in SSMCS mode
   as PRE COMP, and a loaded document holding one opens there, reported.
   - **A channel direct out to USB MAIN / SUB, MAIN / LINE, a MONITOR or microSD Rec is tapped at this
-    Rec Point** (i.e. before the fader and Ducker). At a MONITOR this was measured: with the channel's fader
-    at −∞ and its ON off, the MONITOR still carries the channel at the level its input reads, and the level
-    follows the Rec Point's stage (ahead of a shut gate at PRE GATE, silent at PRE COMP). MAIN / LINE take
-    the same channel value as the USB outputs and the MONITORs and have no meter of their own. To send a
+    Rec Point** (i.e. before the fader and Ducker). At a MONITOR, MAIN OUT and LINE OUT this was measured:
+    with the channel's fader at −∞ and its ON off, the output still carries the channel, and the level
+    follows the Rec Point's stage (ahead of a shut gate at PRE GATE, silent at PRE COMP). To send a
     fader/Ducker-processed signal to those outputs you must route via a STEREO / MIX bus (the bus is
     post-Ducker). The planner surfaces this (`directOutTarget` in `core/routing.ts`): a channel's
     direct-out wire is annotated as a Rec Point tap, and **a channel whose Ducker is on and is wired to a
