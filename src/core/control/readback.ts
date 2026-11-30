@@ -1813,7 +1813,8 @@ async function readPass(
   // here on a full read only, that index entry would send every front-panel Track Count
   // change into a scoped read that never touches the address — the follow would run, the
   // read would succeed, and the value would not change.
-  if (want("out.sdrec") && model.nodes.some((n) => n.id === "out.sdrec")) {
+  // Outside a scene, so the Scene only scope reads none of it and keeps the plan's.
+  if (want("out.sdrec") && !skipSceneExternal && model.nodes.some((n) => n.id === "out.sdrec")) {
     attempted.add("out.sdrec");
     try {
       // Stored AS REPORTED. Clamping it to the plan's rate looked like a way to keep the

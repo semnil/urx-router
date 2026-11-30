@@ -2935,6 +2935,23 @@ describe("applyDeviceState and the recorder's Track Count", () => {
     expect([...result.unreadNodes]).toEqual([]);
   });
 
+  // Outside a scene: the Scene only scope does not read it, so a count the unit holds outside its counts fails nothing.
+  it("reads no Track Count under the Scene only scope, holding the plan's count", async () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    const table = deviceTableFor(plan);
+    table.set(`${PARAMS.SD_REC_TRACK_COUNT.id}:0:0`, 0);
+    mockVdGetFrom(table);
+    const target = emptyPlan("URX44V");
+    ensureFixedConnections(model, target);
+    target.nodeParams["out.sdrec"] = { sdRecTrackCount: 6 };
+    const result = await applyDeviceState(model, target, undefined, undefined, undefined, false, true);
+    expect(result.errors).toEqual([]);
+    expect([...result.unreadNodes]).toEqual([]);
+    expect(target.nodeParams["out.sdrec"]?.sdRecTrackCount).toBe(6);
+    expect(vi.mocked(vdGet).mock.calls.some(([id]) => id === PARAMS.SD_REC_TRACK_COUNT.id)).toBe(false);
+  });
+
   it.each([0, 9])("leaves the SD Rec header unread on raw %i, holding the plan's count", async (raw) => {
     const { result, target } = await read(raw);
     expect(result.errors).toEqual([
