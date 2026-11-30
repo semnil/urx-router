@@ -106,6 +106,7 @@ import {
   planToCommands,
   processingSettingAt,
   outputSettingAt,
+  recorderSetting,
   phonesLevelSetting,
   nameSettingAt,
   busSetting,
@@ -176,9 +177,9 @@ export interface ParamSource {
    *  source: a read of it keeps the plan's value. Absent on the live device. */
   keeps?(paramId: number, x: number, y: number): boolean;
   /** A setting the control package owns (the input stage, a channel's basic controls and its
-   *  processing, the sends and the bus controls, the Insert FX and the FX returns, the outputs and the
-   *  oscillator), at the address given: read from the unit with the package's `readSetting` where
-   *  the source reads the unit. Absent where the source answers raws of its own (a settings file), which
+   *  processing, the sends and the bus controls, the Insert FX and the FX returns, the outputs, the
+   *  oscillator and the microSD recorder's Track Count), at the address given: read from the unit with the
+   *  package's `readSetting` where the source reads the unit. Absent where the source answers raws of its own (a settings file), which
    *  `readSettingFrom` then decodes with the package's codec. */
   setting?(setting: PackageSetting, paramId: number, x: number, y: number): Promise<PackageValue>;
   /** A mixer channel's name, or a bus's at its first address, read from the unit with the package's
@@ -1813,17 +1814,25 @@ async function readPass(
   // change into a scoped read that never touches the address — the follow would run, the
   // read would succeed, and the value would not change.
   if (want("out.sdrec") && model.nodes.some((n) => n.id === "out.sdrec")) {
+    attempted.add("out.sdrec");
     try {
       // Stored AS REPORTED. Clamping it to the plan's rate looked like a way to keep the
       // pair consistent and is a way to invent a reading: with the rate read failing and
       // this one succeeding, a unit holding 16 was written into the plan as 2 and counted
       // as applied, so the plan claimed a device value the device never gave. What the
       // ceiling governs is what the PLAN may author (setPlanSampleRate); what a read owes
-      // is the unit's own answer.
-      const sdRecTrackCount = (await vdGet(PARAMS.SD_REC_TRACK_COUNT.id, 0, 0)) * 2;
-      plan.nodeParams["out.sdrec"] = { ...plan.nodeParams["out.sdrec"], sdRecTrackCount };
+      // is the unit's own answer. Read through the control package, which refuses a raw
+      // outside the unit's counts: the SD Rec header is then a node the read could not take.
+      const raw = await readRawFrom(
+        source,
+        recorderSetting(model, "recorder.track-count"),
+        PARAMS.SD_REC_TRACK_COUNT.id,
+        0,
+      );
+      plan.nodeParams["out.sdrec"] = { ...plan.nodeParams["out.sdrec"], sdRecTrackCount: raw * 2 };
       applied++;
     } catch (e) {
+      failed.add("out.sdrec");
       errors.push(`SD Rec track count: ${e instanceof Error ? e.message : String(e)}`);
     }
   }

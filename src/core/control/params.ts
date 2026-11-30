@@ -1342,8 +1342,8 @@ export const LEGACY_HI_Z_CHANNELS: Readonly<Record<string, readonly string[]>> =
 // microSD Rec Track Count (RECORDER menu): how many tracks record, an even 2..16.
 // The plan stores the actual count (readback = device raw × 2). Planned here but
 // never pushed: the broker refuses every value above two tracks (see
-// SD_REC_TRACK_COUNT). Default 8 (the factory value).
-export const SD_REC_TRACK_COUNT_DEFAULT = 8;
+// SD_REC_TRACK_COUNT). Default 16 (the factory value).
+export const SD_REC_TRACK_COUNT_DEFAULT = 16;
 export const SD_REC_TRACK_COUNT_OPTIONS = [2, 4, 6, 8, 10, 12, 14, 16].map((n) => ({ value: n, label: String(n) }));
 
 // Stereo channels use a SEPARATE device block from mono channels: a single

@@ -19,7 +19,7 @@ import {
 } from "./device-read";
 import { deviceSetting } from "./device-settings";
 import { deviceWrite, deviceWriteName } from "./device-write";
-import { encodeSetting, isGeqSetting, readsUnitFirst, type PackageSetting } from "./package-setting";
+import { decodeSetting, encodeSetting, isGeqSetting, readsUnitFirst, type PackageSetting } from "./package-setting";
 import { OUTPUT_EQ_RULES } from "@urx/device-control/catalog";
 import { fxContextSlot, isEffectParameterSetting } from "./effect-setting";
 import { FX_EFFECT_ARRAY_PARAM, FX_EFFECT_TYPE_PARAM } from "./fx-effect";
@@ -36,6 +36,7 @@ import {
   unverifiedGuessNote,
   heldAsAsked,
   nameSettingAt,
+  recorderSetting,
 } from "./translate";
 import type { EmitOptions, NameWrite, VdCommand, WriteScope } from "./translate";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
@@ -74,28 +75,47 @@ export async function readClockState(model: string): Promise<ClockState> {
  * has the count. Rejects when the read fails, and the write that asked for it then stops
  * before anything is sent, as it does when `readClockState` rejects.
  */
-export async function readTrackCount(): Promise<number> {
-  return (await vdGet(PARAMS.SD_REC_TRACK_COUNT.id, 0, 0)) * 2;
+export async function readTrackCount(model: Pick<DeviceModel, "id">): Promise<number> {
+  // Through the control package, which reads it in tracks and refuses a raw outside them.
+  return Number(await deviceRead(recorderSetting(model, "recorder.track-count"), PARAMS.SD_REC_TRACK_COUNT.id, 0, 0));
 }
 
 /** What the microSD recorder is doing while the unit keeps its own rate control out of reach:
  *  a playback (playing or paused), a recording (in standby, recording or paused), or null when it
- *  is stopped. A state outside those the unit is known to report is held as a playback. */
+ *  is stopped. */
 export type SdRecorderHold = "playback" | "recording" | null;
 
-/** The hold a raw 836 reads as. */
-export function sdRecorderHold(raw: number): SdRecorderHold {
-  if (raw === 0) return null;
-  return raw >= 3 && raw <= 5 ? "recording" : "playback";
+/** The hold the control package's recorder state reads as. */
+export function sdRecorderHold(state: string): SdRecorderHold {
+  if (state === "stopped") return null;
+  return state === "recording" || state === "record-standby" || state === "recording-paused" ? "recording" : "playback";
 }
 
 /**
  * What the microSD recorder holds, which is when the unit keeps its own rate control out of
- * reach. Only a model with a recorder has the state. Rejects when the read fails, and the write
+ * reach. Only a model with a recorder has the state. Read through the control package, which
+ * refuses a state outside the six the unit reports. Rejects when the read fails, and the write
  * that asked for it then stops before anything is sent.
  */
-export async function readSdRecorderHold(): Promise<SdRecorderHold> {
-  return sdRecorderHold(await vdGet(PARAMS.SD_PLAYBACK.id, 0, 0));
+export async function readSdRecorderHold(model: Pick<DeviceModel, "id">): Promise<SdRecorderHold> {
+  return sdRecorderHold(
+    String(await deviceRead(recorderSetting(model, "recorder.state"), PARAMS.SD_PLAYBACK.id, 0, 0)),
+  );
+}
+
+/**
+ * Whether a microSD card is in the unit, read through the control package, which refuses a value that is no switch's.
+ * Only a model with a card slot has it. Rejects when the read fails or the package refuses the value.
+ */
+export async function readCardPresent(model: Pick<DeviceModel, "id">): Promise<boolean> {
+  return (await deviceRead(recorderSetting(model, "recorder.card-present"), PARAMS.SD_CARD.id, 0, 0)) === true;
+}
+
+/** Whether an announced raw value of the card's presence is one the control package reads, and which: null for one it
+ *  refuses. */
+export function cardPresentOfNotify(model: Pick<DeviceModel, "id">, raw: number): boolean | null {
+  const value = decodeSetting(recorderSetting(model, "recorder.card-present"), raw);
+  return typeof value === "boolean" ? value : null;
 }
 
 /** Read just the Follow USB policy, through the control package: a value that is neither

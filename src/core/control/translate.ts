@@ -72,6 +72,7 @@ import {
   type BusSettingId,
   type GeqSettingId,
   type OscillatorSettingId,
+  type RecorderSettingId,
   type SendSettingId,
 } from "./package-setting";
 import {
@@ -730,6 +731,13 @@ function viaOutput(cmd: VdCommand, model: DeviceModel, nodeId: string): VdComman
 function wrapOutput(out: VdCommand[], first: number, model: DeviceModel, nodeId: string): void {
   for (let i = first; i < out.length; i++) out[i] = viaOutput(out[i]!, model, nodeId);
 }
+
+/** The control package's setting `id` of the microSD recorder, which is device-wide. */
+export const recorderSetting = (model: Pick<DeviceModel, "id">, id: RecorderSettingId): PackageSetting => ({
+  model: model.id,
+  id,
+  target: {},
+});
 
 /** The package setting `id` of the send from `sourceId` — a mixer channel, by its number, or an FX
  *  return — to the bus node `busId`. */

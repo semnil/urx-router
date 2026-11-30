@@ -199,6 +199,10 @@ export type DeviceControlSettingId =
   | "panel.sends-target"
   | "panel.stereo-selection";
 
+/** The microSD recorder's observations the package reads (K35 "Scene and recorder observations"): what
+ *  the recorder is doing, its Track Count, and whether a card is in. Device-wide, so their target has no keys. */
+export type RecorderSettingId = "recorder.state" | "recorder.track-count" | "recorder.card-present";
+
 export type PackageSettingId =
   | InputSettingId
   | ChannelSettingId
@@ -210,6 +214,7 @@ export type PackageSettingId =
   | GeqSettingId
   | CueSettingId
   | OscillatorSettingId
+  | RecorderSettingId
   | EffectSettingId
   | DeviceControlSettingId;
 
