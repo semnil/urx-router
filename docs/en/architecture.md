@@ -445,21 +445,20 @@ carries a one-line map of the same directories and points here.
       encode / decode (2 × the stereo position, plus 1 for R) and `LcdEchoes`, which tells the unit's answer
       to the app's own write from a selection made on the panel. `main.ts` reads the selection at a Live-sync
       start, takes its notifies through the follow `intercept`, and writes it from `switchSide`
-    - `device-write.ts` the one funnel every parameter write goes through (`sendCommands`, Live sync's
-      flush): a command the control package owns (`VdCommand.setting`: the input stage and the basic
-      channel controls, a channel's processing, the sends and the bus controls, and the Insert FX and the
-      FX returns, "The basic channel controls: through the control package", "A channel's processing:
-      through the control package", "Sends and the bus controls: through the control package" and
-      "Insert FX and the FX returns: through the control package") is written with
-      the package's `writeSetting` over the shell's transport after the page's own holds, its failure
-      worded and marked as `vdSet`'s; every other goes out as `vdSet`. The self-test's write-back
-      goes through it too, and a channel's name, a bus's the package writes and the SSMCS Sweet Spot preset
-      go through `deviceWriteName` beside it (a MIX's name as `vdSetStr`). `device-read.ts` is the read beside
-      it: the readback, and the converge's reading of a command's address (`readAddressOf`), read a
-      package setting from the unit with the package's `readSetting` (a channel's name, a bus's at its first
-      address and the preset as text with `deviceReadText`), its failure worded as `vdGet`'s, while the
-      readback's overlays and a
-      settings file answer what they hold.
+    - `device-write.ts` the one funnel every parameter write goes through (`sendCommands`, Live sync's flush): a
+      command the control package owns (`VdCommand.setting`: the input stage and the basic channel controls, a
+      channel's processing, the sends and the bus controls, the Insert FX and the FX returns, and the outputs,
+      "The basic channel controls: through the control package", "A channel's processing: through the control
+      package", "Sends and the bus controls: through the control package", "Insert FX and the FX returns:
+      through the control package" and "Outputs and monitoring: through the control package") is written with
+      the package's `writeSetting` over the shell's transport after the page's own holds, its failure worded and
+      marked as `vdSet`'s; every other goes out as `vdSet`. The self-test's write-back goes through it too, and
+      a channel's name, a bus's the package writes and the SSMCS Sweet Spot preset go through `deviceWriteName`
+      beside it (a MIX's name as `vdSetStr`). `device-read.ts` is the read beside it: the readback, and the
+      converge's reading of a command's address (`readAddressOf`), read a package setting from the unit with the
+      package's `readSetting` (a channel's name, a bus's at its first address and the preset as text with
+      `deviceReadText`), its failure worded as `vdGet`'s, while the readback's overlays and a settings file
+      answer what they hold.
       `package-setting.ts` is the setting a command carries and the package's codec for the raw value
       kept beside it, which a settings file's raw reading is decoded with: the package's own decoder, and
       an encoder from the setting's rule checked against it
@@ -1345,7 +1344,8 @@ Spot preset, and a stereo channel's ducker — is written and read through the c
 The sends from a channel or an FX return into a MIX or an FX bus, and the bus controls — the STEREO and MIX masters'
 fader, balance and ON, a MIX's BUS Type, Pan Link and TO ST, an FX return's fader, balance, ON and STEREO
 assignment, and the buses' colours and names — are written and read through the control package (K35 "Sends and
-buses"), and so are a MONITOR's ON and level, from K35's "Outputs and monitoring":
+buses"), and so are a MONITOR's ON and level, from K35's "Outputs and monitoring" (the rest of that family is
+"Outputs and monitoring: through the control package"):
 
 - **Write.** One write, at the representative: a send goes out once, at its L slot — a send into a MIX moves its R
   slot on the unit — and a MIX's fader, balance, ON, BUS Type and Pan Link once, at its first instance
@@ -1407,6 +1407,25 @@ Insert-FX and FX returns"):
 - **Self-test.** A unit holding a Compander value or a Ping Pong delay time between the steps the package writes it on
   makes the run decline before its first write (`refusal: "effectUnwritable"`); a Rev.R3 or delay HPF raw the unit
   reads as THRU does not.
+
+### Outputs and monitoring: through the control package
+
+An output bus's EQ Type, EQ ON, 4-band PEQ and EQ 1-knob — STEREO's and the MIX buses' — the STREAMING delay, and a
+MONITOR's MONO, CUE interrupt and PHONES level are written and read through the control package (K35 "Outputs and
+monitoring"); a MONITOR's ON and level are the sends and buses' ("Sends and the bus controls: through the control
+package"). The Flex12GEQ bank — its link, the [GEQ] buttons, the limits and the band gains — the output routing and
+the CUE stay the router's own writes and reads (`vdSet`, `vdGet`):
+
+- **Write.** One write, at the representative: a MIX's EQ Type, EQ ON, PEQ bands and 1-knob go out once, at its first
+  instance — the unit moves the second with it — and STEREO's, STREAMING's and a MONITOR's at their one address
+  (`outputSettingAt` in `translate.ts`). The router bounds a value first, as it always has, and the package writes it
+  on the step the unit holds it on, so none of these carries a value of the plan's that the package moves.
+- **Read.** Each of them is read with the package's `readSetting` and handed on as the raw the package sends for its
+  value (`outputSource` in `readback.ts`), the EQ Type ahead of the Flex12GEQ bank's own reads. A raw the package
+  reads as an invalid response fails the read: an EQ value's leaves the bus unread, a delay value's STREAMING, and a
+  MONITOR's MONO, CUE interrupt or PHONES level the whole MONITOR, its ON and level included. A follow decodes an
+  announced PHONES level with the package's codec and leaves one it cannot decode to the MONITOR's read
+  (`applyDirect`).
 
 ## Localization (i18n)
 
