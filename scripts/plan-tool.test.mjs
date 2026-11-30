@@ -1780,6 +1780,134 @@ describe.skipIf(!python)("plan_tool.py (CPython) agrees with the app's loader", 
     expect(refusals).toBeGreaterThan(0);
   });
 
+  // A receiver that stores its L and R halves apart holds wires carrying `lanes` — a swap, two
+  // sources, one half clear — and refuses lanes it or its sources cannot hold, and lanes that spell
+  // an ordinary shape, with every wire into it named. A wire whose `lanes` is not an object naming
+  // L and / or R is dropped like a mistyped param. The tool has to answer each document the way the
+  // app's load does: the same refusals on the same wires, the same exit code, the same wires kept,
+  // and a link that carries the lanes to the app. Every model, since which receivers take lanes and
+  // which channels are mono is a model fact.
+  it("agrees with the app about the lanes a receiver takes", async () => {
+    const { deserializeDocument } = await import("../src/core/plan.ts");
+    const { planProblems, isRefusal } = await import("../src/core/plan-validate.ts");
+    const w = (from, to, lanes, kind = "patch") => ({ from, to, kind, ...(lanes === undefined ? {} : { lanes }) });
+    const corpus = [
+      ["a swap at MAIN", [w("bus.stereo:out", "out.main:in", { L: "R", R: "L" })]],
+      ["STEREO's L on both halves", [w("bus.stereo:out", "out.main:in", { L: "L", R: "L" })]],
+      ["one half clear", [w("bus.mix1:out", "out.line:in", { R: "R" })]],
+      ["one source in order as lanes", [w("bus.stereo:out", "out.main:in", { L: "L", R: "R" })]],
+      ["a bus's M", [w("bus.stereo:out", "out.main:in", { L: "M" })]],
+      [
+        "a channel and a bus's R side at a USB output",
+        [w("ch1:out", "out.usbmain_a:in", { L: "M" }), w("bus.mix1:out", "out.usbmain_a:in", { R: "R" })],
+      ],
+      ["a mono channel's L side", [w("ch1:out", "out.usbmain_a:in", { L: "L" })]],
+      ["a stereo channel swapped", [w("ch_5_6:out", "out.usbmain_b:in", { L: "R", R: "L" })]],
+      [
+        "a MONO IN pair the wrong way round",
+        [w("ch2:out", "out.usbmain_c:in", { L: "M" }), w("ch1:out", "out.usbmain_c:in", { R: "M" })],
+      ],
+      [
+        "a MONO IN pair in order as lanes",
+        [w("ch1:out", "out.usbsub:in", { L: "M" }), w("ch2:out", "out.usbsub:in", { R: "M" })],
+      ],
+      [
+        "a wire beside lanes carrying none",
+        [w("bus.stereo:out", "out.main:in", { L: "R" }), w("bus.mix1:out", "out.main:in")],
+      ],
+      [
+        "one half fed twice",
+        [w("bus.stereo:out", "out.main:in", { L: "R" }), w("bus.mix1:out", "out.main:in", { L: "L" })],
+      ],
+      ["lanes on a channel's input source", [w("in.aux:out", "ch1:in", { L: "L", R: "R" }, "source")]],
+      ["lanes on a ducker key", [w("bus.stereo:out", "out.ducker1:in", { L: "R" }, "key")]],
+      ["lanes on a send", [w("bus.fx1:out", "bus.mix1:in", { L: "L" }, "send")]],
+      ["MONITOR swapped", [w("bus.mix2:out", "bus.mon1:in", { L: "R", R: "L" }, "source")]],
+      ["STREAMING on MIX 1's L", [w("bus.mix1:out", "bus.stream:in", { L: "L", R: "L" }, "source")]],
+      [
+        "a record pair on two sources",
+        [
+          w("bus.stereo:out", "out.sdrec.t1:in", { L: "L" }, "record"),
+          w("bus.mix1:out", "out.sdrec.t1:in", { R: "R" }, "record"),
+        ],
+      ],
+      ["a record pair's M", [w("ch1:out", "out.sdrec.t2:in", { L: "M" }, "record")]],
+      [
+        "a MONO IN pair the wrong way round at a record pair, a lane from each channel",
+        [w("ch2:out", "out.sdrec.t1:in", { L: "M" }, "record"), w("ch1:out", "out.sdrec.t1:in", { R: "M" }, "record")],
+      ],
+      [
+        "a MONO IN pair in order at a record pair as lanes",
+        [w("ch1:out", "out.sdrec.t1:in", { L: "M" }, "record"), w("ch2:out", "out.sdrec.t1:in", { R: "M" }, "record")],
+      ],
+      [
+        "one mono channel on both tracks of a record pair",
+        [w("ch1:out", "out.sdrec.t1:in", { L: "M", R: "M" }, "record")],
+      ],
+      ["a mono channel's side at a record pair", [w("ch1:out", "out.sdrec.t1:in", { L: "R", R: "L" }, "record")]],
+      ["a pair's second channel's side at a record pair", [w("ch2:out", "out.sdrec.t1:in", { L: "L" }, "record")]],
+      ["a pair's second channel as a plain record wire", [w("ch2:out", "out.sdrec.t1:in", undefined, "record")]],
+      [
+        "a pair's second channel's lane written under another kind",
+        [
+          w("ch4:out", "out.sdrec.t3:in", { R: "M" }, "patch"),
+          w("bus.mix2:out", "out.sdrec.t3:in", { L: "L" }, "record"),
+        ],
+      ],
+      [
+        "a channel with no rule on MAIN, beside a bus",
+        [w("ch1:out", "out.main:in", { L: "M" }), w("bus.mix1:out", "out.main:in", { R: "R" })],
+      ],
+      ["a channel with no rule on MAIN, in order", [w("ch1:out", "out.main:in", { L: "M", R: "M" })]],
+      ["lanes that are not an object", [w("bus.stereo:out", "out.main:in", "LR")]],
+      ["lanes naming no half", [w("bus.stereo:out", "out.main:in", {})]],
+      ["lanes naming a part no source has", [w("bus.stereo:out", "out.main:in", { L: "X" })]],
+      ["lanes naming a third half", [w("bus.stereo:out", "out.main:in", { C: "L" })]],
+      ["lanes that are null", [w("bus.stereo:out", "out.main:in", null)]],
+    ];
+    let kept = 0;
+    let refused = 0;
+    for (const modelId of MODEL_IDS) {
+      const model = getModel(modelId);
+      for (const [name, connections] of corpus) {
+        const plan = { format: "urx-router-plan", version: PLAN_VERSION, modelId, positions: {}, connections };
+        const text = JSON.stringify(plan);
+        const loaded = deserializeDocument(text).plan;
+        const app = planProblems(model, loaded)
+          .filter(isRefusal)
+          .map((p) => `[${p.reason}] ${p.from} -> ${p.to}`)
+          .sort();
+        const file = join(dir, "plan.json");
+        writeFileSync(file, text);
+        const r = runTool("validate", file);
+        const tool = r.stdout
+          .split(/\r?\n/)
+          .filter((l) => /^\[(noRule|singleInput|monoPairOnly|duplicate|laneShape)\] /.test(l))
+          .sort();
+        expect(tool, `${modelId} ${name}\n${r.stdout}`).toEqual(app);
+        expect(r.status !== 0, `${modelId} ${name}: the exit code says the same`).toBe(app.length > 0);
+        // The wires the app drops on read are the ones the tool says it drops.
+        const dropped = r.stderr.split(/\r?\n/).filter((l) => l.includes("the app drops this wire on load")).length;
+        expect(dropped, `${modelId} ${name}\n${r.stderr}`).toBe(connections.length - loaded.connections.length);
+        if (app.length > 0) {
+          refused++;
+          continue;
+        }
+        kept++;
+        const linked = runTool("url", file);
+        expect(linked.status, linked.stderr).toBe(0);
+        const decoded = await decodePlanParam(new URL(linked.stdout.trim()).searchParams.get("plan"));
+        expect(
+          deserializeDocument(decoded).plan.connections.map((c) => c.lanes),
+          `${modelId} ${name}: the link carries the lanes`,
+        ).toEqual(loaded.connections.map((c) => c.lanes));
+      }
+    }
+    // Both answers are real populations.
+    expect(kept).toBeGreaterThan(0);
+    expect(refused).toBeGreaterThan(0);
+  });
+
   // STREAMING's list on the unit has no None, so the app's load gives a document that names no
   // STREAMING source the STEREO a new plan carries. The tool has to name the same wire for the
   // same documents: a wire the loader keeps counts whatever kind it is written under, a wire

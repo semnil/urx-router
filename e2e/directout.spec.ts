@@ -55,17 +55,17 @@ test("turning the ducker on warns that the direct out drops the duck", async ({ 
 
   // No conflict yet: the ducker is bypassed on a fresh board.
   await selectWire(page, CH_OUT, USB_B_IN);
-  await expect(page.locator("#inspector .warning-title", { hasText: "Ducker not on USB direct out" })).toHaveCount(0);
+  await expect(page.locator("#inspector .warning-title", { hasText: "Ducker not on a direct out" })).toHaveCount(0);
 
   await setDuckerOn(page, true);
 
   // The warning names the affected channel and is visible whatever is selected.
-  const warn = page.locator("#inspector .warning", { hasText: "Ducker not on USB direct out" });
+  const warn = page.locator("#inspector .warning", { hasText: "Ducker not on a direct out" });
   await expect(warn).toHaveCount(1);
   await expect(warn).toContainText("CH 5/6");
-  // The text names what triggers it: a USB direct out. microSD Rec never raises
+  // The text names what triggers it: a direct out. microSD Rec never raises
   // this warning, so the text must not name SD.
-  await expect(warn).toContainText("USB direct out");
+  await expect(warn).toContainText("its direct out taps before it");
   await expect(warn).not.toContainText("SD");
 });
 
@@ -86,7 +86,7 @@ test("a ducked channel recording to microSD raises no warning", async ({ page })
 
   // microSD Rec is excluded from the ducker-bypass warning (dry record is a valid
   // workflow), so turning the ducker on must not raise it.
-  await expect(page.locator("#inspector .warning-title", { hasText: "Ducker not on USB direct out" })).toHaveCount(0);
+  await expect(page.locator("#inspector .warning-title", { hasText: "Ducker not on a direct out" })).toHaveCount(0);
 });
 
 test("a channel-sourced ducker key explains it is a pre-fader tap", async ({ page }) => {

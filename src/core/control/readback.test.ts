@@ -587,8 +587,9 @@ describe("applyDeviceState round-trip", () => {
   // channel, and reading the L half alone made it CH 3: the next absolute write then sent
   // 2/2 and moved the unit off what the operator had selected on it. What the list does
   // not offer — the pair the wrong way round, two channels of different pairs, one half
-  // left clear — the plan cannot hold either, and stays unread. The scene scope reads them
-  // like the full one: a scene keeps the output patches.
+  // left clear — the unit still holds when a write gives it, and the plan holds it as
+  // wires carrying `lanes`. The scene scope reads them like the full one: a scene keeps the
+  // output patches.
   describe("USB output source, read from both halves", () => {
     const pairPlan = (): Plan => {
       const target = emptyPlan("URX44V");
@@ -637,17 +638,24 @@ describe("applyDeviceState round-trip", () => {
       expect(result.unreadNodes.has("out.usbmain_a"), "read in full, so no badge").toBe(false);
     });
 
-    // Every shape the unit's list does not offer, each its own row: the report names the
-    // halves in order, and a read of L alone would have taken the half-clear ones for a
-    // single channel or a clear.
-    const unexpressible: Array<[string, Array<[number, number]>, string]> = [
+    // Every shape the unit's list does not offer, each its own row, read as the wires carrying
+    // the halves each feeds: a read of L alone would have taken the half-clear ones for a single
+    // channel or a clear, and a read placing only what the list offers left them unread.
+    const lanesOfA = (plan: Plan) =>
+      plan.connections
+        .filter((c) => c.to === ref("out.usbmain_a", "in") && c.kind === "patch")
+        .map((c) => [c.from, c.lanes]);
+    const laned: Array<[string, Array<[number, number]>, unknown[]]> = [
       [
         "the pair the wrong way round",
         [
           [0, 3],
           [1, 2],
         ],
-        "3 / 2",
+        [
+          ["ch4:out", { L: "M" }],
+          ["ch3:out", { R: "M" }],
+        ],
       ],
       [
         "two channels of different pairs",
@@ -655,23 +663,71 @@ describe("applyDeviceState round-trip", () => {
           [0, 1],
           [1, 2],
         ],
-        "1 / 2",
+        [
+          ["ch2:out", { L: "M" }],
+          ["ch3:out", { R: "M" }],
+        ],
       ],
-      ["only L selected", [[0, 2]], "2 / NONE"],
-      ["only R selected", [[1, 2]], "NONE / 2"],
+      ["only L selected", [[0, 2]], [["ch3:out", { L: "M" }]]],
+      ["only R selected", [[1, 2]], [["ch3:out", { R: "M" }]]],
+      [
+        "a channel on L and a bus's R side on R",
+        [
+          [0, 0],
+          [1, 289],
+        ],
+        [
+          ["ch1:out", { L: "M" }],
+          ["bus.mix1:out", { R: "R" }],
+        ],
+      ],
+      [
+        "a stereo channel swapped",
+        [
+          [0, 5],
+          [1, 4],
+        ],
+        [["ch_5_6:out", { L: "R", R: "L" }]],
+      ],
+      [
+        "STEREO's L side on both halves",
+        [
+          [0, 256],
+          [1, 256],
+        ],
+        [["bus.stereo:out", { L: "L", R: "L" }]],
+      ],
     ];
-    it.each(unexpressible)("keeps the plan's wire and reports %s", async (_, seed, ports) => {
+    it.each(laned)("takes %s as wires carrying the halves each feeds", async (_, seed, wires) => {
       const target = pairPlan();
       mockVdGetFrom(usbA(seed)); // an unseeded half reads NONE
 
       const result = await applyDeviceState(model, target);
 
+      expect(lanesOfA(target), "the halves as the unit holds them, and nothing of the plan's wire").toEqual(wires);
+      expect(result.errors.filter((e) => e.includes("out.usbmain_a"))).toEqual([]);
+      expect(result.unreadNodes.has("out.usbmain_a"), "read in full, so no badge").toBe(false);
+    });
+
+    // What the read still cannot place keeps the plan's own wire and the unread badge: a port no
+    // node owns, on either half.
+    it.each([
+      ["L", [[0, 8888]] as Array<[number, number]>],
+      [
+        "R",
+        [
+          [0, 2],
+          [1, 8888],
+        ] as Array<[number, number]>,
+      ],
+    ])("keeps the plan's wire and reports a port no node owns on %s", async (_, seed) => {
+      const target = pairPlan();
+      mockVdGetFrom(usbA(seed));
+
+      const result = await applyDeviceState(model, target);
+
       expect(sourcesOfA(target), "the plan's own wire, not a guess made from the halves").toEqual(["bus.stereo:out"]);
-      expect(
-        result.errors.some((e) =>
-          e.includes(`out.usbmain_a: source ports ${ports} name neither one source nor a mono pair`),
-        ),
-      ).toBe(true);
+      expect(result.errors.some((e) => e.includes("out.usbmain_a: unknown source port 8888"))).toBe(true);
       // The badge and the report read this set; a converge must not be built on a
       // value we could not read.
       expect(result.unreadNodes.has("out.usbmain_a")).toBe(true);
@@ -711,11 +767,11 @@ describe("applyDeviceState round-trip", () => {
       const sceneScoped = (target: Plan) =>
         applyDeviceState(model, target, undefined, undefined, undefined, false, true);
 
-      it("reads a USB output and reports a shape the plan cannot hold, as the full scope does", async () => {
+      it("reads a USB output and reports a port it cannot place, as the full scope does", async () => {
         const target = pairPlan();
         const seed = usbA([
           [0, 3],
-          [1, 2],
+          [1, 8888],
         ]);
         mockVdGetFrom(seed);
 
@@ -729,6 +785,22 @@ describe("applyDeviceState round-trip", () => {
         expect(all.errors.filter((e) => e.includes("out.usbmain_a"))).toEqual(
           result.errors.filter((e) => e.includes("out.usbmain_a")),
         );
+      });
+
+      it("takes a USB output's halves held apart, as the full scope does", async () => {
+        const target = pairPlan();
+        mockVdGetFrom(
+          usbA([
+            [0, 3],
+            [1, 2],
+          ]),
+        );
+        const result = await sceneScoped(target);
+        expect(result.unreadNodes.has("out.usbmain_a")).toBe(false);
+        expect(target.connections.filter((c) => c.to === ref("out.usbmain_a", "in")).map((c) => c.lanes)).toEqual([
+          { L: "M" },
+          { R: "M" },
+        ]);
       });
 
       it("takes a USB output the unit holds in a shape the list offers", async () => {
@@ -833,6 +905,248 @@ describe("applyDeviceState round-trip", () => {
 
     expect(result.errors).toEqual([]);
     expect(target.connections.some((c) => c.to === ref("bus.stream", "in") && c.kind === "source")).toBe(false);
+  });
+});
+
+// Every selector that stores an L half and an R half apart — the analog output patches, the
+// MONITOR and STREAMING sources, the USB outputs and each microSD Rec track — holds whatever a
+// write over the control link gives each half. A read takes both halves and holds anything other
+// than one source's L and R in order as wires carrying `lanes`, the halves each feeds; what it
+// writes back is each half from its own lane.
+describe("applyDeviceState and an output's halves held apart", () => {
+  const TAGGED = (port: number): number => (0x80000000 | port) >>> 0;
+  const fresh = (): Plan => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    return plan;
+  };
+  const into = (plan: Plan, to: string) =>
+    plan.connections.filter((c) => c.to === ref(to, "in")).map((c) => (c.lanes ? [c.from, c.lanes] : [c.from]));
+  const at = (paramId: number, y: number): string => `${paramId}:0:${y}`;
+
+  it("holds a STEREO swap at MAIN OUT as one wire feeding each half from the other side", async () => {
+    const target = fresh();
+    mockVdGetFrom(
+      new Map([
+        [at(PARAMS.OUT_PATCH_MAIN.id, 0), 257],
+        [at(PARAMS.OUT_PATCH_MAIN.id, 1), 256],
+      ]),
+    );
+    const result = await applyDeviceState(model, target);
+    expect(into(target, "out.main")).toEqual([["bus.stereo:out", { L: "R", R: "L" }]]);
+    expect(result.unreadNodes.has("out.main")).toBe(false);
+    expect(result.errors).toEqual([]);
+  });
+
+  it("holds STEREO in order at MAIN OUT as the ordinary wire, with no lanes", async () => {
+    const target = fresh();
+    mockVdGetFrom(
+      new Map([
+        [at(PARAMS.OUT_PATCH_MAIN.id, 0), 256],
+        [at(PARAMS.OUT_PATCH_MAIN.id, 1), 257],
+      ]),
+    );
+    await applyDeviceState(model, target);
+    expect(into(target, "out.main")).toEqual([["bus.stereo:out"]]);
+  });
+
+  // MAIN OUT's list offers no channel, and the unit holds one written over the link. A read takes
+  // what decodes there as it always has for a source on both halves — the control above —
+  // STREAMING alone refusing a source outside its list.
+  it("holds a channel on MAIN's L and MIX 1's R side on its R as two wires", async () => {
+    const target = fresh();
+    mockVdGetFrom(
+      new Map([
+        [at(PARAMS.OUT_PATCH_MAIN.id, 0), 0],
+        [at(PARAMS.OUT_PATCH_MAIN.id, 1), 289],
+      ]),
+    );
+    const result = await applyDeviceState(model, target);
+    expect(into(target, "out.main")).toEqual([
+      ["ch1:out", { L: "M" }],
+      ["bus.mix1:out", { R: "R" }],
+    ]);
+    expect(result.unreadNodes.has("out.main")).toBe(false);
+  });
+
+  it("holds MONITOR 1's source swapped, and a MONITOR with one half clear", async () => {
+    const target = fresh();
+    mockVdGetFrom(
+      new Map([
+        [at(PARAMS.MONITOR_SRC_L.id, 0), 289],
+        [at(PARAMS.MONITOR_SRC_R.id, 0), 288],
+        [at(PARAMS.MONITOR_SRC_L.id, 1), 290],
+      ]),
+    );
+    const result = await applyDeviceState(model, target);
+    expect(into(target, "bus.mon1")).toEqual([["bus.mix1:out", { L: "R", R: "L" }]]);
+    expect(into(target, "bus.mon2")).toEqual([["bus.mix2:out", { L: "L" }]]);
+    expect(result.unreadNodes.has("bus.mon1")).toBe(false);
+    expect(result.unreadNodes.has("bus.mon2")).toBe(false);
+  });
+
+  it("holds STREAMING swapped, which names nothing outside its list", async () => {
+    const target = fresh();
+    mockVdGetFrom(
+      new Map([
+        [at(PARAMS.STREAM_SRC_L.id, 0), TAGGED(257)],
+        [at(PARAMS.STREAM_SRC_R.id, 0), TAGGED(256)],
+      ]),
+    );
+    const result = await applyDeviceState(model, target);
+    expect(into(target, "bus.stream")).toEqual([["bus.stereo:out", { L: "R", R: "L" }]]);
+    expect(result.sourceUnread).toBeUndefined();
+    expect(result.unsourced).toBeUndefined();
+  });
+
+  it("does not take a channel's slot on one half of STREAMING: the plan's wire stays, unread", async () => {
+    const target = fresh();
+    mockVdGetFrom(
+      new Map([
+        [at(PARAMS.STREAM_SRC_L.id, 0), TAGGED(256)],
+        [at(PARAMS.STREAM_SRC_R.id, 0), TAGGED(0)],
+      ]),
+    );
+    const result = await applyDeviceState(model, target);
+    expect(into(target, "bus.stream")).toEqual([["bus.stereo:out"]]);
+    expect(result.errors).toEqual(["bus.stream: source port 0 names ch1, which is not in its source list"]);
+    expect(result.sourceUnread).toEqual(["bus.stream"]);
+  });
+
+  // The recorder stores a source per TRACK. Each pair's two tracks are read, one by one.
+  describe("the microSD Rec tracks", () => {
+    const tracks = (seed: Array<[number, number]>) =>
+      new Map(seed.map(([y, v]) => [at(PARAMS.SD_REC_SOURCE.id, y), v] as [string, number]));
+
+    it("reads every track, both of each pair", async () => {
+      mockVdGetFrom(new Map());
+      await applyDeviceState(model, fresh());
+      const read = vi
+        .mocked(vdGet)
+        .mock.calls.filter(([id]) => id === PARAMS.SD_REC_SOURCE.id)
+        .map(([, , y]) => y)
+        .sort((a, b) => a - b);
+      expect(read).toEqual(Array.from({ length: 16 }, (_, y) => y));
+    });
+
+    it("holds a pair on STEREO's L and MIX 1's R side as two wires", async () => {
+      const target = fresh();
+      mockVdGetFrom(
+        tracks([
+          [0, 256],
+          [1, 289],
+        ]),
+      );
+      const result = await applyDeviceState(model, target);
+      expect(into(target, "out.sdrec.t1")).toEqual([
+        ["bus.stereo:out", { L: "L" }],
+        ["bus.mix1:out", { R: "R" }],
+      ]);
+      expect(result.unreadNodes.has("out.sdrec.t1")).toBe(false);
+    });
+
+    // A mono channel is itself on a track, as anywhere: the pair the wrong way round is a lane from
+    // each channel, never an L or an R of the pair's first channel.
+    it("reads a MONO IN pair the wrong way round as a lane from each channel, and the pair in order as its one wire", async () => {
+      const target = fresh();
+      mockVdGetFrom(
+        tracks([
+          [0, 1],
+          [1, 0],
+          [2, 2],
+          [3, 3],
+        ]),
+      );
+      await applyDeviceState(model, target);
+      expect(into(target, "out.sdrec.t1")).toEqual([
+        ["ch2:out", { L: "M" }],
+        ["ch1:out", { R: "M" }],
+      ]);
+      expect(target.connections.find((c) => c.from === "ch2:out" && c.to === "out.sdrec.t1:in")?.kind).toBe("record");
+      // The control: the pair in order is the ordinary wire from its first channel.
+      expect(into(target, "out.sdrec.t2")).toEqual([["ch3:out"]]);
+    });
+
+    it("holds one mono channel on both tracks as a lane, which the pair's plain wire is not", async () => {
+      const target = fresh();
+      mockVdGetFrom(
+        tracks([
+          [0, 0],
+          [1, 0],
+        ]),
+      );
+      await applyDeviceState(model, target);
+      expect(into(target, "out.sdrec.t1")).toEqual([["ch1:out", { L: "M", R: "M" }]]);
+    });
+
+    it("holds a pair's second channel beside a bus's side as two lanes", async () => {
+      const target = fresh();
+      mockVdGetFrom(
+        tracks([
+          [0, 1],
+          [1, 289],
+        ]),
+      );
+      const result = await applyDeviceState(model, target);
+      expect(into(target, "out.sdrec.t1")).toEqual([
+        ["ch2:out", { L: "M" }],
+        ["bus.mix1:out", { R: "R" }],
+      ]);
+      expect(result.unreadNodes.has("out.sdrec.t1")).toBe(false);
+    });
+
+    it("holds one track of a pair clear", async () => {
+      const target = fresh();
+      mockVdGetFrom(tracks([[3, 291]]));
+      await applyDeviceState(model, target);
+      expect(into(target, "out.sdrec.t2")).toEqual([["bus.mix2:out", { R: "R" }]]);
+    });
+
+    it("keeps the plan's wire and reports a port no node owns on a pair's second track", async () => {
+      const target = fresh();
+      target.connections.push({ from: "bus.stereo:out", to: "out.sdrec.t1:in", kind: "record" });
+      mockVdGetFrom(
+        tracks([
+          [0, 256],
+          [1, 7777],
+        ]),
+      );
+      const result = await applyDeviceState(model, target);
+      expect(into(target, "out.sdrec.t1")).toEqual([["bus.stereo:out"]]);
+      expect(result.errors.some((e) => e.includes("out.sdrec.t1: unknown record source port 7777"))).toBe(true);
+      expect(result.unreadNodes.has("out.sdrec.t1")).toBe(true);
+    });
+  });
+
+  // The write and the read are one inverse: what a plan's lanes write is what reading it back takes.
+  it("reads back the lanes a plan writes, on every kind of receiver", async () => {
+    const plan = fresh();
+    plan.connections = plan.connections.filter((c) => !["bus.stream:in"].includes(c.to));
+    plan.connections.push(
+      { from: "bus.stereo:out", to: "out.main:in", kind: "patch", lanes: { L: "R", R: "L" } },
+      { from: "bus.mon1:out", to: "out.line:in", kind: "patch", lanes: { R: "L" } },
+      { from: "ch2:out", to: "out.usbmain_a:in", kind: "patch", lanes: { L: "M" } },
+      { from: "ch3:out", to: "out.usbmain_a:in", kind: "patch", lanes: { R: "M" } },
+      { from: "ch_5_6:out", to: "out.usbmain_b:in", kind: "patch", lanes: { L: "R", R: "R" } },
+      { from: "bus.mix2:out", to: "bus.mon2:in", kind: "source", lanes: { L: "R" } },
+      { from: "bus.mix1:out", to: "bus.stream:in", kind: "source", lanes: { L: "L", R: "L" } },
+      { from: "ch4:out", to: "out.sdrec.t1:in", kind: "record", lanes: { L: "M" } },
+      { from: "bus.stereo:out", to: "out.sdrec.t1:in", kind: "record", lanes: { R: "L" } },
+    );
+    mockVdGetFrom(deviceTableFor(plan));
+    const target = fresh();
+    const result = await applyDeviceState(model, target);
+    expect(result.errors).toEqual([]);
+    for (const to of [
+      "out.main",
+      "out.line",
+      "out.usbmain_a",
+      "out.usbmain_b",
+      "bus.mon2",
+      "bus.stream",
+      "out.sdrec.t1",
+    ])
+      expect(into(target, to), to).toEqual(into(plan, to));
   });
 });
 

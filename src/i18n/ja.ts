@@ -698,16 +698,17 @@ export const ja: Messages = {
     addNote: "ノートを追加",
     collapseNote: "ノートを最小化",
     expandNote: "ノートを展開",
-    recPointTap: "Rec Point タップ — フェーダー・Ducker より前段。USB 出力・microSD Rec へはここからドラッグします",
+    recPointTap:
+      "Rec Point タップ — フェーダー・Ducker より前段。出力・MONITOR・microSD Rec へはここからドラッグします",
   },
   warning: {
     title: "サンプルレート注意",
     insFx: "96 kHz 超では Insert FX (MONO IN ch・MIX・STEREO) を使用できません。",
     stereoEq: "176.4 / 192 kHz ではステレオ ch (CH 5/6–11/12) の EQ を使用できません。",
     fx2: "96 kHz 超では FX2 Bus を使用できません。",
-    duckerTitle: "Ducker が USB ダイレクト出力に乗りません",
+    duckerTitle: "Ducker がダイレクト出力に乗りません",
     duckerBypass: (label: string): string =>
-      `${label} — Ducker ON ですが USB ダイレクト出力はその前段でタップします。含めるには STEREO / MIX Bus 経由で送ってください。`,
+      `${label} — Ducker ON ですがダイレクト出力はその前段でタップします。含めるには STEREO / MIX Bus 経由で送ってください。`,
   },
   status: {
     loaded: (model: string): string => `${model} を読み込みました — ドラッグで配置・結線`,
@@ -1165,12 +1166,12 @@ export const ja: Messages = {
     noRule: "この経路は接続できません",
     duplicate: "すでに接続済みです",
     singleInput: "この入力は1系統のみです (既存の接続を外してください)",
-    monoPairOnly: "USB 出力に入るのは 1 系統か、MONO IN ペアの 2 チャンネルだけです (先に接続を外してください)",
+    monoPairOnly: "出力に入るのは 1 系統か、MONO IN ペアの 2 チャンネルだけです (先に接続を外してください)",
     cannotConnect: "接続できません",
     noReason: "失敗の原因が報告されませんでした",
-    recPointRequired: "USB 出力・microSD Rec はチャンネル上辺の Rec Point タップから配線してください",
+    recPointRequired: "出力・MONITOR・microSD Rec はチャンネル上辺の Rec Point タップから配線してください",
     recPointTargets:
-      "Rec Point タップの接続先は USB 出力・microSD Rec のみです。他はチャンネルの出力から配線してください",
+      "Rec Point タップの接続先は出力・MONITOR・microSD Rec のみです。他はチャンネルの出力から配線してください",
     shell: {
       brokerUnreachable: "Device Center が起動していません。起動して URX を接続してから再度お試しください。",
       noDevice: "Device Center は起動していますが、URX が接続されていません。本体を接続してから再度お試しください。",

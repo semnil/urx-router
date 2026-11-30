@@ -861,9 +861,11 @@ test.describe("T5 drop", () => {
     expect(afterIdle).not.toBe(before);
     expect(afterIdle).toContain("-12");
     // Exactly one whole-device sweep, not a re-arming loop: the idle net fires once
-    // per quiet burst and does not schedule itself again with no further notify.
+    // per quiet burst and does not schedule itself again with no further notify. One
+    // sweep reads about a thousand addresses (each microSD Rec track is read on its own),
+    // so two would read about two thousand.
     expect(idleReads.length).toBeGreaterThan(500);
-    expect(idleReads.length).toBeLessThan(1000);
+    expect(idleReads.length).toBeLessThan(1500);
     // NOTE. What the repaired value does on the NEXT flush is deliberately not claimed
     // here: this run makes no edit after goLive, so no flush ever runs and an absent
     // write says nothing about write-back. T8 is where that question is asked and

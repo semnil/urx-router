@@ -18,7 +18,10 @@ import type {
   EqOneKnobParams,
   FxEffectParams,
   GateParams,
+  LaneSide,
+  LaneSource,
   Plan,
+  PlanConnection,
   SsmcsBand,
   SsmcsParams,
 } from "../plan";
@@ -2507,6 +2510,56 @@ function recordSourcePorts(model: DeviceModel, nodeId: string): { l: number; r: 
   return slots.length === 2 ? { l: slots[0], r: slots[1] } : { l: slots[0], r: slots[0] + 1 };
 }
 
+/** The port a lane is written as: the `side` part of `nodeId`'s own ports — a bus's L or R side, a
+ *  stereo channel's L or R slot, a mono channel's one slot for `M`, whatever the receiver. Null
+ *  when the node has no port. */
+export function lanePort(model: DeviceModel, nodeId: string, side: LaneSource): number | null {
+  const p = sourcePorts(model, nodeId);
+  if (!p) return null;
+  return side === "R" ? p.r : p.l;
+}
+
+/** One half a selector holds, decoded: the node the port belongs to and the part of it. */
+export interface LaneRead {
+  node: string;
+  side: LaneSource;
+}
+
+/**
+ * Decode one half a selector holds — a ROUTING_SELECTORS receiver's half or a microSD Rec track —
+ * to the node `port` belongs to and the part of it: a bus's or a stereo channel's L or R side, or
+ * a mono channel, `M`, at a record track as anywhere else (a MONO IN pair's second channel there is
+ * that channel, not the R side of the pair the record list names). Null when no node owns the
+ * port. A selector read has always taken what decodes; which of those the receiver may hold is the
+ * caller's question.
+ */
+export function laneAtPort(model: DeviceModel, port: number): LaneRead | null {
+  const node = nodeForPort(model, port);
+  const p = node === null ? null : sourcePorts(model, node);
+  if (node === null || !p) return null;
+  const side: LaneSource | null = port === p.l ? (p.l === p.r ? "M" : "L") : port === p.r ? "R" : null;
+  return side ? { node, side } : null;
+}
+
+/**
+ * The ports the two halves of a receiver are written as when its wires carry lanes: each half
+ * from the wire whose lanes name it, NONE for a half no wire feeds. Undefined when no wire
+ * carries lanes, and null when a lane's source has no port — a wire the emit leaves untouched.
+ */
+function lanedHalves(
+  model: DeviceModel,
+  wires: readonly PlanConnection[],
+): { l: number; r: number } | null | undefined {
+  if (!wires.some((c) => c.lanes !== undefined)) return undefined;
+  const half = (side: LaneSide): number | null => {
+    const wire = wires.find((c) => c.lanes?.[side] !== undefined);
+    return wire ? lanePort(model, parseRef(wire.from).nodeId, wire.lanes![side]!) : PORT_REF_NONE;
+  };
+  const l = half("L");
+  const r = half("R");
+  return l === null || r === null ? null : { l, r };
+}
+
 // Physical input port-ref namespace (distinct from the bus/output one above):
 // each selectable input source occupies an L/R mono-port pair. Analog mics are
 // 0-3; the 0x100+ blocks are stereo sources. The "All Input" / "All USB DAW"
@@ -2559,9 +2612,10 @@ export function inputNodeForPort(port: number): string | null {
 // to a bus/channel port: [destNode, kind, paramL, paramR, yL, yR]. Every selector
 // has both an L and an R slot (some reuse one param id at two y instances).
 // `sourcePorts` maps the wire's source to its L/R port; the param's own encoding
-// applies the tag (streaming) or not. A USB output also takes the two wires of a
-// mono pair (monoPairOf), written L = the primary's slot, R = the partner's. Drives
-// both emit and readback so the two directions cannot drift. (Input source and
+// applies the tag (streaming) or not. An output patch also takes the two wires of a
+// mono pair (monoPairOf), written L = the primary's slot, R = the partner's. Wires that
+// carry `lanes` write each half from its lane (`lanedHalves`, `laneAtPort` the read's
+// inverse). Drives both emit and readback so the two directions cannot drift. (Input source and
 // ducker key are bespoke — different namespace / per-instance shape — and stay
 // separate below.)
 export const ROUTING_SELECTORS: [string, ConnectionKind, ParamName, ParamName, number, number][] = [
@@ -3708,16 +3762,18 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   // the NONE sentinel so a write clears the selection — except on a receiver the unit
   // never leaves without a source (STREAMING, whose list has no None), where no wire
   // emits nothing at all and the unit keeps the source it holds (leavesUnsourced;
-  // planToFollowOnlyAddrs registers the address instead). Any other set of wires writes
-  // its first wire alone. Every source a wire writes is one the routing rules allow or one
-  // a device read found the unit holding. At STREAMING a read takes no source outside its
-  // list (readback), and every value written there is one the unit's own list offers.
-  // Skips selectors whose destination node is absent on this model. See
+  // planToFollowOnlyAddrs registers the address instead). Wires that carry `lanes` write
+  // each half from its own lane, NONE where no lane feeds it (`lanedHalves`). Any other set
+  // of wires writes its first wire alone. Every source a wire writes is one the routing
+  // rules allow or one a device read found the unit holding. At STREAMING a read takes no
+  // source outside its list (readback), and every value written there is one the unit's own
+  // list offers. Skips selectors whose destination node is absent on this model. See
   // ROUTING_SELECTORS; readback consumes the same table.
   for (const [to, kind, pl, pr, yl, yr] of ROUTING_SELECTORS) {
     if (!model.nodes.some((n) => n.id === to)) continue;
     if (leavesUnsourced(model, plan, to, kind)) continue;
     const wires = plan.connections.filter((c) => c.to === ref(to, "in") && c.kind === kind);
+    const laned = lanedHalves(model, wires);
     const pair =
       kind === "patch"
         ? monoPairOf(
@@ -3727,11 +3783,14 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
           )
         : null;
     const conn = wires[0];
-    const p = pair
-      ? { l: sourcePorts(model, pair[0])!.l, r: sourcePorts(model, pair[1])!.l }
-      : conn
-        ? sourcePorts(model, parseRef(conn.from).nodeId)
-        : null;
+    const p =
+      laned !== undefined
+        ? laned
+        : pair
+          ? { l: sourcePorts(model, pair[0])!.l, r: sourcePorts(model, pair[1])!.l }
+          : conn
+            ? sourcePorts(model, parseRef(conn.from).nodeId)
+            : null;
     // A wire to a source that does not resolve to a port is left untouched.
     if (conn && !p) continue;
     out.push(command(pl, yl, p ? p.l : PORT_REF_NONE));
@@ -3741,13 +3800,20 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
 
   // microSD Rec per-track source assign (param 736) — absolute over every track-pair
   // slot. A record wire picks one source (channel pair / STEREO / MIX); its L/R port
-  // refs go to the pair's two tracks. No wire writes the NONE sentinel to both,
+  // refs go to the pair's two tracks. Wires that carry `lanes` write each track from its
+  // own lane, NONE where no lane feeds it. No wire writes the NONE sentinel to both,
   // matching readback (NONE = no record wire). Track Count (839) is never emitted —
   // the broker refuses every value above two tracks (see PARAMS.SD_REC_TRACK_COUNT).
   // Absent on models without a recorder (recordSlots is then empty).
   for (const slot of recordSlots(model)) {
     const conn = incomingConnection(plan, ref(slot.id, "in"), "record");
-    const p = conn ? recordSourcePorts(model, parseRef(conn.from).nodeId) : null;
+    // A MONO IN pair's second channel on one track is a lane from that channel itself, on a
+    // route only a lane takes (`laneOnlyKind`), and writes that channel's own slot.
+    const laned = lanedHalves(
+      model,
+      plan.connections.filter((c) => c.to === ref(slot.id, "in") && c.kind === "record"),
+    );
+    const p = laned !== undefined ? laned : conn ? recordSourcePorts(model, parseRef(conn.from).nodeId) : null;
     // A wire to a source that does not resolve to a port is left untouched.
     if (conn && !p) continue;
     out.push(command("SD_REC_SOURCE", slot.trackL, p ? p.l : PORT_REF_NONE));

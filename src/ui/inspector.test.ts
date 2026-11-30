@@ -791,14 +791,15 @@ describe("renderInspector — empty selection", () => {
   });
 
   // The legend's send row names the only sources an on/off send leaves from, and its Rec Point
-  // row says the tap is a channel's: every other recording leaves a bus's right edge.
+  // row says the tap is a channel's: every other recording leaves the right edge of a node in the
+  // bus column (a bus, or a MONITOR).
   it("names in the legend every source an on/off send leaves from, and every recording a tap does not carry", () => {
     renderInspector(panel, getModel("URX44V"), defaultPlan("URX44V"), null, act);
     expect(panel.textContent).toContain(t().inspector.legend.send);
     expect(panel.textContent).toContain(t().inspector.legend.recPoint);
     for (const id of MODEL_IDS) {
       const model = getModel(id);
-      const kindOf = (r: string) => model.nodes.find((n) => n.id === r.slice(0, r.indexOf(":")))?.kind;
+      const columnOf = (r: string) => model.nodes.find((n) => n.id === r.slice(0, r.indexOf(":")))?.column;
       const switches = model.rules.filter((r) => r.kind === "sendSwitch");
       expect(switches.length, `${id}: the premise, on/off sends exist`).toBeGreaterThan(0);
       for (const r of switches) {
@@ -807,7 +808,7 @@ describe("renderInspector — empty selection", () => {
         expect(toSt || from === "bus.osc", `${id}: ${r.from} -> ${r.to}`).toBe(true);
       }
       for (const r of model.rules.filter((r) => r.kind === "record"))
-        expect(["channel", "bus"], `${id}: ${r.from}`).toContain(kindOf(r.from));
+        expect(["channel", "bus"], `${id}: ${r.from}`).toContain(columnOf(r.from));
     }
   });
 
@@ -1154,8 +1155,8 @@ describe("renderInspector — an FX channel the plan does not describe", () => {
   });
 });
 
-// A USB output takes one source or a MONO IN pair, so its patch is not "single"; the
-// analog outputs share the kind and still take one.
+// An output takes one source or a MONO IN pair, so its patch is not "single" — MAIN / LINE
+// as well, which take a channel over the link; a MONITOR's source still takes one.
 describe("renderInspector — a connection's type", () => {
   const typeOf = (from: string, to: string): string | undefined => {
     const model = getModel("URX44V");
@@ -1173,8 +1174,8 @@ describe("renderInspector — a connection's type", () => {
     expect(typeOf("bus.stereo:out", "out.usbsub:in")).toBe(t().inspector.connKindMonoPair);
   });
 
-  it("keeps the analog output's patch single", () => {
-    expect(typeOf("bus.stereo:out", "out.main:in")).toBe(t().inspector.connKind.patch);
+  it("names the analog output's patch the same way", () => {
+    expect(typeOf("bus.stereo:out", "out.main:in")).toBe(t().inspector.connKindMonoPair);
   });
 });
 
@@ -2125,9 +2126,8 @@ describe("renderInspector — the analog outputs' MONO row", () => {
     expect(fieldValue(t().inspector.mono)).toBe(t().inspector.monoUnavailable);
   });
 
-  // Scope: the row belongs where a routing change can remove the lock. A USB output
-  // cannot take a MONITOR source at all, so a standing note there would be a lock
-  // nothing can unlock.
+  // Scope: the row belongs to the analog outputs, whose own source list offers a
+  // MONITOR. A USB output takes a MONITOR over the link too, and still carries no row.
   it("stays off the USB outputs and the buses", () => {
     for (const id of ["out.usbmain_a", "out.usbsub", "bus.stereo", "bus.mon1"]) {
       const host = document.createElement("div");

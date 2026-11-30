@@ -214,6 +214,23 @@ describe("connections", () => {
     expect(p.connections[0]).toEqual(after.connections[0]);
   });
 
+  // The halves a wire feeds belong to the wire's shape, and a read that turns a swap into the
+  // ordinary wire changes nothing else about it: the patch has to carry that change, and its
+  // inverse has to put the swap back.
+  it("replaces a wire whole when the halves it feeds changed, and undoes it", () => {
+    const before = emptyPlan("URX44V");
+    before.connections = [{ from: "bus.stereo:out", to: "out.main:in", kind: "patch", lanes: { L: "R", R: "L" } }];
+    const after = clonePlanState(before);
+    delete after.connections[0].lanes;
+    expect(diffPlans(before, after).map((e) => e.field)).toEqual(["connections"]);
+    roundTrip(before, (p) => {
+      delete p.connections[0].lanes;
+    });
+    roundTrip(before, (p) => {
+      p.connections[0].lanes = { L: "L" };
+    });
+  });
+
   it("falls back to a whole-array entry when a plan holds duplicate wires", () => {
     const before = emptyPlan("URX44V");
     before.connections = [

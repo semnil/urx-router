@@ -14,7 +14,11 @@ loads the plan as authored":
   or position is silently DROPPED rather than refused, so those are reported as
   warnings — the plan loads, just not as written,
 - validation matches core/routing.ts `validatePlan` (noRule / singleInput /
-  monoPairOnly / duplicate),
+  monoPairOnly / duplicate / laneShape — a wire's `lanes`, the L and R halves of a
+  receiver it feeds, checked against models.json `laneSources`, which also lists the
+  routes only a lane takes: a MONO IN pair's second channel into a record track
+  pair, `noRule` as a plain wire), and a wire whose
+  `lanes` is not an object naming L and / or R is dropped like a mistyped param,
 - a receiver the unit never leaves without a source (STREAMING — models.json
   `requiredSources`) that the document gives no wire is completed on load with the
   model's default source (core/plan-validate.ts `requiredSourceProblems`), which is
@@ -106,10 +110,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MODELS_PATH = os.path.join(HERE, "models.json")
 DEFAULT_BASE = "https://urx-router.semnil.com/"
 PLAN_FORMAT = "urx-router-plan"
-PLAN_VERSION = 6
+PLAN_VERSION = 7
 
 SINGLE_INPUT_KINDS = {"source", "patch", "key", "record"}
 KNOWN_KINDS = {"source", "patch", "send", "sendSwitch", "key", "record"}
+# A wire's `lanes` names the receiver's halves it feeds (core/plan.ts `LANE_SIDES`), each with the
+# part of its source it takes (`LANE_SOURCES`): the source's L or R side, or M for a mono channel.
+LANE_SIDES = ("L", "R")
+LANE_SOURCES = ("L", "R", "M")
 
 
 def load_models():
@@ -133,7 +141,8 @@ def node_of(ref):
 def mono_pairs_into(model, by_pair, to):
     """The mono pairs `to` takes as two wires, primary first: every channelPairs entry
     both of whose channels have a `patch` rule into it (core/routing.ts `monoPairsInto`).
-    Only a USB output has channel patch rules, so every other receiver takes none."""
+    Only an output patch (USB, MAIN or LINE OUT) has channel patch rules, so every other
+    receiver takes none."""
     return [
         (a, b)
         for a, b in model.get("channelPairs", [])
@@ -150,6 +159,69 @@ def is_mono_pair(pairs, froms):
     return any({x, y} == {a, b} and x != y for a, b in pairs)
 
 
+def receiver_kind(by_pair, to):
+    """The kind of the routes into `to`, which every rule into one input shares."""
+    return next((kind for (_frm, rto), kind in by_pair.items() if rto == to), None)
+
+
+def collapse_lanes(model, by_pair, to, wires):
+    """Whether the lanes on `wires` into `to` spell a shape a plan holds as ordinary wires
+    (core/routing.ts `collapseLanes`): one wire with L on L and R on R; a mono channel's M on both
+    halves of a USB or an analog output; or a MONO IN pair's primary on L and its partner on R, each
+    M — at a USB output the pair's two wires, at a record track pair the primary's one wire, the
+    record list naming the pair by it. At a record pair a mono channel on both tracks is not one."""
+    record = receiver_kind(by_pair, to) == "record"
+    if len(wires) == 1:
+        lanes = wires[0].get("lanes") or {}
+        pair = (lanes.get("L"), lanes.get("R"))
+        return pair == ("L", "R") or (not record and pair == ("M", "M"))
+    if len(wires) != 2:
+        return False
+    left = next((c for c in wires if "L" in (c.get("lanes") or {}) and "R" not in c["lanes"]), None)
+    right = next((c for c in wires if "R" in (c.get("lanes") or {}) and "L" not in c["lanes"]), None)
+    if left is None or right is None or left["lanes"]["L"] != "M" or right["lanes"]["R"] != "M":
+        return False
+    first = node_of(left["from"])
+    second = node_of(right["from"])
+    if record:
+        return (first, second) in [tuple(p) for p in model.get("channelPairs", [])] and by_pair.get(
+            (left["from"], to)
+        ) == "record"
+    return any((a, b) == (first, second) for a, b in mono_pairs_into(model, by_pair, to))
+
+
+def lane_problems(model, by_pair, kept):
+    """The wires refused because the lanes into their receiver cannot be held (core/routing.ts
+    `validatePlan`, reason laneShape), every wire into such a receiver: lanes on a receiver
+    models.json `laneSources` does not name, a wire beside them carrying none, a half fed twice,
+    a part the source is not listed with there, or lanes spelling an ordinary shape."""
+    lane_sources = model.get("laneSources") or {}
+    laned = []
+    for c in kept:
+        if "lanes" in c and c["to"] not in laned:
+            laned.append(c["to"])
+    problems = []
+    for to in laned:
+        wires = [c for c in kept if c["to"] == to]
+        fits = to in lane_sources and not collapse_lanes(model, by_pair, to, wires)
+        fed = set()
+        for c in wires:
+            lanes = c.get("lanes")
+            if lanes is None:
+                fits = False
+            parts = lane_sources.get(to, {}).get(c["from"])
+            for side in LANE_SIDES:
+                part = (lanes or {}).get(side)
+                if part is None:
+                    continue
+                if side in fed or (parts is not None and part not in parts):
+                    fits = False
+                fed.add(side)
+        if not fits:
+            problems.extend(("laneShape", c["from"], to) for c in wires)
+    return problems
+
+
 def is_number(v):
     """A finite JSON number. Booleans are JSON numbers to Python, not to the app."""
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
@@ -163,6 +235,15 @@ def wire_dropped(conn):
         return "from / to must be strings"
     if conn.get("kind") not in KNOWN_KINDS:
         return f"unknown kind {conn.get('kind')!r}"
+    if "lanes" in conn:
+        lanes = conn["lanes"]
+        if (
+            not isinstance(lanes, dict)
+            or not lanes
+            or any(k not in LANE_SIDES for k in lanes)
+            or any(not isinstance(v, str) or v not in LANE_SOURCES for v in lanes.values())
+        ):
+            return 'lanes must be an object naming "L" and / or "R", each "L", "R" or "M"'
     if "params" not in conn:
         return None
     params = conn["params"]
@@ -231,17 +312,24 @@ def validate(plan, models):
     incoming = {}
     for c in kept:
         incoming.setdefault(c["to"], []).append(c["from"])
+    # A receiver whose wires carry lanes is asked about its lanes instead of how many wires it
+    # holds: two laned wires are two sources on two halves (core/routing.ts `validatePlan`).
+    laned = {c["to"] for c in kept if "lanes" in c}
 
     seen = set()
     for c in kept:
         frm, to, kind = c["from"], c["to"], c["kind"]
         rule_kind = by_pair.get((frm, to))
+        # A wire carrying lanes may take a route only a lane takes — a MONO IN pair's second channel
+        # into a record track pair, listed in models.json `laneSources` beside the rules' sources.
+        if rule_kind is None and "lanes" in c and frm in (model.get("laneSources") or {}).get(to, {}):
+            rule_kind = receiver_kind(by_pair, to)
         froms = incoming.get(to, [])
         # A single-input receiver holding more than one wire is refused — except a USB
         # output holding exactly the two channels of one mono pair, which the app writes
         # L = the primary's slot, R = the partner's.
         over = None
-        if rule_kind in SINGLE_INPUT_KINDS and len(froms) > 1:
+        if rule_kind in SINGLE_INPUT_KINDS and len(froms) > 1 and to not in laned:
             pairs = mono_pairs_into(model, by_pair, to) if rule_kind == "patch" else []
             if not pairs:
                 over = "singleInput"
@@ -260,6 +348,7 @@ def validate(plan, models):
         if key in seen:
             problems.append(("duplicate", frm, to))
         seen.add(key)
+    problems.extend(lane_problems(model, by_pair, kept))
 
     # The on/off conversions come first, and every check below reads the document as they leave
     # it — the order the app's load applies them in (core/plan-validate.ts `planProblems`).

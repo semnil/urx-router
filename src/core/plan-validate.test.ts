@@ -474,9 +474,11 @@ describe("paramRangeProblems", () => {
   // factory input stage for a channel holding none, so the same holds for the channels, which
   // carry no input-stage key once it lives on the jacks and sources. And a version-5 build
   // opens a scene-scoped document keeping its own plan's output patches over the document's,
-  // which carries them from version 6 on.
+  // which carries them from version 6 on. A version-6 build drops a wire's `lanes` and loads a
+  // swap as the ordinary wire, whose write puts the halves back in order, so a document that
+  // can carry them is tagged 7.
   it("writes a version this change's own removal is safe under", () => {
-    expect(PLAN_VERSION).toBe(6);
+    expect(PLAN_VERSION).toBe(7);
     const doc = JSON.parse(serialize(defaultPlan("URX44V"))) as {
       version: number;
       nodeParams: Record<string, { fxEffect?: Record<string, unknown> }>;

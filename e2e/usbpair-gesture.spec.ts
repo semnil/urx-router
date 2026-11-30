@@ -212,7 +212,7 @@ test("the Inspector names a USB output's patch as one source or a MONO IN pair",
   // Every USB output reads the same, a single source into it included…
   await selectWire(page, STEREO, "out.usbmain_b:in");
   await expect(typeValue(page)).toHaveText(en.inspector.connKindMonoPair);
-  // …and an analog output keeps the single-source wording.
+  // …and so does an analog output, which takes a channel, and a MONO IN pair, over the link too.
   await selectWire(page, STEREO, "out.main:in");
-  await expect(typeValue(page)).toHaveText(en.inspector.connKind.patch);
+  await expect(typeValue(page)).toHaveText(en.inspector.connKindMonoPair);
 });

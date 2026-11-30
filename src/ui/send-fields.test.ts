@@ -138,11 +138,15 @@ describe("sendlessNote", () => {
     expect(sendlessNote(model, "bus.stream:out", "out.main:in")).toBe("patchNoMono");
   });
 
-  // A USB output cannot take a MONITOR source, so its MONO lock is not removable
-  // and it carries the direct-out note instead of a mono one.
+  // A USB output's own list offers no MONITOR, so it carries no MONO note, even from the
+  // MONITOR it takes over the link; a channel's direct out carries the tap note, at MAIN
+  // and at a MONITOR as at a USB output.
   it("leaves the USB outputs to the direct-out note", () => {
     expect(sendlessNote(model, "bus.stereo:out", "out.usbmain_a:in")).toBe("selectionOnly");
+    expect(sendlessNote(model, "bus.mon1:out", "out.usbmain_a:in")).toBe("selectionOnly");
     expect(sendlessNote(model, "ch1:out", "out.usbmain_a:in")).toBe("directOutTap");
+    expect(sendlessNote(model, "ch1:out", "out.main:in")).toBe("directOutTap");
+    expect(sendlessNote(model, "ch1:out", "bus.mon1:in")).toBe("directOutTap");
   });
 
   it("falls back to the generic note for anything else", () => {

@@ -10,7 +10,7 @@ any private protocol knowledge.
 ```json
 {
   "format": "urx-router-plan",
-  "version": 6,
+  "version": 7,
   "modelId": "URX44V",
   "sampleRate": 48000,
   "connections": [ ... ],
@@ -39,7 +39,7 @@ the unit and edit that.
 
 - `format` — always the string `"urx-router-plan"`. Anything else and the app
   refuses the document before it looks at the routing.
-- `version` — always `6` for a plan written today. A document tagged newer than
+- `version` — always `7` for a plan written today. A document tagged newer than
   the app's version is refused; an older one is migrated forward on load, and an
   absent one reads as current. A version-1 document's FX parameters stored under
   their old shared names (`lpf`, `hpf`, … and a Ping Pong `delay`) move to the names
@@ -82,9 +82,9 @@ Each wire is one object:
 - `kind` — must equal the kind the model declares for that route. The model
   reference groups every legal route by kind; copy it from there. Kinds:
   - `source` — input → channel select (single-input).
-  - `patch` — bus → physical/USB output select, and channel → USB output (a
-    direct out). Single-input, except that a USB output also takes a MONO IN pair
-    as two wires (below).
+  - `patch` — bus → physical/USB output select, and channel → output (a direct
+    out). Single-input, except that an output also takes a MONO IN pair as two
+    wires (below).
   - `record` — channel/bus → microSD record-track select (single-input).
   - `key` — channel/bus → ducker side-chain select (single-input).
   - `send` — channel/FX → bus summing send (many allowed; carries level/pan/tap).
@@ -93,19 +93,72 @@ Each wire is one object:
 - `params` (optional) — per-wire values, see below. Leave the key out for a wire
   with none: `"params": null` is not an omission, and the app drops the whole wire
   (`plan_tool.py` warns about it).
+- `lanes` (optional, version 7) — only on a wire into an output whose L and R
+  halves hold something other than one source's L and R in order; see "An output's
+  halves held apart" below. Leave it out on every other wire.
 
 **Single-input rule:** a `source`/`patch`/`record`/`key` destination accepts at
 most one incoming wire. Two wires into the same `:in` of that kind is the
-`singleInput` validation error — except a USB output (`out.usbmain_*:in` /
-`out.usbsub:in`), which takes one source OR the two channels of one MONO IN pair
-(`ch1:out` + `ch2:out`, and on URX44 / URX44V `ch3:out` + `ch4:out`), in either
-order. That pair is the unit's `CH 1/2` / `CH 3/4` selection and is written L = the
-first channel's slot, R = the second's. Any other set of wires into a USB output
-is the `monoPairOnly` validation error.
+`singleInput` validation error — except an output (`out.usbmain_*:in` /
+`out.usbsub:in`, `out.main:in` / `out.line:in`), which takes one source OR the two
+channels of one MONO IN pair (`ch1:out` + `ch2:out`, and on URX44 / URX44V `ch3:out`
++ `ch4:out`), in either order. At a USB output that pair is the unit's `CH 1/2` /
+`CH 3/4` selection; at every output it is written L = the first channel's slot, R =
+the second's. Any other set of wires into an output is the `monoPairOnly`
+validation error.
+
+**An output's halves held apart (`lanes`).** The unit stores the patch of
+`out.main` / `out.line`, the source of every USB output, of `bus.mon1` / `bus.mon2`
+and of `bus.stream`, and each microSD Rec track, as two halves, and holds any pair
+of halves a write gives it — a swap, two different sources, one half empty — though
+its own lists offer only one source in order (and a MONO IN pair on a USB output).
+A plan holds such a shape as wires carrying `lanes`: the receiver's halves the
+wire feeds (`"L"`, `"R"` or both), each with the part of its source it takes —
+`"L"` or `"R"` for a bus or a stereo channel, or `"M"` for a mono channel
+(`ch1`…`ch4`, URX22 `ch1` / `ch2`), which has one side, wherever it feeds. At a
+record track pair a mono channel is held per channel too: the record list names a
+MONO IN pair by its first channel (`ch1`, `ch3`), but CH 2 on a track is a lane from
+`ch2:out` itself (`"M"`, kind `record`) — a route no rule lists, which only a lane
+may take (the model references say "`ch2:out` … only as a lane"; a plain wire there
+is `noRule`). The pair in order (CH 1 on L, CH 2 on R) is the one plain wire from
+`ch1:out`, and CH 1 on both tracks is `{ "L": "M", "R": "M" }` from `ch1:out`.
+
+```json
+{ "from": "bus.stereo:out", "to": "out.main:in", "kind": "patch", "lanes": { "L": "R", "R": "L" } }
+```
+
+That is MAIN OUT with STEREO's sides swapped. CH 1 on USB MAIN A's L half with
+MIX 1's R side on its R half is two wires, each naming its half:
+
+```json
+{ "from": "ch1:out", "to": "out.usbmain_a:in", "kind": "patch", "lanes": { "L": "M" } },
+{ "from": "bus.mix1:out", "to": "out.usbmain_a:in", "kind": "patch", "lanes": { "R": "R" } }
+```
+
+and a half no wire names is empty. The models' route references mark the receivers
+that take lanes ("L and R halves may be held apart"); `models.json` `laneSources`
+lists, per receiver, the parts each source may take. The rules, each refused at load
+as `laneShape` on every wire into that receiver:
+
+- lanes only on those receivers — never on a channel's input source, a ducker key
+  or a send;
+- once one wire into a receiver carries lanes, every wire into it does, and no half
+  is named twice;
+- a part the source has: `"M"` on a mono channel, `"L"` / `"R"` on a bus or a
+  stereo channel;
+- never the ordinary shapes spelled as lanes — one source's `L`→`L` and `R`→`R`, a
+  mono channel's `M` on both halves of a USB or an analog output, or a MONO IN pair
+  primary on L and partner on R (at an output its two plain wires, at a record
+  track pair the primary's one plain wire). Write those as ordinary wires.
+
+A `lanes` that is not an object naming `"L"` and / or `"R"`, each `"L"`, `"R"` or
+`"M"`, makes the app drop the whole wire (`plan_tool.py` warns). Do not author lanes
+to express what the unit's own list offers; they exist so a plan fetched from a unit
+in such a state keeps it, and writes it back half by half.
 
 **STREAMING always has one source:** `bus.stream:in` takes exactly one of
-`bus.stereo:out`, `bus.mix1:out`, `bus.mix2:out` — the unit's own list offers no
-None. A plan that gives it no wire is completed on load with
+`bus.stereo:out`, `bus.mix1:out`, `bus.mix2:out` (or, its halves held apart, lanes
+from those three and no other) — the unit's own list offers no None. A plan that gives it no wire is completed on load with
 `bus.stereo:out -> bus.stream:in` (the factory selection) and the app says so on its
 status line, and its write confirm names STREAMING when the write would move the unit
 onto that source; the validator reports it as a wire the app adds. To route MIX 1 or

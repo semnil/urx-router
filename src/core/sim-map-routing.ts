@@ -54,6 +54,9 @@ import {
 } from "./sim-map-base";
 
 const NONE = "None";
+/** A source field naming none of the list's choices: blank, as the unit's own screen shows a source its list does
+ *  not offer. It is a reading, never a choice the glass can make. */
+const NO_CHOICE = "";
 
 /** The simulator's channel colours, in the unit's palette order: index i is `COLOR_PALETTE[i]`. */
 const SIM_COLORS = [
@@ -130,8 +133,11 @@ interface Choice {
 }
 
 /** An input that takes one source, read as the label of the wire into it. Choosing another
- *  draws that wire in place of the one there; None removes it, except where the unit never
- *  leaves the input without a source. */
+ *  draws that wire in place of the one there; None removes every wire into it, except where the
+ *  unit never leaves the input without a source. An input whose wires name none of the choices —
+ *  halves held apart (`lanes`), each choice being one source on both halves, or an output's MONO IN
+ *  pair, which an analog output's list does not offer — reads as a blank field, as the unit's own
+ *  screen shows such a source, and any choice is drawn in place of those wires. */
 function sourceSelect(model: DeviceModel, to: string, choices: readonly Choice[], moves?: string[]): SimBinding {
   return {
     values: choices.map((c) => c.label),
@@ -139,19 +145,21 @@ function sourceSelect(model: DeviceModel, to: string, choices: readonly Choice[]
     read: (plan) => {
       const wires = plan.connections.filter((c) => c.to === to);
       if (wires.length === 0) return choices.some((c) => c.from === null) ? NONE : undefined;
-      if (wires.length > 1) return undefined;
-      return choices.find((c) => c.from === wires[0].from)?.label;
+      if (wires.length > 1 || wires[0].lanes) return NO_CHOICE;
+      return choices.find((c) => c.from === wires[0].from)?.label ?? NO_CHOICE;
     },
     write: (plan, v) => {
       if (v === NONE && requiresSource(model, to)) return refused("required");
       const choice = choices.find((c) => c.label === v);
       if (!choice) return refused("value");
       const wires = plan.connections.filter((c) => c.to === to);
+      const laned = wires.some((c) => c.lanes);
       if (choice.from === null) {
         if (wires.length === 0) return UNCHANGED;
-        return wires.length === 1 ? { kind: "disconnect", from: wires[0].from, to } : refused("unreachable");
+        if (wires.length === 1) return { kind: "disconnect", from: wires[0].from, to };
+        return { kind: "steps", steps: wires.map((c): SimEdit => ({ kind: "disconnect", from: c.from, to })) };
       }
-      if (wires.length === 1 && wires[0].from === choice.from) return UNCHANGED;
+      if (!laned && wires.length === 1 && wires[0].from === choice.from) return UNCHANGED;
       return connectEdit(model, choice.from, to);
     },
   };
@@ -166,32 +174,39 @@ function connectEdit(model: DeviceModel, from: string, to: string): SimEdit {
 const sameSet = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((x) => b.includes(x));
 
+/** The sources a USB output holds as a choice of its list: the wires into it, or null while the
+ *  plan holds its halves apart (`lanes`), which no choice names. */
+function heldChoice(connections: Plan["connections"], to: string): string[] | null {
+  const into = connections.filter((c) => c.to === to);
+  return into.some((c) => c.lanes) ? null : into.map((c) => c.from);
+}
+
 /** The edits that take the wires into the USB output `to` from `held` to `want`: drops and
- *  deletes the board takes, at most three, the fewest found first. Null where none reach it. */
+ *  deletes the board takes, at most three, the fewest found first. Null where none reach it.
+ *  A wire carrying lanes is never kept as it is: a drop replaces it, as the board does. */
 function usbRoute(model: DeviceModel, plan: Plan, to: string, want: readonly string[]): SimEdit[] | null {
   type State = { connections: Plan["connections"]; edits: SimEdit[] };
   let frontier: State[] = [{ connections: plan.connections, edits: [] }];
   for (let depth = 0; depth < 3; depth++) {
     const next: State[] = [];
     for (const state of frontier) {
-      const held = state.connections.filter((c) => c.to === to).map((c) => c.from);
+      const into = state.connections.filter((c) => c.to === to);
+      const held = heldChoice(state.connections, to) ?? [];
       for (const from of want) {
         if (held.includes(from)) continue;
         const drop = dropWire(model, { ...plan, connections: state.connections }, from, to);
         if (!drop.ok) continue;
         next.push({ connections: drop.connections, edits: [...state.edits, connectEdit(model, from, to)] });
       }
-      for (const from of held) {
+      for (const { from } of into) {
         const connections = state.connections.filter((c) => !(c.from === from && c.to === to));
         next.push({ connections, edits: [...state.edits, { kind: "disconnect", from, to }] });
       }
     }
-    const done = next.find((s) =>
-      sameSet(
-        s.connections.filter((c) => c.to === to).map((c) => c.from),
-        want,
-      ),
-    );
+    const done = next.find((s) => {
+      const held = heldChoice(s.connections, to);
+      return held !== null && sameSet(held, want);
+    });
     if (done) return done.edits;
     frontier = next;
   }
@@ -200,19 +215,19 @@ function usbRoute(model: DeviceModel, plan: Plan, to: string, want: readonly str
 
 /** A USB output's patch: one source, or the two channels of a MONO IN pair under one label,
  *  each taken in one choice as the unit's own list takes it — by as many drops and deletes on
- *  the board as it needs. */
+ *  the board as it needs. Halves the plan holds apart read as a blank field (`NO_CHOICE`). */
 function usbPatch(model: DeviceModel, to: string, choices: readonly { label: string; froms: string[] }[]): SimBinding {
   return {
     values: choices.map((c) => c.label),
     read: (plan) => {
-      const held = plan.connections.filter((c) => c.to === to).map((c) => c.from);
-      return choices.find((c) => sameSet(c.froms, held))?.label;
+      const held = heldChoice(plan.connections, to);
+      return held === null ? NO_CHOICE : (choices.find((c) => sameSet(c.froms, held))?.label ?? NO_CHOICE);
     },
     write: (plan, v) => {
       const choice = choices.find((c) => c.label === v);
       if (!choice) return refused("value");
-      const held = plan.connections.filter((c) => c.to === to).map((c) => c.from);
-      if (sameSet(held, choice.froms)) return UNCHANGED;
+      const held = heldChoice(plan.connections, to);
+      if (held !== null && sameSet(held, choice.froms)) return UNCHANGED;
       const edits = usbRoute(model, plan, to, choice.froms);
       if (!edits) return refused("unreachable");
       return edits.length === 1 ? edits[0] : { kind: "steps", steps: edits };

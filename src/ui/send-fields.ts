@@ -59,7 +59,7 @@ export function sendFields(
 // before the null check ran — 75 objects per redraw, on the path a drag fires per
 // pointermove, for a value most wires never read.
 const DIRECT_OUT_NOTES: Record<NonNullable<ReturnType<typeof directOutTarget>>, "directOutTap" | "sdRecTap"> = {
-  usb: "directOutTap",
+  out: "directOutTap",
   sdRec: "sdRecTap",
 };
 

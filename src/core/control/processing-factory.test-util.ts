@@ -134,6 +134,22 @@ export const RECORDER_FACTORY_RAW: Readonly<Record<number, number>> = {
   839: 8,
 };
 
+/**
+ * What the unit holds before anything writes it at each microSD Rec track's source, by `"<paramId>:0:<track>"`:
+ * the factory assignment — tracks 1 to 12 on CH 1 to 12's own input slots, 13 and 14 on none, 15 and 16 on STEREO's
+ * L and R — which is `defaultPlan`'s emit on the URX44 and URX44V (`translate.test.ts` holds the two equal). The
+ * fakes answer it where nothing wrote, as they answer the channels' factory input sources: a read takes each track
+ * on its own, and 0 at every track would be every track on CH 1, which the unit's record list — one source per
+ * track pair — does not produce.
+ */
+export const RECORD_FACTORY_RAW_AT: Readonly<Record<string, number>> = Object.fromEntries([
+  ...Array.from({ length: 12 }, (_, track) => [`736:0:${track}`, track] as const),
+  ["736:0:12", 0xffffffff],
+  ["736:0:13", 0xffffffff],
+  ["736:0:14", 256],
+  ["736:0:15", 257],
+]);
+
 /** Every unwritten raw a fake unit answers by parameter id: the processing, output, oscillator, device and
  *  recorder tables and the effect heads. */
 export const FACTORY_RAW_BY_PARAM: Readonly<Record<number, number>> = {

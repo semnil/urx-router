@@ -232,6 +232,20 @@ describe("deserialize errors", () => {
     });
     expect(deserialize(doc).sampleRate).toBe(DEFAULT_SAMPLE_RATE);
   });
+
+  // A wire's `lanes` is a record naming one or both halves, each with a part of the source. Any
+  // other shape drops the wire, as a mistyped param does; whether the lanes fit is the load's.
+  it("keeps well-formed lanes, rebuilt, and drops a wire whose lanes are malformed", () => {
+    const wire = (lanes: unknown) => ({ from: "bus.stereo:out", to: "out.main:in", kind: "patch", lanes });
+    const load = (lanes: unknown) =>
+      deserialize(
+        JSON.stringify({ format: PLAN_FORMAT, version: PLAN_VERSION, modelId: "URX44V", connections: [wire(lanes)] }),
+      ).connections;
+    expect(load({ R: "L", L: "R" })).toEqual([{ ...wire({ L: "R", R: "L" }) }]);
+    expect(load({ R: "M" })).toEqual([wire({ R: "M" })]);
+    for (const bad of [null, [], {}, "LR", { L: "X" }, { C: "L" }, { L: 1 }, { L: "L", R: null }])
+      expect(load(bad), JSON.stringify(bad)).toEqual([]);
+  });
 });
 
 describe("ensureFixedConnections", () => {
@@ -310,6 +324,35 @@ describe("encodePlanParam / decodePlanParam", () => {
     expect(encoded.startsWith("z")).toBe(true);
     expect(encoded).not.toMatch(/[+/=]/); // URL-safe, unpadded
     expect(deserialize(await decodePlanParam(encoded))).toEqual(plan);
+  });
+
+  it("carries a wire's lanes through the link", async () => {
+    const plan = defaultPlan("URX44V");
+    plan.connections = plan.connections.filter((c) => c.to !== "out.main:in" && c.to !== "out.usbmain_a:in");
+    plan.connections.push(
+      { from: "bus.stereo:out", to: "out.main:in", kind: "patch", lanes: { L: "R", R: "L" } },
+      { from: "ch1:out", to: "out.usbmain_a:in", kind: "patch", lanes: { L: "M" } },
+      { from: "bus.mix1:out", to: "out.usbmain_a:in", kind: "patch", lanes: { R: "R" } },
+    );
+    // …and a MONO IN pair's second channel on a record track, a route only a lane takes.
+    plan.connections = plan.connections.filter((c) => c.to !== "out.sdrec.t1:in");
+    plan.connections.push(
+      { from: "ch2:out", to: "out.sdrec.t1:in", kind: "record", lanes: { L: "M" } },
+      { from: "ch1:out", to: "out.sdrec.t1:in", kind: "record", lanes: { R: "M" } },
+    );
+    const restored = deserialize(await decodePlanParam(await encodePlanParam(plan)));
+    expect(restored.connections.filter((c) => c.lanes)).toEqual(plan.connections.filter((c) => c.lanes));
+  });
+
+  // The kind of a route only a lane takes is as derivable as a rule's, and the install restates it.
+  it("restates the kind of a pair's second channel's lane into a record track pair", () => {
+    const plan = emptyPlan("URX44V");
+    plan.connections.push({ from: "ch2:out", to: "out.sdrec.t1:in", kind: "patch", lanes: { L: "M" } });
+    plan.connections.push({ from: "ch2:out", to: "out.sdrec.t2:in", kind: "patch" });
+    ensureFixedConnections(MODELS.URX44V, plan);
+    expect(plan.connections.find((c) => c.to === "out.sdrec.t1:in")?.kind).toBe("record");
+    // The control: a plain wire on that route has no rule, and keeps what it was written under.
+    expect(plan.connections.find((c) => c.to === "out.sdrec.t2:in")?.kind).toBe("patch");
   });
 
   it("compresses a factory-seeded plan to well under the ~8 KB URL limit", async () => {

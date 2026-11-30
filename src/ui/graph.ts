@@ -4,8 +4,8 @@
 
 import type { ConnectionKind, DeviceModel, DeviceNode, NodeKind, PortDirection } from "../models/types";
 import { fullLabel, hangsUnderHeader, isSingleInput, parseRef, ref } from "../models/types";
-import type { Plan, PlanConnection } from "../core/plan";
-import { hasConnection, LEVEL_MIN_DB } from "../core/plan";
+import type { LaneSide, LaneSource, Plan, PlanConnection } from "../core/plan";
+import { hasConnection, LANE_SIDES, LEVEL_MIN_DB } from "../core/plan";
 import {
   canConnect,
   channelTapAheadOfMute,
@@ -72,6 +72,23 @@ const PORT_HIT_R = 14;
 // the thin curve is easy to select.
 const WIRE_HIT_W = 14;
 
+// A receiver whose halves the plan holds apart (`lanes`) is drawn one wire per half. Each lands
+// this far above the input port's centre for the receiver's L half and below it for its R half,
+// and leaves a stereo source's output the same distance above for the source's L side and below
+// for its R side — left and right of a Rec Point tap's riser, which leaves upward and then turns
+// at its own height (TAP_LANE_RISE). A mono channel's wire leaves its port unmoved. The offset
+// stays inside the jack's ring.
+const LANE_OFFSET = 4;
+// The "L" / "R" beside each end: the board's label font at this size and weight, in the wire's
+// colour, clear of the jack by LANE_LETTER_GAP and of the wire it names by LANE_LETTER_LIFT.
+// LANE_LETTER_CAP is the glyph's height above its baseline, which puts the letter below a wire
+// at the same distance as the one above it.
+const LANE_LETTER_FS = 11;
+const LANE_LETTER_WEIGHT = "600";
+const LANE_LETTER_GAP = 3;
+const LANE_LETTER_LIFT = 2;
+const LANE_LETTER_CAP = 8;
+
 // The Rec Point tap jack on a channel's top edge: the direct-out / recording
 // pickup, which the block diagram places ahead of the fader and Ducker. It sits
 // left of center on purpose — the STEREO-link tie lands on the top-center, and a
@@ -82,6 +99,12 @@ const WIRE_HIT_W = 14;
 // clear space rather than behind the node above.
 const TAP_CX = 62;
 const TAP_RISE = 14;
+// A tap's two lanes climb to different heights before sweeping across, the source's L side higher
+// than its R side, so the two runs stay apart along their length instead of leaving at one height.
+// Both stay under the row gutter (ROW_GAP - NODE_H) with their letters, which stand stacked left of
+// the risers: the L run at 17 keeps its letter's box clear of the node above, the R run at 8 keeps
+// its letter's box off this node's faceplate at every zoom, and the two glyphs stay apart.
+const TAP_LANE_RISE = { L: 17, R: 8 } as const;
 // The frame around a node on the CUE bus's path: how far outside the faceplate it runs, which
 // clears the jacks on its edges and leaves a gap between the frames of two nodes a row apart,
 // and its stroke.
@@ -297,6 +320,13 @@ export interface GraphCallbacks {
 interface Pt {
   x: number;
   y: number;
+}
+
+/** One line of a wire that carries lanes: the receiver's half it feeds, and the part of its
+ *  source it takes. */
+interface WireLane {
+  side: LaneSide;
+  part: LaneSource;
 }
 
 /** A node's slot in the default layout — where the board draws it while the plan
@@ -1781,18 +1811,94 @@ export class Graph {
     return riser ? `M ${riser.x} ${riser.y} L ${a.x} ${a.y}` : `M ${a.x} ${a.y}`;
   }
 
+  /** How far a lane's two ends sit from the ports' centres (`LANE_OFFSET`): the receiver's L half
+   *  above and its R half below; the source's L side above and its R side below at a right-edge
+   *  output, left and right of a Rec Point tap's riser (each then climbing to its own height,
+   *  `TAP_LANE_RISE`); a mono channel's one side unmoved. */
+  private laneShift(from: string, to: string, lane: WireLane): { src: Pt; recv: Pt } {
+    const recv = { x: 0, y: lane.side === "L" ? -LANE_OFFSET : LANE_OFFSET };
+    const shift = lane.part === "M" ? 0 : lane.part === "L" ? -LANE_OFFSET : LANE_OFFSET;
+    return { src: this.isRecPointTap(from, to) ? { x: shift, y: 0 } : { x: 0, y: shift }, recv };
+  }
+
   // The full curve of a committed wire. wirePath and wirePoint both read it from
-  // here, so the PRE marker can never drift off the line it annotates.
-  private wireGeometry(from: string, to: string): { riser: Pt | null; a: Pt; b: Pt; c1: Pt; c2: Pt } {
-    const b = this.portPoint(to);
-    const { riser, a } = this.wireAnchor(from, this.isRecPointTap(from, to));
+  // here, so the PRE marker can never drift off the line it annotates. A lane (one half
+  // of a receiver whose halves the plan holds apart) has both ends moved off the ports'
+  // centres by `laneShift`.
+  private wireGeometry(
+    from: string,
+    to: string,
+    lane: WireLane | null = null,
+  ): { riser: Pt | null; a: Pt; b: Pt; c1: Pt; c2: Pt } {
+    let b = this.portPoint(to);
+    let { riser, a } = this.wireAnchor(from, this.isRecPointTap(from, to));
+    if (lane) {
+      const { src, recv } = this.laneShift(from, to, lane);
+      b = { x: b.x + recv.x, y: b.y + recv.y };
+      a = { x: a.x + src.x, y: a.y + src.y };
+      riser = riser && { x: riser.x + src.x, y: riser.y + src.y };
+      if (riser && lane.part !== "M") a = { x: a.x, y: riser.y - TAP_LANE_RISE[lane.part] };
+    }
     const dx = Math.max(40, Math.abs(b.x - a.x) * 0.5);
     return { riser, a, b, c1: { x: a.x + dx, y: a.y }, c2: { x: b.x - dx, y: b.y } };
   }
 
-  private wirePath(from: string, to: string): string {
-    const { riser, a, b, c1, c2 } = this.wireGeometry(from, to);
+  private wirePath(from: string, to: string, lane: WireLane | null = null): string {
+    const { riser, a, b, c1, c2 } = this.wireGeometry(from, to, lane);
     return `${Graph.pathHead(riser, a)} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${b.x} ${b.y}`;
+  }
+
+  /** The lines a wire is drawn as: one per half it feeds where it carries lanes, L first, and
+   *  the one ordinary line otherwise (null). */
+  private static wireLanes(conn: PlanConnection): (WireLane | null)[] {
+    if (!conn.lanes) return [null];
+    return LANE_SIDES.flatMap((side) => {
+      const part = conn.lanes![side];
+      return part === undefined ? [] : [{ side, part }];
+    });
+  }
+
+  /** The letters a lane wears: its receiver half left of the input port, "L" above the port and
+   *  "R" below; and, where its source has two sides, the side it takes beside the source's
+   *  output — right of a right-edge port, above for L and below for R, or left of a Rec Point
+   *  tap's risers, level with its own run. Drawn in the wire's colour at the wire's opacity, so a
+   *  faded wire's letters fade with it. */
+  private laneLetters(from: string, to: string, lane: WireLane, color: string, opacity: string): SVGTextElement[] {
+    const b = this.portPoint(to);
+    const below = (y: number): number => y + LANE_OFFSET + LANE_LETTER_LIFT + LANE_LETTER_CAP;
+    const above = (y: number): number => y - LANE_OFFSET - LANE_LETTER_LIFT;
+    const out = [
+      laneLetter(
+        lane.side,
+        "to",
+        b.x - JACK_R - LANE_LETTER_GAP,
+        lane.side === "L" ? above(b.y) : below(b.y),
+        "end",
+        color,
+        opacity,
+      ),
+    ];
+    if (lane.part === "M") return out;
+    if (this.isRecPointTap(from, to)) {
+      const jack = this.tapPoint(parseRef(from).nodeId);
+      out.push(
+        laneLetter(
+          lane.part,
+          "from",
+          jack.x - LANE_OFFSET - LANE_LETTER_GAP,
+          // Left of both risers, where no run goes, its cap centred on its own run's height.
+          jack.y - TAP_LANE_RISE[lane.part] + LANE_LETTER_CAP / 2,
+          "end",
+          color,
+          opacity,
+        ),
+      );
+    } else {
+      const a = this.portPoint(from);
+      const y = lane.part === "L" ? above(a.y) : below(a.y);
+      out.push(laneLetter(lane.part, "from", a.x + JACK_R + LANE_LETTER_GAP, y, "start", color, opacity));
+    }
+    return out;
   }
 
   // Point and tangent angle (deg) at parameter t on the same cubic the wire uses,
@@ -1843,7 +1949,6 @@ export class Graph {
 
   private makeWire(conn: PlanConnection): SVGGElement {
     const g = document.createElementNS(SVGNS, "g");
-    const d = this.wirePath(conn.from, conn.to);
     const selected =
       this.selection?.type === "conn" && this.selection.from === conn.from && this.selection.to === conn.to;
     const fromId = parseRef(conn.from).nodeId;
@@ -1874,24 +1979,14 @@ export class Graph {
     const lit = selected || incident || inPath;
     const faded = ((hasNodeSel && !this.pathEmpty) || pathActive || (cueActive && !cueCarried)) && !lit;
 
-    // Invisible wide band along the wire so the thin curve is easy to click; it
-    // carries the pointer handler while the painted wire below stays thin. The
-    // transparent stroke is inline so the PNG/PDF export stays invisible.
-    const hit = document.createElementNS(SVGNS, "path");
-    hit.classList.add("wire-hit");
-    hit.setAttribute("data-from", conn.from);
-    hit.setAttribute("data-to", conn.to);
-    hit.setAttribute("d", d);
-    hit.setAttribute("fill", "none");
-    hit.setAttribute("stroke", "transparent");
-    hit.setAttribute("stroke-width", String(WIRE_HIT_W));
-    hit.setAttribute("stroke-linecap", "round");
-    hit.style.pointerEvents = "stroke";
-    hit.style.cursor = "pointer";
-    hit.addEventListener("pointerdown", (e) => {
-      e.stopPropagation();
-      this.select({ type: "conn", from: conn.from, to: conn.to });
-    });
+    const color = this.palette.wire[WIRE_GROUP[conn.kind]];
+    // A pre-fader send is dashed and tagged so it reads at a glance without
+    // opening the inspector; POST (the default) stays solid and unmarked, and so does
+    // a PRE tap into a FIXED bus, which the unit takes after the fader anyway.
+    const isPre = sendIsPreFader(this.model, this.plan, conn);
+    // Off sends sit well below the normal 0.85 so they recede behind live routing,
+    // but a selected/incident one snaps to full so it stays editable.
+    const opacity = cueReplaced && !lit ? "0.3" : faded ? (off ? "0.08" : "0.16") : lit ? "1" : off ? "0.3" : "0.85";
     // Explain on hover what the geometry alone cannot say — the stage a Rec Point
     // tap takes, or whether a MAIN / LINE patch can be switched to mono — in the
     // same words the inspector puts on the wire when it is selected. One classifier
@@ -1899,56 +1994,72 @@ export class Graph {
     // its union return type refuses a new case until that case has its own wording.
     // Touch has no hover, so selecting still carries the note.
     const note = sendlessNote(this.model, conn.from, conn.to);
-    if (note !== "selectionOnly") {
-      const title = document.createElementNS(SVGNS, "title");
-      title.textContent = t().inspector[note];
-      hit.append(title);
+
+    // One line per half where the wire carries lanes, each the line the wire would be: the same
+    // band, stroke, width and opacity, and the same selection — any of its lines selects the wire.
+    for (const lane of Graph.wireLanes(conn)) {
+      const d = this.wirePath(conn.from, conn.to, lane);
+      // Invisible wide band along the wire so the thin curve is easy to click; it
+      // carries the pointer handler while the painted wire below stays thin. The
+      // transparent stroke is inline so the PNG/PDF export stays invisible.
+      const hit = document.createElementNS(SVGNS, "path");
+      hit.classList.add("wire-hit");
+      hit.setAttribute("data-from", conn.from);
+      hit.setAttribute("data-to", conn.to);
+      if (lane) hit.setAttribute("data-lane", lane.side);
+      hit.setAttribute("d", d);
+      hit.setAttribute("fill", "none");
+      hit.setAttribute("stroke", "transparent");
+      hit.setAttribute("stroke-width", String(WIRE_HIT_W));
+      hit.setAttribute("stroke-linecap", "round");
+      hit.style.pointerEvents = "stroke";
+      hit.style.cursor = "pointer";
+      hit.addEventListener("pointerdown", (e) => {
+        e.stopPropagation();
+        this.select({ type: "conn", from: conn.from, to: conn.to });
+      });
+      if (note !== "selectionOnly") {
+        const title = document.createElementNS(SVGNS, "title");
+        title.textContent = t().inspector[note];
+        hit.append(title);
+      }
+      g.append(hit);
+
+      // Soft underlay halo marks a lit/selected wire. Done with a wide, low-
+      // opacity stroke rather than an SVG blur filter: a perfectly horizontal
+      // wire (source and channel default to the same row) has a zero-height
+      // bounding box, which collapses an objectBoundingBox filter region and
+      // makes the filtered wire vanish.
+      if (lit) {
+        const halo = document.createElementNS(SVGNS, "path");
+        halo.setAttribute("d", d);
+        halo.setAttribute("fill", "none");
+        halo.setAttribute("stroke", color);
+        halo.setAttribute("stroke-width", selected ? "9" : "8");
+        halo.setAttribute("stroke-linecap", "round");
+        halo.setAttribute("opacity", "0.22");
+        halo.style.pointerEvents = "none";
+        g.append(halo);
+      }
+
+      const path = document.createElementNS(SVGNS, "path");
+      path.classList.add("wire-paint");
+      path.setAttribute("d", d);
+      path.setAttribute("fill", "none");
+      path.setAttribute("stroke", color);
+      path.setAttribute("stroke-width", selected ? "3.5" : incident ? "3" : off && !lit ? "1.4" : "2");
+      path.setAttribute("stroke-linecap", "round");
+      path.setAttribute("opacity", opacity);
+      // A fine dotted line marks an off send; PRE (a longer dash) wins when both, since
+      // the amber PRE glyph already carries the off-ness for a pre-tapped silent send.
+      if (cueReplaced) path.setAttribute("stroke-dasharray", "5 4");
+      else if (isPre) path.setAttribute("stroke-dasharray", "7 5");
+      else if (off) path.setAttribute("stroke-dasharray", "1.5 4");
+      path.style.pointerEvents = "none";
+      g.append(path);
+
+      if (lane) g.append(...this.laneLetters(conn.from, conn.to, lane, color, opacity));
     }
-    g.append(hit);
-
-    const color = this.palette.wire[WIRE_GROUP[conn.kind]];
-    // A pre-fader send is dashed and tagged so it reads at a glance without
-    // opening the inspector; POST (the default) stays solid and unmarked, and so does
-    // a PRE tap into a FIXED bus, which the unit takes after the fader anyway.
-    const isPre = sendIsPreFader(this.model, this.plan, conn);
-
-    // Soft underlay halo marks a lit/selected wire. Done with a wide, low-
-    // opacity stroke rather than an SVG blur filter: a perfectly horizontal
-    // wire (source and channel default to the same row) has a zero-height
-    // bounding box, which collapses an objectBoundingBox filter region and
-    // makes the filtered wire vanish.
-    if (lit) {
-      const halo = document.createElementNS(SVGNS, "path");
-      halo.setAttribute("d", d);
-      halo.setAttribute("fill", "none");
-      halo.setAttribute("stroke", color);
-      halo.setAttribute("stroke-width", selected ? "9" : "8");
-      halo.setAttribute("stroke-linecap", "round");
-      halo.setAttribute("opacity", "0.22");
-      halo.style.pointerEvents = "none";
-      g.append(halo);
-    }
-
-    const path = document.createElementNS(SVGNS, "path");
-    path.classList.add("wire-paint");
-    path.setAttribute("d", d);
-    path.setAttribute("fill", "none");
-    path.setAttribute("stroke", color);
-    path.setAttribute("stroke-width", selected ? "3.5" : incident ? "3" : off && !lit ? "1.4" : "2");
-    path.setAttribute("stroke-linecap", "round");
-    // Off sends sit well below the normal 0.85 so they recede behind live routing,
-    // but a selected/incident one snaps to full so it stays editable.
-    path.setAttribute(
-      "opacity",
-      cueReplaced && !lit ? "0.3" : faded ? (off ? "0.08" : "0.16") : lit ? "1" : off ? "0.3" : "0.85",
-    );
-    // A fine dotted line marks an off send; PRE (a longer dash) wins when both, since
-    // the amber PRE glyph already carries the off-ness for a pre-tapped silent send.
-    if (cueReplaced) path.setAttribute("stroke-dasharray", "5 4");
-    else if (isPre) path.setAttribute("stroke-dasharray", "7 5");
-    else if (off) path.setAttribute("stroke-dasharray", "1.5 4");
-    path.style.pointerEvents = "none";
-    g.append(path);
 
     if (isPre) g.append(this.makePreMarker(conn.from, conn.to, faded));
 
@@ -2924,8 +3035,9 @@ export class Graph {
     return !this.isHidden(parseRef(c.from).nodeId) && !this.isHidden(parseRef(c.to).nodeId);
   }
 
-  /** Select the wire feeding `inputRef` among those on the board: the only one, or the
-   *  primary's when both wires of a mono pair on a USB output are shown. */
+  /** Select the wire feeding `inputRef` among those on the board: the only one, the
+   *  primary's when both wires of a mono pair on an output patch are shown, or the one feeding
+   *  the L half where the halves are held apart. */
   private selectInputWire(inputRef: string): void {
     const wires = this.plan.connections.filter((c) => c.to === inputRef && this.isWireShown(c));
     const pair = monoPairOf(
@@ -2933,7 +3045,14 @@ export class Graph {
       inputRef,
       wires.map((c) => c.from),
     );
-    const wire = wires.length === 1 ? wires[0] : pair ? wires.find((c) => c.from === ref(pair[0], "out")) : undefined;
+    const wire =
+      wires.length === 1
+        ? wires[0]
+        : wires.some((c) => c.lanes)
+          ? wires.find((c) => c.lanes?.L !== undefined)
+          : pair
+            ? wires.find((c) => c.from === ref(pair[0], "out"))
+            : undefined;
     if (wire) this.select({ type: "conn", from: wire.from, to: wire.to });
   }
 
@@ -3570,6 +3689,35 @@ function jackPair(cx: number, cy: number, rail: string, p: Palette): { jack: SVG
   pin.setAttribute("fill", p.portPinOff);
   pin.style.pointerEvents = "none";
   return { jack, pin };
+}
+
+/** One "L" / "R" beside a lane's end (`laneLetters`). `end` says which end it marks — the
+ *  receiver's input (`to`) or the source's output (`from`) — for a reader of the board. Inline
+ *  attributes keep it in the PNG/PDF export. */
+function laneLetter(
+  side: LaneSide,
+  end: "from" | "to",
+  x: number,
+  y: number,
+  anchor: "start" | "end",
+  color: string,
+  opacity: string,
+): SVGTextElement {
+  const text = document.createElementNS(SVGNS, "text");
+  text.classList.add("wire-lane-letter");
+  text.setAttribute("data-end", end);
+  text.setAttribute("x", String(x));
+  text.setAttribute("y", String(y));
+  text.setAttribute("text-anchor", anchor);
+  text.setAttribute("fill", color);
+  text.setAttribute("opacity", opacity);
+  text.setAttribute("font-family", LABEL_FONT);
+  text.setAttribute("font-size", String(LANE_LETTER_FS));
+  text.setAttribute("font-weight", LANE_LETTER_WEIGHT);
+  text.style.pointerEvents = "none";
+  text.style.userSelect = "none";
+  text.textContent = side;
+  return text;
 }
 
 function svgRect(x: number, y: number, w: number, h: number, rx: number, fill: string): SVGRectElement {

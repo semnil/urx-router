@@ -113,7 +113,7 @@ carries a one-line map of the same directories and points here.
   for each. A surface that only has to know THAT an entry is locked
   follows for free; one that says WHY does not. A caller rendering many menus at
   once passes in one `insertFxCensus` sweep instead of paying it per node). And Ducker bypass detection
-  (`channelDuckerOn` = PRE-send notes, `duckerBypassWarnings` = pre-fader tap warnings for USB direct outs;
+  (`channelDuckerOn` = PRE-send notes, `duckerBypassWarnings` = pre-fader tap warnings for direct outs;
   microSD Rec intentionally excluded; `duckerBypassCandidates` is that warning's own predicate without the
   on-state, exported so the inspector's repaint footprint asks the tap question the card asks rather than a
   second copy of it), and what an analog output's MONO reads as (`outputMono` /
@@ -332,7 +332,7 @@ carries a one-line map of the same directories and points here.
       seconds wide. **A single-input receiver's source is arbitrated per RECEIVER rather than per wire**
       (`sourceChoiceHoldKeys`, handed to `readIntoPlan`'s `hold` by the follow read, the Fetch and the
       Live-sync start alike): such a receiver takes one choice — one wire, or the two channels of a MONO IN
-      pair on a USB output (`isSingleInput` with `monoPairsInto`) — while the rest of the merge arbitrates
+      pair on an output patch (`isSingleInput` with `monoPairsInto`) — while the rest of the merge arbitrates
       one wire at a time, and a replacing drop names the removal of the wire it took the place of and the
       addition of its own. Per wire, the removal is the operator's and leaves the patch with them, and the
       read's own source into the same receiver has nothing left to stop it landing beside theirs: both then
@@ -940,7 +940,9 @@ carries a one-line map of the same directories and points here.
   parameters. A node may *ride on* a parent via `attachTo` (a ducker on its channel, the microSD Rec
   slots on their header), drawn hung just below it ([below](#hung-nodes-ducker-microsd-rec-slots)).
 - **Plan** — the mutable state the user creates. It holds `modelId`, node positions (`positions`),
-  connections (`connections`), per-connection parameters (level / pan / pre-post, etc.),
+  connections (`connections`, a wire into an output carrying `lanes` where the output's two halves are held
+  apart — [An output's halves held apart](#an-outputs-halves-held-apart)), per-connection parameters (level /
+  pan / pre-post, etc.),
   node name overrides (`nodeNames`, the device's CH SETTING name — read and written over the string
   IPC for the same nodes that carry a color; an empty name falls back to the model's default label.
   An empty name is never sent — Live sync stops sending a name the moment its field is emptied and
@@ -992,23 +994,27 @@ The constraint core (`core/routing.ts`):
 - `canConnect(model, plan, fromRef, toRef)` — checks rule existence and receiver multiplicity
   (`source` / `patch` / `key` / `record` accept one wire; `send` / `sendSwitch` accept many). A
   single-input port's occupancy counts any existing wire into it regardless of kind, so a hand-edited
-  file carrying a malformed / mismatched kind cannot slip a second input past the guard. **A USB output
-  is the one exception**: holding one channel of a MONO IN pair, it takes the partner's wire as its
-  second, and it refuses any other second wire — and any third — with `monoPairOnly` rather than
-  `singleInput`, which the analog outputs, channel inputs, ducker keys and SD Rec tracks keep. The board
+  file carrying a malformed / mismatched kind cannot slip a second input past the guard. **An output
+  patch (USB, MAIN or LINE OUT) is the one exception**: holding one channel of a MONO IN pair, it takes
+  the partner's wire as its second, and it refuses any other second wire — and any third — with
+  `monoPairOnly` rather than `singleInput`, which the MONITOR and STREAMING sources, channel inputs,
+  ducker keys and SD Rec tracks keep. The board
   takes a drop either reason refuses as a replacement (below); the load-time check (`validatePlan`)
-  still refuses a document carrying either. `wireShapeBroken(model, before, after)` names the receivers
+  still refuses a document carrying either. A receiver whose wires carry `lanes` is held to its lanes instead
+  of to the count — two laned wires are two sources on two halves — and `validatePlan` refuses lanes it cannot
+  hold with `laneShape`; any drop onto it, the source a lane comes from included, is a replacement
+  ([An output's halves held apart](#an-outputs-halves-held-apart)). `wireShapeBroken(model, before, after)` names the receivers
   a change leaves overfilled — or, for one in `requiredSources`, empty — that `before` did not, which is
   what an undo / redo is refused on.
   `monoPairsInto(model, toRef)` names the pairs a receiver takes — every `channelPairs` entry both of
-  whose channels have a `patch` rule into it, which only a USB output has — and
+  whose channels have a `patch` rule into it, which only an output patch (USB, MAIN or LINE OUT) has — and
   `monoPairOf(model, toRef, fromRefs)` names the pair a set of wires makes, primary first whatever order
   they are in, or null. `validatePlan` holds a loaded plan to the same sets. The device translation and
   the readback read the pair through `monoPairOf` as well: what is written and read for it is in
   [device-model.md](device-model.md) §6.
 - `partnerChannel(model, nodeId)` — returns the other channel of the MONO IN pair. A `source` wire is
   mirrored onto the partner (and removed together with it) so a channel pair always shares one input
-  source (UI: `graph.ts`). A USB output's pair is **not** mirrored this way: its two wires are
+  source (UI: `graph.ts`). An output's pair is **not** mirrored this way: its two wires are
   independent `patch` wires, each deleted on its own, and the gesture that puts both on the output is
   the linked-pair draw described below the list.
   A ducker key source is the `key` kind, not `source`, so it never enters this mirroring — guaranteed by the
@@ -1199,6 +1205,92 @@ multi-selection lights every wire incident to the whole selection, matching the 
 
 For the detailed routing rules, see [device-model.md](device-model.md) (derived from the official
 block diagram).
+
+### An output's halves held apart
+
+**What the unit does.** The patch of MAIN OUT and LINE OUT, the source of each USB output, of MONITOR 1 and
+2 and of STREAMING are each stored as two halves, L and R, and each half names one *lane*: one side of a bus
+(STEREO, STREAMING, MIX 1 / 2 and MONITOR 1 / 2 each have an L side and an R side) or one channel's input
+slot. The microSD recorder stores a source per **track**, not per track pair. The unit takes and holds any
+combination a write over the control link gives it — MAIN's L on STEREO's R side and its R on STEREO's L side,
+a USB output on two channels of different MONO IN pairs, a channel on one half and a bus's side on the other,
+one half cleared, track 1 on STEREO's L side with track 2 on MIX 1's R side — and a write to one half or one
+track does not move the other ([device-model.md](device-model.md) §4, §5, §6, §8). Its own lists offer only
+one source in order (and a MONO IN pair at a USB output).
+
+**What the plan holds.** A wire stays one per source and receiver. It carries `lanes` only where the receiver
+holds something other than one source's L and R in order: `lanes` names the receiver's halves the wire feeds,
+each with the part of its source it takes — `L` or `R` for a bus or a stereo channel, or `M` for a mono channel,
+which has one side, wherever it feeds. **A mono channel is drawn and held per channel at a record track pair too**:
+the record list names a MONO IN pair by its first channel, but CH 2 on a track is a lane from CH 2 itself, never an
+R side of CH 1 — the second channel's route into a record pair (CH 2, and CH 4 on the URX44 / URX44V) is a route
+no rule names that a lane takes (`laneOnlyKind`; a plain wire there is still `noRule`, and no drag draws it). The pair in order (CH 1 on L, CH 2 on
+R) stays the one plain wire from CH 1 the list names "CH 1/2". A swap is one wire feeding each half from the other
+side; two sources are two wires, each naming its half; a cleared half is a half no wire names:
+
+```jsonc
+[
+  { "from": "bus.stereo:out", "to": "out.main:in", "kind": "patch", "lanes": { "L": "R", "R": "L" } },
+  { "from": "ch1:out", "to": "out.usbmain_a:in", "kind": "patch", "lanes": { "L": "M" } },
+  { "from": "bus.mix1:out", "to": "out.usbmain_a:in", "kind": "patch", "lanes": { "R": "R" } },
+  { "from": "ch2:out", "to": "out.sdrec.t1:in", "kind": "record", "lanes": { "L": "M" } },
+  { "from": "ch1:out", "to": "out.sdrec.t1:in", "kind": "record", "lanes": { "R": "M" } }
+]
+```
+
+The receivers that take lanes are the ones the unit writes as two halves (`takesLanes`): the analog output
+patches, the USB outputs, the record track pairs, MONITOR and STREAMING — not a channel's input source, a ducker
+key or a send. Once one wire into a receiver carries lanes every wire into it does, and no half is named twice.
+One source in order, a mono channel on both halves of a USB or an analog output, and a MONO IN pair primary first —
+its two wires at a USB output, the primary's one wire at a record pair — stay the ordinary wires they always were
+(`collapseLanes`). A mono channel on both tracks of a record pair does not collapse: the primary's plain wire there
+is the pair. A document that spells one of those as lanes, carries lanes on
+any other receiver, names a part its source does not have, or holds a wire without lanes beside wires with them is
+refused at load (`validatePlan`, reason `laneShape`, every wire into the receiver named); a wire whose `lanes` is
+not a record naming one or both halves with one of the three parts is dropped like a wire with a mistyped param.
+The field arrived with document version 7.
+
+**The read** takes both halves of every one of these selectors, and all sixteen record tracks one by one. Each
+half decodes to the node that owns its port and a part of it (`laneAtPort`) — a mono channel, `M`, at a record
+track as anywhere — as the selector reads have always taken what decodes. The halves become
+one wire per node carrying the lanes it feeds, and collapse to the ordinary wires where they spell one
+(`wiresFromHalves` in `readback.ts`). Reads stay strict: a half naming a port no node owns leaves the receiver
+unread, with the plan's own wires and the unread badge, as before; and at STREAMING a half naming a source its
+list does not offer is not taken, as a whole source is not ([A plan that names no STREAMING
+source](#a-plan-that-names-no-streaming-source)). A follow read takes the same path: a notify at either half, or at
+either track, takes the receiver's scoped read.
+
+**The write** sends each half — each track — from the lane that names it, and NONE for a half no lane feeds
+(`lanedHalves` in `translate.ts`); ordinary wires write as they always have. Everything that goes through the
+emit follows: Device → Write, Live sync's flush and converge, Compare with device, and the self-test, whose
+restore writes the captured lanes back. These selectors are still written as raw values, outside the control
+package.
+
+**On the board** a wire carrying lanes is drawn one line per half it feeds. Each line leaves its source's port a
+little above the centre for the source's L side and below it for its R side — left and right of a Rec Point tap's
+riser, which leaves upward, the L line turning across higher than the R line — and a mono channel's from its own
+port or tap, unshifted (CH 2 on a record track leaves CH 2's tap); and it lands on the receiver's input a
+little above the centre for the receiver's L half and below it for its R half. Small "L" / "R" letters in the
+wire's colour mark the ends: left of the receiver's input, "L" above and "R" below; right of a source's output
+with two sides, the side each line takes (at a tap, left of the risers, each level with its own line); none at a mono
+channel. They use the board's label font, and stay clear of every node face. Each line is the line the wire would
+be — the same stroke, width, opacity, selection and fading — and any of them selects the wire, so the path trace,
+the hover note and a multi-selection treat it as the one wire between its two nodes. An image export carries the
+lines and the letters.
+
+**Editing** builds no lane by hand. A source drawn onto a receiver holding lanes replaces them, the source a lane
+already comes from included, in one change and so one undo step (`canConnect` answers it as the replacing drop
+it answers for any input that takes one source). Deleting a lane's wire removes that wire and so clears the halves
+it fed: for two sources the other half stays, and for a swap, which is one wire, both go. A click on the
+receiver's input selects the wire feeding its L half. A change of lanes
+replaces the wire whole in the undo history, and an undo or redo that would leave lanes the receiver cannot hold is
+held back like one that overfills a receiver (`wireShapeBroken`). The SIM view's source selects read such a
+receiver as none of their choices, since each choice is one source on both halves, and show its field blank — as
+the unit's own screen showed one — rather than the screen's factory source; a MONO IN pair at MAIN / LINE, which
+the analog list does not offer, reads the same. A choice made there is drawn in place of the lanes, and None
+removes every wire into the receiver. The inspector shows a lane's wire as any other wire; an analog output's MONO row
+reads the MONITOR of the wire feeding the output's L half, whatever order the document lists the wires in, and
+nothing to switch where no wire feeds L.
 
 ### The input stage: on the jack and the source
 
@@ -4876,8 +4968,9 @@ buses — they carry no color picker.
 
 A channel carries two source jacks, because it has two places a signal leaves it. The right-edge
 output feeds the mixer stage — the bus sends and a ducker key — while the **Rec Point tap** on the top
-edge feeds the direct outs (USB MAIN / SUB) and the microSD Rec tracks, which the block diagram takes
-**ahead of the fader and the Ducker** (see `device-model.md`). Classifying a wire is `directOutTarget`
+edge feeds the direct outs (USB MAIN / SUB, and over the link MAIN / LINE and the MONITORs) and the
+microSD Rec tracks, which the block diagram takes **ahead of the fader and the Ducker** (see
+`device-model.md`, which records the measurement at the MONITORs and MAIN / LINE). Classifying a wire is `directOutTarget`
 in `core/routing.ts`; the canvas simply draws from whichever jack the route actually leaves.
 
 A node gets a tap when the model actually gives it such a route — read from the rules, not from its
@@ -4890,7 +4983,7 @@ geometry. A single cubic bent upward would dive back through the
 channel's own faceplate whenever the destination sits below, hiding the exit entirely.
 
 The two jacks are **separate origins**, not two handles on one port: a drag from the tap offers only
-USB and microSD Rec, a drag from the output offers everything else, and dragging back from a USB input
+the direct outs and microSD Rec, a drag from the output offers everything else, and dragging back from a USB input
 highlights each channel's tap rather than its output. Committing a route from the wrong jack is
 refused with a message naming the one to use — but only when that route exists at all, so a target
 neither jack can reach still reports plainly that there is no such route. A ducker key stays on the
@@ -4962,9 +5055,9 @@ on hover as when selected, as the taps do. Nothing on screen tells whether the t
 `e2e/directout.spec.ts` pins it by reading the panel's hint and comparing the wire's `<title>` against it
 rather than against a literal.
 
-The row is scoped to MAIN / LINE because they are the only outputs whose lock a routing change can
-remove: a USB output cannot take a MONITOR source at all (`device-model.md` §6), so a standing note
-there would be a lock nothing can unlock.
+The row is scoped to MAIN / LINE because they are the outputs whose own source list on the unit offers a
+MONITOR. A USB output and a record track take a MONITOR over the link too (`device-model.md` §6, §8), and
+carry no row: `canPatchFromMonitor` names MAIN / LINE OUT and then asks the rules.
 
 **There is deliberately no warning card**, which is where this parts company with the Ducker bypass it
 otherwise mirrors. That one fires on a contradiction inside the plan (`duckerOn` true *and* a pre-fader
@@ -5355,14 +5448,16 @@ what the desktop app offers.
 ```jsonc
 {
   "format": "urx-router-plan",
-  "version": 6,
+  "version": 7,
   "modelId": "URX44V",
   "sampleRate": 48000,
   "positions": { "ch1": { "x": 1, "y": 0 } },
   "connections": [
     { "from": "in.micline_1_2:out", "to": "ch1:in", "kind": "source" },
     { "from": "ch1:out", "to": "bus.stereo:in", "kind": "send",
-      "params": { "level": 0, "pan": 0, "tap": "post" } }
+      "params": { "level": 0, "pan": 0, "tap": "post" } },
+    { "from": "bus.stereo:out", "to": "out.main:in", "kind": "patch",
+      "lanes": { "L": "R", "R": "L" } }
   ],
   "nodeNames": { "ch1": "Lead Vox" },
   "nodeColors": { "ch1": "#4a78c0" },
@@ -5416,7 +5511,8 @@ channel's input stage included, which moves onto the jack or source it was writt
 corrupt input at two levels. A collection that is not the right container at all falls back to its
 empty default (`positions` included, symmetrically); within a collection each element is validated on
 its own and a non-conforming one is dropped rather than the document refused — a wire that is null,
-wrong-typed or carries an unknown `kind`; a node parameter leaf that is not a finite number or a
+wrong-typed, carries an unknown `kind`, or carries `lanes` that are not a record naming its L half, its R half
+or both, each with `L`, `R` or `M` ([An output's halves held apart](#an-outputs-halves-held-apart)); a node parameter leaf that is not a finite number or a
 boolean; a note, name or colour that is not a string (a colour that is a string but not one the
 unit has is the load funnel's, which drops it and says so); a hidden / note-collapsed id that is not a
 string; a position whose coordinates are not both finite. This keeps garbled values from a hand edit,

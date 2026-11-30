@@ -509,8 +509,9 @@ test.describe("T2b shape-change", () => {
   // model — every source the routing rules allow into a selector is a bus in BUS_PORTS
   // or a channel with input slots, so `sourcePorts` never returns null for a wire the
   // UI can author. What is reachable is the sentinel itself and the second asymmetry
-  // named in the case: the SD Rec pair is written twice and read once.
-  test("deleting a routing wire writes the NONE sentinel, and the SD Rec pair is written twice but read once", async ({
+  // named in the case — the SD Rec pair written twice and read once — which the read
+  // closed by taking every track on its own: the pair is now written twice and read twice.
+  test("deleting a routing wire writes the NONE sentinel, and the SD Rec pair is written and read track by track", async ({
     page,
   }) => {
     // The unit reports 16 record tracks (raw 8 × 2), so all eight track-pair slot nodes
@@ -560,11 +561,13 @@ test.describe("T2b shape-change", () => {
     expect(reWrites.get(USB_A_L)).toBe(STEREO_PORT_L);
     expect(reWrites.get(USB_A_R)).toBe(STEREO_PORT_R);
 
-    // Phase 3 — the SD Rec record wire, the one selector whose write and read disagree
-    // in SHAPE rather than in value: translate emits both track indices of a pair,
-    // readback.ts reads trackL only. A pair that half-applied on the device is therefore
-    // invisible to every read the app makes. Driven by deleting the seeded ch1 → track
-    // 1/2 record wire, which is also the sentinel again on a second wire KIND.
+    // Phase 3 — the SD Rec record wire, the one selector whose write and read used to
+    // disagree in SHAPE rather than in value: translate emits both track indices of a pair,
+    // and readback.ts read trackL only, so a pair that half-applied on the device was
+    // invisible to every read the app made. It reads both tracks now, each on its own, and
+    // holds a pair whose tracks are not one source in order as lanes. Driven by deleting
+    // the seeded ch1 → track 1/2 record wire, which is also the sentinel again on a second
+    // wire KIND.
     // Selected through the wire band rather than the slot's port: the record wires run
     // over one another and the overlapping hit bands intercept a real click (the reason
     // every SD Rec spec in e2e/ does the same). The matching pointerup is dispatched
@@ -617,11 +620,15 @@ test.describe("T2b shape-change", () => {
 
     // Both halves of every pair are written…
     expect([...sdWritten].some((y) => y % 2 === 1)).toBe(true);
-    // …only the even half is ever read…
+    // …both halves are read, every track the write sends read back on its own…
     expect(sdRead.size).toBeGreaterThan(0);
-    expect([...sdRead].every((y) => y % 2 === 0)).toBe(true);
-    // …and the odd half is registered all the same, so the app would hear a device-side
-    // change to it and then reconcile with a read that cannot see it.
+    expect([...sdRead].some((y) => y % 2 === 1)).toBe(true);
+    expect(
+      [...sdWritten].filter((y) => !sdRead.has(y)),
+      "a track written and never read",
+    ).toEqual([]);
+    // …and the odd half is registered, so a device-side change to it reaches a read that
+    // sees it.
     expect(oddRegistered.length).toBeGreaterThan(0);
   });
 

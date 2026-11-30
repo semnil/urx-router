@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getModel } from "../../models";
 import { emptyPlan, ensureFixedConnections, type Plan } from "../plan";
-import { ruleKind } from "../routing";
+import { ruleKind, validatePlan } from "../routing";
 import { insertFxHoldKeys, readIntoPlan, sourceChoiceHoldKeys, type ReadbackResult } from "./readback";
 import type { SwitchSession } from "../input-lock";
 import {
@@ -1032,6 +1032,37 @@ describe("sourceChoiceHoldKeys", () => {
     );
 
     expect(sourcesInto(plan, USB_B_IN)).toEqual(["ch1:out", "ch2:out"]);
+  });
+
+  // A MONO IN pair's second channel reaches a record track pair as a lane alone, a route no rule names: an edit along
+  // it is the operator's choice for the pair all the same, so neither a removal nor a restoration of that lane lets the
+  // read's source land beside what the operator left.
+  it("keeps the record pair the operator edited along a lane-only route", async () => {
+    const T1 = "out.sdrec.t1:in";
+    const lanes = (): Plan["connections"] => [
+      { from: "ch2:out", to: T1, kind: "record", lanes: { L: "M" } },
+      { from: "ch1:out", to: T1, kind: "record", lanes: { R: "M" } },
+    ];
+    for (const edit of ["remove", "restore"] as const) {
+      const plan = basePlan();
+      plan.connections = plan.connections.filter((c) => c.to !== T1);
+      plan.connections.push(...(edit === "remove" ? lanes() : lanes().slice(1)));
+      const witness = new PlanWriteWitness(() => plan);
+      await readIntoPlan(
+        () => plan,
+        async (into) => {
+          wire(into, T1, "bus.stereo:out");
+          if (edit === "remove") plan.connections = plan.connections.filter((c) => c.from !== "ch2:out" || c.to !== T1);
+          else plan.connections.push(lanes()[0]);
+          witness.note();
+          return OK;
+        },
+        witness,
+        hold,
+      );
+      expect(sourcesInto(plan, T1), edit).toEqual(edit === "remove" ? ["ch1:out"] : ["ch1:out", "ch2:out"]);
+      expect(validatePlan(model, plan), edit).toEqual([]);
+    }
   });
 
   // Only the wires are held: what a read found on the receiver's own node is device truth

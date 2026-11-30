@@ -612,7 +612,8 @@ export const PARAMS = {
   OUT_PATCH_MAIN: { id: 730, encoding: "portRef" },
   OUT_PATCH_LINE: { id: 731, encoding: "portRef" },
   /** Streaming source select L/R (y = 0). Tagged port ref (0x80000000 | port). The unit's list
-   *  offers STEREO / MIX 1 / MIX 2 and no None, so the emit never sends NONE here. */
+   *  offers STEREO / MIX 1 / MIX 2 and no None, so the emit never sends NONE to both halves here —
+   *  only to a half a plan holding the halves apart (`lanes`) leaves empty, as the unit held it. */
   STREAM_SRC_L: { id: 705, encoding: "portRefTagged" },
   STREAM_SRC_R: { id: 706, encoding: "portRefTagged" },
   /** USB output source select (y = 0 and 1, the L/R pair). Raw port ref: one bus
