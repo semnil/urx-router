@@ -109,6 +109,91 @@ describe("a source select on the SIM", () => {
   });
 });
 
+// Each choice on the simulator's list is one source on both halves, so an output whose halves the
+// plan holds apart (`lanes`) reads as none of them, and any choice is drawn in place of the lanes —
+// the same source a lane comes from included.
+describe("an output's halves held apart, on the SIM", () => {
+  const holding = (to: string, ...wires: Plan["connections"]): Plan => {
+    const plan = defaultPlan("URX44V");
+    plan.connections = plan.connections.filter((c) => c.to !== to);
+    plan.connections.push(...wires);
+    return plan;
+  };
+
+  it("reads a swap and two sources as no choice", () => {
+    const swap = holding("out.main:in", {
+      from: "bus.stereo:out",
+      to: "out.main:in",
+      kind: "patch",
+      lanes: { L: "R", R: "L" },
+    });
+    expect(read(swap, "setup.outputPatch.mainOut")).toBeUndefined();
+    const two = holding(
+      "out.usbsub:in",
+      { from: "ch1:out", to: "out.usbsub:in", kind: "patch", lanes: { L: "M" } },
+      { from: "ch2:out", to: "out.usbsub:in", kind: "patch", lanes: { R: "M" } },
+    );
+    expect(read(two, "setup.outputPatch.usbSub")).toBeUndefined();
+    const track = holding(
+      "out.sdrec.t1:in",
+      { from: "ch2:out", to: "out.sdrec.t1:in", kind: "record", lanes: { L: "M" } },
+      { from: "ch1:out", to: "out.sdrec.t1:in", kind: "record", lanes: { R: "M" } },
+    );
+    expect(read(track, "sd.track.0")).toBeUndefined();
+    // CH 1 on both tracks is not the pair "CH 1/2" either.
+    const both = holding("out.sdrec.t1:in", {
+      from: "ch1:out",
+      to: "out.sdrec.t1:in",
+      kind: "record",
+      lanes: { L: "M", R: "M" },
+    });
+    expect(read(both, "sd.track.0")).toBeUndefined();
+    expect(write(both, "sd.track.0", "CH 1/2")).toEqual({
+      kind: "connect",
+      from: "ch1:out",
+      to: "out.sdrec.t1:in",
+      tap: true,
+    });
+  });
+
+  it("draws the source a lane comes from in place of the lanes, and None removes every wire", () => {
+    const swap = holding("out.main:in", {
+      from: "bus.stereo:out",
+      to: "out.main:in",
+      kind: "patch",
+      lanes: { L: "R", R: "L" },
+    });
+    expect(write(swap, "setup.outputPatch.mainOut", "STEREO")).toEqual({
+      kind: "connect",
+      from: "bus.stereo:out",
+      to: "out.main:in",
+    });
+    const two = holding(
+      "bus.mon1:in",
+      { from: "bus.mix1:out", to: "bus.mon1:in", kind: "source", lanes: { L: "L" } },
+      { from: "bus.mix2:out", to: "bus.mon1:in", kind: "source", lanes: { R: "R" } },
+    );
+    expect(write(two, "monitor.1.source", "None")).toEqual({
+      kind: "steps",
+      steps: [
+        { kind: "disconnect", from: "bus.mix1:out", to: "bus.mon1:in" },
+        { kind: "disconnect", from: "bus.mix2:out", to: "bus.mon1:in" },
+      ],
+    });
+    const pairApart = holding(
+      "out.usbsub:in",
+      { from: "ch2:out", to: "out.usbsub:in", kind: "patch", lanes: { L: "M" } },
+      { from: "ch1:out", to: "out.usbsub:in", kind: "patch", lanes: { R: "M" } },
+    );
+    expect(write(pairApart, "setup.outputPatch.usbSub", "CH 1")).toEqual({
+      kind: "connect",
+      from: "ch1:out",
+      to: "out.usbsub:in",
+      tap: true,
+    });
+  });
+});
+
 describe("a USB output's patch on the SIM", () => {
   it("reads two wires from a mono pair as that pair", () => {
     const plan = defaultPlan("URX44V");

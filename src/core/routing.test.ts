@@ -1,11 +1,16 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { MODELS } from "../models/index";
-import { ref } from "../models/types";
+import { parseRef, ref } from "../models/types";
 import {
   INSERT_FX_PAIR_KEYS,
   applyPairTransition,
   canConnect,
+  collapseLanes,
+  dropWire,
   duckerKeySource,
+  laneSourcesOf,
+  laneWireKind,
+  takesLanes,
   isBalLinkedPair,
   isFixedConnection,
   isNodeInactive,
@@ -43,7 +48,7 @@ import {
   PAN_BAL_BAL,
   PAN_BAL_PAN,
 } from "./control/params";
-import { planToCommands } from "./control/translate";
+import { isStereoChannel, planToCommands, recordSlots, ROUTING_SELECTORS } from "./control/translate";
 
 const u44 = MODELS.URX44;
 // Any effect claiming a 1-of slot: the pair rules never read the value itself.
@@ -1058,5 +1063,229 @@ describe("USB output mono pair", () => {
       mirrorLinkedPair(u44, plan, "ch3");
       expect(wires(), `stereoLink ${stereoLink}`).toEqual(before);
     }
+  });
+});
+
+// A receiver that stores its L and R halves apart holds wires carrying `lanes` wherever it holds
+// something other than one source's L and R in order: a swap, two sources, one half clear.
+describe("an output's halves held apart (lanes)", () => {
+  const u44v = MODELS.URX44V;
+  const laned = (
+    from: string,
+    to: string,
+    lanes: PlanConnection["lanes"],
+    kind = ruleKind(u44v, from, to) ?? "patch",
+  ) => ({ from, to, kind, lanes }) as PlanConnection;
+  const withWires = (to: string, ...wires: PlanConnection[]): Plan => {
+    const plan = emptyPlan("URX44V");
+    plan.connections = plan.connections.filter((c) => c.to !== to);
+    plan.connections.push(...wires);
+    return plan;
+  };
+  const reasons = (plan: Plan) => validatePlan(u44v, plan).map((p) => `${p.reason} ${p.from} -> ${p.to}`);
+
+  it("names the receivers the selectors and the record tracks write as two halves, and no other", () => {
+    for (const model of Object.values(MODELS)) {
+      const expected = [
+        ...ROUTING_SELECTORS.map(([to]) => to).filter((to) => model.nodes.some((n) => n.id === to)),
+        ...recordSlots(model).map((s) => s.id),
+      ]
+        .map((id) => ref(id, "in"))
+        .sort();
+      const taking = [...new Set(model.rules.map((r) => r.to))].filter((to) => takesLanes(model, to)).sort();
+      expect(taking, model.id).toEqual(expected);
+    }
+  });
+
+  // A mono channel never shows an L or an R: one part, `M`, at a record track pair as at an output.
+  it("gives a mono channel one part wherever it feeds, and every other source an L and an R", () => {
+    for (const model of Object.values(MODELS)) {
+      for (const rule of model.rules) {
+        if (!takesLanes(model, rule.to)) continue;
+        const node = parseRef(rule.from).nodeId;
+        const mono = model.nodes.find((n) => n.id === node)?.kind === "channel" && !isStereoChannel(node);
+        expect(laneSourcesOf(model, rule.from), `${model.id} ${rule.from} -> ${rule.to}`).toEqual(
+          mono ? ["M"] : ["L", "R"],
+        );
+      }
+    }
+  });
+
+  // The record list names a MONO IN pair by its first channel, so its second channel has no rule
+  // into a record track pair; the unit still holds it on one track, and a lane from it is the one
+  // route no rule names that a wire may take — never a plain wire, and never a drag.
+  it("lets a MONO IN pair's second channel reach a record track pair as a lane only", () => {
+    const t1 = "out.sdrec.t1:in";
+    for (const model of Object.values(MODELS)) {
+      for (const [primary, partner] of model.channelPairs) {
+        for (const r of model.rules.filter((x) => x.kind === "record" && x.from === ref(primary, "out")))
+          expect(laneWireKind(model, ref(partner, "out"), r.to), `${model.id} ${partner} -> ${r.to}`).toBe("record");
+        expect(laneWireKind(model, ref(primary, "out"), "out.main:in"), model.id).toBeUndefined();
+      }
+    }
+    expect(laneWireKind(u44v, "ch2:out", "out.usbmain_a:in"), "its own rule there").toBe("patch");
+    expect(laneWireKind(u44v, "ch2:out", "out.main:in"), "no record pair, no route").toBeUndefined();
+    expect(laneWireKind(u44v, "ch_5_6:out", "out.main:in")).toBeUndefined();
+    expect(canConnect(u44v, emptyPlan("URX44V"), "ch2:out", t1).reason, "no drag draws it").toBe("noRule");
+    const plain = withWires(t1, { from: "ch2:out", to: t1, kind: "record" });
+    expect(reasons(plain)).toEqual([`noRule ch2:out -> ${t1}`]);
+    const lane = withWires(t1, laned("ch2:out", t1, { L: "M" }, "record"));
+    expect(reasons(lane)).toEqual([]);
+  });
+
+  it("collapses the shapes a plan holds without lanes, and nothing else", () => {
+    const main = "out.main:in";
+    const usb = "out.usbmain_a:in";
+    expect(collapseLanes(u44v, main, [laned("bus.stereo:out", main, { L: "L", R: "R" })])).toEqual([
+      { from: "bus.stereo:out", to: main, kind: "patch" },
+    ]);
+    expect(collapseLanes(u44v, usb, [laned("ch1:out", usb, { L: "M", R: "M" })])).toEqual([
+      { from: "ch1:out", to: usb, kind: "patch" },
+    ]);
+    expect(collapseLanes(u44v, usb, [laned("ch3:out", usb, { L: "M" }), laned("ch4:out", usb, { R: "M" })])).toEqual([
+      { from: "ch3:out", to: usb, kind: "patch" },
+      { from: "ch4:out", to: usb, kind: "patch" },
+    ]);
+    // At a record track pair a MONO IN pair in order is the one wire from its primary, which the
+    // record list names the pair by — and a stereo channel in order its one wire, as anywhere.
+    const t1 = "out.sdrec.t1:in";
+    expect(
+      collapseLanes(u44v, t1, [laned("ch1:out", t1, { L: "M" }, "record"), laned("ch2:out", t1, { R: "M" }, "record")]),
+    ).toEqual([{ from: "ch1:out", to: t1, kind: "record" }]);
+    expect(collapseLanes(u44v, t1, [laned("ch_5_6:out", t1, { L: "L", R: "R" }, "record")])).toEqual([
+      { from: "ch_5_6:out", to: t1, kind: "record" },
+    ]);
+    for (const wires of [
+      [laned("bus.stereo:out", main, { L: "R", R: "L" })],
+      [laned("bus.stereo:out", main, { L: "L", R: "L" })],
+      [laned("bus.stereo:out", main, { L: "L" })],
+      [laned("ch4:out", usb, { L: "M" }), laned("ch3:out", usb, { R: "M" })],
+      [laned("ch2:out", usb, { L: "M" }), laned("ch3:out", usb, { R: "M" })],
+      [laned("bus.mix1:out", main, { L: "L" }), laned("bus.mix2:out", main, { R: "R" })],
+      // The plain primary wire at a record pair is the pair, so CH 1 on both tracks stays a lane.
+      [laned("ch1:out", t1, { L: "M", R: "M" }, "record")],
+      [laned("ch2:out", t1, { L: "M" }, "record"), laned("ch1:out", t1, { R: "M" }, "record")],
+      [laned("ch1:out", t1, { L: "M" }, "record"), laned("ch4:out", t1, { R: "M" }, "record")],
+    ])
+      expect(collapseLanes(u44v, wires[0].to, wires), JSON.stringify(wires)).toBeNull();
+  });
+
+  it("takes a swap, two sources and a half clear, on every kind of receiver that takes lanes", () => {
+    for (const plan of [
+      withWires("out.main:in", laned("bus.stereo:out", "out.main:in", { L: "R", R: "L" })),
+      withWires(
+        "out.usbmain_a:in",
+        laned("ch1:out", "out.usbmain_a:in", { L: "M" }),
+        laned("bus.mix1:out", "out.usbmain_a:in", { R: "R" }),
+      ),
+      withWires("bus.mon1:in", laned("bus.mix2:out", "bus.mon1:in", { R: "L" })),
+      withWires("bus.stream:in", laned("bus.stereo:out", "bus.stream:in", { L: "L", R: "L" })),
+      withWires(
+        "out.sdrec.t1:in",
+        laned("bus.stereo:out", "out.sdrec.t1:in", { L: "L" }),
+        laned("ch2:out", "out.sdrec.t1:in", { R: "M" }, "record"),
+      ),
+      withWires(
+        "out.sdrec.t1:in",
+        laned("ch2:out", "out.sdrec.t1:in", { L: "M" }, "record"),
+        laned("ch1:out", "out.sdrec.t1:in", { R: "M" }),
+      ),
+      withWires("out.sdrec.t2:in", laned("ch3:out", "out.sdrec.t2:in", { L: "M", R: "M" })),
+    ])
+      expect(reasons(plan), JSON.stringify(plan.connections.filter((c) => c.lanes))).toEqual([]);
+  });
+
+  it("refuses lanes the receiver or its sources cannot hold, naming every wire into it", () => {
+    const cases: Array<[string, Plan]> = [
+      ["lanes on a channel's input source", withWires("ch1:in", laned("in.aux:out", "ch1:in", { L: "L", R: "L" }))],
+      [
+        "a wire beside lanes carrying none",
+        withWires("out.main:in", laned("bus.stereo:out", "out.main:in", { L: "R" }), {
+          from: "bus.mix1:out",
+          to: "out.main:in",
+          kind: "patch",
+        }),
+      ],
+      [
+        "one half fed twice",
+        withWires(
+          "out.main:in",
+          laned("bus.stereo:out", "out.main:in", { L: "R" }),
+          laned("bus.mix1:out", "out.main:in", { L: "L" }),
+        ),
+      ],
+      ["a mono channel's L side", withWires("out.usbmain_a:in", laned("ch1:out", "out.usbmain_a:in", { L: "L" }))],
+      ["a bus's M", withWires("out.main:in", laned("bus.stereo:out", "out.main:in", { L: "M" }))],
+      [
+        "a mono channel's R side at a record pair",
+        withWires("out.sdrec.t1:in", laned("ch1:out", "out.sdrec.t1:in", { L: "R", R: "L" })),
+      ],
+      [
+        "a pair's second channel's L side at a record pair",
+        withWires("out.sdrec.t1:in", laned("ch2:out", "out.sdrec.t1:in", { L: "L" }, "record")),
+      ],
+      [
+        "a MONO IN pair in order at a record pair",
+        withWires(
+          "out.sdrec.t1:in",
+          laned("ch1:out", "out.sdrec.t1:in", { L: "M" }),
+          laned("ch2:out", "out.sdrec.t1:in", { R: "M" }, "record"),
+        ),
+      ],
+      ["one source in order", withWires("out.main:in", laned("bus.stereo:out", "out.main:in", { L: "L", R: "R" }))],
+      [
+        "a MONO IN pair in order",
+        withWires(
+          "out.usbmain_a:in",
+          laned("ch3:out", "out.usbmain_a:in", { L: "M" }),
+          laned("ch4:out", "out.usbmain_a:in", { R: "M" }),
+        ),
+      ],
+    ];
+    for (const [shape, plan] of cases) {
+      const into = plan.connections.filter((c) => c.lanes || c.to === plan.connections.find((w) => w.lanes)!.to);
+      expect(
+        reasons(plan).filter((r) => r.startsWith("laneShape")),
+        shape,
+      ).toEqual(into.map((c) => `laneShape ${c.from} -> ${c.to}`));
+    }
+  });
+
+  it("takes a drop onto a receiver holding lanes as a replacement, from the source a lane comes from too", () => {
+    const plan = withWires(
+      "out.usbmain_a:in",
+      laned("ch3:out", "out.usbmain_a:in", { L: "M" }),
+      laned("bus.mix1:out", "out.usbmain_a:in", { R: "R" }),
+    );
+    for (const from of ["ch3:out", "ch4:out", "bus.mix1:out", "bus.stereo:out"]) {
+      expect(canConnect(u44v, plan, from, "out.usbmain_a:in").reason, from).toBe("monoPairOnly");
+      const drop = dropWire(u44v, plan, from, "out.usbmain_a:in");
+      expect(drop.ok && drop.replaces, from).toBe(true);
+      if (drop.ok)
+        expect(
+          drop.connections.filter((c) => c.to === "out.usbmain_a:in"),
+          from,
+        ).toEqual([{ from, to: "out.usbmain_a:in", kind: "patch" }]);
+    }
+    const swap = withWires("out.main:in", laned("bus.stereo:out", "out.main:in", { L: "R", R: "L" }));
+    expect(canConnect(u44v, swap, "bus.stereo:out", "out.main:in").reason).toBe("singleInput");
+    // At a record pair the pair's primary replaces the lanes, its second channel among them, with
+    // the pair's one wire.
+    const t1 = "out.sdrec.t1:in";
+    const apart = withWires(t1, laned("ch2:out", t1, { L: "M" }, "record"), laned("ch1:out", t1, { R: "M" }));
+    const drop = dropWire(u44v, apart, "ch1:out", t1);
+    expect(drop.ok && drop.replaces).toBe(true);
+    if (drop.ok)
+      expect(drop.connections.filter((c) => c.to === t1)).toEqual([{ from: "ch1:out", to: t1, kind: "record" }]);
+  });
+
+  it("refuses an undo or a redo that leaves lanes the receiver cannot hold", () => {
+    const before = withWires("out.main:in", laned("bus.stereo:out", "out.main:in", { L: "R" }));
+    const after = structuredClone(before);
+    after.connections.push({ from: "bus.mix1:out", to: "out.main:in", kind: "patch" });
+    expect(wireShapeBroken(u44v, before, after)).toEqual(["out.main:in"]);
+    // The control: the same second wire carrying the other half is a shape the unit holds.
+    after.connections.at(-1)!.lanes = { R: "R" };
+    expect(wireShapeBroken(u44v, before, after)).toEqual([]);
   });
 });

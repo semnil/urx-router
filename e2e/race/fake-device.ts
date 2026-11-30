@@ -12,6 +12,7 @@ import {
   EFFECT_FACTORY_RAW_AT,
   FACTORY_RAW_BY_PARAM,
   PROCESSING_FACTORY_TEXT,
+  RECORD_FACTORY_RAW_AT,
 } from "../../src/core/control/processing-factory.test-util";
 
 // Fake URX device for the live-sync race harness (docs/{en,ja}/live-race-harness.md).
@@ -99,7 +100,7 @@ export interface FakeConfig {
    *  control package refuses 0 (`PROCESSING_FACTORY_RAW`); 0 elsewhere. */
   unwritten: Readonly<Record<number, number>>;
   /** Unwritten raws by `"<paramId>:<x>:<y>"`, ahead of `unwritten`: an FX array's slots at its factory type
-   *  (`EFFECT_FACTORY_RAW_AT`). */
+   *  (`EFFECT_FACTORY_RAW_AT`), and each microSD Rec track's factory source (`RECORD_FACTORY_RAW_AT`). */
   unwrittenAt: Readonly<Record<string, number>>;
   /** The same for the string half: the SSMCS preset's factory text (`PROCESSING_FACTORY_TEXT`);
    *  a blank elsewhere. */
@@ -335,7 +336,7 @@ export async function installFake(page: Page, opts: InstallOptions = {}): Promis
     panLink: opts.panLink ?? [],
     factory: factoryNodeParamMem(model),
     unwritten: FACTORY_RAW_BY_PARAM,
-    unwrittenAt: EFFECT_FACTORY_RAW_AT,
+    unwrittenAt: { ...EFFECT_FACTORY_RAW_AT, ...RECORD_FACTORY_RAW_AT },
     unwrittenText: PROCESSING_FACTORY_TEXT,
   };
   // On the CONTEXT, not the page: MIDI control is a second window, which is a second

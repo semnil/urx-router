@@ -21,8 +21,10 @@ import { PARAMS, STEREO_ON as STEREO_CH_ON } from "../src/core/control/params";
 // What these pin is where the operator meets it: the board after a device read, the Live
 // session that read starts, and the two halves a pair on the board is written as. The two
 // halves in any other combination — the pair the wrong way round, two channels of different
-// pairs, one half left clear — name nothing the list offers, and those stay a value the read
-// could not place: the plan's own wire is kept and the output wears the unread badge.
+// pairs, one half left clear — name nothing the list offers, and the unit holds them all the
+// same: the plan holds them as wires carrying `lanes`, one line per half on the board
+// (e2e/outputlanes.spec.ts). What the read still cannot place is a port no node owns: the
+// plan's own wire is kept and the output wears the unread badge.
 const USB_OUT_A = PARAMS.USB_OUT_SRC_A.id;
 const USB_A_IN = "out.usbmain_a:in";
 /** The "no source" sentinel a selector holds — vd.ts's PORT_REF_NONE, spelled out because
@@ -40,6 +42,9 @@ const mutedTag = (page: Page, id: string) => page.locator(`#graph-host g.node[da
 
 /** The badge a node carries when the read left it at its plan value (graph.ts). */
 const unreadBadge = (page: Page, id: string) => page.locator(`#graph-host g.node[data-id="${id}"] text:text-is("?")`);
+
+/** A port no selector's list decodes. */
+const UNPLACEABLE_PORT = 8888;
 
 /** Every wire drawn into USB MAIN OUT A, whatever it comes from. */
 const wiresIntoUsbA = (page: Page) => page.locator(`#graph-host .wire-hit[data-to="${USB_A_IN}"]`);
@@ -111,27 +116,63 @@ test("a USB output on a single mono channel still fetches onto that channel alon
   await expect(unreadBadge(page, "out.usbmain_a")).toHaveCount(0);
 });
 
-// The halves the unit's own list never produces. Each keeps the plan's STEREO patch and
-// flags the output, rather than being taken as the L half's channel, which the next write
-// would then send on both halves, moving the unit off what it held.
-const UNPLACEABLE = [
-  { shape: "the pair the wrong way round", l: CH4_SLOT, r: CH3_SLOT },
-  { shape: "two channels of different pairs", l: CH2_SLOT, r: CH3_SLOT },
-  { shape: "one half selected and the other clear", l: CH3_SLOT, r: PORT_REF_NONE },
-];
+// The halves the unit's own list never produces. Each is held as the wires carrying the half
+// each feeds, rather than being taken as the L half's channel, which the next write would then
+// send on both halves, moving the unit off what it held — and rather than left unread, which
+// kept the plan's own wire in place of what the unit holds.
+const LANED = [
+  {
+    shape: "the pair the wrong way round",
+    l: CH4_SLOT,
+    r: CH3_SLOT,
+    lines: [
+      [CH4, "L"],
+      [CH3, "R"],
+    ],
+  },
+  {
+    shape: "two channels of different pairs",
+    l: CH2_SLOT,
+    r: CH3_SLOT,
+    lines: [
+      ["ch2:out", "L"],
+      [CH3, "R"],
+    ],
+  },
+  { shape: "one half selected and the other clear", l: CH3_SLOT, r: PORT_REF_NONE, lines: [[CH3, "L"]] },
+] as const;
 
-for (const { shape, l, r } of UNPLACEABLE) {
-  test(`a USB output the unit holds on ${shape} fetches as unread, with the plan's wire kept`, async ({ page }) => {
+for (const { shape, l, r, lines } of LANED) {
+  test(`a USB output the unit holds on ${shape} fetches as the halves each wire feeds, read in full`, async ({
+    page,
+  }) => {
     await open_(page);
     await usbOutA(page, l, r);
 
     await fetchFromDevice(page);
 
-    await expect(wire(page, ...STEREO_TO_USB_A)).toHaveCount(1);
-    await expect(wiresIntoUsbA(page)).toHaveCount(1);
-    await expect(unreadBadge(page, "out.usbmain_a")).toHaveCount(1);
+    await expect(wire(page, ...STEREO_TO_USB_A)).toHaveCount(0);
+    await expect(wiresIntoUsbA(page)).toHaveCount(lines.length);
+    for (const [from, side] of lines)
+      await expect(
+        page.locator(`#graph-host .wire-hit[data-from="${from}"][data-to="${USB_A_IN}"][data-lane="${side}"]`),
+      ).toHaveCount(1);
+    await expect(unreadBadge(page, "out.usbmain_a")).toHaveCount(0);
   });
 }
+
+test("a USB output the unit holds on a port no node owns fetches as unread, with the plan's wire kept", async ({
+  page,
+}) => {
+  await open_(page);
+  await usbOutA(page, CH3_SLOT, UNPLACEABLE_PORT);
+
+  await fetchFromDevice(page);
+
+  await expect(wire(page, ...STEREO_TO_USB_A)).toHaveCount(1);
+  await expect(wiresIntoUsbA(page)).toHaveCount(1);
+  await expect(unreadBadge(page, "out.usbmain_a")).toHaveCount(1);
+});
 
 test("Live sync starts under All on a unit holding a mono PAIR, and writes nothing to that output", async ({
   page,
@@ -184,12 +225,11 @@ test("a pair drawn partner first is written L = the primary's slot, R = the part
   await expect.poll(() => usbOutAOf(page), { timeout: 20000 }).toEqual([CH3_SLOT, CH4_SLOT]);
 });
 
-test("Live sync does not start while the unit holds a USB output on a pair the wrong way round", async ({ page }) => {
+test("Live sync does not start while the unit holds a USB output on a port no node owns", async ({ page }) => {
   // The app's own rule, not a new one: a session snapshots the plan as device truth, so a
   // read that could not place a value refuses to start one (main.ts, liveReadIncomplete).
-  // Halves the list does not offer reach that rule the way an undecodable port does.
   await open_(page);
-  await usbOutA(page, CH4_SLOT, CH3_SLOT);
+  await usbOutA(page, CH3_SLOT, UNPLACEABLE_PORT);
 
   await page.click("#btn-device");
   await page.click("#btn-live");
@@ -205,7 +245,7 @@ test("Scene only does not start Live sync on that unit either: a scene keeps the
   // V1.5 that includes every output patch. A USB output the unit holds in a shape the read
   // cannot place is then routing this session syncs, and the same incomplete read refuses it.
   await open_(page, { deviceScope: "scene" });
-  await usbOutA(page, CH4_SLOT, CH3_SLOT);
+  await usbOutA(page, CH3_SLOT, UNPLACEABLE_PORT);
 
   await page.click("#btn-device");
   await page.click("#btn-live");
@@ -215,7 +255,6 @@ test("Scene only does not start Live sync on that unit either: a scene keeps the
 });
 
 /** A port no selector's list decodes, on both halves of MONITOR 1's source. */
-const UNPLACEABLE_PORT = 8888;
 async function monitor1Source(page: Page, value: number): Promise<void> {
   await setDeviceValue(page, PARAMS.MONITOR_SRC_L.id, 0, value);
   await setDeviceValue(page, PARAMS.MONITOR_SRC_R.id, 0, value);
@@ -309,7 +348,7 @@ for (const [scope, settings] of [
     await open_(page, settings);
     await startLive(page);
 
-    await usbOutA(page, CH4_SLOT, CH3_SLOT);
+    await usbOutA(page, CH3_SLOT, UNPLACEABLE_PORT);
     const burst: Array<{ paramId: number; y: number; value: number }> = [0, 1, 2, 3].map((y) => ({
       paramId: PARAMS.CH_FADER.id,
       y,

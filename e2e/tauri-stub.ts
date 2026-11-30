@@ -4,6 +4,7 @@ import {
   EFFECT_FACTORY_RAW_AT,
   FACTORY_RAW_BY_PARAM,
   PROCESSING_FACTORY_TEXT,
+  RECORD_FACTORY_RAW_AT,
 } from "../src/core/control/processing-factory.test-util";
 import type { ModelId } from "../src/models/types";
 
@@ -242,7 +243,8 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
     (
       o: DeviceStubOptions & {
         factory: Readonly<Record<number, number>>;
-        /** Unwritten raws by address, ahead of `factory`: each FX array's slots at its factory type. */
+        /** Unwritten raws by address, ahead of `factory`: each FX array's slots at its factory type, and each
+         *  microSD Rec track's factory source. */
         factoryAt?: Readonly<Record<string, number>>;
         factoryText: Readonly<Record<number, string>>;
       },
@@ -523,7 +525,7 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
       ...opts,
       firmware,
       factory: FACTORY_RAW_BY_PARAM,
-      factoryAt: EFFECT_FACTORY_RAW_AT,
+      factoryAt: { ...EFFECT_FACTORY_RAW_AT, ...RECORD_FACTORY_RAW_AT },
       factoryText: PROCESSING_FACTORY_TEXT,
     },
   );

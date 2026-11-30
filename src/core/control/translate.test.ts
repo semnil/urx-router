@@ -65,6 +65,7 @@ import { GATE_RANGE_OFF_DB, VD_LEVEL_OFF } from "./vd";
 import { channelOf } from "./input-targets";
 import { isProcessingSetting } from "./package-setting";
 import { EQ_TYPE_GEQ, GEQ_BAND_COUNT } from "../geq";
+import { RECORD_FACTORY_RAW_AT } from "./processing-factory.test-util";
 import { settingHandlers } from "@urx/device-control/operations";
 import { ref } from "../../models/types";
 
@@ -1498,6 +1499,76 @@ describe("planToCommands", () => {
     // Monitor 2 = bus port 338/339.
     expect(cmds.find((c) => c.name === "OUT_PATCH_LINE" && c.y === 0)!.vdValue).toBe(338);
     expect(cmds.find((c) => c.name === "OUT_PATCH_LINE" && c.y === 1)!.vdValue).toBe(339);
+  });
+
+  // A receiver whose halves the plan holds apart writes each half from its own lane: the part of
+  // the lane's source it takes, NONE where no lane feeds it.
+  describe("wires carrying lanes", () => {
+    const halvesOf = (plan: Plan, name: string, y0: number, y1: number, other?: string) =>
+      [
+        planToCommands(model, plan).find((c) => c.name === name && c.y === y0)!.vdValue,
+        planToCommands(model, plan).find((c) => c.name === (other ?? name) && c.y === y1)!.vdValue,
+      ] as const;
+    const NONE = 0xffffffff;
+
+    it("writes a swap as each half from the other side of the source", () => {
+      const plan = emptyPlan("URX44V");
+      plan.connections.push({ from: "bus.stereo:out", to: "out.main:in", kind: "patch", lanes: { L: "R", R: "L" } });
+      expect(halvesOf(plan, "OUT_PATCH_MAIN", 0, 1)).toEqual([257, 256]);
+    });
+
+    it("writes two sources, a mono channel's one slot and a bus's R side", () => {
+      const plan = emptyPlan("URX44V");
+      plan.connections.push(
+        { from: "bus.mix1:out", to: "out.usbmain_a:in", kind: "patch", lanes: { R: "R" } },
+        { from: "ch1:out", to: "out.usbmain_a:in", kind: "patch", lanes: { L: "M" } },
+      );
+      expect(halvesOf(plan, "USB_OUT_SRC_A", 0, 1)).toEqual([0, 289]);
+    });
+
+    it("writes NONE on a half no lane feeds", () => {
+      const plan = emptyPlan("URX44V");
+      plan.connections.push({ from: "bus.mix2:out", to: "bus.mon2:in", kind: "source", lanes: { R: "L" } });
+      expect(halvesOf(plan, "MONITOR_SRC_L", 1, 1, "MONITOR_SRC_R")).toEqual([NONE, 290]);
+    });
+
+    // A mono channel's lane is that channel's own slot — a pair's second channel on a route only a
+    // lane takes included — and the pair's plain wire is still the pair's two slots.
+    it("writes each microSD Rec track from its lane, a mono channel as its own slot", () => {
+      const plan = emptyPlan("URX44V");
+      plan.connections.push(
+        { from: "ch4:out", to: "out.sdrec.t1:in", kind: "record", lanes: { L: "M" } },
+        { from: "bus.mix1:out", to: "out.sdrec.t1:in", kind: "record", lanes: { R: "R" } },
+        { from: "ch2:out", to: "out.sdrec.t2:in", kind: "record", lanes: { L: "M" } },
+        { from: "ch1:out", to: "out.sdrec.t2:in", kind: "record", lanes: { R: "M" } },
+        { from: "ch1:out", to: "out.sdrec.t3:in", kind: "record", lanes: { L: "M", R: "M" } },
+        { from: "ch1:out", to: "out.sdrec.t4:in", kind: "record" },
+      );
+      expect(halvesOf(plan, "SD_REC_SOURCE", 0, 1)).toEqual([3, 289]);
+      expect(halvesOf(plan, "SD_REC_SOURCE", 2, 3)).toEqual([1, 0]);
+      expect(halvesOf(plan, "SD_REC_SOURCE", 4, 5)).toEqual([0, 0]);
+      expect(halvesOf(plan, "SD_REC_SOURCE", 6, 7), "the pair's plain wire").toEqual([0, 1]);
+    });
+
+    // The fakes answer a track nothing wrote with this table; it is the factory assignment only
+    // while it is what a new plan writes.
+    it("gives the fakes' unwritten record tracks the new plan's own emit", () => {
+      for (const id of ["URX44", "URX44V"] as const) {
+        const emitted = planToCommands(getModel(id), defaultPlan(id))
+          .filter((c) => c.name === "SD_REC_SOURCE")
+          .map((c) => [`${c.paramId}:0:${c.y}`, c.vdValue]);
+        expect(Object.fromEntries(emitted), id).toEqual(RECORD_FACTORY_RAW_AT);
+      }
+    });
+
+    it("writes STREAMING's halves tagged, as its ordinary wire is", () => {
+      const plan = emptyPlan("URX44V");
+      plan.connections = plan.connections.filter((c) => c.to !== "bus.stream:in");
+      plan.connections.push({ from: "bus.stereo:out", to: "bus.stream:in", kind: "source", lanes: { L: "R", R: "L" } });
+      const ordinary = emptyPlan("URX44V");
+      const [l, r] = halvesOf(ordinary, "STREAM_SRC_L", 0, 0, "STREAM_SRC_R");
+      expect(halvesOf(plan, "STREAM_SRC_L", 0, 0, "STREAM_SRC_R")).toEqual([r, l]);
+    });
   });
 
   it("emits ducker key source from the key wire (channel slot or bus port)", () => {

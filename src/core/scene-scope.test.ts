@@ -473,9 +473,10 @@ describe("scene-scoped plan documents", () => {
     expect(doc.plan.nodeParams["bus.stream"]?.delay).toEqual({ on: true, time: 300, frameRate: 5 });
   });
 
-  it("the document's version decides the boundary: 6 and an unnamed one today's, 5 and below the earlier", () => {
+  it("the document's version decides the boundary: 6 and above and an unnamed one today's, 5 and below the earlier", () => {
     const text = serialize(defaultPlan("URX44V"), { sceneOnly: true });
-    expect(PLAN_VERSION, "the premise: this build writes the first version of today's boundary").toBe(6);
+    // 7 (an output's halves held apart) moved nothing about the boundary.
+    expect(PLAN_VERSION, "the premise: this build writes a version cut along today's boundary").toBe(7);
     const boundaryAt = (version: unknown): number => {
       const doc = JSON.parse(text) as Record<string, unknown>;
       if (version === undefined) delete doc.version;
@@ -483,7 +484,7 @@ describe("scene-scoped plan documents", () => {
       return deserializeDocument(JSON.stringify(doc)).sceneBoundary;
     };
     for (const version of [1, 2, 3, 4, 5]) expect(boundaryAt(version), String(version)).toBe(1);
-    expect(boundaryAt(6)).toBe(SCENE_BOUNDARY);
+    for (const version of [6, 7]) expect(boundaryAt(version), String(version)).toBe(SCENE_BOUNDARY);
     // A hand-authored document with no version, or one that is not a number, is the current format.
     expect(boundaryAt(undefined)).toBe(SCENE_BOUNDARY);
     expect(boundaryAt("5")).toBe(SCENE_BOUNDARY);
