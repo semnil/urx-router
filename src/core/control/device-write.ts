@@ -1,7 +1,7 @@
 // The one funnel every parameter write goes through (`sendCommands`, Live sync's flush): a command
 // the control package owns (`VdCommand.setting` under K35: the input stage, a channel's basic
 // controls and its processing, the sends and the bus controls, the Insert FX and the FX returns, the
-// outputs) is
+// outputs and the oscillator) is
 // written with the package's `writeSetting` over the shell's transport (`package-transport.ts`);
 // every other goes out as `vdSet`. A package write passes the page's holds first, as `vdSet` does, and its failure reaches
 // the caller worded and marked as `vdSet`'s would be, so a refusal, an unsent write and the unit's

@@ -6,6 +6,18 @@
 // tap points (INPUT → PRE GATE → … → POST); the console lets each strip pick which
 // one its meter shows. Models without a tap → meter_id mapping show no meter.
 
+import {
+  busLevelPoint,
+  channelLevelPoint,
+  channelReductionPoint,
+  engineReductionPoint,
+  pointLevel,
+  type MeterAddress,
+  type MeterPoint,
+  type MeterRefusal,
+  decodeMeterLevel,
+  decodeMeterReduction,
+} from "@urx/device-control/catalog";
 import { vdMetersSubscribe, type MeterUpdate } from "./platform";
 import { MODELS } from "../models/index";
 import type { ModelId } from "../models/types";
@@ -53,11 +65,31 @@ export const isStereoTap = (tap: MeterTap | null | undefined): boolean => tap?.r
  * exactly what `108` meters, and with the filter flat `109` reads what `108` does.
  */
 export function sidechainTap(nodeId: string, modelId?: string): MeterTap | undefined {
-  const pre = tapFor(nodeId, "precomp", modelId);
-  return pre && { key: "sidechain", label: "SIDE CHAIN", l: [109, pre.l[1]] };
+  const channel = channelsOf(modelId)[nodeId];
+  if (!tapFor(nodeId, "precomp", modelId) || channel === undefined) return undefined;
+  return tapOf("sidechain", "SIDE CHAIN", channelLevelPoint(modelOf(modelId), channel, "sidechain"));
 }
 
-const CUE_TAP: MeterTap = { key: "cue", label: "CUE", l: [128, 0], r: [128, 1] };
+// The meter addresses are the control package's (K35 "Oscillator and meters"): each tap below is a
+// point its catalog names, by channel number, bus or point, so the router keeps the node, the key
+// and the label and takes the address from there.
+
+/** The broker address of a package meter address. */
+const addressOf = (a: MeterAddress): readonly [number, number] => [a.meterId, Number(a.x)];
+
+/** The tap `key` / `label` at the package's point `point`; throws where the package names none, which
+ *  is a table here naming a point its catalog does not have. */
+function tapOf(key: string, label: string, point: MeterPoint | MeterRefusal): MeterTap {
+  if (typeof point === "string") throw new Error(`no meter point for ${key}: ${point}`);
+  return point.shape === "mono"
+    ? { key, label, l: addressOf(point.address) }
+    : { key, label, l: addressOf(point.left), r: addressOf(point.right) };
+}
+
+/** The model the tables are read for, the URX44V's where none is given (as `getTapsMap`). */
+const modelOf = (modelId?: string): string => (modelId === "URX22" || modelId === "URX44" ? modelId : "URX44V");
+
+const CUE_TAP: MeterTap = tapOf("cue", "CUE", pointLevel("cue"));
 
 /**
  * The CUE bus's level meter (`128`): what is cued, at its floor while nothing is.
@@ -74,96 +106,108 @@ export function cueTap(modelId: string): MeterTap | undefined {
   return MODELS[modelId as ModelId]?.cueMeter ? CUE_TAP : undefined;
 }
 
-// Mono input channel CH1-4 (x = channel index 0..3): the full processing chain.
-const monoTaps = (i: number): MeterTap[] => [
-  { key: "input", label: "INPUT", l: [100, i] },
-  { key: "pregate", label: "PRE GATE", l: [106, i] },
-  { key: "precomp", label: "PRE COMP", l: [108, i] },
-  { key: "preeq", label: "PRE EQ", l: [111, i] },
-  { key: "preinsfx", label: "PRE INS FX", l: [112, i] },
-  { key: "prefader", label: "PRE FADER", l: [113, i] },
-  { key: "post", label: "POST", l: [115, i] },
-];
-// Stereo input channel CH5-12 (pair p = 0..3, L = 2p / R = 2p+1): chain (block
-// diagram) is INPUT → EQ → LEVEL → DUCKER (no HPF/GATE/COMP/INS FX). Metered at
-// INPUT (101), PRE FADER (114, post-EQ), PRE DUCKER (116, post-fader) and
-// POST (120, post-ducker). PRE EQ ≡ INPUT here.
-const stereoTaps = (p: number): MeterTap[] => [
-  { key: "input", label: "INPUT", l: [101, 2 * p], r: [101, 2 * p + 1] },
-  { key: "prefader", label: "PRE FADER", l: [114, 2 * p], r: [114, 2 * p + 1] },
-  { key: "preducker", label: "PRE DUCKER", l: [116, 2 * p], r: [116, 2 * p + 1] },
-  { key: "post", label: "POST", l: [120, 2 * p], r: [120, 2 * p + 1] },
-];
-// Output bus chain (block diagram): sum → EQ → LEVEL → BAL → out INS FX → out
-// (x = stereo pair: MIX1/STEREO = 0/1, MIX2 = 2/3). Four meters: PRE EQ (sum),
-// PRE FADER (post-EQ), PRE INS FX (post-fader), POST (post-insert).
-const busTaps = (sum: number, postEq: number, postFader: number, postInsfx: number, x: number): MeterTap[] => [
-  { key: "preeq", label: "PRE EQ", l: [sum, x], r: [sum, x + 1] },
-  { key: "prefader", label: "PRE FADER", l: [postEq, x], r: [postEq, x + 1] },
-  { key: "preinsfx", label: "PRE INS FX", l: [postFader, x], r: [postFader, x + 1] },
-  { key: "post", label: "POST", l: [postInsfx, x], r: [postInsfx, x + 1] },
-];
-// FX channel (sends → effect → fader → BAL → STEREO). Three taps, and 131 is the one
+// Mono input channel CH1-4: the full processing chain.
+const monoTaps = (model: string, channel: number): MeterTap[] =>
+  (
+    [
+      ["input", "INPUT", "input"],
+      ["pregate", "PRE GATE", "pre-gate"],
+      ["precomp", "PRE COMP", "pre-comp"],
+      ["preeq", "PRE EQ", "pre-eq"],
+      ["preinsfx", "PRE INS FX", "pre-insert-fx"],
+      ["prefader", "PRE FADER", "pre-fader"],
+      ["post", "POST", "post"],
+    ] as const
+  ).map(([key, label, tap]) => tapOf(key, label, channelLevelPoint(model, channel, tap)));
+// Stereo input channel (its L / R sides): chain (block diagram) is INPUT → EQ → LEVEL → DUCKER (no
+// HPF/GATE/COMP/INS FX). Metered at INPUT, PRE FADER (post-EQ), PRE DUCKER (post-fader) and POST
+// (post-ducker). PRE EQ ≡ INPUT here.
+const stereoTaps = (model: string, channel: number): MeterTap[] =>
+  (
+    [
+      ["input", "INPUT", "input"],
+      ["prefader", "PRE FADER", "pre-fader"],
+      ["preducker", "PRE DUCKER", "pre-ducker"],
+      ["post", "POST", "post"],
+    ] as const
+  ).map(([key, label, tap]) => tapOf(key, label, channelLevelPoint(model, channel, tap)));
+// Output bus chain (block diagram): sum → EQ → LEVEL → BAL → out INS FX → out. Four meters: PRE EQ
+// (sum), PRE FADER (post-EQ), PRE INS FX (post-fader), POST (post-insert).
+const busTaps = (model: string, bus: string): MeterTap[] =>
+  (
+    [
+      ["preeq", "PRE EQ", "pre-eq"],
+      ["prefader", "PRE FADER", "pre-fader"],
+      ["preinsfx", "PRE INS FX", "pre-insert-fx"],
+      ["post", "POST", "post"],
+    ] as const
+  ).map(([key, label, tap]) => tapOf(key, label, busLevelPoint(model, bus, tap)));
+// FX channel (sends → effect → fader → BAL → STEREO). Three taps, and the INPUT is the one
 // BEFORE the effect: changing only the ping-pong feedback moves the other two and
-// leaves 131 alone, which is what separates it from the effect's own output. Its being
+// leaves it alone, which is what separates it from the effect's own output. Its being
 // mono is the same fact — the FX send sum is mono, and the effect is what makes the
 // signal stereo. "Does not move with the fader" is true of the input and of the
 // effect's output alike, so it never told them apart.
-// FX1 = 131:0 / 103:0,1 / 118:0,1;  FX2 = 131:1 / 103:2,3 / 118:2,3.
-const fxTaps = (mono: number, x: number): MeterTap[] => [
-  { key: "input", label: "INPUT", l: [131, mono] },
-  { key: "prefader", label: "PRE FADER", l: [103, x], r: [103, x + 1] },
-  { key: "post", label: "POST", l: [118, x], r: [118, x + 1] },
-];
-// Single-point node (monitor / oscillator): one output meter, no chain to choose.
+const fxTaps = (model: string, bus: string): MeterTap[] =>
+  (
+    [
+      ["input", "INPUT", "input"],
+      ["prefader", "PRE FADER", "pre-fader"],
+      ["post", "POST", "post"],
+    ] as const
+  ).map(([key, label, tap]) => tapOf(key, label, busLevelPoint(model, bus, tap)));
+// Single-point node (STREAMING / monitor / oscillator): one output meter, no chain to choose.
 // On URX22, the oscillator meter reads the generator even when no output bus is assigned.
-const single = (l: readonly [number, number], r?: readonly [number, number]): MeterTap[] => [
-  r ? { key: "post", label: "OUT", l, r } : { key: "post", label: "OUT", l },
-];
+const single = (point: MeterPoint | MeterRefusal): MeterTap[] => [tapOf("post", "OUT", point)];
 
-// URX22 stereo pairs are shifted compared to URX44/44V (ch_3_4 is the first pair, i.e. pair 0)
-const NODE_TAPS_URX22: Record<string, MeterTap[]> = {
-  ch1: monoTaps(0),
-  ch2: monoTaps(1),
-  ch_3_4: stereoTaps(0),
-  ch_5_6: stereoTaps(1),
-  ch_7_8: stereoTaps(2),
-  ch_9_10: stereoTaps(3),
-  "bus.stereo": busTaps(104, 121, 123, 125, 0),
-  "bus.mix1": busTaps(105, 122, 124, 126, 0),
-  "bus.mix2": busTaps(105, 122, 124, 126, 2),
-  "bus.fx1": fxTaps(0, 0),
-  "bus.fx2": fxTaps(1, 2),
-  "bus.stream": single([127, 0], [127, 1]),
-  "bus.mon1": single([129, 0], [129, 1]),
-  "bus.mon2": single([129, 2], [129, 3]),
-  "bus.osc": single([135, 0]),
+/** The level taps of every metered node of `model`, by node id. */
+function nodeTaps(model: string, channels: Record<string, number>): Record<string, MeterTap[]> {
+  const out: Record<string, MeterTap[]> = {};
+  for (const [node, channel] of Object.entries(channels))
+    out[node] = node.includes("_") ? stereoTaps(model, channel) : monoTaps(model, channel);
+  return {
+    ...out,
+    "bus.stereo": busTaps(model, "stereo"),
+    "bus.mix1": busTaps(model, "mix-1"),
+    "bus.mix2": busTaps(model, "mix-2"),
+    "bus.fx1": fxTaps(model, "fx-1"),
+    "bus.fx2": fxTaps(model, "fx-2"),
+    // STREAMING has no level fader, and the device exposes only its post-DELAY meter
+    // (known-issues.md "The STREAMING pre-DELAY meter is not readable"), so it has one output
+    // meter — shown on a meter-only strip.
+    "bus.stream": single(busLevelPoint(model, "stream", "post")),
+    "bus.mon1": single(busLevelPoint(model, "monitor-1", "post")),
+    "bus.mon2": single(busLevelPoint(model, "monitor-2", "post")),
+    "bus.osc": single(pointLevel("oscillator")),
+  };
+}
+
+/** Each mixer channel node's channel number, by model. URX22 stereo pairs are shifted compared to
+ *  URX44/44V (ch_3_4 is the first pair). */
+const CHANNELS_URX22: Readonly<Record<string, number>> = {
+  ch1: 1,
+  ch2: 2,
+  ch_3_4: 3,
+  ch_5_6: 5,
+  ch_7_8: 7,
+  ch_9_10: 9,
 };
-
-const NODE_TAPS_URX44: Record<string, MeterTap[]> = {
-  ch1: monoTaps(0),
-  ch2: monoTaps(1),
-  ch3: monoTaps(2),
-  ch4: monoTaps(3),
-  ch_5_6: stereoTaps(0),
-  ch_7_8: stereoTaps(1),
-  ch_9_10: stereoTaps(2),
-  ch_11_12: stereoTaps(3),
-  "bus.stereo": busTaps(104, 121, 123, 125, 0),
-  "bus.mix1": busTaps(105, 122, 124, 126, 0),
-  "bus.mix2": busTaps(105, 122, 124, 126, 2),
-  "bus.fx1": fxTaps(0, 0),
-  "bus.fx2": fxTaps(1, 2),
-  // STREAMING has no level fader, and the device exposes only its post-DELAY meter
-  // (127:0/1; known-issues.md "The STREAMING pre-DELAY meter is not readable"), so it
-  // has one output meter — shown on a meter-only strip.
-  "bus.stream": single([127, 0], [127, 1]),
-  "bus.mon1": single([129, 0], [129, 1]),
-  "bus.mon2": single([129, 2], [129, 3]),
-  "bus.osc": single([135, 0]),
+const CHANNELS_URX44: Readonly<Record<string, number>> = {
+  ch1: 1,
+  ch2: 2,
+  ch3: 3,
+  ch4: 4,
+  ch_5_6: 5,
+  ch_7_8: 7,
+  ch_9_10: 9,
+  ch_11_12: 11,
 };
+const channelsOf = (modelId?: string): Readonly<Record<string, number>> =>
+  modelId === "URX22" ? CHANNELS_URX22 : CHANNELS_URX44;
 
-const NODE_TAPS_URX44V: Record<string, MeterTap[]> = NODE_TAPS_URX44;
+const NODE_TAPS_URX22: Record<string, MeterTap[]> = nodeTaps("URX22", CHANNELS_URX22);
+const NODE_TAPS_URX44: Record<string, MeterTap[]> = nodeTaps("URX44", CHANNELS_URX44);
+const NODE_TAPS_URX44V: Record<string, MeterTap[]> = nodeTaps("URX44V", CHANNELS_URX44);
 
 const getTapsMap = (modelId?: string): Record<string, MeterTap[]> => {
   if (modelId === "URX22") return NODE_TAPS_URX22;
@@ -171,34 +215,23 @@ const getTapsMap = (modelId?: string): Record<string, MeterTap[]> => {
   return NODE_TAPS_URX44V;
 };
 
-// Gain-reduction meters, kept in their own table rather than as an eighth entry in
+// Gain-reduction meters, kept apart from the level taps rather than as an eighth entry in
 // `monoTaps`. `tapsFor` is also the CONSOLE meter-point selector's contract, and a
 // reduction is not a signal level: listed there it would be selectable as a strip
-// meter and drawn on the dBFS ladder with its color zones. A separate table also
-// leaves room for the remaining confirmed GR meters (DUCKER 119 / insert FX 132,
-// 133) without touching the level chain.
+// meter and drawn on the dBFS ladder with its color zones.
 //
-// One table per processor, node id → full address. The x axis is deliberately NOT
-// factored out and shared: each meter has its own, and the family disagrees —
-// GATE (107) and COMP (110) are indexed by mono channel, DUCKER (119) by stereo
-// pair, the output insert FX (133) by effect band. A shared node→x map would let
-// `grAddr("gate", "ch_5_6")` answer with a plausible mono address the moment a
-// stereo node was listed for the ducker; a table per kind cannot pair a processor
-// with a node its own table does not list.
-const GR_TAPS: Record<GrKind, Record<string, readonly [number, number]>> = {
-  gate: { ch1: [107, 0], ch2: [107, 1], ch3: [107, 2], ch4: [107, 3] },
-  comp: { ch1: [110, 0], ch2: [110, 1], ch3: [110, 2], ch4: [110, 3] },
-  // Turning ducker y on lights 119:y and nothing else, for each of the four. So 119's
-  // x is the ducker's own instance index — NOT "the stereo pair position", which is a
-  // separate claim about what that index means. Keying this table on the DUCKER node
-  // rather than on its host channel is what makes the distinction stop mattering:
-  // ducker 1 hangs under ch_3_4 on a URX22 and under ch_5_6 on a URX44/44V, and both
-  // are its pair 0, so the same four rows are right on every model. A table keyed on
-  // the channel would have to vary by model, and getting that wrong returns the
-  // neighbouring pair's reduction — a value, so nothing on screen would look wrong.
-  ducker: { "out.ducker1": [119, 0], "out.ducker2": [119, 1], "out.ducker3": [119, 2], "out.ducker4": [119, 3] },
-  // The input insert effect is NOT here: its x is not the channel. `insertFxInGrAddr`.
-};
+// Each processor's address is the control package's (`channelReductionPoint`), whose x axis
+// differs by processor: GATE and COMP are indexed by mono channel, the DUCKER by the stereo
+// channel it hangs under — the ducker's own instance index, which is what turning ducker y on
+// lights and nothing else, for each of the four. The ducker is looked up by its node and the
+// channel it hangs under (`attachTo`), so ducker 1 under ch_3_4 on a URX22 and under ch_5_6 on a
+// URX44/44V are both its pair 0; a lookup that took the wrong channel would return the
+// neighbouring pair's reduction — a value, so nothing on screen would look wrong.
+// The input insert effect is NOT here: its x is not the channel. `insertFxInGrAddr`.
+
+/** A mono meter point's broker address. */
+const monoAddressOf = (point: MeterPoint | MeterRefusal): readonly [number, number] | undefined =>
+  typeof point === "string" || point.shape !== "mono" ? undefined : addressOf(point.address);
 
 /** Which processor's reduction to meter. */
 export type GrKind = "gate" | "comp" | "ducker";
@@ -212,7 +245,9 @@ export type GrKind = "gate" | "comp" | "ducker";
  * 0-2 (LOW / MID / HIGH) and a single-band output effect reads band 0 alone.
  */
 export function insertFxOutGrAddr(band: number): readonly [number, number] {
-  return [133, band];
+  const at = monoAddressOf(engineReductionPoint("output-insert", band + 1));
+  if (!at) throw new RangeError(`output insert band ${band} has no reduction meter`);
+  return at;
 }
 
 /**
@@ -231,7 +266,7 @@ export function insertFxOutGrAddr(band: number): readonly [number, number] {
  * only the one-holder case is attributable, and that is the case the lane is drawn for.
  */
 export function insertFxInGrAddr(): readonly [number, number] {
-  return [132, 0];
+  return monoAddressOf(engineReductionPoint("input-insert", undefined))!;
 }
 
 /** The gain-reduction meter address for one processor on a node, or undefined when
@@ -243,8 +278,18 @@ export function insertFxInGrAddr(): readonly [number, number] {
  *  tables at all (a ducker is not a metered point in the level chain), and every
  *  model carries all four under the same ids. */
 export function grAddr(kind: GrKind, nodeId: string, modelId?: string): readonly [number, number] | undefined {
-  if (kind === "ducker") return GR_TAPS.ducker[nodeId];
-  return getTapsMap(modelId)[nodeId] ? GR_TAPS[kind][nodeId] : undefined;
+  if (kind === "ducker") {
+    // The stereo channel the ducker node hangs under on this model (src/models/build.ts `attachTo`).
+    const node = MODELS[modelOf(modelId) as ModelId].nodes.find((n) => n.id === nodeId && n.kind === "ducker");
+    const channel = node?.attachTo === undefined ? undefined : channelsOf(modelId)[node.attachTo];
+    return channel === undefined
+      ? undefined
+      : monoAddressOf(channelReductionPoint(modelOf(modelId), channel, "ducker"));
+  }
+  const channel = channelsOf(modelId)[nodeId];
+  return channel === undefined || nodeId.includes("_")
+    ? undefined
+    : monoAddressOf(channelReductionPoint(modelOf(modelId), channel, kind));
 }
 
 /**
@@ -275,11 +320,13 @@ export function duckerKeyDb(l: number, r: number | null): number {
 
 const addrKey = (meterId: number, x: number): string => `${meterId}:${x}`;
 
-/** Decode a raw broker meter value to dBFS. OVER and the silence floor both
- *  resolve to a number; callers test `isOver` separately for the clip cap. */
+/** Decode a raw broker meter value to dBFS with the control package's codec. OVER and the silence floor both
+ *  resolve to a number; callers test `isOver` separately for the clip cap. A reading the package refuses — outside
+ *  −128…0 dBFS and not OVER — shows as the silence floor, the meter's lowest graduation. */
 export function decodeMeterDb(raw: number): number {
-  if (raw === METER_OVER_RAW) return METER_TOP_DB;
-  return raw / 10;
+  const level = Number.isSafeInteger(raw) ? decodeMeterLevel(String(raw)) : undefined;
+  if (!level) return METER_SILENCE_RAW / 10;
+  return level.state === "over" ? METER_TOP_DB : level.value;
 }
 
 /** Deepest reduction a GR meter reports: raw -1280, the same floor the level
@@ -301,8 +348,10 @@ export const GR_FLOOR_DB = -128;
  * stays readable at any makeup setting.
  */
 export function decodeGrDb(raw: number): number {
-  if (raw === METER_OVER_RAW || raw >= 0) return 0;
-  return Math.max(raw / 10, GR_FLOOR_DB);
+  // With the control package's codec; a reading it refuses — positive and not the sentinel, or below the floor — shows
+  // as no reduction, the GR meter's look at rest.
+  const db = Number.isSafeInteger(raw) ? decodeMeterReduction(String(raw)) : undefined;
+  return db ?? 0;
 }
 
 /** The tap points a node exposes (signal order), or [] when it has no meter. */

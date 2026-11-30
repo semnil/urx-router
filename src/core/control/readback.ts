@@ -129,6 +129,7 @@ import {
   nodeForPort,
   OSC_ASSIGN_BUSES,
   oscAssign,
+  oscillatorSettingAt,
   outputEq,
   recordSlots,
   ROUTING_SELECTORS,
@@ -174,9 +175,9 @@ export interface ParamSource {
    *  source: a read of it keeps the plan's value. Absent on the live device. */
   keeps?(paramId: number, x: number, y: number): boolean;
   /** A setting the control package owns (the input stage, a channel's basic controls and its
-   *  processing, the sends and the bus controls, the Insert FX and the FX returns, the outputs), at
-   *  the address given: read from the unit with the package's `readSetting` where the source reads
-   *  the unit. Absent where the source answers raws of its own (a settings file), which
+   *  processing, the sends and the bus controls, the Insert FX and the FX returns, the outputs and the
+   *  oscillator), at the address given: read from the unit with the package's `readSetting` where
+   *  the source reads the unit. Absent where the source answers raws of its own (a settings file), which
    *  `readSettingFrom` then decodes with the package's codec. */
   setting?(setting: PackageSetting, paramId: number, x: number, y: number): Promise<PackageValue>;
   /** A mixer channel's name, or a bus's at its first address, read from the unit with the package's
@@ -1552,17 +1553,19 @@ async function readPass(
   }
 
   // Oscillator generator (bus.osc): on / level / mode / frequency / burst width /
-  // burst interval.
+  // burst interval, through the control package: a value it refuses leaves the oscillator unread.
   if (want("bus.osc")) {
     attempted.add("bus.osc");
     try {
+      const read = (name: ParamName): Promise<number> =>
+        readRawFrom(source, oscillatorSettingAt(model, "bus.osc", PARAMS[name].id, 0)!, PARAMS[name].id, 0);
       const osc = {
-        on: vdToBool(await vdGet(PARAMS.OSC_ON.id, 0, 0)),
-        level: vdToCentiDb(await vdGet(PARAMS.OSC_LEVEL.id, 0, 0)),
-        mode: await vdGet(PARAMS.OSC_MODE.id, 0, 0),
-        freq: vdToEqFreq(await vdGet(PARAMS.OSC_FREQ.id, 0, 0)),
-        width: vdToBurstWidth(await vdGet(PARAMS.OSC_BURST_WIDTH.id, 0, 0)),
-        interval: await vdGet(PARAMS.OSC_BURST_INTERVAL.id, 0, 0),
+        on: vdToBool(await read("OSC_ON")),
+        level: vdToCentiDb(await read("OSC_LEVEL")),
+        mode: await read("OSC_MODE"),
+        freq: vdToEqFreq(await read("OSC_FREQ")),
+        width: vdToBurstWidth(await read("OSC_BURST_WIDTH")),
+        interval: await read("OSC_BURST_INTERVAL"),
       };
       plan.nodeParams["bus.osc"] = { ...plan.nodeParams["bus.osc"], osc };
       applied++;
@@ -1610,14 +1613,17 @@ async function readPass(
   }
 
   // OSC → bus assign: read each bus's L/R channel toggles and reflect the wire
-  // (present with oscL/oscR when on, removed when both off).
+  // (present with oscL/oscR when on, removed when both off), through the control package.
   for (const busId of OSC_ASSIGN_BUSES) {
     if (!want(busId)) continue;
     const a = oscAssign(busId);
     if (!a) continue;
     try {
-      const l = vdToBool(await vdGet(PARAMS[a.name].id, 0, a.l));
-      const r = a.r !== null ? vdToBool(await vdGet(PARAMS[a.name].id, 0, a.r)) : l;
+      const param = PARAMS[a.name].id;
+      const read = (y: number): Promise<number> =>
+        readRawFrom(source, oscillatorSettingAt(model, busId, param, y)!, param, y);
+      const l = vdToBool(await read(a.l));
+      const r = a.r !== null ? vdToBool(await read(a.r)) : l;
       const from = ref("bus.osc", "out");
       const to = ref(busId, "in");
       removeConnection(plan, from, to);
@@ -2385,11 +2391,19 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
       return true;
     }
     case "OSC_ON":
-      setNp({ osc: { ...plan.nodeParams[node]?.osc, on: vdToBool(raw) } });
+    case "OSC_LEVEL": {
+      // By the package's codec: a raw it refuses is left to the oscillator's read.
+      const setting = oscillatorSettingAt({ id: plan.modelId }, node, PARAMS[name].id, 0);
+      const value = setting && decodeSetting(setting, raw);
+      if (value === undefined) return false;
+      setNp({
+        osc: {
+          ...plan.nodeParams[node]?.osc,
+          ...(name === "OSC_ON" ? { on: value === true } : { level: Number(value) }),
+        },
+      });
       return true;
-    case "OSC_LEVEL":
-      setNp({ osc: { ...plan.nodeParams[node]?.osc, level: vdToCentiDb(raw) } });
-      return true;
+    }
     default:
       return false;
   }

@@ -161,6 +161,16 @@ export type GeqSettingId = "bus.geq.link" | "bus.geq.on" | "bus.geq.limit" | "bu
 /** The [CUE] flags and the device-wide [CUE Mode] the package writes (K35 "Outputs and monitoring"): a mixer
  *  channel's flag, an FX channel's or an output bus's, at its representative only. */
 export type CueSettingId = "channel.cue" | "bus.cue" | "cue.mode";
+/** The oscillator's settings the package writes (K35 "Oscillator and meters"): the generator's own,
+ *  device-wide, and its assign switch at each bus it feeds. */
+export type OscillatorSettingId =
+  | "oscillator.on"
+  | "oscillator.mode"
+  | "oscillator.frequency"
+  | "oscillator.level"
+  | "oscillator.burst-width"
+  | "oscillator.burst-interval"
+  | "oscillator.assign";
 
 export type PackageSettingId =
   | InputSettingId
@@ -172,6 +182,7 @@ export type PackageSettingId =
   | OutputSettingId
   | GeqSettingId
   | CueSettingId
+  | OscillatorSettingId
   | EffectSettingId;
 
 /** Whether `id` is one of the Flex12GEQ bank's settings. */
