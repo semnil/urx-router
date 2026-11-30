@@ -447,18 +447,18 @@ carries a one-line map of the same directories and points here.
       start, takes its notifies through the follow `intercept`, and writes it from `switchSide`
     - `device-write.ts` the one funnel every parameter write goes through (`sendCommands`, Live sync's flush): a
       command the control package owns (`VdCommand.setting`: the input stage and the basic channel controls, a
-      channel's processing, the sends and the bus controls, the Insert FX and the FX returns, and the outputs,
-      "The basic channel controls: through the control package", "A channel's processing: through the control
-      package", "Sends and the bus controls: through the control package", "Insert FX and the FX returns:
-      through the control package" and "Outputs and monitoring: through the control package") is written with
-      the package's `writeSetting` over the shell's transport after the page's own holds, its failure worded and
-      marked as `vdSet`'s; every other goes out as `vdSet`. The self-test's write-back goes through it too, and
-      a channel's name, a bus's the package writes and the SSMCS Sweet Spot preset go through `deviceWriteName`
-      beside it (a MIX's name as `vdSetStr`). `device-read.ts` is the read beside it: the readback, and the
-      converge's reading of a command's address (`readAddressOf`), read a package setting from the unit with the
-      package's `readSetting` (a channel's name, a bus's at its first address and the preset as text with
-      `deviceReadText`), its failure worded as `vdGet`'s, while the readback's overlays and a settings file
-      answer what they hold.
+      channel's processing, the sends and the bus controls, the Insert FX and the FX returns, the outputs and
+      the oscillator, "The basic channel controls: through the control package", "A channel's processing:
+      through the control package", "Sends and the bus controls: through the control package", "Insert FX and
+      the FX returns: through the control package", "Outputs and monitoring: through the control package" and
+      "The oscillator and the meters: through the control package") is written with the package's `writeSetting`
+      over the shell's transport after the page's own holds, its failure worded and marked as `vdSet`'s; every
+      other goes out as `vdSet`. The self-test's write-back goes through it too, and a channel's name, a bus's
+      the package writes and the SSMCS Sweet Spot preset go through `deviceWriteName` beside it (a MIX's name as
+      `vdSetStr`). `device-read.ts` is the read beside it: the readback, and the converge's reading of a
+      command's address (`readAddressOf`), read a package setting from the unit with the package's `readSetting`
+      (a channel's name, a bus's at its first address and the preset as text with `deviceReadText`), its failure
+      worded as `vdGet`'s, while the readback's overlays and a settings file answer what they hold.
       `package-setting.ts` is the setting a command carries and the package's codec for the raw value
       kept beside it, which a settings file's raw reading is decoded with: the package's own decoder, and
       an encoder from the setting's rule checked against it
@@ -819,9 +819,7 @@ carries a one-line map of the same directories and points here.
   re-entry guards and the difference between them — `singleFlight` is a silent rapid-repeat guard on one
   handler, while `FileFlowLatch` is shared across every plan / settings entry point and **reports** a
   refusal caused by a device read (the operator's click went unanswered) while staying silent for a second
-  file flow (its own dialog is already on screen) / `adopt-writes.ts` which values a confirmed write lets the
-  plan take back — it takes the plan the converge SENT as well as the live one, since the live flush clones
-  before its await and one address is a different key under a different effect type /
+  file flow (its own dialog is already on screen) /
   `param-source.ts` where each of a plan's parameter values came from — the fill records `load` /
   `default` as it goes, an edit records `manual` — the engine slots an effect selection seeds with
   the type's defaults excepted, which are `default` — and a settled read or a landed write records
@@ -1446,6 +1444,25 @@ stays the router's own writes and reads (`vdSet`, `vdGet`):
   a delay value's STREAMING, and a MONITOR's MONO, CUE interrupt or PHONES level the whole MONITOR, its ON and level
   included. A follow decodes an announced PHONES level with the package's codec and leaves one it cannot decode to the
   MONITOR's read (`applyDirect`).
+
+### The oscillator and the meters: through the control package
+
+The oscillator's generator settings — ON, level, mode, frequency, burst width and burst interval — and its assign
+switch at each bus it feeds are written and read through the control package (K35 "Oscillator and meters"), and the
+meter addresses are the package's:
+
+- **Write.** Each goes out once, at its one address (`oscillatorSettingAt` in `translate.ts`); an FX bus's switch is
+  addressed by the bus alone, the bus being mono. The router bounds a value first — a level below the generator's
+  lowest goes out at its lowest — and the package writes it on the step the unit holds it on.
+- **Read.** Each is read with the package's `readSetting` and handed on as the raw the package sends for its value
+  (`readRawFrom` in `readback.ts`). A raw the package reads as an invalid response fails the read: a generator
+  value's leaves the oscillator unread; an assign switch's is reported and leaves the plan's wire, as a failed
+  assign read always has. A follow decodes an announced ON or level with the package's codec and leaves one it
+  cannot decode to the oscillator's read (`applyDirect`).
+- **Meters.** Every level tap and reduction meter the CONSOLE and the tuning screens subscribe to is a point the
+  package's catalog names, by channel number, bus or point (`meters.ts`), so the router keeps each tap's node, key
+  and label and takes its address from the package. The subscription stays the shell's (`vd_meters_subscribe`), and
+  the decode of a meter frame stays the router's (`decodeMeterDb`, `decodeGrDb`).
 
 ## Localization (i18n)
 
@@ -5400,21 +5417,19 @@ and registers the address as a follow-only one (`planToFollowOnlyAddrs`). The un
 on its own panel at that address, one notify per half, as it announces a write there,
 so that source reaches the plan through the registration.
 
-### Taking back a value the write path normalised
+### A value the write path normalised
 
 A normalised write leaves the plan naming a setting the unit is not at: the write path sends the value
 the control admits, the unit takes it, and the plan still holds the raw it was given. `comparePlan`
 cannot report the difference, because it compares the normalised value too and finds the device agreeing.
-The load path repairs a document, so the way one arrives is a DEVICE read — the unit's own encoder stops
-where the window does, but the wire does not, and an earlier build of this app could put a raw there.
+The load path repairs a document, so the way one arrives is a device read: a Flex12GEQ band gain off the
+0.5 dB steps, or outside its side's Limit, which the control package's read takes as the unit holds it. The
+plan is not brought onto the value the write sent, and no line reports it
+([decisions/device-control.md](decisions/device-control.md) "The plan does not take back a value the write
+normalised").
 
-After a write, the plan takes those values back. What decides it is the set of ADDRESSES the device
-confirmed, not whether the write succeeded, and the two come apart exactly here: a live session whose
-snapshot already agrees with the unit sends nothing, so a flush can succeed without carrying the address
-in question at all. Keyed on the run's success instead, it would adopt values no write had touched —
-an unrelated fader move is enough to produce that.
-
-`confirmedAddrs` (`control/client.ts`) is that set, read off the converge's own **ledger**: an address is
+`confirmedAddrs` (`control/client.ts`) is the set of addresses a converge has confirmed, read off the converge's own
+**ledger** and handed to Live sync's `onConfirmed` hook: an address is
 in it when a send was acknowledged AND a read has since found the device holding the plan's value. Having
 been READ is the load-bearing half — subtracting the read failures is not enough, because a diff stops at
 its first one and leaves every later address unasked, in neither the differences nor the failures and
@@ -5436,42 +5451,10 @@ mid-write, a closed link, a malformed reply). An `unknown` invalidates
 exactly as an acceptance does, a side-effect head's taking every address with it, because the write may
 have landed and its resets with it. The test is a single opt-out on the refusal's own code rather than a
 list of the failures that are not it, so a code raised tomorrow leaves the write's fate unknown rather
-than being trusted by omission. Two paths rest on that. A **cancel** throws out of the loop with no
-result to read, so the write flow holds the ledger itself, takes what the unit had confirmed before it,
-and reports the count on the canceled line; and a round whose **send fails** re-reads nothing, which says
-nothing about the addresses no acknowledgement in it moved — what an earlier round confirmed stays. The
-count rides on whatever line that write ends up writing, the stopped one included. Both matter because the
-opportunity does not come round again: the value that landed is what stops the address differing, so
-every later diff finds the unit already agreeing and never sends it. A DIRECT live write is deliberately
-outside the set: an acknowledgement says the unit accepted a write, not that it kept it, and an address
-no converge covered simply waits for one that does. `paramRangeAddrs` (`control/translate.ts`)
-is the join between the loader's report, which names a node and a key, and the address the emit sends it
-to; it reads the emit's own output rather than rebuilding the addressing, so a change to how an FX slot
-is addressed cannot leave it answering the old one.
-
-The value is authored FROM the device (`authorFromDevice`), the seat a device-side recompute already
-takes, rather than pushed as an edit: it is the write path's value rather than the operator's, and an undo
-that put the unwritable raw back would only have it normalised again on the next write.
-
-**SCOPE: an FX `params` entry, and every node-param leaf the write bounds** — the leaves the load
-bounds too (`paramRangeProblems`). A device read no longer brings an FX value or an Insert-FX engine value
-outside what the app writes into the plan: both are read through the control package, which refuses such a
-value and leaves the node unread ("Insert FX and the FX returns: through the control package"). The leaves a
-plan reaches here with are the ones `readback.ts` still stores as the unit's raw — an output bus's EQ, the
-oscillator's Level, Mode and Interval, and STREAMING's DELAY Frame rate: the emit bounds such a value, and
-the write's confirmation is what brings the plan onto the bound. A node-param leaf has no `paramRangeAddrs` entry; its addresses are the commands
-whose value came from it (`planToCommandOrigins`), so a value the emit sends to every linked instance — a
-MIX bus's 1-knob level, a stereo channel's gain — is taken back only once each of them is confirmed. It is
-taken back only where holding the bound sends what was sent at those addresses, which a leaf the load bounds
-to a narrower window than its encoder does (a gain, the oscillator level) meets only where
-the encoder's clamp lands on the bound; elsewhere the unit holds the value the write let through
-(`app/adopt-writes.ts`).
-
-A device **read** brings the plan onto the bound the same way where the plan held an unwritable raw and the
-unit answers with the bound — an undo that put the raw back, whose write sent the normalised value and whose
-follow read it back. `followRead` takes the plan's range problems ahead of the read and counts those the read
-answered with the bound (`boundByRead`); the count rides on the next line that reports a read or a flush, in the
-sentence the converge's adoption uses.
+than being trusted by omission. A round whose **send fails** re-reads nothing, which says nothing about the addresses no acknowledgement
+in it moved — what an earlier round confirmed stays. A DIRECT live write is deliberately outside the set: an
+acknowledgement says the unit accepted a write, not that it kept it, and an address no converge covered simply
+waits for one that does.
 
 A value is **rewritten** rather than dropped in the loader, after validation, whose repairs are listed under `plan-validate.ts` in "Source layout". Among
 them, an FX value outside what the app can write is bounded, and one there is nothing to bound is dropped: a
