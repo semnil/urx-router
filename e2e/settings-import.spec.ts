@@ -22,17 +22,12 @@ const settingsFile = (more: Field[] = []): number[] => [
   ]),
 ];
 
-/** A session up on a unit at 48 kHz with Follow USB `followUsb` and whatever `holds` adds, the import armed with
- *  `file`, and every confirm answered Ok. */
-const liveWith = async (
-  page: Page,
-  file: number[],
-  followUsb: 0 | 1,
-  holds: Record<number, number> = {},
-): Promise<void> => {
+/** A session up on a unit at 48 kHz with Follow USB `followUsb`, the import armed with `file`, and
+ *  every confirm answered Ok. */
+const liveWith = async (page: Page, file: number[], followUsb: 0 | 1): Promise<void> => {
   await stubTauriDevice(page, {
     confirm: "Ok",
-    values: { [PARAMS.SAMPLE_RATE.id]: 48_000, [PARAMS.FOLLOW_USB.id]: followUsb, ...holds },
+    values: { [PARAMS.SAMPLE_RATE.id]: 48_000, [PARAMS.FOLLOW_USB.id]: followUsb },
     commands: {
       ...LIVE_COMMANDS,
       experimental_enabled: true,
@@ -99,8 +94,6 @@ test("a settings file imported under Follow USB on writes no rate, says so, and 
       { id: PARAMS.FOLLOW_USB.id, typecode: 1, elemSize: 1, values: [1] },
     ]),
     1,
-    // Eight tracks, which the file's rate carries, so the import lowers no count the unit holds.
-    { [PARAMS.SD_REC_TRACK_COUNT.id]: 4 },
   );
   await importFile(page);
   await expect.poll(() => sources(page)).toEqual([256]);
