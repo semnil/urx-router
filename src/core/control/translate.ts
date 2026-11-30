@@ -25,7 +25,6 @@ import type {
 import { nameForUnit, incomingConnection, SEND_LEVEL_UNNAMED_DB, SSMCS_INITIAL } from "../plan";
 import type { JackSide, NodeParams } from "../plan";
 import { connParamContestKey, nodeColorContestKey, nodeParamContestPath } from "../plan-history";
-import type { ParamRangeProblem } from "../plan-validate";
 import {
   FX_CHANNEL_NODE_INDEX,
   FX_EFFECT_ARRAY_PARAM,
@@ -71,6 +70,7 @@ import {
   type BusBandSettingId,
   type BusSettingId,
   type GeqSettingId,
+  type OscillatorSettingId,
   type SendSettingId,
 } from "./package-setting";
 import {
@@ -2590,6 +2590,47 @@ export function oscAssign(busId: string): OscAssign | null {
 /** Bus ids the oscillator can be assigned to, in display order. */
 export const OSC_ASSIGN_BUSES = Object.keys(OSC_ASSIGN);
 
+/** The oscillator's device-wide settings, by parameter id. */
+const OSCILLATOR_SETTING: Readonly<Record<number, OscillatorSettingId>> = {
+  [PARAMS.OSC_ON.id]: "oscillator.on",
+  [PARAMS.OSC_LEVEL.id]: "oscillator.level",
+  [PARAMS.OSC_MODE.id]: "oscillator.mode",
+  [PARAMS.OSC_FREQ.id]: "oscillator.frequency",
+  [PARAMS.OSC_BURST_WIDTH.id]: "oscillator.burst-width",
+  [PARAMS.OSC_BURST_INTERVAL.id]: "oscillator.burst-interval",
+};
+
+/**
+ * The control package's oscillator setting an address of `nodeId` holds (K35 "Oscillator and
+ * meters"): the generator's own on the oscillator node, and on a bus it feeds the assign switch of
+ * each of its sides — an FX bus, which is mono, by the bus alone. Undefined for any other address.
+ */
+export function oscillatorSettingAt(
+  model: Pick<DeviceModel, "id">,
+  nodeId: string,
+  paramId: number,
+  y: number,
+): PackageSetting | undefined {
+  if (nodeId === "bus.osc") {
+    const id = OSCILLATOR_SETTING[paramId];
+    return id === undefined || y !== 0 ? undefined : { model: model.id, id, target: {} };
+  }
+  const a = oscAssign(nodeId);
+  const bus = BUS_TOKEN[nodeId];
+  if (!a || !bus || paramId !== PARAMS[a.name].id) return undefined;
+  const side = y === a.l ? "left" : a.r !== null && y === a.r ? "right" : undefined;
+  if (side === undefined) return undefined;
+  return { model: model.id, id: "oscillator.assign", target: a.r === null ? { bus } : { bus, side } };
+}
+
+/** `cmd`, an oscillator command of `nodeId`, written through the control package
+ *  (`oscillatorSettingAt`); throws for an address the package holds no oscillator setting at. */
+function viaOscillator(cmd: VdCommand, model: DeviceModel, nodeId: string): VdCommand {
+  const setting = oscillatorSettingAt(model, nodeId, cmd.paramId, cmd.y);
+  if (!setting) throw new Error(`${cmd.name} ${cmd.paramId}:${cmd.y} is no oscillator setting of ${nodeId}`);
+  return viaPackageRaw(cmd, setting);
+}
+
 /** Insert FX for a node: which param, the instance(s) it writes, and its options. */
 export interface InsertFxControl {
   param: number;
@@ -2750,33 +2791,6 @@ export const addrKey = (paramId: number, x: number, y: number): number =>
   (paramId << (ADDR_SHIFT * 2)) | (x << ADDR_SHIFT) | y;
 
 export const cmdAddr = (c: VdCommand): number => addrKey(c.paramId, c.x, c.y);
-
-/** The address each reported out-of-range FX value is written to, in the same order.
- *
- *  A caller adopting such a value has to ask whether the DEVICE confirmed the address it was
- *  sent to, and the report from `plan-validate.ts` names a plan key rather than an address.
- *  This is the join, and it lives here because the mapping does: the slot comes from the
- *  descriptor of the type the write path resolves, and the array param from the channel. An
- *  entry is `undefined` where there is no such command to name — a node the model does not
- *  have, a key no type of that channel names, or a problem that is not a `params` one at all
- *  (the effect object and its `type` / `params` fields have no parameter-array address).
- *
- *  The commands are looked up in the emit's own output rather than rebuilt from the catalogue,
- *  so a change to how an FX slot is addressed cannot leave this answering the old address. */
-export function paramRangeAddrs(model: DeviceModel, plan: Plan, problems: ParamRangeProblem[]): (number | undefined)[] {
-  const byNodeSlot = new Map<string, number>();
-  for (const c of planToCommands(model, plan)) {
-    if (c.name === "FX_EFFECT_PARAM" && c.node !== undefined) byNodeSlot.set(`${c.node}/${c.y}`, cmdAddr(c));
-  }
-  return problems.map((p) => {
-    if (p.where !== "params") return undefined;
-    const fxIndex = FX_CHANNEL_NODE_INDEX[p.node];
-    if (fxIndex === undefined) return undefined;
-    const type = resolveFxEffectType(fxIndex, plan.nodeParams[p.node]?.fxEffect?.type);
-    const slot = fxParams(type).find((d) => d.key === p.key)?.slot;
-    return slot === undefined ? undefined : byNodeSlot.get(`${p.node}/${slot}`);
-  });
-}
 
 /** A packed key back as "paramId:x:y" — the form the trace probe and the race
  *  harness read off LiveSync.snapshotEntries(). Probe-only, so it stays out of
@@ -3759,10 +3773,13 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     own(id);
   }
 
-  // Oscillator generator (bus.osc node): on / level / mode / frequency.
+  // Oscillator generator (bus.osc node): on / level / mode / frequency, through the control
+  // package, each bounded to what the generator takes first.
   const osc = plan.nodeParams["bus.osc"]?.osc;
+  const firstOsc = out.length;
   if (osc?.on !== undefined) out.push(command("OSC_ON", 0, osc.on ? 1 : 0));
-  if (osc?.level !== undefined) out.push(command("OSC_LEVEL", 0, osc.level));
+  if (osc?.level !== undefined)
+    out.push(command("OSC_LEVEL", 0, admitLeaf({ min: OSC_LEVEL_MIN_DB, max: OSC_LEVEL_MAX_DB }, osc.level)));
   if (osc?.mode !== undefined) out.push(command("OSC_MODE", 0, boundEnum(osc.mode, OSC_MODE_OPTIONS, OSC_MODE_SINE)));
   if (osc?.freq !== undefined) out.push(command("OSC_FREQ", 0, osc.freq));
   // Burst Noise width (seconds → ms ×1000) / interval (seconds, raw). Burst mode
@@ -3770,6 +3787,7 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   // interval is a passthrough raw (1..30 s), so it carries the emit-path firewall.
   if (osc?.width !== undefined) out.push(command("OSC_BURST_WIDTH", 0, osc.width));
   if (isRaw(osc?.interval)) out.push(command("OSC_BURST_INTERVAL", 0, boundRaw(osc.interval, 1, 30)));
+  for (let i = firstOsc; i < out.length; i++) out[i] = viaOscillator(out[i]!, model, "bus.osc");
   own("bus.osc");
 
   // STREAMING DELAY (bus.stream node, global y = 0): on / time / frame rate, through the control
@@ -3797,8 +3815,10 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     const a = oscAssign(busId);
     if (!a) continue;
     const conn = plan.connections.find((c) => c.from === ref("bus.osc", "out") && c.to === ref(busId, "in"));
-    out.push(command(a.name, a.l, conn && conn.params?.oscL !== false ? 1 : 0));
-    if (a.r !== null) out.push(command(a.name, a.r, conn && conn.params?.oscR !== false ? 1 : 0));
+    // Each side's switch through the control package (`oscillatorSettingAt`).
+    out.push(viaOscillator(command(a.name, a.l, conn && conn.params?.oscL !== false ? 1 : 0), model, busId));
+    if (a.r !== null)
+      out.push(viaOscillator(command(a.name, a.r, conn && conn.params?.oscR !== false ? 1 : 0), model, busId));
     own(busId);
   }
 

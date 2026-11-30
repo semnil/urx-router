@@ -222,3 +222,25 @@ policy.
 form that split receiving from judging.
 
 **Reopen when.** A reply names the request it answers, so a late reply can be told from a later one.
+
+## The plan does not take back a value the write normalised
+
+**Decision (2026-11-30, the operator).** The take-back is removed: after a write the device confirmed, the plan
+no longer takes the value the write path sent in place of a value it held outside what the app writes, and the
+status line no longer counts such values. Its tests went with it.
+
+**Decision (2026-12-01, the operator).** What the take-back alone read went with it: the set of addresses a converge
+confirmed, and the Live sync hook that handed it over. A converge keeps only the value it found the unit holding where
+the plan's value has two forms, and the rules that keep that value current are pinned on it instead.
+
+**What the operator was told.** Once the oscillator and the Flex12GEQ bank are read through the control package,
+strictly, the one value a read can still bring into the plan outside what the app writes is a Flex12GEQ band gain
+off the 0.5 dB steps or outside its side's Limit, which the package's read takes as the unit holds it, and which
+the unit holds. After a write of such a plan the unit holds the bounded value and the plan keeps the value it
+read, and nothing reports the difference. The decision was asked again with that, and kept.
+
+**Turned down.** Moving the tests onto such a GEQ gain and keeping the take-back; keeping it with tests that build
+the plan directly, which no read would then exercise.
+
+**Reopen when.** The operator asks for it.
+

@@ -71,15 +71,7 @@ import {
   nodeOfNameContest,
 } from "./core/plan-history";
 import { formatRate, rateConstraints, SAMPLE_RATES, trackCountDrop } from "./core/constraints";
-import {
-  applyParamRange,
-  isRefusal,
-  needsDecision,
-  paramRangeProblems,
-  planProblems,
-  prepareLoadedPlan,
-  rangedContestNames,
-} from "./core/plan-validate";
+import { isRefusal, needsDecision, planProblems, prepareLoadedPlan, rangedContestNames } from "./core/plan-validate";
 import { jackName, phantomHiZBothOn, switchAddr, switchOfKey } from "./core/input-lock";
 import type { InputSwitch, SwitchSession } from "./core/input-lock";
 import type { LoadProblem } from "./core/plan-validate";
@@ -226,8 +218,6 @@ import {
   readFollowUsb,
   readLcdSelection,
   readTrackCount,
-  confirmedAddrs,
-  newConfirmLedger,
   sendConverging,
   sendNames,
   sendPresetsAndReconverge,
@@ -324,7 +314,6 @@ import {
   type SafeRowState,
 } from "./core/control/recall-safe";
 import type { RecallSafeRow } from "./core/control/translate";
-import { boundByRead, confirmedAdoptions } from "./app/adopt-writes";
 import { unauthoredWriteNodes } from "./app/unauthored-writes";
 import {
   markAuthored,
@@ -683,19 +672,10 @@ const live = DEMO
       getPlan: () => plan,
       onError: (message, guess) =>
         stopLiveOnError(errorText(message) + (guess ? ` — ${t().status.unverifiedGuess(guess)}` : "")),
-      // The adoption's own count rides on this line, as a note in front of the count, rather than
-      // writing one of its own: the converge that produces it runs INSIDE the flush, and a line of
-      // its own would go on leading every later sync and follow line as an operation's does
-      // (ledBy). A converge always implies something was sent, so this always follows.
       onSent: (n) => {
-        const taken = liveAdopted;
-        liveAdopted = 0;
         const notes = flushReadNotes;
         flushReadNotes = [];
-        setSyncStatus(t().status.liveSynced(n), [], true, [...notes, ...takeBoundedNote(taken)]);
-      },
-      onConfirmed: (confirmed, sent) => {
-        liveAdopted += adoptConfirmedWrites(confirmed, sent);
+        setSyncStatus(t().status.liveSynced(n), [], true, notes);
       },
       onCollapsed: (owners) => setStatus(sharedSettingText(owners)),
       // One bidirectional scope for the session: the same filter shapes the
@@ -2235,36 +2215,6 @@ function notePatchFromDevice(patch: PlanPatch): void {
   markSource(plan, patchContestNames(patch), "device");
 }
 
-/** After a write the device confirmed, the plan takes the values that were actually sent.
- *
- *  Which values those are is `confirmedAdoptions` (`app/adopt-writes.ts`), which needs the plan
- *  the converge RAN AGAINST as well as the live one — the live flush clones before its await,
- *  and an address is a different key under a different effect type. Keyed on the ADDRESSES the
- *  device confirmed rather than on the write having succeeded: the two come apart exactly where
- *  this runs, since a session whose snapshot already agrees sends nothing, so a flush can
- *  succeed without the address in question being in it at all.
- *
- *  Authored FROM the device rather than pushed as an edit, through the seat a device-side
- *  recompute already takes: the value is the write path's rather than the operator's, and an
- *  undo that put the unwritable raw back would only have it normalised again on the next write.
- *  Returns how many the plan took, so a caller can say so beside its own outcome. */
-function adoptConfirmedWrites(confirmed: ReadonlySet<number>, sent: Plan = plan): number {
-  const mine = confirmedAdoptions(getModel(modelId), sent, plan, confirmed);
-  if (!mine.length) return 0;
-  let taken = 0;
-  for (const node of new Set(mine.map((b) => b.node))) {
-    const forNode = mine.filter((b) => b.node === node);
-    if (authorFromDevice(node, () => (applyParamRange(plan, forNode), true), "device-action")) taken += forNode.length;
-  }
-  if (taken) requestReflect();
-  return taken;
-}
-// What the live flush's converge took back, waiting for the line `onSent` writes.
-let liveAdopted = 0;
-// What a follow read took back — a value the plan held outside what this app can write, read
-// from the unit as the nearest value it can send — waiting for the next line that reports a
-// read or a flush.
-let followBounded = 0;
 /** The tail a status line carries for the HPF frequencies a write leaves out: a stop the control
  *  link refuses stays in the plan while the unit keeps its own, so the line names the channels. */
 function hpfFreqNotSentNote(since?: Plan): string {
@@ -2275,12 +2225,6 @@ function hpfFreqNotSentNote(since?: Plan): string {
   );
   const strips = left.map(({ node }) => graph.labelOf(node)).join(", ");
   return left.length ? ` — ${t().status.hpfFreqNotSent(strips, left.length)}` : "";
-}
-/** The bounded values waiting to be reported, as a note the line leads its count with, and spent. */
-function takeBoundedNote(extra = 0): string[] {
-  const n = followBounded + extra;
-  followBounded = 0;
-  return n ? [t().status.paramsBounded(n)] : [];
 }
 let followFull = false;
 // How many keys the follow reads behind the pending reflect actually authored. A COUNT
@@ -2382,15 +2326,11 @@ function withSwitchNotes(msg: string, merged?: MergedRead): string {
   const { refused, both } = switchNotes(merged);
   return [...refused, ...both, msg].join(" — ");
 }
-/** A follow read's count, led by what it did about +48V / HI-Z, by `held` (what it kept and
- *  re-sent) and by the bounded values waiting to be reported. */
+/** A follow read's count, led by what it did about +48V / HI-Z and by `held` (what it kept and
+ *  re-sent). */
 function setFollowedStatus(merged: MergedRead, held = ""): void {
   const { refused, both } = switchNotes(merged);
-  setSyncStatus(t().status.liveFollowed(merged.applied), refused, false, [
-    ...both,
-    ...(held ? [held] : []),
-    ...takeBoundedNote(),
-  ]);
+  setSyncStatus(t().status.liveFollowed(merged.applied), refused, false, [...both, ...(held ? [held] : [])]);
 }
 /**
  * What a session's sync or follow status `msg` is printed behind: what the line on screen leads
@@ -2664,9 +2604,6 @@ async function followRead(
   // to this one.
   const rateMark = rateSeq;
   let establishedRate = false;
-  // What the plan holds outside what this app can write, which the read may answer with the
-  // nearest value it can send.
-  const unwritable = paramRangeProblems(plan);
   try {
     const merged = await readIntoPlan(
       () => plan,
@@ -2694,7 +2631,6 @@ async function followRead(
     else {
       notePatchFromDevice(merged.devicePatch);
       takeRefusedEdits(merged);
-      followBounded += boundByRead(unwritable, plan);
     }
     return merged;
   } finally {
@@ -3218,7 +3154,6 @@ function deactivateLive(status?: string, end: LinkSessionEnd = "off"): void {
   heldDeviceWrites.clear();
   // The flush that would have reported them has ended with the session.
   flushReadNotes = [];
-  liveAdopted = 0;
   liveReleased = releaseLive(liveEpoch, end);
   setLiveUi(false);
   // A CH → FX tap shown read-only while live becomes editable again off-line.
@@ -3403,10 +3338,9 @@ function hasRecorder(reported: string): boolean {
 // operator's own move on the hardware. The follow-side writers do NOT come through here
 // — each settles the history at its own site, where what the device authored is known:
 // a notify's own keys (applyDirect → absorb), a refetch's patch (refetchNodes →
-// absorb), a reconcile's reset (reflectFollow's full branch), the write-adoption's
-// confirmed keys (adoptConfirmedWrites → absorb), and the position a STEREO pair's snap
-// writes (snapLinkedPairs → absorb), which is the one of the five the device did not
-// author and the only one that needs no reset behind it.
+// absorb), a reconcile's reset (reflectFollow's full branch), and the position a STEREO
+// pair's snap writes (snapLinkedPairs → absorb), which is the one of the four the device
+// did not author and the only one that needs no reset behind it.
 function planReadFromDevice(): void {
   planValuesChanged();
   // No full re-send here. This funnel is reached by every read that landed in the plan on
@@ -6007,14 +5941,8 @@ if (!DEMO) {
               markdown: formatWriteReport(device.model, failed, residual, reads, after),
             };
           };
-          // What the whole write operation has taken back, across attempts. Per ATTEMPT it would go
-          // missing the moment a retry succeeds: the plan has already taken the key, so the next
-          // attempt's diff no longer reports it and its own count is 0 — while the plan is holding
-          // the value the count is about.
-          let adopted = 0;
-          // …and on every outcome the line says which HPF frequencies the write left out.
-          const adoptedNote = (): string =>
-            (adopted ? ` — ${t().status.paramsBounded(adopted)}` : "") + hpfFreqNotSentNote();
+          // On every outcome the line says which HPF frequencies the write left out.
+          const leftOutNote = (): string => hpfFreqNotSentNote();
           // What the whole operation has sent — numeric values, presets and names alike, counted as
           // each lands, since a stop throws out of the send loops and takes their outcomes with it —
           // and which nodes an accepted preset left unconfirmed, across attempts for the same reason:
@@ -6032,15 +5960,15 @@ if (!DEMO) {
                 : t().status.canceled;
           // Every line the write ends on goes through here: once the write has stopped, the stop and
           // what it sent are what the line says, whatever the step it was on came back with.
-          const ended = (line: string): void => setStatus(signal.aborted ? stoppedLine() + adoptedNote() : line);
+          const ended = (line: string): void => setStatus(signal.aborted ? stoppedLine() + leftOutNote() : line);
           // A read that fails once something has gone out is a read-back the write could not
           // confirm; before anything has, it is the read the write stops on.
           const readFailed = (reads: string[]): void => {
             if (sentSoFar) {
-              ended(t().status.writeUnconfirmed(sentSoFar, reads.length) + adoptedNote());
+              ended(t().status.writeUnconfirmed(sentSoFar, reads.length) + leftOutNote());
               saveReport([], [], reads, { wrote: true, unconfirmed: unconfirmedSoFar });
             } else {
-              ended(t().status.writeReadFailed(reads.length) + adoptedNote());
+              ended(t().status.writeReadFailed(reads.length) + leftOutNote());
               saveReport([], [], reads);
             }
           };
@@ -6079,7 +6007,7 @@ if (!DEMO) {
               const nothing = unnamed.length
                 ? t().status.writeNamesNotSent(unnamedLabels, unnamed.length)
                 : t().status.writeNoChanges;
-              ended((sharedNote ? `${nothing} ${sharedNote}` : nothing) + adoptedNote());
+              ended((sharedNote ? `${nothing} ${sharedNote}` : nothing) + leftOutNote());
               return null;
             }
             const renaming = new Set(nameWrites.filter((w) => w.name === undefined).map((w) => w.node));
@@ -6097,15 +6025,9 @@ if (!DEMO) {
                 .filter(Boolean)
                 .join("\n\n");
             if (confirmFirst && !(await askWhileWriting(signal, () => confirmDialog(ask())))) {
-              ended(t().status.canceled + adoptedNote());
+              ended(t().status.canceled + leftOutNote());
               return null;
             }
-            // Held here rather than read off the result, for the same reason `onSent` below
-            // exists: a cancel throws out of the loop and there is no result to read. What the
-            // unit confirmed before the cancel is in here, and taking it is the only chance —
-            // the address stops differing the moment the write lands, so no later write
-            // produces a diff that would offer it again.
-            const ledger = newConfirmLedger();
             const presetFailures: Array<{ name: string; error?: string }> = [];
             // A refused preset stops the write, as any refused write does. What it leaves is the
             // presets after it unsent and the nodes whose preset was accepted with a rebuilt strip
@@ -6118,7 +6040,6 @@ if (!DEMO) {
               const converge = {
                 signal,
                 scope,
-                ledger,
                 // Armed the moment the rate RESOLVES, not from the returned outcomes: an
                 // abort between two sends throws out of the send loop and takes those
                 // outcomes with it, so a rate that reached the unit would go unrecorded and
@@ -6169,23 +6090,12 @@ if (!DEMO) {
               }
             } catch (err) {
               if (!isAbortError(err)) throw err;
-              // Reported here rather than left to withDevice's neutral line, because the plan
-              // may have changed on the way out. The same join window as the clean path below:
-              // this runs on the rejection's own microtask, so no announcement can land
-              // between the loop stopping and the join.
-              const cancelTaken = adoptConfirmedWrites(confirmedAddrs(ledger));
-              adopted += cancelTaken;
-              setStatus(stoppedLine() + adoptedNote());
+              // Reported here rather than left to withDevice's neutral line, with the HPF
+              // frequencies the write left out.
+              setStatus(stoppedLine() + leftOutNote());
               return null;
             }
             const { outcomes, residual, readErrors: convergeErrors } = convergeResult;
-            // Here, with nothing awaited between the converge and this line: the adoption joins
-            // the confirmed ADDRESSES to plan KEYS, and one address is a different key under a
-            // different effect type, so a front-panel type change announced during the awaits
-            // below would join one moment's addresses to another moment's plan. `sendNames` is
-            // one such await, on the clean path.
-            const takenBack = adoptConfirmedWrites(confirmedAddrs(ledger));
-            adopted += takenBack;
             const skipped = outcomes.filter((o) => o.skipped).length;
             const failed: Array<{ name: string; error?: string }> = outcomes.filter(reachedAndFailed).map((o) => ({
               name: o.command.name + unverifiedGuessNote(getModel(modelId), o.command.paramId, o.command.y),
@@ -6195,7 +6105,7 @@ if (!DEMO) {
             // On every outcome, not only the clean one: a write that stopped can still have
             // landed and read back the address the plan takes its value from, and a line that
             // reported only the stop would leave a changed plan unmentioned.
-            const note = adoptedNote();
+            const note = leftOutNote();
             // Names only go out once the numeric phase reached the device intact —
             // a stopped or unreadable numeric phase means the link already failed.
             if (!failed.length && !skipped && !convergeErrors.length && !presetsCanceled) {
@@ -6291,7 +6201,7 @@ if (!DEMO) {
             while (stop) {
               // A stop that has arrived offers no retry on this connection; it says what went out.
               if (signal.aborted) {
-                setStatus(stoppedLine() + adoptedNote());
+                setStatus(stoppedLine() + leftOutNote());
                 break;
               }
               const question = stop.unread
@@ -6309,7 +6219,7 @@ if (!DEMO) {
             // withDevice would write for that says nothing about what an earlier attempt took
             // back. Counted across attempts because each one adopts different keys: a key the
             // plan has already taken is no longer a problem the next attempt reports.
-            setStatus(stoppedLine() + adoptedNote());
+            setStatus(stoppedLine() + leftOutNote());
             wroteOutcome = true;
           } finally {
             // INSIDE the action, because withDevice awaits its own vdDisconnect on the way
@@ -6583,9 +6493,6 @@ if (!DEMO) {
         // The unit's RECALL SAFE replaces what the glass chose on its own while no session held one.
         if (recallSafeRead) simView?.unitTookOwn(recallSafeGlassPaths(getModel(modelId)));
         unitCardIn = cardRead;
-        // A count left by a session that ended without the line that would have carried it
-        // belongs to that session; this one's first flush starts from nothing.
-        liveAdopted = 0;
         // From here until the session is declared up, a failure is recorded rather than
         // dropped (stopLiveOnError).
         liveStartFailure = null;

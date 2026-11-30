@@ -2738,6 +2738,29 @@ describe("applyDeviceState and the sends and bus controls", () => {
   });
 });
 
+// A frequency the unit holds between whole Hz — written there over the link — is read as it is held, at the
+// oscillator and at a PEQ band of a channel and of an output bus, so a write that leaves it unedited sends it back.
+describe("applyDeviceState and a frequency held between whole Hz", () => {
+  it.each([
+    ["the oscillator", "bus.osc", "OSC_FREQ"],
+    ["a channel's PEQ band", "ch1", "EQ_BAND_FREQ"],
+    ["an output bus's PEQ band", "bus.mix2", "EQ_BAND_FREQ"],
+  ] as const)("keeps %s at the 0.1 Hz the unit holds", async (_, node, name) => {
+    const plan = defaultPlan("URX44V");
+    const table = deviceTableFor(plan);
+    const at = planToCommands(model, plan).find((c) => c.node === node && c.name === name)!;
+    expect(at, "the premise: the plan sends that frequency").toBeDefined();
+    table.set(`${at.paramId}:${at.x}:${at.y}`, 10004);
+    mockVdGetFrom(table);
+    const target = emptyPlan("URX44V");
+    ensureFixedConnections(model, target);
+    const result = await applyDeviceState(model, target);
+    expect(result.errors).toEqual([]);
+    const sent = planToCommands(model, target).find((c) => c.paramId === at.paramId && c.x === at.x && c.y === at.y)!;
+    expect(sent.vdValue).toBe(10004);
+  });
+});
+
 // The outputs are read through the control package too, strictly: an output bus's EQ Type, EQ ON, PEQ
 // bands and 1-knob leave the bus unread on a raw the package reads as an invalid response, a delay
 // value STREAMING, and a MONITOR's MONO, CUE interrupt or PHONES level the whole MONITOR.
@@ -2820,5 +2843,47 @@ describe("applyDeviceState and the outputs", () => {
     });
     expect(result.errors).toEqual([]);
     expect(target.nodeParams["bus.mix1"]?.eqOn).toBe(false);
+  });
+});
+
+// The oscillator is read through the control package too, strictly: a generator value it reads as
+// an invalid response leaves the oscillator unread; an assign switch it refuses is reported and leaves
+// the plan's wire, as a failed assign read always has.
+describe("applyDeviceState and the oscillator", () => {
+  const read = async (edit: (table: Map<string, number>) => void) => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    const table = deviceTableFor(plan);
+    edit(table);
+    mockVdGetFrom(table);
+    const target = emptyPlan("URX44V");
+    ensureFixedConnections(model, target);
+    return { target, result: await applyDeviceState(model, target) };
+  };
+
+  it("reads a unit nothing wrote with the oscillator taken", async () => {
+    const { result, target } = await read(() => {});
+    expect(result.errors).toEqual([]);
+    expect([...result.unreadNodes]).toEqual([]);
+    expect(target.nodeParams["bus.osc"]?.osc).toMatchObject({ freq: 1000, width: 0.1, interval: 1 });
+  });
+
+  it.each([
+    ["its ON at a value no switch holds", PARAMS.OSC_ON.id, 2],
+    ["its level below -96 dB", PARAMS.OSC_LEVEL.id, -9700],
+    ["its mode off its menu", PARAMS.OSC_MODE.id, 3],
+    ["its frequency below 20 Hz", PARAMS.OSC_FREQ.id, 199],
+    ["its burst width of 0", PARAMS.OSC_BURST_WIDTH.id, 0],
+    ["its burst interval past 30 s", PARAMS.OSC_BURST_INTERVAL.id, 31],
+  ] as const)("fails the read on %s", async (_, paramId, raw) => {
+    const { result } = await read((t) => t.set(`${paramId}:0:0`, raw));
+    expect(result.errors).toEqual([expect.stringContaining(`broker-bad-response: ${paramId}:0:0`)]);
+    expect([...result.unreadNodes]).toEqual(["bus.osc"]);
+  });
+
+  it("reports an assign switch the package refuses and keeps the plan's wire", async () => {
+    const { result } = await read((t) => t.set(`${PARAMS.OSC_ASSIGN_MIX.id}:0:3`, 2));
+    expect(result.errors).toEqual([expect.stringContaining(`broker-bad-response: ${PARAMS.OSC_ASSIGN_MIX.id}:0:3`)]);
+    expect([...result.unreadNodes]).toEqual([]);
   });
 });

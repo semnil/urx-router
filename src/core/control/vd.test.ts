@@ -219,6 +219,12 @@ describe("EQ band encoding", () => {
     expect(vdToEqFreq(eqFreqToVd(EQ_FREQ_MAX_HZ))).toBe(EQ_FREQ_MAX_HZ);
   });
 
+  // The unit holds a frequency between whole Hz as written; read off it and sent back unedited, it is the same raw.
+  it("keeps the 0.1 Hz a frequency is held at, and sends it back as it was", () => {
+    for (const raw of [201, 10004, 10005, 10009, 199999]) expect(eqFreqToVd(vdToEqFreq(raw)), String(raw)).toBe(raw);
+    expect([vdToEqFreq(199), vdToEqFreq(200001)]).toEqual([EQ_FREQ_MIN_HZ, EQ_FREQ_MAX_HZ]);
+  });
+
   it("maps Q to ×100 and clamps the 0.50..16.00 range", () => {
     expect(qToVd(1)).toBe(100);
     expect(qToVd(EQ_Q_MIN)).toBe(EQ_Q_MIN * 100); // 50

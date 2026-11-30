@@ -100,10 +100,23 @@ export const OUTPUT_FACTORY_RAW: Readonly<Record<number, number>> = {
   708: 100,
 };
 
-/** Every unwritten raw a fake unit answers by parameter id: the processing and output tables and the effect heads. */
+/**
+ * What the unit holds before anything writes it at each oscillator address whose raw 0 the control package reads
+ * as an invalid response — the frequency, the burst width and the burst interval — by parameter id: `defaultPlan`'s
+ * emit, the same on every model. `package-setting.test.ts` holds the table to the package both ways.
+ */
+export const OSCILLATOR_FACTORY_RAW: Readonly<Record<number, number>> = {
+  713: 10000,
+  714: 100,
+  715: 1,
+};
+
+/** Every unwritten raw a fake unit answers by parameter id: the processing, output and oscillator tables and the
+ *  effect heads. */
 export const FACTORY_RAW_BY_PARAM: Readonly<Record<number, number>> = {
   ...PROCESSING_FACTORY_RAW,
   ...OUTPUT_FACTORY_RAW,
+  ...OSCILLATOR_FACTORY_RAW,
   ...EFFECT_FACTORY_RAW_BY_PARAM,
 };
 

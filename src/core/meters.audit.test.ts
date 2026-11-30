@@ -25,8 +25,8 @@ const reading = (store: MeterStore, nodeId: string, tapKey: string, modelId?: st
 describe("decodeMeterDb boundaries", () => {
   it("maps only the exact OVER sentinel to the ladder top", () => {
     expect(decodeMeterDb(METER_OVER_RAW)).toBe(METER_TOP_DB);
-    // One below the sentinel is treated as a real reading, not OVER.
-    expect(decodeMeterDb(METER_OVER_RAW - 1)).toBe((METER_OVER_RAW - 1) / 10);
+    // One below the sentinel is not OVER: the control package refuses it, and it shows at the silence floor.
+    expect(decodeMeterDb(METER_OVER_RAW - 1)).toBe(-128);
   });
 
   it("decodes the silence floor sentinel below the ladder bottom", () => {
@@ -36,18 +36,17 @@ describe("decodeMeterDb boundaries", () => {
     expect(decodeMeterDb(-1280)).toBeLessThan(METER_FLOOR_DB);
   });
 
-  it("AUDIT: does not clamp above 0 dBFS (over-unity raw decodes past the ladder top)", () => {
-    // A raw value between the ladder top (0 dBFS = raw 0) and the OVER sentinel
-    // decodes to a positive dBFS with no cap. The device is not expected to send
-    // this, but decode offers no defensive clamp; the UI must clamp to draw.
-    expect(decodeMeterDb(50)).toBe(5);
-    expect(decodeMeterDb(32766)).toBe(3276.6);
+  it("AUDIT: shows a raw above 0 dBFS that is not OVER at the silence floor", () => {
+    // A raw value between the ladder top (0 dBFS = raw 0) and the OVER sentinel is one the control package's codec
+    // refuses; the meter shows it at its lowest graduation, as silence, rather than past the ladder top.
+    expect(decodeMeterDb(50)).toBe(-128);
+    expect(decodeMeterDb(32766)).toBe(-128);
   });
 
-  it("is a pure linear scale away from the OVER sentinel (symmetry around zero)", () => {
+  it("is a linear scale from the silence floor to 0 dBFS, and nothing above it", () => {
     expect(decodeMeterDb(0)).toBe(0);
     expect(decodeMeterDb(-100)).toBe(-10);
-    expect(decodeMeterDb(100)).toBe(10);
+    expect(decodeMeterDb(100)).toBe(-128);
   });
 });
 
@@ -176,16 +175,16 @@ describe("tapAddrs → apply → reading pipeline (subscription set is sufficien
     }
   });
 
-  it("one raw below the OVER sentinel on a stereo packed pair stays a real (non-over) reading", () => {
-    // BVA on the clip boundary for the packed MIX addresses: METER_OVER_RAW - 1 must
-    // decode as a normal value and never light the over flag.
+  it("one raw below the OVER sentinel on a stereo packed pair never lights the over flag", () => {
+    // BVA on the clip boundary for the packed MIX addresses: METER_OVER_RAW - 1 is a raw the control package refuses,
+    // so it shows at the silence floor and never lights the over flag.
     const store = new MeterStore();
     store.apply({ meterId: 126, x: 0, value: METER_OVER_RAW - 1 }); // MIX1 POST L
     store.apply({ meterId: 126, x: 3, value: METER_OVER_RAW }); // MIX2 POST R clips
     const mix1 = reading(store, "bus.mix1", "post")!;
     const mix2 = reading(store, "bus.mix2", "post")!;
     expect(mix1.overL).toBe(false);
-    expect(mix1.l).toBeCloseTo((METER_OVER_RAW - 1) / 10, 5);
+    expect(mix1.l).toBe(-128);
     expect(mix2.overR).toBe(true);
     expect(mix2.r).toBe(METER_TOP_DB);
   });

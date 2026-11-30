@@ -30,7 +30,7 @@ import type { SharedOwners, NameWrite, VdCommand, WriteScope } from "./translate
 import type { HeldNameValue } from "./device-read";
 import { nameTick } from "./name-clock";
 import { normalizeNodeName } from "../plan";
-import { ClipSafeHold, confirmedAddrs, PrerequisiteHold, reachedAndFailed, sendConverging } from "./client";
+import { ClipSafeHold, PrerequisiteHold, reachedAndFailed, sendConverging } from "./client";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
 import { consoleLockAbort, stoppedByConsoleLock } from "./console-lock";
@@ -109,14 +109,6 @@ export interface LiveSyncHooks {
   onError: (message: string, guess?: string) => void;
   /** A flush sent `count` writes — for an optional, quiet "→ device" status. */
   onSent: (count: number) => void;
-  /** A converge in this flush read these addresses back and found the device at the plan's
-   *  value, together with THE PLAN THOSE ADDRESSES CAME FROM. Both, because a caller acting on
-   *  it maps addresses to plan keys and one address is a different key under a different effect
-   *  type: the converge runs against a clone taken before its own await, so resolving that join
-   *  against the live plan answers with whatever type is selected by the time the answer is
-   *  used. Absent when no converge ran — a direct write is acknowledged and not re-read, and an
-   *  acknowledgement says the unit accepted a write, not that it kept it. */
-  onConfirmed?: (confirmed: ReadonlySet<number>, sent: Plan) => void;
   /** Two or more plan owners resolved to one device address and the emitted set
    *  kept the last; the rest carried a different value and were dropped. Reported
    *  once per distinct owner set, not once per flush. */
@@ -946,7 +938,7 @@ export class LiveSync {
     }: {
       unread?: ReadonlySet<number>;
       /** What a converge's reads found the unit holding where the plan's value has two forms
-       *  (`ConfirmLedger.held`): the view, the converge's own copy, says only the plan's. */
+       *  (`ConvergeResult.held`): the view, the converge's own copy, says only the plan's. */
       found?: ReadonlyMap<number, number>;
       /** The names the read took as the unit held them, by address, before the plan's bound cut or
        *  trimmed them, and the name ordering's tick when it asked for each. */
@@ -1713,12 +1705,6 @@ export class LiveSync {
           stoppedByLock();
           return;
         }
-        // `converged` is what the loop sent and read back, so it is what the addresses mean.
-        // Ahead of the failure check, because a round that failed leaves every earlier round's
-        // confirmations standing and this is the last chance the plan has to take them: the
-        // address stops differing the moment the write lands, so no later flush produces a
-        // diff that would offer it again.
-        this.hooks.onConfirmed?.(confirmedAddrs(r.ledger), converged);
         // sendConverging reports per-command failures instead of rejecting, so a
         // failed write here would otherwise be swallowed — and captureSnapshot
         // would then record the plan as device truth, leaving those parameters
@@ -1738,7 +1724,7 @@ export class LiveSync {
         }
         this.capture(converged, since, undefined, {
           unread: new Set([...ownOns, ...unsentHeads.keys()]),
-          found: r.ledger.held,
+          found: r.held,
           // The converge reads no name: what the name loop sent is already in the record.
           readNames: false,
         });

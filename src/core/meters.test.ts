@@ -7,6 +7,8 @@ import {
   defaultTapKey,
   grAddr,
   GR_FLOOR_DB,
+  insertFxInGrAddr,
+  insertFxOutGrAddr,
   hasMeter,
   isStereoTap,
   MeterStore,
@@ -38,6 +40,12 @@ describe("decodeMeterDb", () => {
   it("maps the OVER sentinel to the ladder top", () => {
     expect(decodeMeterDb(METER_OVER_RAW)).toBe(METER_TOP_DB);
   });
+
+  // With the control package's codec: a reading it refuses — above 0 dBFS and not OVER, or below the floor — shows as
+  // the silence floor, the meter's lowest graduation.
+  it("shows a reading the package refuses at the silence floor", () => {
+    for (const raw of [1, 500, 32766, -1281, -5000, 0.5]) expect(decodeMeterDb(raw), String(raw)).toBe(-128);
+  });
 });
 
 describe("gain-reduction meters", () => {
@@ -61,6 +69,29 @@ describe("gain-reduction meters", () => {
     expect(grAddr("comp", "ch3", "URX22")).toBeUndefined();
   });
 
+  // Each ducker's reduction is on its own instance index — the stereo pair it hangs under, whichever
+  // channel that is on the model — so the same four rows hold on every model.
+  it.each(["URX22", "URX44", "URX44V", undefined])("maps the four duckers to their own index on %s", (modelId) => {
+    expect([1, 2, 3, 4].map((d) => grAddr("ducker", `out.ducker${d}`, modelId))).toEqual([
+      [119, 0],
+      [119, 1],
+      [119, 2],
+      [119, 3],
+    ]);
+    expect(grAddr("ducker", "ch_5_6", modelId)).toBeUndefined();
+    expect(grAddr("ducker", "out.ducker5", modelId)).toBeUndefined();
+  });
+
+  it("maps the insert effects' reduction by engine: the input's at x0, the output's by band", () => {
+    expect(insertFxInGrAddr()).toEqual([132, 0]);
+    expect([0, 1, 2].map(insertFxOutGrAddr)).toEqual([
+      [133, 0],
+      [133, 1],
+      [133, 2],
+    ]);
+    expect(() => insertFxOutGrAddr(3)).toThrow(RangeError);
+  });
+
   it("stays off the level chain, so the meter-point selector never offers it", () => {
     const addrs = tapAddrs(tapsFor("ch1")).map(([id]) => id);
     expect(addrs).not.toContain(107);
@@ -75,10 +106,15 @@ describe("gain-reduction meters", () => {
     expect(decodeGrDb(METER_OVER_RAW)).toBe(0);
   });
 
-  it("scales a reduction by 1/10 and clamps at the floor", () => {
+  it("scales a reduction by 1/10 down to the floor", () => {
     expect(decodeGrDb(-239)).toBeCloseTo(-23.9);
     expect(decodeGrDb(-1280)).toBe(GR_FLOOR_DB);
-    expect(decodeGrDb(-5000)).toBe(GR_FLOOR_DB);
+  });
+
+  // With the control package's codec: a reading it refuses — below the floor, or positive and not the sentinel —
+  // shows as no reduction, the meter's look at rest.
+  it("shows a reading the package refuses as no reduction", () => {
+    for (const raw of [-1281, -5000, 1, 500, 32766, 0.5]) expect(decodeGrDb(raw), String(raw)).toBe(0);
   });
 
   it("reports null until the address has reported, then the reduction", () => {
