@@ -27,8 +27,7 @@ const PARAMS: ModelParams[] = [
     hasSD: true,
     hasHDMI: false,
     hasLineOut: true,
-    // The URX44V's CUE bus meter, taken as the URX44's: not confirmed on a URX44
-    // (docs/en/decisions/device-control.md, "The URX44 is assumed to behave as the URX44V").
+    // The URX44V's CUE bus meter, taken as the URX44's: not confirmed on a URX44.
     cueMeter: true,
   },
   {

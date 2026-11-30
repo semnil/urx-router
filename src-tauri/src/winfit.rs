@@ -9,7 +9,7 @@
 // it nowhere, and the 1280x800 default is taller than the work area of a 1366x768
 // screen, so its bottom edge — the resize grip included — sits under the taskbar.
 //
-// The rule here is the stronger one the operator asked for: the WHOLE window ends
+// The rule here: the WHOLE window ends
 // up inside a display's work area (the monitor minus the menu bar / taskbar),
 // moved first and shrunk only when it cannot fit.
 //

@@ -987,8 +987,7 @@ function resetCues(): void {
 }
 
 // The unit's [Console Lock] during a live session (core/control/console-lock.ts): read with the
-// starting read and followed by its notify. While it stands the app sends the unit nothing — the
-// operator's decision — so an edit that would change what the session writes is put back, an
+// starting read and followed by its notify. While it stands the app sends the unit nothing, so an edit that would change what the session writes is put back, an
 // operation outside the plan that would write is refused, and what a flush had not sent when the
 // lock arrived is read back from the unit. Reading goes on: the session follows the unit, and the
 // meters run.

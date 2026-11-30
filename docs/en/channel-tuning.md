@@ -232,8 +232,7 @@ screen: they address the protocol, not the signal.
 
 Rose with a hatch, never the green/yellow/red signal zones, because a reduction is not a level. It does
 not stand in a column of its own on any screen; the rule and its arithmetic are in
-[How a reduction is drawn](#how-a-reduction-is-drawn--one-rule-for-every-screen). Two rejected
-alternatives are recorded below.
+[How a reduction is drawn](#how-a-reduction-is-drawn--one-rule-for-every-screen).
 
 ### METER
 
@@ -359,10 +358,8 @@ doing to the signal. The gate's curve keeps its press-to-set-threshold, because 
 editable value and the gesture cannot be misread.
 
 **The reduction reads off the SHARED tick column**, on every screen. A compressor's reduction
-occupies a few dB of a 54 dB ruler, so at -8 dB it is 15% of the lane, visible but not readable; a
-scale of its own printed beside the lane would answer that, but two rulers side by side read as one,
-which is the alternative rejected for the gate below. Merging it into the level column it was taken off
-answers the same problem better, and a merged lane is on that column's ruler by construction.
+occupies a few dB of a 54 dB ruler, so at -8 dB it is 15% of the lane, visible but not readable. Merged
+into the level column it was taken off, it is on that column's ruler by construction.
 
 **Some values belong to the device while it drives them.** With 1-knob on, the unit owns
 threshold / ratio / gain / knee / attack / release — switching the knob on sets all six (an
@@ -607,8 +604,7 @@ values while the bus runs the other, and neither reaches the signal then — so 
 and the CONSOLE strip's EQ opener open the screen of the type the bus runs.
 
 **The display column is thirty-one vertical faders**, one per band from 20 Hz to 20 kHz on the
-1/3-octave series, named as the unit labels them. There is no response curve — the operator chose the
-faders over two designs with one (decisions/tuning-screens.md). Each fader's fill runs from 0 dB to its
+1/3-octave series, named as the unit labels them. There is no response curve. Each fader's fill runs from 0 dB to its
 value, so a cut and a boost read in opposite directions. A reading and a name each reach five characters,
 wider than a column, so neighbouring faders put them on alternate lines. The level lanes stay beside the
 rack — PRE EQ in, PRE FADER out — as on the 4-band screen.
@@ -2301,47 +2297,6 @@ would re-render on the first input event, replace the element under the pointer,
 one detent per press. A row
 that is a **continuous value** writes with `setValue`; only a row that changes what the rest of the
 panel IS takes `set`.
-
-## Rejected alternatives (do not re-litigate without new evidence)
-
-| Rejected | Why |
-| --- | --- |
-| Sharing the input's -72 dB floor for the curve's output axis | At the factory threshold, 70% of the range domain put the shelf off scale: moving range from -30 to -56 dB moved the drawing by 0% of the plot height |
-| A log-compressed output axis | dB is already a log unit, and compressing it again squeezes precisely the deep region range occupies. The same -30 → -56 step moves the line 8.5% of the plot, against 20% for simply extending the axis |
-| Plotting gain (out − in) instead of output | The most legible of the four (35.6%), and its axis is exactly what meter 107 reports — but it is a gain curve, not a transfer curve, so the 1:1 region flattens to a line at 0 dB and the plugin convention is lost |
-| Auto-scaling the output axis to fit the shelf | The shelf stays visible, but dragging range then moves the tick labels instead of the line, so nothing reads as changing |
-| GR as an eighth entry in `monoTaps` | `tapsFor` is the CONSOLE meter-point selector's contract; GR would become a selectable strip meter drawn on the dBFS ladder with signal color zones. Also breaks two pinning tests |
-| GR on a fixed 0..-30 dB full scale | Saturates at the factory range (-56 dB) — it stops carrying information exactly when the gate is working |
-| GR on a range-following full scale | Fixes the saturation but puts a second scale under the shared tick column: it looks readable against the neighbouring ticks and is not |
-| Reusing `readingTap` / `decodeMeterDb` for GR | `readingTap` raises its `over` flag on the OVER sentinel, which for GR means "on and open" — a clip indicator for a gate passing signal |
-| Deriving OUT as IN + GR | The three taps are metered independently. Within one frame the loudest input and the deepest reduction did not occur at the same instant; summing them printed an output tens of dB low |
-| Keeping the five sliders in the inspector as well | `dynFieldSlider` reads the params snapshot captured at render time and never re-renders on a value change, so after the screen moved the threshold those sliders would sit at the old position and write it back on the next drag |
-| A scrolling history / level-distribution view | The gate's nature makes both hard to read. Recorded so the ground they covered — whether the gate drops between phrases, how far the noise floor sits from the source — is known to be out of scope |
-| DUCKER's reduction in a column of its own | Costs a column and a scale, and the width goes to the plot instead: 333 → 235 px of lanes, 312 → 410 px of envelope at a 1440 px window |
-| DUCKER's reduction merged into KEY or PRE DUCKER | A reduction grows down from 0 and a level grows up from the floor, so they collide when `level + |reduction| > 0 dBFS`. On an input lane that is the normal case — at the factory range the block covers 93% of the ruler and the bar's top is unreadable |
-| A live overlay on the envelope | With the reduction a block on the POST bar a few pixels away, an overlay is a second display of one quantity. A time axis gives a live reading no position, so it could only slide up and down |
-| A Ladder / Envelope toggle on DUCKER | Both are on screen at once, as the EQ's are, so nothing chooses between them and the heading would name a choice that does not exist |
-| Widening DUCKER's ruler to -70 dB so the merged reduction keeps its depth | Buys the deep end of the range control at the cost of every other lane's resolution, and the bottom 10 dB is dead for the KEY lane — the threshold cannot go there |
-| Shortening the note's copy to stop it clipping | The container decides it, not the copy: at one reserved line the shipped COMP and EQ notes wrap below ~1150 px of window (~1300 px in Japanese). Shortening only moves the width at which the next one is cut |
-| An in-screen channel selector | Every switch would re-register the address set, and the screen is opened per channel from a per-channel control anyway |
-| A gesture on the CONSOLE GATE chip (double-click / right-click) | Double-click is the factory reset elsewhere in the view and `wireActivate` has no `detail` guard; right-click is unused app-wide but collides with the macOS native menu on Ctrl+click |
-| Adding an app-side release to the level lanes | The device's meters already release at ~30 dB/s; a second one would double it |
-| Reading COMP GR as the net applied gain (reduction + makeup) | It would make the lane useless above modest makeup values, and the meter does not carry it: the makeup moves the downstream tap and not the GR meter |
-| Sharing the level lanes' dB per pixel for the COMP GR lane | A gate's reduction runs the whole ruler; a compressor's is a few dB of it, and reads as a lane that never moves |
-| Leaving the COMP knee out of the curve | The selector would change nothing on screen — the failure the first row describes for the gate's output axis. The widths are derived from the unit instead |
-| A second instance of the screen for COMP | Both would bind the same modal host and the same single meter subscription; the processor is chosen per open instead |
-| T / R / G grips dragged on the COMP curve, as the unit does it | A press that misses a grip falls through to the threshold drag beneath it, so pressing the gain grip moves the threshold; and grips drawn clamped inside the plot while hit-tested at their true position put the two ~13 px apart at the axis ends. Underneath both defects, three grips on one plot cannot tell which value a press meant |
-| All eighteen SSMCS rows on one screen | The rows alone are ~18 × 42 px ≈ 756 px against `.consent-box`'s `max-height: calc(100vh - 48px)`, which is 752 px at the 800 px default window and 592 px at the 640 px floor `tauri.conf.json` allows — over before the four headings, the title and the action row are added, and into the internal scroll every shipped screen avoids |
-| Folding the side chain into the COMP face's rows | The filter has its own segment on the bar, and the rows follow the plot: a slider whose curve is not the one drawn moves nothing the operator can see. Four rows each, which is also what holds the face at its siblings' height |
-| The face switch in the TITLE row | Two segmented rows mean the operator has to know which of them holds what they are after, and a title-row one is the harder of the two to find. The bank has one bar in the display column with a segment per face — with the COMP face split in two, since its two plots answer different questions — and the EQ face's band selector is on no bar (its markers are the control) |
-| A lane rack on the SSMCS MAIN face | Two plots and a rack in one column leave each plot ~152 px of drawing area at a fixed 320 px height, so the same +6 dB bell reads at three times the slope it has on the EQ face. The lanes are still subscribed and still printed as readouts without one — the host builds lane elements only when a descriptor asks for them |
-| Widening the display column by giving the readout tiles fewer columns | The MAIN face's control column is 350 px with the tiles in two columns and 350 px with them in three. A grid of `1fr` tracks fills its parent; what asks for width is the parameter row's fixed-width slider. The column does have slack; the split between the columns is the lever |
-| A Type row on the SSMCS EQ face, locked, as the 4-band screen keeps its own | The 4-band keeps it because two of its four bands are typed and dropping it would change the panel's height per band. All three bands here are fixed, so the row would be the same locked one-value row every time and contributes nothing to the height being constant |
-| Out Gain on all three SSMCS faces, as the unit's status bar shows it | The unit repeats it because it is what the encoder is assigned to. Repeating it here only adds occasions for the same value to look different on two faces |
-| Locking the SSMCS COMP / EQ rows while Morphing is engaged | Morphing is a recomputation, not a continuing drive: ownership returns to the operator the moment it is written, and the unit's own screen accepts an edit immediately. Locking would forbid what the hardware allows |
-| Drawing the SSMCS plots from the 4-band EQ's model | Extrapolation to a different DSP block. The 4-band model needs three corrections that only the unit's own response shows, which is the whole argument against drawing a block it was never fitted to |
-| A GEQ response curve with band markers and one gain slider | Drawn in the same frame as the fader rack and put to the operator beside it; the operator chose the faders (2026-11-13, [decisions/tuning-screens.md](decisions/tuning-screens.md)) |
-| A GEQ response curve above the faders | The same: drawn in the same frame and not chosen |
 
 ## Accepted trade-offs / watch items
 
