@@ -45,6 +45,7 @@ import {
   turnOscOn,
   deviceWrites,
   nameWriteLog,
+  deviceReadAt,
   deviceWriteAt,
 } from "./main.device.test-util";
 
@@ -718,6 +719,22 @@ describe("importing a settings file", () => {
       expect(written(shell, COUNT, from), "nothing writes the Track Count").toEqual([]);
     });
 
+    // A count the file carries wrong is reported as it is outside a session — one failure and one node not read more
+    // than the same file carrying a count the unit has — and the plan keeps the unit's.
+    it.each([
+      ["a count the unit has", 8, 0],
+      ["0 tracks", 0, 1],
+    ])("reports a Track Count the file carries wrong, keeping the unit's: %s", SLOW, async (_, fileTracks, more) => {
+      const shell = await liveImport(file(false, 48_000, fileTracks), unit(false, 48_000, 0, 16));
+      await importNow(shell);
+      await imported();
+      await importDone(shell);
+      const [, failed, unread] = /(\d+) failed, (\d+) nodes? not read/.exec(statusText()) ?? [];
+      // What the same file carrying 8 tracks reports, read off its own run: the file's other fields.
+      expect([Number(failed) - more, Number(unread) - more]).toEqual([152, 50]);
+      expect(await savedRecorder(shell)).toEqual({ tracks: 16, rate: 48_000 });
+    });
+
     // Under the Scene only device scope the rate is the unit's as well, so a file's rate that
     // would lower the Track Count does not lower it, whatever the file says about the count.
     it.each([
@@ -748,9 +765,7 @@ describe("importing a settings file", () => {
     };
     /** The Track Count reads the app made from invoke `from` on. */
     const countReads = (shell: TauriShell, from: number): number =>
-      shell.invokes.filter(
-        (cmd, i) => i >= from && cmd === "vd_get" && (shell.args[i] as Record<string, number>).paramId === COUNT,
-      ).length;
+      shell.invokes.filter((_, i) => i >= from && deviceReadAt(shell, i)?.paramId === COUNT).length;
     /** Put the plan on `rate` through the picker during the session, and close the entry. */
     const pickLive = async (shell: TauriShell, rate: number): Promise<void> => {
       const from = shell.invokes.length;
@@ -896,9 +911,7 @@ describe("importing a settings file", () => {
         // The count is read on its own once the session's writes settle, not by the full
         // reconcile follow runs after the link has been quiet a while, which reads it as well.
         const reads = shell.invokes
-          .map((cmd, i) =>
-            i >= released && cmd === "vd_get" ? (shell.args[i] as Record<string, number>).paramId : null,
-          )
+          .map((cmd, i) => (i >= released ? (deviceReadAt(shell, i)?.paramId ?? null) : null))
           .filter((id) => id !== null);
         expect(reads.slice(0, reads.indexOf(COUNT)), "read before the Track Count").not.toContain(PARAMS.CH_FADER.id);
         await vi.waitFor(async () => expect(await savedRecorder(shell)).toEqual({ tracks: 16, rate: 48_000 }), {
@@ -914,9 +927,7 @@ describe("importing a settings file", () => {
           });
           // From the rate's write on: the confirm ahead of it reads the count as well, for the drop it names.
           const sentAt = shell.invokes.findIndex((_, i) => i >= at && deviceWriteAt(shell, i)?.paramId === RATE);
-          const firstRead = shell.invokes.findIndex(
-            (cmd, i) => i > sentAt && cmd === "vd_get" && (shell.args[i] as Record<string, number>).paramId === COUNT,
-          );
+          const firstRead = shell.invokes.findIndex((_, i) => i > sentAt && deviceReadAt(shell, i)?.paramId === COUNT);
           expect(firstRead, "the count is read after the unit announced the rate").toBeGreaterThanOrEqual(announcedAt);
         }
       } finally {

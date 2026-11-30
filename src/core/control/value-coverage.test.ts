@@ -435,8 +435,8 @@ describe("microSD Rec source assign round-trips (param 736)", () => {
     const plan = base();
     plan.nodeParams["out.sdrec"] = { sdRecTrackCount: 16 };
     expect(planToCommands(model, plan).some((c) => c.name === "SD_REC_TRACK_COUNT")).toBe(false);
-    // The echo table returns 0 for unmocked params, so readback decodes 0 × 2 = 0.
+    // Nothing writes it, so the fake answers the factory count (raw 8), read back as 8 × 2 = 16.
     const back = await roundTrip(plan);
-    expect(back.nodeParams["out.sdrec"]?.sdRecTrackCount).toBe(0);
+    expect(back.nodeParams["out.sdrec"]?.sdRecTrackCount).toBe(16);
   });
 });

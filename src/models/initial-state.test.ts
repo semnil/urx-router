@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { colorControl, insertFxControl, planToCommands } from "../core/control/translate";
 import { PORT_REF_NONE } from "../core/control/vd";
-import { D_GAIN_SOURCES, HI_Z_JACKS, MIC_LINE_JACK_BASE } from "../core/control/params";
+import { D_GAIN_SOURCES, HI_Z_JACKS, MIC_LINE_JACK_BASE, SD_REC_TRACK_COUNT_DEFAULT } from "../core/control/params";
 import { deserialize, serialize } from "../core/plan";
 import { validatePlan } from "../core/routing";
 import { MODELS } from "./index";
@@ -160,6 +160,8 @@ describe("defaultPlan", () => {
     factory.forEach((v, y) => expect(byTrack.get(y), `track ${y}`).toBe(v));
     // Track Count is never pushed to the device, so it is seeded for the UI only.
     expect(defaultPlan("URX44V").nodeParams["out.sdrec"]?.sdRecTrackCount).toBe(16);
+    // …and a plan holding no count shows the same factory count.
+    expect(SD_REC_TRACK_COUNT_DEFAULT).toBe(16);
   });
 
   // A fresh document must be routing-legal for every model: no wire without a

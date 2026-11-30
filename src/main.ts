@@ -214,6 +214,8 @@ import {
   rateAction,
   readClockState,
   readSdRecorderHold,
+  readCardPresent,
+  cardPresentOfNotify,
   type SdRecorderHold,
   readFollowUsb,
   readLcdSelection,
@@ -241,6 +243,7 @@ import {
   planToCommands,
   planToNameWrites,
   recallSafeRows,
+  recorderSetting,
   unnamedNodes,
   unverifiedGuessAt,
   unverifiedGuessNote,
@@ -1821,8 +1824,15 @@ function takeUnitStateNotify(paramId: number, y: number, value: number): boolean
     return true;
   }
   if (paramId === PARAMS.SD_CARD.id) {
+    // A value the control package does not read is taken from nothing: the card is read back, strictly, and a
+    // refusal there ends the session as any failed read does.
+    const present = cardPresentOfNotify({ id: modelId }, value);
+    if (present === null) {
+      rereadCardIn();
+      return true;
+    }
     cardVersion++;
-    unitCardIn = value !== 0;
+    unitCardIn = present;
     simView?.unitStateChanged();
     return true;
   }
@@ -1897,7 +1907,7 @@ function rereadCardIn(): void {
       await live?.idle();
       if (!ours()) return;
       const since = cardVersion;
-      const card = (await vdGet(PARAMS.SD_CARD.id, 0, 0)) !== 0;
+      const card = await readCardPresent({ id: modelId });
       if (!ours()) return;
       if (cardVersion === since) unitCardIn = card;
       simView?.unitStateChanged();
@@ -4771,7 +4781,7 @@ interface RecorderRefusals {
 async function recorderAllowsClockChange(refusals: RecorderRefusals): Promise<boolean> {
   let held: SdRecorderHold;
   try {
-    held = hasRecorder(modelId) ? await readSdRecorderHold() : null;
+    held = hasRecorder(modelId) ? await readSdRecorderHold({ id: modelId }) : null;
   } catch (err) {
     showError(t().error.playbackUnread(errorText(err)));
     return false;
@@ -4791,7 +4801,7 @@ async function askLiveRate(rate: number, refusals: RecorderRefusals): Promise<bo
   if (!(await recorderAllowsClockChange(refusals))) return false;
   let cost: { from: number; to: number } | null;
   try {
-    cost = hasRecorder(modelId) ? trackCountDrop(await readTrackCount(), rate) : null;
+    cost = hasRecorder(modelId) ? trackCountDrop(await readTrackCount({ id: modelId }), rate) : null;
   } catch (err) {
     showError(t().error.trackCountUnread(errorText(err)));
     return false;
@@ -4896,6 +4906,9 @@ function sessionImportSource(source: ParamSource, takeRate: boolean): ParamSourc
       const value = await source.get(paramId, x, y);
       if (address === PARAMS.SAMPLE_RATE.id && !takeRate) return plan.sampleRate;
       if (address === PARAMS.SD_REC_TRACK_COUNT.id) {
+        // A count the file carries wrong is handed on as it is, so the read refuses it as it does outside a session.
+        if (decodeSetting(recorderSetting(getModel(modelId), "recorder.track-count"), value) === undefined)
+          return value;
         const count = plan.nodeParams[SDREC_NODE_ID]?.sdRecTrackCount;
         if (count === undefined) throw new Error("the plan holds no Track Count to keep for the unit");
         return count / 2;
@@ -5765,7 +5778,7 @@ if (!DEMO) {
 
   async function trackCountCost(nextRate: number): Promise<{ from: number; to: number } | null> {
     if (!hasRecorder(modelId)) return null;
-    return trackCountDrop(await readTrackCount(), nextRate);
+    return trackCountDrop(await readTrackCount({ id: modelId }), nextRate);
   }
 
   // Settle what sample rate this write is going to happen at, before anything is
@@ -5825,7 +5838,7 @@ if (!DEMO) {
     // device's rate writes none and stays open.
     let recorderHold: SdRecorderHold;
     try {
-      recorderHold = hasRecorder(modelId) ? await readSdRecorderHold() : null;
+      recorderHold = hasRecorder(modelId) ? await readSdRecorderHold({ id: modelId }) : null;
     } catch (err) {
       signal.throwIfAborted();
       showError(t().status.writeError(t().error.playbackUnread(errorText(err))));
@@ -6430,7 +6443,7 @@ if (!DEMO) {
                 integrationRead = await readDawIntegration(unit.id);
                 recallSafeRead = await readRecallSafe(getModel(switchTo ? switchTo.modelId : modelId));
                 if (getModel(switchTo ? switchTo.modelId : modelId).hasSD)
-                  cardRead = (await vdGet(PARAMS.SD_CARD.id, 0, 0)) !== 0;
+                  cardRead = await readCardPresent(getModel(switchTo ? switchTo.modelId : modelId));
               }
               // On the device's model: a read that carries a switch reads for the plan it
               // switches to.
