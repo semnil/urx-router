@@ -11,7 +11,6 @@ import type { TauriShell } from "./main.test-util";
 import { fxParams } from "./core/control/fx-effect";
 import { INSERT_FX_NONE, OSC_MODE_BURST, PARAMS } from "./core/control/params";
 import { ENGINE_COMPANDER_INPUT, insertFxDefaults } from "./core/control/insert-fx-effect";
-import { EQ_TYPE_GEQ, GEQ_LIMIT_15, GEQ_LIMIT_OPTIONS, GEQ_LINK_OPTIONS, geqLinkFactory } from "./core/geq";
 import { cmdAddr, nodeLeafRules, planToCommandOrigins, planToCommands } from "./core/control/translate";
 import { nodeParamContestPath } from "./core/plan-history";
 import { getModel } from "./models";
@@ -680,58 +679,9 @@ describe("a value the unit holds and the app cannot write", () => {
     expect(statusText()).toBe(t().status.writeResidual(1));
   });
 
-  // Two nodes and two keys on one of them. Every flow case above carries exactly one problem,
-  // so neither the per-node loop nor the count is pinned by them: adopting one node and
-  // leaving the other stranded, or reporting 1 where 3 were taken, both pass. The other node is
-  // MIX 1, on Flex12GEQ, whose GEQ Link the unit holds at a value its list does not offer and its
-  // L side's Limit likewise — values the read still takes as the unit holds them, where an output
-  // EQ value off its range leaves the bus unread.
-  it("takes every confirmed value, across keys and across channels", SLOW, async () => {
-    const model = getModel("URX44V");
-    const onGeq = defaultPlan("URX44V");
-    onGeq.nodeParams["bus.mix1"] = { ...onGeq.nodeParams["bus.mix1"], eqType: EQ_TYPE_GEQ };
-    const origins = planToCommandOrigins(model, onGeq);
-    const addrsOf = (path: string): string[] =>
-      planToCommands(model, onGeq)
-        .filter((c) => origins.get(cmdAddr(c)) === nodeParamContestPath("bus.mix1", path))
-        .map((c) => `${c.paramId}/${c.x}/${c.y}`);
-    const seed = unitHoldingLowInterval();
-    const LINK_OFF_LIST = GEQ_LINK_OPTIONS.length;
-    const LIMIT_OFF_LIST = GEQ_LIMIT_OPTIONS.length;
-    for (const at of addrsOf("eqType")) seed[at] = EQ_TYPE_GEQ;
-    for (const at of addrsOf("geq.link")) seed[at] = LINK_OFF_LIST;
-    for (const at of addrsOf("geq.sides.0.limit")) seed[at] = LIMIT_OFF_LIST;
-    expect(
-      addrsOf("eqType").length * addrsOf("geq.link").length * addrsOf("geq.sides.0.limit").length,
-      "the premise",
-    ).toBeGreaterThan(0);
-    const shell = await bootDevice(SAVES, true, seed);
-    const saved = async (): Promise<{ link: unknown; limit: unknown }> => {
-      const before = shell.count("write_text_file");
-      $("btn-save").click();
-      await vi.waitFor(() => expect(shell.count("write_text_file")).toBe(before + 1), { timeout: 10_000 });
-      const doc = JSON.parse(
-        String((shell.args[shell.invokes.lastIndexOf("write_text_file")] as { contents: string }).contents),
-      );
-      const geq = doc.nodeParams["bus.mix1"].geq;
-      return { link: geq.link, limit: geq.sides[0].limit };
-    };
-    $("btn-fetch").click();
-    await invoked(shell, "vd_disconnect");
-    expect(shownInterval()).toBe(interval(BELOW));
-    expect(await saved(), "the premise: both read verbatim").toEqual({ link: LINK_OFF_LIST, limit: LIMIT_OFF_LIST });
-
-    $("btn-write").click();
-    await invoked(shell, "vd_disconnect", 2);
-    expect(statusText()).toContain(t().status.paramsBounded(3));
-    expect(shownInterval()).toBe(interval(MIN));
-    // …and the OTHER node's two keys, which a loop over one node would have left where they were.
-    expect(await saved()).toEqual({ link: geqLinkFactory("bus.mix1"), limit: GEQ_LIMIT_15 });
-  });
-
   // The adoption lands in the history BASELINE rather than as an entry, so an undo taken after
   // it spends the operator's own edit and leaves the adopted value standing. Nothing pinned
-  // that: skipping the absorb entirely left all four cases above green.
+  // that: skipping the absorb entirely left every case above green.
   it("survives an undo, which spends the operator's edit instead", SLOW, async () => {
     const shell = await bootDevice({}, true, unitHoldingLowInterval());
     $("btn-fetch").click();

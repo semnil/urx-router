@@ -1068,6 +1068,61 @@ describe("runSelfTest", () => {
     expect(table).toEqual(before);
   });
 
+  // A Flex12GEQ band gain the unit holds off the 0.5 dB steps, or outside the Limit it holds on that side: the
+  // control package writes a gain on those steps and inside the unit's Limit only, so the run declines before its
+  // first write. A gain on a step inside the Limit does not stop it.
+  describe("a Flex12GEQ gain the restore could not put back", () => {
+    const onGeq = (limit: number) => (plan: Plan) => {
+      plan.sampleRate = 48_000;
+      plan.nodeParams["bus.mix1"] = {
+        ...plan.nodeParams["bus.mix1"],
+        eqType: 2,
+        geq: {
+          link: 0,
+          sides: [0, 1].map(() => ({
+            on: true,
+            limit,
+            bands: Array.from({ length: 31 }, () => ({ gain: 0 })),
+          })),
+        },
+      };
+    };
+    const band1k = `${PARAMS.OUT_GEQ_BAND.id + 17}:0:0`;
+
+    it.each([
+      ["a gain between the 0.5 dB steps", 0, 25, "0.25"],
+      ["a gain outside the side's Limit", 2, 1000, "10"],
+    ] as const)("does not start on a unit holding %s", async (_, limit, raw, value) => {
+      const seed = defaultPlan("URX44V");
+      onGeq(limit)(seed);
+      const table = installMockDevice(seed);
+      table.set(band1k, raw);
+      const before = new Map(table);
+      vi.mocked(deviceWrite).mockClear();
+
+      const report = await runSelfTest(model, 0);
+
+      expect(report.phase).toBe("refused");
+      expect(report.refusal).toBe("geqUnwritable");
+      expect(report.errors.join("\n")).toContain(`${band1k} (${value} dB)`);
+      expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
+      expect(vi.mocked(deviceWrite)).not.toHaveBeenCalled();
+      expect(table).toEqual(before);
+    });
+
+    it("starts on a unit holding every gain on a step inside its Limit", async () => {
+      const seed = defaultPlan("URX44V");
+      onGeq(2)(seed);
+      const table = installMockDevice(seed);
+      table.set(band1k, 550);
+
+      const report = await runSelfTest(model, 0);
+
+      expect(report.refusal).not.toBe("geqUnwritable");
+      expect(report.phase).not.toBe("refused");
+    });
+  });
+
   it("starts on a unit holding a Rev.R3 HPF raw the package reads as THRU", async () => {
     const seed = defaultPlan("URX44V");
     seed.nodeParams["bus.fx2"] = { ...seed.nodeParams["bus.fx2"], fxEffect: { type: 768 } };

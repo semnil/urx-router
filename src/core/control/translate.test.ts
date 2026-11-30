@@ -63,6 +63,7 @@ import { COMP_RATIO_CH_STEPS, COMP_RATIO_INF, COMP_RATIO_STEPS } from "./comp-ra
 import { GATE_RANGE_OFF_DB, VD_LEVEL_OFF } from "./vd";
 import { channelOf } from "./input-targets";
 import { isProcessingSetting } from "./package-setting";
+import { EQ_TYPE_GEQ, GEQ_BAND_COUNT } from "../geq";
 import { settingHandlers } from "@urx/device-control/operations";
 
 // The broker REST uri a command addresses ("/vd/parameters/{id}:{x}:{y}?operation=value").
@@ -2747,7 +2748,7 @@ describe("the outputs through the control package", () => {
     }
   });
 
-  it("names the same setting at each address a read takes, and none at a MIX's second instance or the GEQ", () => {
+  it("names the same setting at each address a read takes, and none at a MIX's second instance", () => {
     const model = getModel("URX44V");
     let checked = 0;
     for (const c of planToCommands(model, withOutputs("URX44V"))) {
@@ -2757,9 +2758,67 @@ describe("the outputs through the control package", () => {
       checked++;
     }
     expect(checked).toBeGreaterThan(60);
-    expect(outputSettingAt(model, "bus.mix1", PARAMS.OUT_GEQ_ON.id, 0)).toBeUndefined();
-    expect(outputSettingAt(model, "bus.stereo", PARAMS.STEREO_GEQ_LINK.id, 0)).toBeUndefined();
     expect(outputSettingAt(model, "ch1", PARAMS.EQ_BAND_FREQ.id, 0)).toBeUndefined();
+  });
+
+  // The Flex12GEQ bank: the Link at the bus's first instance, and at each side's the [GEQ] button, the Limit and the
+  // bands — STEREO's on x, of which the write sends the 20 Hz band alone, a MIX's on parameters of their own.
+  it("carries the Flex12GEQ bank's setting at the address the package writes it, and names one at every band a read takes", () => {
+    for (const id of MODEL_IDS) {
+      const model = getModel(id);
+      const plan = withOutputs(id);
+      plan.sampleRate = 48_000;
+      const buses = model.nodes.filter((n) => busGeq(n.id) !== null).map((n) => n.id);
+      expect(buses.length, `${id}: the premise, a bus with the GEQ`).toBeGreaterThan(0);
+      for (const bus of buses)
+        plan.nodeParams[bus] = {
+          ...plan.nodeParams[bus],
+          eqType: EQ_TYPE_GEQ,
+          geq: {
+            link: 1,
+            sides: [0, 1].map((s) => ({
+              on: s === 0,
+              limit: 1,
+              bands: Array.from({ length: GEQ_BAND_COUNT }, (_, x) => ({ gain: x % 2 ? 1.5 : -2 })),
+            })),
+          },
+        };
+      const geq = planToCommands(model, plan).filter((c) => /GEQ_(LINK|ON|LIMIT|BAND)$/.test(c.name));
+      expect(geq.length, `${id}: the premise, the bank went out`).toBeGreaterThan(30);
+      for (const c of geq) {
+        expect(c.setting?.id, `${id} ${c.name} ${c.node} ${c.paramId}:${c.x}:${c.y}`).toMatch(/^bus\.geq\./);
+        expect(located(c), `${id} ${c.name} ${c.node}`).toEqual({ paramId: c.paramId, x: String(c.x), y: String(c.y) });
+        expect(outputSettingAt(model, c.node!, c.paramId, c.y, c.x)).toEqual(c.setting);
+      }
+      // One Link per bus, at its first instance.
+      for (const bus of buses)
+        expect(geq.filter((c) => c.node === bus && c.setting!.id === "bus.geq.link").map((c) => c.y)).toEqual([
+          busGeq(bus)!.sides[0],
+        ]);
+      // STEREO's bands past 20 Hz are not written, and every one of them is read as the band it is.
+      if (buses.includes("bus.stereo")) {
+        expect(geq.filter((c) => c.node === "bus.stereo" && c.setting!.id === "bus.geq.gain").map((c) => c.x)).toEqual([
+          0, 0,
+        ]);
+        expect(outputSettingAt(model, "bus.stereo", PARAMS.STEREO_GEQ_BAND.id, 1, 30)).toEqual({
+          model: id,
+          id: "bus.geq.gain",
+          target: { bus: "stereo", side: "right", band: "20000" },
+        });
+      }
+    }
+    const model = getModel("URX44V");
+    // No band past the 31, no Link at a second instance, and nothing at x on a MIX.
+    expect(outputSettingAt(model, "bus.stereo", PARAMS.STEREO_GEQ_BAND.id, 0, 31)).toBeUndefined();
+    expect(outputSettingAt(model, "bus.mix1", PARAMS.OUT_GEQ_BAND.id + 31, 0)).toBeUndefined();
+    expect(outputSettingAt(model, "bus.mix1", PARAMS.OUT_GEQ_LINK.id, 1)).toBeUndefined();
+    expect(outputSettingAt(model, "bus.mix2", PARAMS.OUT_GEQ_ON.id, 1)).toBeUndefined();
+    expect(outputSettingAt(model, "bus.mix1", PARAMS.OUT_GEQ_ON.id, 0, 1)).toBeUndefined();
+    expect(outputSettingAt(model, "bus.mix2", PARAMS.OUT_GEQ_LIMIT.id, 3)).toEqual({
+      model: "URX44V",
+      id: "bus.geq.limit",
+      target: { bus: "mix-2", side: "right" },
+    });
   });
 });
 

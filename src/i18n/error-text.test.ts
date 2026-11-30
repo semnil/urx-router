@@ -177,6 +177,10 @@ describe("errorText", () => {
       // Raised by the control package's write of an effect parameter, before anything is sent: the unit holds
       // another effect where the plan writes this one's values (device-write.ts).
       "effect-mismatch: 701:0:6",
+      // The package's checks before a Flex12GEQ write: the unit's bus is not on Flex12GEQ, or a band
+      // gain lies outside the Limit the unit holds on that side (device-write.ts).
+      "geq-type-mismatch: 655:0:0",
+      "geq-limit-refused: 655:0:0",
       // Raised by the platform bridge, not the shell: the notifications could not be fetched.
       "notifications-lost",
       "file-not-found",

@@ -453,7 +453,7 @@ describe("sendCommands: Clip Safe OFF behind an A.Gain", () => {
 
 // An effect parameter's package write reads its holder's selector first (and REV-X Reverb Time its Room Size), and
 // a read straight after a write answers the value it replaced until the write is announced: the value is
-// held until the unit has announced the selector, FX type or Room Size sent ahead of it (`EffectHold`).
+// held until the unit has announced the selector, FX type or Room Size sent ahead of it (`PrerequisiteHold`).
 describe("sendCommands: an effect parameter behind what its package write reads first", () => {
   const at = (paramId: number, y: number, vdValue: number, setting: VdCommand["setting"]): VdCommand =>
     ({ name: "INSERT_FX", paramId, x: 0, y, vdValue, setting }) as VdCommand;
@@ -517,6 +517,72 @@ describe("sendCommands: an effect parameter behind what its package write reads 
     await sendCommands([fxType, fx2Value], undefined, undefined, undefined, 60_000);
     await sendCommands([coarse], undefined, undefined, undefined, 60_000);
     expect(sent()).toEqual(["679:0", "685:7", "701:6"]);
+  });
+});
+
+// A Flex12GEQ write through the package reads its bus's EQ Type first, and a band gain its side's Limit, which the
+// bus's Link copies from the other side: each is held until the unit has announced the EQ Type, Limit or Link sent
+// ahead of it (`PrerequisiteHold`), since a read straight after a write answers the value it replaced.
+describe("sendCommands: a Flex12GEQ write behind what its package write reads first", () => {
+  const at = (paramId: number, y: number, vdValue: number, setting: VdCommand["setting"], x = 0): VdCommand =>
+    ({ name: "OUT_GEQ_BAND", paramId, x, y, vdValue, setting }) as VdCommand;
+  const type = (y: number) =>
+    at(590, y, 2, { model: "URX44V", id: "bus.eq.type", target: { bus: y ? "mix-2" : "mix-1" } });
+  const on = at(636, 1, 1, { model: "URX44V", id: "bus.geq.on", target: { bus: "mix-1", side: "right" } });
+  const link = at(637, 0, 1, { model: "URX44V", id: "bus.geq.link", target: { bus: "mix-1" } });
+  const limitL = at(894, 0, 1, { model: "URX44V", id: "bus.geq.limit", target: { bus: "mix-1", side: "left" } });
+  const gain = (y: number) =>
+    at(638 + 17, y, 300, {
+      model: "URX44V",
+      id: "bus.geq.gain",
+      target: { bus: "mix-1", side: y ? "right" : "left", band: "1000" },
+    });
+  const stereoGain = at(545, 0, -200, {
+    model: "URX44V",
+    id: "bus.geq.gain",
+    target: { bus: "stereo", side: "left", band: "20" },
+  });
+  const sent = (): string[] => vi.mocked(vdSet).mock.calls.map((c) => `${c[0]}:${c[2]}`);
+  const ticks = async (): Promise<void> => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+
+  it("holds a [GEQ] button until its bus's EQ Type ahead of it is announced", async () => {
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    const done = sendCommands([type(0), on], undefined, undefined, undefined, 60_000);
+    await ticks();
+    expect(sent(), "only the EQ Type has gone out").toEqual(["590:0"]);
+    writeSettle.note({ paramId: 590, x: 0, y: 0, value: 2 });
+    const outcomes = await done;
+    expect(sent()).toEqual(["590:0", "636:1"]);
+    expect(outcomes.every((o) => o.ok)).toBe(true);
+  });
+
+  it("holds a band gain behind its side's Limit and its bus's Link", async () => {
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    const done = sendCommands([link, limitL, gain(0)], undefined, undefined, undefined, 60_000);
+    await ticks();
+    expect(sent(), "the Link and the Limit go out; the gain waits").toEqual(["637:0", "894:0"]);
+    writeSettle.note({ paramId: 894, x: 0, y: 0, value: 1 });
+    await ticks();
+    expect(sent(), "the Limit is announced; the gain still waits for the Link").toEqual(["637:0", "894:0"]);
+    writeSettle.note({ paramId: 637, x: 0, y: 0, value: 1 });
+    await done;
+    expect(sent()).toEqual(["637:0", "894:0", "655:0"]);
+  });
+
+  it("does not hold a write behind another bus's EQ Type or another side's Limit, nor one with nothing sent ahead of it", async () => {
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    await sendCommands([type(2), limitL, gain(1), stereoGain], undefined, undefined, undefined, 60_000);
+    await sendCommands([on], undefined, undefined, undefined, 60_000);
+    expect(sent()).toEqual(["590:2", "894:0", "655:1", "545:0", "636:1"]);
+  });
+
+  it("sends a held write once the bound has passed with no announcement", async () => {
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    const outcomes = await sendCommands([type(0), on], undefined, undefined, undefined, 20);
+    expect(sent()).toEqual(["590:0", "636:1"]);
+    expect(outcomes.every((o) => o.ok)).toBe(true);
   });
 });
 

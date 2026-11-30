@@ -340,7 +340,7 @@ describe("Fetch from device", () => {
     expect(statusText()).toContain("URX44V");
     expect(statusText()).not.toBe(t().status.fetchConnecting);
     expect(shell.count("vd_connect")).toBe(1);
-    expect(shell.count("vd_get")).toBeGreaterThan(100);
+    expect(deviceReads(shell)).toBeGreaterThan(100);
     // The link is not kept: Fetch is a one-shot holder, and a session that never
     // let go would lock every other device action for the rest of the launch.
     expect(shell.count("vd_disconnect")).toBe(1);
@@ -430,7 +430,7 @@ describe("Fetch from device", () => {
     unitLowFreq = eqFreqToVd(1000);
     $("btn-fetch").click();
     await invoked(shell, "vd_disconnect", 2);
-    expect(shell.count("vd_get"), "the premise: the fetch swept the device").toBeGreaterThan(400);
+    expect(deviceReads(shell), "the premise: the fetch swept the device").toBeGreaterThan(400);
     unitLowFreq = PROCESSING_FACTORY_RAW[lowFreq]!;
 
     $("btn-write").click();

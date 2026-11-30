@@ -440,6 +440,72 @@ describe("the outputs", () => {
   });
 });
 
+// The Flex12GEQ bank (K35 "Outputs and monitoring"): the package plans none of it without reading the unit, so the
+// router plans it — a Link, a [GEQ] button and a Limit as they are, a gain on the package's 0.5 dB step with a tie
+// rounding down — and every planned value encodes to a raw the package reads back as that value.
+describe("the Flex12GEQ bank", () => {
+  const buses = ["stereo", "mix-1", "mix-2"] as const;
+  const sides = ["left", "right"] as const;
+  const bands = (settingDefinitions as unknown as Record<string, { rule: { bands: readonly string[] } }>)[
+    "bus.geq.gain"
+  ]!.rule.bands;
+  const targets = (): Pick<PackageSetting, "id" | "target">[] =>
+    [
+      ...buses.map((bus) => ({ id: "bus.geq.link", target: { bus } })),
+      ...(["bus.geq.on", "bus.geq.limit"] as const).flatMap((id) =>
+        buses.flatMap((bus) => sides.map((side) => ({ id, target: { bus, side } }))),
+      ),
+      ...buses.flatMap((bus) =>
+        sides.flatMap((side) => bands.map((band) => ({ id: "bus.geq.gain", target: { bus, side, band } }))),
+      ),
+    ] as Pick<PackageSetting, "id" | "target">[];
+
+  it("encode every planned value of every setting the way the package decodes it", () => {
+    let checked = 0;
+    for (const model of ["URX22", "URX44", "URX44V"] as const)
+      for (const { id, target } of targets()) {
+        const setting = { model, id, target } as PackageSetting;
+        for (const value of samples(ruleFor(setting) as unknown as Rule, model)) {
+          const planned = plannedValue(setting, value);
+          expect(planned, `${model} ${id} ${JSON.stringify(target)}`).toBe(value);
+          expect(decodeSetting(setting, encodeSetting(setting, planned))).toBe(planned);
+          checked++;
+        }
+      }
+    expect(checked).toBeGreaterThan(500);
+  });
+
+  it("plans a gain on the 0.5 dB step with a tie rounding down, within every Limit's range", () => {
+    const gain = { model: "URX44V", id: "bus.geq.gain", target: { bus: "mix-1", side: "left", band: "1000" } } as const;
+    expect(plannedValue(gain, 0.25)).toBe(0);
+    expect(plannedValue(gain, -0.25)).toBe(-0.5);
+    expect(plannedValue(gain, 0.26)).toBe(0.5);
+    expect(plannedValue(gain, 15)).toBe(15);
+    expect(plannedValue(gain, -24)).toBe(-24);
+    expect(() => plannedValue(gain, 15.5)).toThrow("bus.geq.gain has no value for 15.5");
+    expect(() => plannedValue(gain, -24.5)).toThrow();
+    expect(() => plannedValue(gain, "flat")).toThrow();
+    // A gain the unit holds off the step reads as it is, and is not one the package writes back as it is.
+    expect(decodeSetting(gain, 25)).toBe(0.25);
+    expect(writesBackAsIs(gain, 25)).toBe(false);
+    expect(writesBackAsIs(gain, 50)).toBe(true);
+    expect(decodeSetting(gain, 1501)).toBeUndefined();
+    expect(decodeSetting(gain, -2401)).toBeUndefined();
+  });
+
+  it("refuses a Link, a [GEQ] button or a Limit the setting does not have", () => {
+    const link = { model: "URX44V", id: "bus.geq.link", target: { bus: "stereo" } } as const;
+    const limit = { model: "URX44V", id: "bus.geq.limit", target: { bus: "stereo", side: "right" } } as const;
+    expect(() => plannedValue(link, "both")).toThrow();
+    expect(() => plannedValue(limit, "plus-minus-3")).toThrow();
+    expect(decodeSetting(link, 3)).toBeUndefined();
+    expect(decodeSetting(limit, 4)).toBeUndefined();
+    expect(
+      decodeSetting({ model: "URX44V", id: "bus.geq.on", target: { bus: "mix-2", side: "left" } }, 2),
+    ).toBeUndefined();
+  });
+});
+
 // The encode of the rule kinds the processing family brought in, at the values a rule has no raw for
 // as well as the ones it has: each refuses what the package's own decoder would not read back.
 describe("encodeSetting on the processing family's rule kinds", () => {

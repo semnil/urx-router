@@ -9,20 +9,25 @@ vi.mock("./device-read", async (importOriginal) =>
 );
 vi.mock("../platform", () => ({ vdGet: vi.fn(), vdSet: vi.fn() }));
 
-import { getModel } from "../../models";
+import { getModel, MODEL_IDS } from "../../models";
 import { vdSet } from "../platform";
 import {
   CUE_MODE_ADDR,
   CueEchoes,
   CueSet,
+  cueFlagOfNotify,
   cueModeOf,
+  cueModeOfNotify,
   cueModeRaw,
   readCueMode,
   readCues,
   writeCueFlag,
   writeCueMode,
 } from "./cue";
-import { cueAddrOf, cueAddrs, cueAt, cueNotifyAddrs } from "./translate";
+import { cueAddrOf, cueAddrs, cueAt, cueModeSetting, cueNotifyAddrs, cueSetting } from "./translate";
+import { deviceWrite } from "./device-write";
+import { plannedValue, type PackageSetting } from "./package-setting";
+import { settingHandlers } from "@urx/device-control/operations";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 
 const V = getModel("URX44V");
@@ -353,7 +358,7 @@ describe("CUE Mode on the wire", () => {
   it("reads the mode at its address", async () => {
     const asked: string[] = [];
     const read = (answer: number) =>
-      readCueMode(async (p, x, y) => {
+      readCueMode(V, async (p, x, y) => {
         asked.push(`${p}:${x}:${y}`);
         return answer;
       });
@@ -363,7 +368,19 @@ describe("CUE Mode on the wire", () => {
   });
 
   it("rejects when the read fails, as on a unit whose firmware has no such address", async () => {
-    await expect(readCueMode(async () => Promise.reject(new Error("404")))).rejects.toThrow("404");
+    await expect(readCueMode(V, async () => Promise.reject(new Error("404")))).rejects.toThrow("404");
+  });
+
+  // Through the control package, strictly: a mode the unit reports as neither is a read refused, which ends the
+  // session as a failed read does; an announcement of one is taken from nothing.
+  it("refuses a mode the package does not read, in a read and in an announcement", async () => {
+    await expect(readCueMode(V, async () => 2)).rejects.toThrow("broker-bad-response: 897:0:0");
+    expect([cueModeOfNotify(V, 0), cueModeOfNotify(V, 1), cueModeOfNotify(V, 2), cueModeOfNotify(V, -1)]).toEqual([
+      "mix",
+      "last",
+      null,
+      null,
+    ]);
   });
 });
 
@@ -379,7 +396,7 @@ describe("writeCueMode", () => {
 
   it("writes the mode and resolves once the unit announces it", async () => {
     let done = false;
-    void writeCueMode("last").then(() => (done = true));
+    void writeCueMode(V, "last").then(() => (done = true));
     await vi.advanceTimersByTimeAsync(0);
     expect(vdSet).toHaveBeenCalledWith(897, 0, 0, 1);
     expect(done).toBe(false);
@@ -390,7 +407,7 @@ describe("writeCueMode", () => {
 
   it("resolves at the settle window when nothing is announced", async () => {
     let done = false;
-    void writeCueMode("mix").then(() => (done = true));
+    void writeCueMode(V, "mix").then(() => (done = true));
     await vi.advanceTimersByTimeAsync(SETTLE_TIMEOUT_MS - 1);
     expect(done).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
@@ -409,6 +426,12 @@ describe("readCues", () => {
     });
     expect(got).toEqual(["ch1", "ch_7_8", "bus.mix2"]);
     expect(asked).toEqual(cueAddrs(V).map((a) => `${a.param}:0:${a.y}`));
+  });
+
+  it("rejects a flag the package does not read as a switch, and reads 0 and 1 alone", async () => {
+    await expect(readCues(V, async (p) => (p === 580 ? 2 : 0))).rejects.toThrow("broker-bad-response: 580:0:0");
+    const stereo = cueAddrOf(V, "bus.stereo")!;
+    expect([0, 1, 2].map((raw) => cueFlagOfNotify(V, stereo, raw))).toEqual([false, true, null]);
   });
 
   it("rejects when a read fails", async () => {
@@ -443,7 +466,7 @@ describe("writeCueFlag", () => {
   }
 
   it("resolves once the unit announces the written flag, not when the write is acked", async () => {
-    const done = await pending(writeCueFlag(stereo, false));
+    const done = await pending(writeCueFlag(V, stereo, false));
     expect(vdSet).toHaveBeenCalledWith(580, 0, 0, 0);
     expect(done()).toBe(false);
     writeSettle.note({ paramId: 580, x: 0, y: 0, value: 0 });
@@ -453,17 +476,69 @@ describe("writeCueFlag", () => {
 
   it("is not ended by an announcement from before the write", async () => {
     writeSettle.note({ paramId: 580, x: 0, y: 0, value: 0 });
-    const done = await pending(writeCueFlag(stereo, false));
+    const done = await pending(writeCueFlag(V, stereo, false));
     expect(done()).toBe(false);
     await vi.advanceTimersByTimeAsync(SETTLE_TIMEOUT_MS);
     expect(done()).toBe(true);
   });
 
   it("resolves at the settle window when nothing is announced", async () => {
-    const done = await pending(writeCueFlag(stereo, true));
+    const done = await pending(writeCueFlag(V, stereo, true));
     await vi.advanceTimersByTimeAsync(SETTLE_TIMEOUT_MS - 1);
     expect(done()).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(done()).toBe(true);
+  });
+});
+
+// Each flag and the mode go through the control package (K35 "Outputs and monitoring"), at the address the package
+// itself writes them: a mixer channel's flag by its number, an FX channel's and an output bus's by the bus, a MIX's
+// and STREAMING's at their representative (the mirrors are the unit's).
+describe("the CUE writes through the control package", () => {
+  const located = (setting: PackageSetting): { paramId: number; x: string; y: string } =>
+    (
+      settingHandlers as unknown as Record<
+        string,
+        { locate: (m: string, t: unknown) => { at: { paramId: number; x: string; y: string } } }
+      >
+    )[setting.id]!.locate(setting.model, setting.target).at;
+
+  it("names the package's setting at each flag's own address, and the mode's, on every model", () => {
+    let checked = 0;
+    for (const id of MODEL_IDS) {
+      const model = getModel(id);
+      for (const addr of cueAddrs(model)) {
+        const setting = cueSetting(model, addr);
+        expect(located(setting), `${id} ${addr.node}`).toEqual({ paramId: addr.param, x: "0", y: String(addr.y) });
+        expect(plannedValue(setting, true)).toBe(true);
+        expect(plannedValue(setting, false)).toBe(false);
+        checked++;
+      }
+      expect(located(cueModeSetting(model))).toEqual({ paramId: 897, x: "0", y: "0" });
+      expect(plannedValue(cueModeSetting(model), "last")).toBe("last");
+    }
+    expect(checked).toBeGreaterThan(30);
+  });
+
+  it("hands each write the package's setting", async () => {
+    vi.useFakeTimers();
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    try {
+      const stereo = cueAddrOf(V, "bus.stereo")!;
+      const ch = cueAddrOf(V, "ch_7_8")!;
+      void writeCueFlag(V, stereo, true);
+      void writeCueFlag(V, ch, false);
+      void writeCueMode(V, "last");
+      await vi.advanceTimersByTimeAsync(SETTLE_TIMEOUT_MS);
+      expect(vi.mocked(deviceWrite).mock.calls.map(([c, v]) => [c.setting, v])).toEqual([
+        [{ model: "URX44V", id: "bus.cue", target: { bus: "stereo" } }, 1],
+        [{ model: "URX44V", id: "channel.cue", target: { channel: 7 } }, 0],
+        [{ model: "URX44V", id: "cue.mode", target: {} }, 1],
+      ]);
+    } finally {
+      vi.useRealTimers();
+      vi.mocked(vdSet).mockReset();
+      vi.mocked(deviceWrite).mockClear();
+    }
   });
 });

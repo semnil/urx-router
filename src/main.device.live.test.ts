@@ -1525,10 +1525,11 @@ describe("the inspector while the CONSOLE hides it", () => {
 // it writes the strip's flag, the way the CONSOLE chip does.
 
 describe("the inspector's CUE row", () => {
+  // Either way: the flag goes through the control package.
   const cueWrites = (shell: TauriShell): number[] =>
-    shell.invokes.flatMap((cmd, i) => {
-      const a = shell.args[i];
-      return cmd === "vd_set" && a?.paramId === PARAMS.CUE_MONO.id && a?.y === 0 ? [a.value as number] : [];
+    shell.invokes.flatMap((_, i) => {
+      const w = deviceWriteAt(shell, i);
+      return w?.paramId === PARAMS.CUE_MONO.id && w.y === 0 ? [w.value] : [];
     });
   const button = (text: string): HTMLButtonElement =>
     [...paramRow(t().inspector.cue).querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
@@ -1554,10 +1555,12 @@ describe("the inspector's CUE row", () => {
 // from the status bar or the MONITOR node's panel while a session is up, and never in the plan.
 describe("the unit's CUE Mode", () => {
   const MODE = `${PARAMS.CUE_MODE.id}/0/0`;
+  // Either way: the mode goes through the control package.
   const modeWrites = (shell: TauriShell): number[] =>
-    shell.invokes.flatMap((cmd, i) =>
-      cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.CUE_MODE.id ? [shell.args[i]!.value as number] : [],
-    );
+    shell.invokes.flatMap((_, i) => {
+      const w = deviceWriteAt(shell, i);
+      return w?.paramId === PARAMS.CUE_MODE.id ? [w.value] : [];
+    });
   const pressed = (id: string): string | null => $(id).getAttribute("aria-pressed");
   const barShows = (): string => `${pressed("cue-mode-mix")}/${pressed("cue-mode-last")}`;
   const rowButton = (text: string): HTMLButtonElement =>
@@ -1741,8 +1744,31 @@ describe("the unit's CUE Mode", () => {
     await up();
     $("cue-mode-last").click();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 25_000 });
-    expect(errors(shell).join("\n")).toContain("refused by the unit");
+    // The unit's refusal, as the control package's write words it.
+    expect(errors(shell)).toContain(
+      t().status.liveError(t().error.shell.brokerRejected(`${PARAMS.CUE_MODE.id}:0:0 response_code 0`)),
+    );
     expect($("cue-bar").hidden).toBe(true);
+  });
+
+  // A mode the unit announces as neither Mix nor Last CUE is taken from nothing: the read behind it, through the
+  // control package, refuses it, which ends the session as any failed read does.
+  it("ends the session when the unit announces a mode the package does not read", SLOW, async () => {
+    const unit = { mode: 0 };
+    const table = deviceCommands({ "plugin:dialog|message": "Ok" });
+    const read = table.vd_get as (a: Record<string, unknown>) => unknown;
+    table.vd_get = (a: Record<string, unknown>) => (a.paramId === PARAMS.CUE_MODE.id ? unit.mode : read(a));
+    const shell = (await bootApp({ tauri: table }))!;
+    await up();
+    expect(barShows()).toBe("true/false");
+    unit.mode = 2;
+    notifyChannel(shell).onmessage([{ param_id: PARAMS.CUE_MODE.id, x: 0, y: 0, value: 2 }]);
+    await shell.delivered();
+    expect(barShows(), "the announcement is not taken for a mode").toBe("true/false");
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 25_000 });
+    expect(errors(shell)).toContain(
+      t().status.liveError(t().error.shell.brokerBadResponse(`${PARAMS.CUE_MODE.id}:0:0`)),
+    );
   });
 
   // A switch turns every cue off on the unit and announces none of those flags, so the cue
