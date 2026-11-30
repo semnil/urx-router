@@ -1330,7 +1330,7 @@ Spot preset, and a stereo channel's ducker — is written and read through the c
   would send on its step. The command carries the value exactly beside the one it sends (`VdCommand.exact`), and
   Live sync, Write to device and Compare with device take the unit as holding what the plan asks when it holds
   either (`heldAsAsked` in `translate.ts`; Live sync records the unit's value exactly, `heldRawOf`, and after a
-  converge what its reads found there, `ConfirmLedger.held`): left as it
+  converge what its reads found there, `ConvergeResult.held`): left as it
   is, nothing goes out there; edited, the step the operator chose goes out, the step the package rounds the
   unit's value to included.
 - **Self-test.** A unit holding a processing value between the package's steps makes the run decline before its
@@ -5428,19 +5428,17 @@ plan is not brought onto the value the write sent, and no line reports it
 ([decisions/device-control.md](decisions/device-control.md) "The plan does not take back a value the write
 normalised").
 
-`confirmedAddrs` (`control/client.ts`) is the set of addresses a converge has confirmed, read off the converge's own
-**ledger** and handed to Live sync's `onConfirmed` hook: an address is
-in it when a send was acknowledged AND a read has since found the device holding the plan's value. Having
-been READ is the load-bearing half — subtracting the read failures is not enough, because a diff stops at
-its first one and leaves every later address unasked, in neither the differences nor the failures and
-sent, which would report it confirmed. The ledger is kept CURRENT rather than rebuilt at the end of each
-round: every read writes it as it goes, and every send that LANDS takes the address it just overwrote
-back out — every address, when what landed is a `sideEffect` head, since which values such a write moves
-is what this loop settles by re-reading rather than something the catalogue enumerates. What invalidates
-is the send RESOLVING and not the round: a command the broker declined moved nothing, and neither did one
-a cancel stopped before it went out, so what an earlier read established about every other address still
-holds. Invalidating on the round being PLANNED instead would discard a confirmed value every time a later
-round's side-effect head is refused.
+What a converge does keep from its own reads is narrower: `ConvergeResult.held` (`control/client.ts`), the value
+the unit holds where the plan's value has two forms, which Live sync records after the converge ("A value the unit
+holds between the package's steps" above). It is kept CURRENT rather than rebuilt at the end of each round: every
+read writes it as it goes — an address read at the plan's value goes in, one read at any other value comes out,
+and one whose read fails stays as its last successful read left it — and every send that LANDS takes the address
+it just overwrote back out — every address, when what landed is a `sideEffect` head, since which values such a
+write moves is what this loop settles by re-reading rather than something the catalogue enumerates. What
+invalidates is the send RESOLVING and not the round: a command the broker declined moved nothing, and neither did
+one a cancel stopped before it went out, so what an earlier read established about every other address still
+holds. Invalidating on the round being PLANNED instead would discard what a read found every time a later round's
+side-effect head is refused.
 
 **Only an explicit refusal says a write did not land.** The transport SENDS a write and then waits, so by
 the time anything can go wrong with the answer the request is already on the wire. `SendOutcome.result`
@@ -5451,10 +5449,8 @@ mid-write, a closed link, a malformed reply). An `unknown` invalidates
 exactly as an acceptance does, a side-effect head's taking every address with it, because the write may
 have landed and its resets with it. The test is a single opt-out on the refusal's own code rather than a
 list of the failures that are not it, so a code raised tomorrow leaves the write's fate unknown rather
-than being trusted by omission. A round whose **send fails** re-reads nothing, which says nothing about the addresses no acknowledgement
-in it moved — what an earlier round confirmed stays. A DIRECT live write is deliberately outside the set: an
-acknowledgement says the unit accepted a write, not that it kept it, and an address no converge covered simply
-waits for one that does.
+than being trusted by omission. A round whose **send fails** re-reads nothing, which says nothing about the addresses no write in it
+moved — what an earlier round read stays.
 
 A value is **rewritten** rather than dropped in the loader, after validation, whose repairs are listed under `plan-validate.ts` in "Source layout". Among
 them, an FX value outside what the app can write is bounded, and one there is nothing to bound is dropped: a

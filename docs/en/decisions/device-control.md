@@ -229,6 +229,10 @@ form that split receiving from judging.
 no longer takes the value the write path sent in place of a value it held outside what the app writes, and the
 status line no longer counts such values. Its tests went with it.
 
+**Decision (2026-12-01, the operator).** What the take-back alone read went with it: the set of addresses a converge
+confirmed, and the Live sync hook that handed it over. A converge keeps only the value it found the unit holding where
+the plan's value has two forms, and the rules that keep that value current are pinned on it instead.
+
 **What the operator was told.** Once the oscillator and the Flex12GEQ bank are read through the control package,
 strictly, the one value a read can still bring into the plan outside what the app writes is a Flex12GEQ band gain
 off the 0.5 dB steps or outside its side's Limit, which the package's read takes as the unit holds it, and which
