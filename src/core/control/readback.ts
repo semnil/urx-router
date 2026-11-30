@@ -91,6 +91,7 @@ import {
 import {
   alignLinkedSendPans,
   collapseLanes,
+  laneWireKind,
   pairPrimary,
   requiresSource,
   ruleKind,
@@ -2024,9 +2025,23 @@ export function sourceChoiceHoldKeys(model: DeviceModel, ctx: HoldContext): Set<
   // wires either plan holds: the kind belongs to the route, and a receiver the operator
   // emptied carries no wire to read one from.
   const chosen = new Set<string>();
+  const receivers = new Set<string>();
   for (const rule of model.rules) {
     if (!isSingleInput(rule.kind)) continue;
+    receivers.add(rule.to);
     if (ctx.authored.has(connectionContestKey(rule.from, rule.to))) chosen.add(rule.to);
+  }
+  // A route only a lane takes (a MONO IN pair's second channel into a record track pair) has no rule of its
+  // own, so a wire the operator drew or removed along one is found by the route's kind instead.
+  for (const to of receivers) {
+    if (chosen.has(to)) continue;
+    for (const node of model.nodes) {
+      const from = ref(node.id, "out");
+      if (ctx.authored.has(connectionContestKey(from, to)) && laneWireKind(model, from, to) !== undefined) {
+        chosen.add(to);
+        break;
+      }
+    }
   }
   if (!chosen.size) return held;
   for (const conn of [...ctx.before.connections, ...ctx.deviceView.connections]) {
