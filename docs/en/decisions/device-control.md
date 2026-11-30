@@ -218,7 +218,10 @@ control package"):
 - **A rate after the app's own Follow USB write waits for Follow USB's announcement**, as long as the settle
   bound: a read straight after the write answers the value it replaced, and the rate's package write would
   refuse on it.
-- **A settings file imported while Follow USB is on writes no rate**, says so, and imports the rest.
+- **A settings file imported while Follow USB is on writes no rate**, says so, and imports the rest — Follow USB
+  turned on at the unit while the import's confirms are up included. Turned on after they close and before the
+  queued rate is sent, the package refuses the rate and the session stops, as any failed operation on the device link
+  aborts the whole operation (2026-12-01, the operator: keep the abort; adding an exception for it was turned down).
 - **The package's Console Lock guard** watches a write outside a session.
 - **An announced value of these settings the package does not read stops Live sync.**
 - **A knob's three strings are read through the package**, three reads per knob.
