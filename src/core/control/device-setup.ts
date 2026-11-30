@@ -7,17 +7,23 @@
 // power-off timer and knob assignments onto another operator's hardware. They are
 // catalogued in params.ts (the one place an address may be written down) but no
 // translate/readback group covers them; this module is their whole surface, in the
-// shape Follow USB (848) already established: bare vdGet / vdSet, no diff engine,
-// no snapshot.
+// shape Follow USB (848) already established: one read or write each, no diff engine,
+// no snapshot. Each is read and written through the control package (K35 "Device
+// controls, integration and panel selection", `device-settings.ts`): a value the
+// package reads as an invalid response fails the whole read, and a knob's three
+// strings are read and written as the package's one knob assignment.
 //
 // Reads and writes are sequential and abort on the first failure, per the standing
 // device-link rule: a half-read screen would invite the operator to "apply" a diff
 // against values that were never established.
 
 import type { DeviceModel, ModelId } from "../../models/types";
-import { vdGet, vdGetStr, vdSet, vdSetStr } from "../platform";
+import { deviceRead, deviceReadKnob } from "./device-read";
+import { deviceSetting, type DeviceWideSettingId } from "./device-settings";
+import { deviceWrite, deviceWriteKnob } from "./device-write";
+import { encodeSetting } from "./package-setting";
 import { PARAMS } from "./params";
-import type { ParamName, WritableParamName } from "./params";
+import type { WritableParamName } from "./params";
 import { clamp } from "./vd";
 import { TIME_ZONE_CITIES } from "./timezones";
 
@@ -195,19 +201,63 @@ export type SetupWrite =
   | { kind: "num"; name: WritableParamName; y: number; value: number }
   | { kind: "str"; name: WritableParamName; y: number; value: string };
 
+/** The SETUP > GENERAL values read and written one address each, and the knob bank, which is only read. */
+type SetupParamName =
+  | "BRIGHTNESS"
+  | "AUTO_POWER_OFF"
+  | "AUTO_POWER_OFF_TIME"
+  | "DEVICE_LANGUAGE"
+  | "USB_SUPPRESSION"
+  | "HDMI_HDCP"
+  | "HDMI_INPUT_CHANNELS"
+  | "DATE_FORMAT"
+  | "TIME_FORMAT"
+  | "TIME_ZONE"
+  | "UDK_BANK";
+
+/** The control package's setting each of them is read and written as. */
+const SETUP_SETTING: Readonly<Record<SetupParamName, DeviceWideSettingId>> = {
+  BRIGHTNESS: "device.brightness",
+  AUTO_POWER_OFF: "device.auto-power-off",
+  AUTO_POWER_OFF_TIME: "device.auto-power-off-time",
+  DEVICE_LANGUAGE: "device.language",
+  USB_SUPPRESSION: "device.usb-suppression",
+  HDMI_HDCP: "device.hdmi-hdcp",
+  HDMI_INPUT_CHANNELS: "device.hdmi-input-channels",
+  DATE_FORMAT: "device.date-format",
+  TIME_FORMAT: "device.time-format",
+  TIME_ZONE: "device.time-zone-index",
+  UDK_BANK: "knob.bank",
+};
+
+/** Whether a write names one of the SETUP > GENERAL values (the knob bank is never written). */
+const isSetupParam = (name: WritableParamName): name is Exclude<SetupParamName, "UDK_BANK"> =>
+  Object.hasOwn(SETUP_SETTING, name);
+
 /** Read the whole screen from the connected device. Rejects on the first failure:
  *  a partial read cannot be diffed against without inviting a write of values that
- *  were never established. */
+ *  were never established. A value the control package reads as an invalid response
+ *  — a time or a time zone off the unit's list, a choice off its menu, a switch that is
+ *  neither on nor off — is such a failure, so the screen does not open on it. */
 export async function readDeviceSetup(model: DeviceModel): Promise<DeviceSetup> {
   const support = setupSupport(model);
   const setup = defaultDeviceSetup(model);
   // Every read is a blocking round trip: the vd protocol carries no request id, so
   // the worker completes one command before dequeuing the next and there is nothing
   // to parallelize. That makes it worth not asking for values that cannot be used.
-  const num = async (name: ParamName, y = 0): Promise<number> => vdGet(PARAMS[name].id, 0, y);
+  // Each is read through the package and handed on as the raw it sends for the value,
+  // so the screen keeps its own form (an index, 1 / 0, the knob bank from 0).
+  const num = async (name: SetupParamName): Promise<number> => {
+    const setting = deviceSetting(model.id, SETUP_SETTING[name]);
+    return encodeSetting(setting, await deviceRead(setting, PARAMS[name].id, 0, 0));
+  };
   // trimEnd, not trim: the device right-pads its stored strings, and a leading space
-  // would be the device's own spelling if it ever used one.
-  const str = async (name: ParamName, y: number): Promise<string> => (await vdGetStr(PARAMS[name].id, 0, y)).trimEnd();
+  // would be the device's own spelling if it ever used one. The package hands on each
+  // string as the unit holds it, padding included.
+  const knob = async (y: number): Promise<UdkAssignment> => {
+    const read = await deviceReadKnob(model.id, y);
+    return { fn: read.fn.trimEnd(), p1: read.p1.trimEnd(), p2: read.p2.trimEnd() };
+  };
 
   setup.brightness = await num("BRIGHTNESS");
   setup.autoPowerOff = (await num("AUTO_POWER_OFF")) !== 0;
@@ -225,17 +275,16 @@ export async function readDeviceSetup(model: DeviceModel): Promise<DeviceSetup> 
     setup.timeZone = await num("TIME_ZONE");
   }
   for (let y = 0; y < UDK_SLOTS; y++) {
-    const fn = await str("UDK_FUNCTION", y);
+    // The package reads a knob's three strings together, and a failure of any fails the knob.
+    const { fn, p1 } = await knob(y);
     const entry = UDK_FUNCTIONS.find((f) => f.fn === fn);
     // Parameter 1 only carries information where the function offers a choice
     // (Monitor / Phones); elsewhere — and for Parameter 2, which never offers more
-    // than one value — normalizeUdk would overwrite whatever came back, so reading
-    // it would cost a round trip for a value that is discarded.
+    // than one value — normalizeUdk puts the catalog's value in place of what came back.
     const chooses = entry !== undefined && entry.p1.length > 1;
-    const p1 = chooses ? await str("UDK_PARAM1", y) : "";
     // A Function the catalog does not have is kept as the unit holds it, so the screen
     // can say the knob is on something it does not offer rather than name an assignment
-    // the unit is not on; its two parameters are not read. A Parameter 1 the function
+    // the unit is not on; its two parameters are not shown. A Parameter 1 the function
     // offers a choice for is kept as read the same way, catalog or not.
     setup.knobs[y] = !entry
       ? { fn, p1: "", p2: "" }
@@ -316,14 +365,34 @@ export function diffDeviceSetup(model: DeviceModel, current: DeviceSetup, next: 
   return deviceSetupChanges(model, current, next).flatMap((c) => c.writes);
 }
 
-/** Send the writes in order, stopping at the first failure. Order matters within a
- *  knob's triple, and stopping keeps the unit in a state the operator can re-apply
- *  from: the next read shows what landed, and the diff is computed again. */
-export async function sendDeviceSetup(writes: SetupWrite[]): Promise<void> {
-  for (const w of writes) {
-    const id = PARAMS[w.name].id;
-    if (w.kind === "num") await vdSet(id, 0, w.y, w.value);
-    else await vdSetStr(id, 0, w.y, w.value);
+/** Send the writes in order, stopping at the first failure, each through the control
+ *  package. Order matters within a knob's triple, which goes out as the package's one
+ *  knob assignment — its Function, Parameter 1 and Parameter 2, in that order — and
+ *  stopping keeps the unit in a state the operator can re-apply from: the next read shows
+ *  what landed, and the diff is computed again. */
+export async function sendDeviceSetup(model: DeviceModel, writes: readonly SetupWrite[]): Promise<void> {
+  for (let i = 0; i < writes.length; i++) {
+    const w = writes[i]!;
+    if (w.kind === "num") {
+      if (!isSetupParam(w.name)) throw new Error(`${w.name} is no SETUP > GENERAL value`);
+      const setting = deviceSetting(model.id, SETUP_SETTING[w.name]);
+      await deviceWrite({ paramId: PARAMS[w.name].id, x: 0, y: w.y, setting }, w.value);
+      continue;
+    }
+    // A knob's three strings, which `deviceSetupChanges` always emits together and in order.
+    const [p1, p2] = [writes[i + 1], writes[i + 2]];
+    if (
+      w.name !== "UDK_FUNCTION" ||
+      p1?.kind !== "str" ||
+      p1.name !== "UDK_PARAM1" ||
+      p1.y !== w.y ||
+      p2?.kind !== "str" ||
+      p2.name !== "UDK_PARAM2" ||
+      p2.y !== w.y
+    )
+      throw new Error(`knob ${w.y}'s assignment is written whole: Function, Parameter 1, Parameter 2`);
+    await deviceWriteKnob(model.id, w.y, { fn: w.value, p1: p1.value, p2: p2.value });
+    i += 2;
   }
 }
 

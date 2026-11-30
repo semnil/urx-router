@@ -101,6 +101,8 @@ export const SHELL_CODES: Record<string, keyof Messages["error"]["shell"]> = {
   "effect-mismatch": "effectMismatch",
   "geq-type-mismatch": "geqTypeMismatch",
   "geq-limit-refused": "geqLimitRefused",
+  "follow-usb-on": "followUsbOn",
+  "recorder-busy": "recorderBusy",
   "notifications-lost": "notificationsLost",
   "file-not-found": "fileNotFound",
   "file-denied": "fileDenied",

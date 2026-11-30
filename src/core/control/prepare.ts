@@ -308,7 +308,7 @@ export async function runPrepareModified(model: DeviceModel, outer?: AbortSignal
     report.applied = cap.applied;
     report.errors.push(...cap.errors);
     if (!cap.ok) return report;
-    run = await watchRun(outer);
+    run = await watchRun(model.id, outer);
     signal = run.signal;
     if (run.lockedAtStart) {
       report.locked = true;

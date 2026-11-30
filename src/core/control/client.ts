@@ -17,8 +17,9 @@ import {
   sameHeldName,
   type HeldNameValue,
 } from "./device-read";
+import { deviceSetting } from "./device-settings";
 import { deviceWrite, deviceWriteName } from "./device-write";
-import { encodeSetting, isGeqSetting } from "./package-setting";
+import { encodeSetting, isGeqSetting, readsUnitFirst, type PackageSetting } from "./package-setting";
 import { OUTPUT_EQ_RULES } from "@urx/device-control/catalog";
 import { fxContextSlot, isEffectParameterSetting } from "./effect-setting";
 import { FX_EFFECT_ARRAY_PARAM, FX_EFFECT_TYPE_PARAM } from "./fx-effect";
@@ -53,11 +54,14 @@ export interface ClockState {
  *
  * Rejects rather than reporting a partial answer: both halves are needed to decide
  * whether a rate write can stick, and guessing either one is the failure this check
- * exists to prevent. The write path treats a rejection as fail-closed and stops.
+ * exists to prevent. The write path treats a rejection as fail-closed and stops. Both are
+ * read through the control package, so a rate outside the unit's set, or a Follow USB that
+ * is neither on nor off, rejects as well.
  */
-export async function readClockState(): Promise<ClockState> {
-  const followUsb = await readFollowUsb();
-  const sampleRate = await vdGet(PARAMS.SAMPLE_RATE.id, 0, 0);
+export async function readClockState(model: string): Promise<ClockState> {
+  const followUsb = await readFollowUsb(model);
+  const setting = deviceSetting(model, "device.sample-rate");
+  const sampleRate = Number(await deviceRead(setting, PARAMS.SAMPLE_RATE.id, 0, 0));
   return { followUsb, sampleRate };
 }
 
@@ -94,11 +98,12 @@ export async function readSdRecorderHold(): Promise<SdRecorderHold> {
   return sdRecorderHold(await vdGet(PARAMS.SD_PLAYBACK.id, 0, 0));
 }
 
-/** Read just the Follow USB policy. Separate from readClockState because the badge
- *  read accompanies a full readback, which brings the rate back itself — reading it
- *  there as well would be a round-trip for a value the readback obtains. */
-export async function readFollowUsb(): Promise<boolean> {
-  return (await vdGet(PARAMS.FOLLOW_USB.id, 0, 0)) !== 0;
+/** Read just the Follow USB policy, through the control package: a value that is neither
+ *  on nor off rejects. Separate from readClockState because the badge read accompanies a
+ *  full readback, which brings the rate back itself — reading it there as well would be a
+ *  round-trip for a value the readback obtains. */
+export async function readFollowUsb(model: string): Promise<boolean> {
+  return (await deviceRead(deviceSetting(model, "device.follow-usb"), ...FOLLOW_USB_ADDR)) === true;
 }
 
 /**
@@ -122,10 +127,26 @@ export function rateAction(planRate: number, clock: ClockState): RateAction {
   return clock.followUsb ? "askChoice" : "confirmReclock";
 }
 
-/** Turn the device's Follow USB policy on or off. A single write, outside the plan
- *  (see params.ts FOLLOW_USB). The caller must have connected first. */
-export function setFollowUsb(on: boolean): Promise<void> {
-  return vdSet(PARAMS.FOLLOW_USB.id, 0, 0, on ? 1 : 0);
+/**
+ * Turn the device's Follow USB policy on or off. A single write, outside the plan (see
+ * params.ts FOLLOW_USB). The caller must have connected first.
+ *
+ * Through the control package on a model whose recorder the package's write does not read
+ * first (the URX22, which has none). On a URX44 / URX44V the package's write would first
+ * refuse a recorder that is playing or recording, and what the unit does with a Follow USB
+ * written then has not been measured, so it stays the router's own `vdSet` there.
+ *
+ * Recorded in the Follow USB hold as it goes out (`followUsbHold`): the sample rate's
+ * write reads Follow USB first, and a read straight after this write answers the value it
+ * replaced until the unit announces it.
+ */
+export async function setFollowUsb(model: string, on: boolean): Promise<void> {
+  const setting = deviceSetting(model, "device.follow-usb");
+  const [paramId, x, y] = FOLLOW_USB_ADDR;
+  const raw = on ? 1 : 0;
+  followUsbHold.sending(paramId, x, y, writeSettle.mark(), raw);
+  if (readsUnitFirst(setting)) return vdSet(paramId, x, y, raw);
+  return deviceWrite({ paramId, x, y, setting }, raw);
 }
 
 /** Follow USB's notify address. Exported because it is outside the plan, so a
@@ -133,16 +154,63 @@ export function setFollowUsb(on: boolean): Promise<void> {
  *  rather than getting it from the plan's writable set. */
 export const FOLLOW_USB_ADDR: [number, number, number] = [PARAMS.FOLLOW_USB.id, 0, 0];
 
-/** Read the unit's LCD selection (params.ts LCD_SELECTION). */
-export function readLcdSelection(): Promise<number> {
-  return vdGet(PARAMS.LCD_SELECTION.id, 0, 0);
+/** The unit's LCD selection as the control package reads and writes it. */
+const lcdSetting = (model: DeviceModel): PackageSetting => deviceSetting(model.id, "panel.stereo-selection");
+
+/** Read the unit's LCD selection (params.ts LCD_SELECTION) through the control package: the
+ *  value the unit answered, which the package read as a stereo channel's side or as anything
+ *  else the LCD selects (`decodeLcdSelection` tells them apart). A value outside the
+ *  selection's domain rejects. */
+export async function readLcdSelection(model: DeviceModel): Promise<number> {
+  return (await deviceReadRaw(lcdSetting(model), ...LCD_SELECTION_ADDR)).raw;
 }
 
-/** Move the unit's LCD selection: a single write, outside the plan. The caller must have
+/** Move the unit's LCD selection to the stereo channel side `raw` names (`encodeStereoSide`):
+ *  a single write, outside the plan, through the control package. The caller must have
  *  connected first. */
-export function writeLcdSelection(raw: number): Promise<void> {
-  return vdSet(PARAMS.LCD_SELECTION.id, 0, 0, raw);
+export function writeLcdSelection(model: DeviceModel, raw: number): Promise<void> {
+  const [paramId, x, y] = LCD_SELECTION_ADDR;
+  return deviceWrite({ paramId, x, y, setting: lcdSetting(model) }, raw);
 }
+
+/**
+ * The Follow USB hold: ahead of a write whose control-package check reads a value this app
+ * wrote just before — the sample rate's, which reads Follow USB first — `before` waits until
+ * the unit has announced that value, for at most `timeoutMs` counted from its send; `sending`
+ * records such a write by its value and the settle mark taken immediately before it goes out.
+ * A read straight after a write answers the value it replaced until the write's announcement
+ * (settle.ts), so without the wait the package would find Follow USB still on and refuse the
+ * rate. Follow USB is written outside every batch (`setFollowUsb`), so one hold serves the app
+ * (`followUsbHold`); with no notify source up the wait runs its whole bound, after which a
+ * read answers what the unit took.
+ */
+export class FollowUsbHold {
+  private readonly sent = new Map<number, { mark: number; value: number; at: number }>();
+  constructor(private readonly timeoutMs: number = SETTLE_TIMEOUT_MS) {}
+
+  /** `timeoutMs` bounds this one wait in place of the hold's own (0 skips it). */
+  async before(
+    c: { readonly setting?: PackageSetting },
+    signal?: AbortSignal,
+    timeoutMs: number = this.timeoutMs,
+  ): Promise<void> {
+    if (c.setting?.id !== "device.sample-rate") return;
+    const key = addrKey(...FOLLOW_USB_ADDR);
+    const head = this.sent.get(key);
+    if (!head) return;
+    const left = timeoutMs - (Date.now() - head.at);
+    if (left > 0) await writeSettle.announcement(key, head.mark, head.value, { timeoutMs: left, signal });
+    // Announced, or past the bound: either way a read now answers what the unit took.
+    this.sent.delete(key);
+  }
+
+  sending(paramId: number, x: number, y: number, mark: number, value: number): void {
+    this.sent.set(addrKey(paramId, x, y), { mark, value, at: Date.now() });
+  }
+}
+
+/** The one Follow USB hold every rate write passes, `sendCommands`' and Live sync's flush alike. */
+export const followUsbHold = new FollowUsbHold();
 
 /** The LCD selection's notify address, registered by the caller for the reason
  *  FOLLOW_USB_ADDR is. */
@@ -499,6 +567,7 @@ export async function sendCommands(
     signal?.throwIfAborted();
     await hold.before(command, command.vdValue, signal);
     await effects.before(command, signal);
+    await followUsbHold.before(command, signal, settleMs);
     // Again after the wait, with nothing awaited between here and the send: a stop that came
     // during it (a Console Lock, which also holds every write) stops the loop rather than
     // failing the send it held.

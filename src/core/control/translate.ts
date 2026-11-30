@@ -56,6 +56,7 @@ import {
   type OutputTarget,
 } from "@urx/device-control/catalog";
 import { channelOf, mixerChannelOf, sourceTokenOf } from "./input-targets";
+import { deviceSetting } from "./device-settings";
 import { fxContextSlot, fxEffectOf, fxParameterAt, insertEffectOf, insertParameterAt } from "./effect-setting";
 import {
   encodeSetting,
@@ -3153,7 +3154,12 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   // hardware, and everything after it is a value meant to hold under that clock.
   // A rate-changing write completes, with the commands that follow the re-clock all
   // reaching the device.
-  out.push(command("SAMPLE_RATE", 0, plan.sampleRate));
+  //
+  // Written through the control package (K35 "Device controls, integration and panel
+  // selection"), whose write reads Follow USB first, and the microSD recorder on a model with
+  // one, and refuses while Follow USB is on or the recorder holds a file. The rate settle has
+  // asked both before anything is sent; the package's own read is the last word.
+  out.push(viaPackageRaw(command("SAMPLE_RATE", 0, plan.sampleRate), deviceSetting(model.id, "device.sample-rate")));
   own(undefined);
 
   // Channel node parameters: ON / HPF / polarity / COMP-EQ type / Rec Point / dynamics.

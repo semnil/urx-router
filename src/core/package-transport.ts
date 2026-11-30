@@ -21,7 +21,7 @@ import {
   type TransportRequest,
   type TransportSubscription,
 } from "@urx/device-control/operations";
-import { connectedEpoch, deviceWritesRefused, invoke, untilHandedOn } from "./platform";
+import { connectedEpoch, deviceWritesRefused, invoke, untilHandedOn, vdParamsSubscribe } from "./platform";
 
 /** What the shell answers a request with (vd/package.rs `Reply`). */
 interface ShellReply {
@@ -209,16 +209,56 @@ class ShellTransport implements Transport {
   }
 
   /**
-   * No operation this app runs through the package subscribes yet, so an admission is refused, as
-   * the interface lets an adapter refuse one; the stage that adopts the first operation that does
-   * gives the shell its subscriptions.
+   * The page's parameter subscription (`vdParamsSubscribe`) to `addresses`, on the connection this
+   * transport was made for: what the control package's Console Lock guard registers before it reads
+   * the lock. The page holds one parameter subscription per connection and a registration replaces
+   * the one before it, so only an operation outside a live session — which holds its own — registers
+   * here. Each numeric notify is delivered as the package's notification, a name's as text; one on a
+   * connection the page no longer follows is not delivered. A refused or failed registration rejects
+   * with its own error, and nothing stays registered.
    */
   prepareSubscription(
-    _addresses: readonly ParameterAddress[],
-    _operation: TransportOperation,
-    _deliver: (notification: TransportNotification) => void,
+    addresses: readonly ParameterAddress[],
+    operation: TransportOperation,
+    deliver: (notification: TransportNotification) => void,
   ): TransportSubscription {
-    throw new OperationFailureError({ code: "precondition_failed", phase: "admission", progress: null });
+    if (!(operation instanceof ShellOperation) || !this.#operations.has(operation)) {
+      throw new OperationFailureError({ code: "internal_error", phase: "admission", progress: null });
+    }
+    const epoch = this.#epoch;
+    const addrs = addresses.map((a): [number, number, number] => [a.paramId, Number(a.x), Number(a.y)]);
+    let unsubscribe: (() => void) | null = null;
+    let released: Promise<void> | null = null;
+    // Let go once, whichever of the release and a registration still out gets there first.
+    const letGo = (): void => {
+      const own = unsubscribe;
+      unsubscribe = null;
+      own?.();
+    };
+    return {
+      activate: async () => {
+        const registered = await vdParamsSubscribe(addrs, (p) => {
+          if (released || connectedEpoch() !== epoch) return;
+          const address = { paramId: p.paramId, x: String(p.x), y: String(p.y) };
+          deliver(
+            p.valueStr !== undefined
+              ? { kind: "text", address, value: p.valueStr }
+              : { kind: "numeric", address, value: String(p.value) },
+          );
+        });
+        unsubscribe = registered;
+        // Released while it registered: let go of what the registration made.
+        if (released) letGo();
+      },
+      // Let go at once, so a caller that ends the connection next has nothing registered behind it.
+      release: () => {
+        if (released === null) {
+          released = Promise.resolve();
+          letGo();
+        }
+        return released;
+      },
+    };
   }
 
   // A ticket is settled once a call on it has done what it asks: an adoption or a report that

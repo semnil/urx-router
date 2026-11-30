@@ -46,6 +46,7 @@ import { carriedByOn, readRefusedSwitches, unsentRefusedSwitches } from "../inpu
 import type { SwitchSession } from "../input-lock";
 import { vdGet as vdGetLive, vdGetStr as vdGetStrLive } from "../platform";
 import { decodedRaw, deviceRead, deviceReadHeldName, RefusedReadingError, type HeldNameValue } from "./device-read";
+import { deviceSetting } from "./device-settings";
 import { nameTick } from "./name-clock";
 import { channelOf, sourceTokenOf } from "./input-targets";
 import type { SourceToken } from "@urx/device-control/catalog";
@@ -1603,8 +1604,12 @@ async function readPass(
       // Through the transition, not by assignment: a scoped read that brings the rate back
       // without reaching the recorder node would otherwise leave the plan holding a count
       // the rate cannot carry. Where 839 IS read (below) the unit's own value lands after
-      // this and wins, and the two agree — the unit applies the same ceiling.
-      setPlanSampleRate(plan, await vdGet(PARAMS.SAMPLE_RATE.id, 0, 0));
+      // this and wins, and the two agree — the unit applies the same ceiling. Read through the
+      // control package: a rate outside the unit's set fails the read, and the plan's rate stays.
+      setPlanSampleRate(
+        plan,
+        await readRawFrom(source, deviceSetting(model.id, "device.sample-rate"), PARAMS.SAMPLE_RATE.id, 0),
+      );
       deviceSampleRate = plan.sampleRate;
       applied++;
     } catch (e) {

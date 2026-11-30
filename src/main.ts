@@ -268,7 +268,6 @@ import {
 } from "./core/control/cue";
 import type { CueMode } from "./core/control/cue";
 import {
-  consoleLockAbort,
   consoleLockedOf,
   isConsoleLockAddr,
   CONSOLE_LOCK_ADDR,
@@ -278,6 +277,7 @@ import {
   watchConsoleLock,
   type LockWatch,
 } from "./core/control/console-lock";
+import { refusedAnnouncement } from "./core/control/device-settings";
 import {
   dawIntegrationNotifyAddrs,
   decodeIntegrationSend,
@@ -1206,7 +1206,7 @@ function chooseSendsTarget(target: string): boolean {
     .then(async () => {
       if (!liveSessionUp) return;
       sendsEchoes.note(raw);
-      await writeSendsTarget(raw);
+      await writeSendsTarget(getModel(modelId), raw);
     })
     .catch((err: unknown) => {
       sessionWriteFailed(err);
@@ -1231,7 +1231,7 @@ function rereadSendsTarget(): void {
       await Promise.all([...followReads].map((r) => r.done));
       if (!liveSessionUp) return;
       const since = sendsVersion;
-      const raw = await readSendsTarget();
+      const raw = await readSendsTarget(getModel(modelId));
       if (liveSessionUp && sendsVersion === since && sendsChoicesOut === 0) takeSendsTarget(raw);
     })
     .catch((err: unknown) => stopLiveOnError(errorText(err)));
@@ -1432,7 +1432,7 @@ function writeUnitGlassValue(path: string, value: SimValue): Promise<SimValue> {
         if (!liveSessionUp) return;
         // A DAW that let go of the unit while this waited takes it with it: the send is not
         // written, and the glass is shown what the unit holds.
-        if (unitIntegration?.active) await writeIntegrationSend(slot, raw);
+        if (unitIntegration?.active) await writeIntegrationSend(modelId, slot, raw);
         else rereadDawIntegration();
       })
       .catch((err: unknown) => {
@@ -1451,7 +1451,7 @@ function writeUnitGlassValue(path: string, value: SimValue): Promise<SimValue> {
       .then(async () => {
         if (!liveSessionUp) return;
         await live?.idle();
-        if (liveSessionUp) await sendDeviceSetup(writes);
+        if (liveSessionUp) await sendDeviceSetup(model, writes);
       })
       .catch((err: unknown) => {
         sessionWriteFailed(err);
@@ -1915,7 +1915,7 @@ function rereadDawIntegration(): void {
       await live?.idle();
       if (!liveSessionUp) return;
       const since = { ...integrationVersions };
-      const read = await readDawIntegration();
+      const read = await readDawIntegration(modelId);
       if (!liveSessionUp) return;
       const moved = new Set(INTEGRATION_FIELDS.filter((f) => integrationVersions[f] !== since[f]));
       unitIntegration = mergeIntegrationRead(unitIntegration, read, moved);
@@ -2694,6 +2694,14 @@ const follow =
         intercept: (p) => {
           // A pair's link, watched for RECALL SAFE and passed on.
           observeLinkNotify(p);
+          // A value the unit announced at one of its own settings outside the mixer — SETUP, the rate, Follow USB,
+          // Console Lock, Software Integration, HOME's [Sends] destination, the LCD selection — that the control
+          // package reads as an invalid response: the session cannot say what the unit holds there, so it stops.
+          const refused = refusedAnnouncement(getModel(modelId), p);
+          if (refused !== null) {
+            stopLiveOnError(t().error.announcedRefused(refused));
+            return true;
+          }
           const at = (a: [number, number, number]): boolean => p.paramId === a[0] && p.x === a[1] && p.y === a[2];
           // The unit's own answer to a side this app wrote is consumed; any other selection
           // of a stereo channel shows that channel's side. Neither opens a reconcile.
@@ -2738,7 +2746,8 @@ const follow =
           // every notify is the unit's own.
           if (isConsoleLockAddr(p)) {
             lockSeq++;
-            takeConsoleLock(consoleLockedOf(p.value));
+            // Locked or unlocked: any other value stopped the session above.
+            takeConsoleLock(consoleLockedOf(modelId, p.value) === true);
             return true;
           }
           const cue = cueAt(getModel(modelId), p.paramId, p.x, p.y);
@@ -3887,7 +3896,7 @@ function writeLcd(raw: number, guess: string | undefined): void {
   lcdWriting = true;
   lcdLast = raw;
   lcdEchoes.note(raw);
-  const write = writeLcdSelection(raw);
+  const write = writeLcdSelection(getModel(modelId), raw);
   lcdInFlight = write;
   write
     .catch((err: unknown) =>
@@ -4824,10 +4833,11 @@ function confirmLiveRate(rate: number): Promise<boolean> | null {
  * recorder refused it, which imports nothing. Under the Scene only device scope the rate and
  * Follow USB are outside the session: nothing is asked and the rate is not taken.
  *
- * - The same Follow USB, another rate: asked as a rate chosen in the app is (askLiveRate); with
- *   Follow USB on, the unit goes back to the rate it was running after the write.
+ * - The same Follow USB, another rate: asked as a rate chosen in the app is (askLiveRate) with
+ *   Follow USB off. With it on the rate is not taken (`underFollowUsb`): the unit takes its clock
+ *   from the computer, and the control package refuses a rate written then.
  * - Follow USB turned on: asked as the toolbar's FOLLOW USB asks, and refused while the recorder
- *   holds a file.
+ *   holds a file; the file's rate is not taken, for the same reason.
  * - Follow USB turned off: asked about the file's rate where it differs, and otherwise about
  *   turning Follow USB off.
  *
@@ -4835,8 +4845,8 @@ function confirmLiveRate(rate: number): Promise<boolean> | null {
  */
 async function confirmImportClock(
   source: ParamSource,
-): Promise<{ followUsb: boolean | undefined; takeRate: boolean } | null> {
-  if (getSettings().deviceScope !== "all") return { followUsb: undefined, takeRate: false };
+): Promise<{ followUsb: boolean | undefined; takeRate: boolean; underFollowUsb: boolean } | null> {
+  if (getSettings().deviceScope !== "all") return { followUsb: undefined, takeRate: false, underFollowUsb: false };
   const carried = (paramId: number): Promise<number | null> => source.get(paramId, 0, 0).catch(() => null);
   const fileRate = (await carried(PARAMS.SAMPLE_RATE.id)) ?? plan.sampleRate;
   const fileFollow = await carried(PARAMS.FOLLOW_USB.id);
@@ -4856,12 +4866,17 @@ async function confirmImportClock(
   if (followUsb === true) {
     const cost = hasRecorder(modelId) ? ` ${t().confirm.trackCountMayDrop}` : "";
     if (!(await recorderAllowsClockChange(refusals))) return null;
-    return (await asked(`${t().confirm.followUsbOn}${cost}`)) ? { followUsb, takeRate: true } : null;
+    return (await asked(`${t().confirm.followUsbOn}${cost}`))
+      ? { followUsb, takeRate: false, underFollowUsb: true }
+      : null;
   }
-  if (fileRate !== plan.sampleRate)
-    return (await askLiveRate(fileRate, refusals)) ? { followUsb, takeRate: true } : null;
+  if (fileRate !== plan.sampleRate) {
+    // Follow USB stays on: the rest is imported, and the rate stays the unit's.
+    if (followUsb === undefined && followUsbState === true) return { followUsb, takeRate: false, underFollowUsb: true };
+    return (await askLiveRate(fileRate, refusals)) ? { followUsb, takeRate: true, underFollowUsb: false } : null;
+  }
   if (followUsb === false && !(await asked(t().confirm.followUsbOffImport(formatRate(plan.sampleRate))))) return null;
-  return { followUsb, takeRate: true };
+  return { followUsb, takeRate: true, underFollowUsb: false };
 }
 
 /**
@@ -5352,7 +5367,8 @@ async function withDevice(
     try {
       if (writes) {
         watch = await watchConsoleLock(
-          () => writes.abort(consoleLockAbort()),
+          device.model,
+          (reason) => writes.abort(reason),
           undefined,
           () => writes.abort(notificationsLostAbort()),
         );
@@ -5496,8 +5512,8 @@ if (!DEMO) {
       if (followUsbState === null) {
         // A read that fails is reported through withDevice as a failed READ, and the badge
         // stays unknown.
-        await withDevice("follow-usb", t().status.fetchConnecting, t().error.followUsbRead, async () => {
-          setFollowUsbBadge(await readFollowUsb());
+        await withDevice("follow-usb", t().status.fetchConnecting, t().error.followUsbRead, async (device) => {
+          setFollowUsbBadge(await readFollowUsb(device.model));
         });
         return;
       }
@@ -5515,8 +5531,8 @@ if (!DEMO) {
         const cost = hasRecorder(deviceModel) ? ` ${t().confirm.trackCountMayDrop}` : "";
         return confirmDialog(`${t().confirm.followUsbOn}${cost}`);
       };
-      const apply = async (): Promise<void> => {
-        await setFollowUsb(next);
+      const apply = async (deviceModel: string): Promise<void> => {
+        await setFollowUsb(deviceModel, next);
         setFollowUsbBadge(next);
         setStatus(next ? t().status.followUsbOn : t().status.followUsbOff);
       };
@@ -5526,7 +5542,7 @@ if (!DEMO) {
         if (refusedForLock()) return;
         if (!(await ask(modelId))) return;
         try {
-          await apply();
+          await apply(modelId);
         } catch (err) {
           // The unit went into Console Lock while the question was open: nothing was written.
           if (stoppedByConsoleLock(err)) {
@@ -5557,7 +5573,7 @@ if (!DEMO) {
             setStatus(t().status.canceled);
             return;
           }
-          await apply();
+          await apply(device.model);
         },
       );
     }),
@@ -5633,7 +5649,7 @@ if (!DEMO) {
           merged = await readIntoPlan(
             readTarget(switchTo),
             async (into) => {
-              followUsb = await readFollowUsb().catch((err: unknown) => {
+              followUsb = await readFollowUsb(device.model).catch((err: unknown) => {
                 controller.signal.throwIfAborted();
                 throw err;
               });
@@ -5775,7 +5791,7 @@ if (!DEMO) {
   async function settleSampleRate(signal: AbortSignal, onWrote?: () => void): Promise<boolean> {
     let clock;
     try {
-      clock = await readClockState();
+      clock = await readClockState(modelId);
     } catch (err) {
       signal.throwIfAborted();
       showError(t().status.writeError(t().error.clockUnread(errorText(err))));
@@ -5879,7 +5895,9 @@ if (!DEMO) {
     }
     if (recorderHold) return refuseHeldRate();
     try {
-      await setFollowUsb(false);
+      // The rate the write sends first waits for the unit to announce this (`followUsbHold`): the rate's
+      // package write reads Follow USB, and a read right after this write answers the value it replaced.
+      await setFollowUsb(modelId, false);
     } catch (err) {
       signal.throwIfAborted();
       showError(t().status.writeError(t().error.followUsbWrite(errorText(err))));
@@ -6398,17 +6416,19 @@ if (!DEMO) {
           merged = await readIntoPlan(
             readTarget(switchTo),
             async (into) => {
-              followUsb = await readFollowUsb();
-              lcdSelection = await readLcdSelection();
+              // The unit's own model: a read that carries a switch reads for the plan it switches to.
+              const unit = getModel(switchTo ? switchTo.modelId : modelId);
+              followUsb = await readFollowUsb(unit.id);
+              lcdSelection = await readLcdSelection(unit);
               if (experimentalOn) {
-                sendsRead = await readSendsTarget();
-                setupRead = await readDeviceSetup(getModel(switchTo ? switchTo.modelId : modelId));
+                sendsRead = await readSendsTarget(unit);
+                setupRead = await readDeviceSetup(unit);
                 modeRead = await vdGet(PARAMS.OPERATION_MODE.id, 0, 0);
                 sceneRead = {
                   current: await vdGet(PARAMS.CURRENT_SCENE.id, 0, 0),
                   cursor: await vdGet(PARAMS.SCENE_CURSOR.id, 0, 0),
                 };
-                integrationRead = await readDawIntegration();
+                integrationRead = await readDawIntegration(unit.id);
                 recallSafeRead = await readRecallSafe(getModel(switchTo ? switchTo.modelId : modelId));
                 if (getModel(switchTo ? switchTo.modelId : modelId).hasSD)
                   cardRead = (await vdGet(PARAMS.SD_CARD.id, 0, 0)) !== 0;
@@ -6418,7 +6438,7 @@ if (!DEMO) {
               cueModeRead = await readCueMode(getModel(switchTo ? switchTo.modelId : modelId));
               cueRead = await readCues(getModel(switchTo ? switchTo.modelId : modelId));
               // A locked unit is followed like any other, and the session sends it nothing.
-              lockRead = await readConsoleLock();
+              lockRead = await readConsoleLock(unit.id);
               return applyDeviceStateScoped(into);
             },
             switchTo ? undefined : planWrites,
@@ -6520,7 +6540,7 @@ if (!DEMO) {
         // The lock as it stands now that its notify is registered. A notify that lands while this
         // read is out is the newer of the two, and the read is not taken over it.
         const lockAt = lockSeq;
-        const lockNow = await readConsoleLock();
+        const lockNow = await readConsoleLock(modelId);
         if (lockAt === lockSeq) takeConsoleLock(lockNow);
         lockKnown();
         // …and follow is still following. Sends are held from `live.begin` above until the
@@ -6716,7 +6736,7 @@ if (!DEMO) {
         t().status.deviceSetupApplying,
         (message) => t().error.deviceSetupWrite(message),
         async () => {
-          await sendDeviceSetup(writes);
+          await sendDeviceSetup(getModel(modelId), writes);
           applied = true;
           if (unitSetup) unitSetup = withSetupWrites(unitSetup, writes);
           setStatus(t().status.deviceSetupApplied(changed));
@@ -6737,7 +6757,7 @@ if (!DEMO) {
       if (!liveSessionUp) return;
       await live?.idle();
       if (!liveSessionUp) return;
-      await sendDeviceSetup(writes);
+      await sendDeviceSetup(getModel(modelId), writes);
       applied = true;
       if (unitSetup) unitSetup = withSetupWrites(unitSetup, writes);
       setStatus(t().status.deviceSetupApplied(changed));
@@ -6855,7 +6875,9 @@ if (!DEMO) {
     // During a session the file can change how the unit is clocked, which is asked about
     // before anything is imported.
     const source = paramSourceOf(current);
-    const clock = live ? await confirmImportClock(source) : { followUsb: undefined, takeRate: true };
+    const clock = live
+      ? await confirmImportClock(source)
+      : { followUsb: undefined, takeRate: true, underFollowUsb: false };
     if (!clock) return;
     const fileRate = await source.get(PARAMS.SAMPLE_RATE.id, 0, 0).catch(() => null);
     // Re-checked HERE, not only at the flow's entry. This is the one wholesale plan
@@ -6884,7 +6906,7 @@ if (!DEMO) {
     // on a unit clocked the way the file says.
     if (live && clock.followUsb !== undefined) {
       try {
-        await setFollowUsb(clock.followUsb);
+        await setFollowUsb(modelId, clock.followUsb);
         setFollowUsbBadge(clock.followUsb);
       } catch (err) {
         // A lock that arrived as the write went out ends the import, not the session.
@@ -6934,7 +6956,11 @@ if (!DEMO) {
           ? t().status.settingsPartial(result.applied, result.errors.length, unread)
           : t().status.settingsImported(name, result.applied),
       ) +
-        (rateKept ? t().status.settingsRateKept(formatRate(plan.sampleRate)) : "") +
+        (rateKept
+          ? clock.underFollowUsb
+            ? t().status.settingsRateFollowUsb
+            : t().status.settingsRateKept(formatRate(plan.sampleRate))
+          : "") +
         // During a session the import is written to the unit, less what the link refuses.
         (edit ? hpfFreqNotSentNote(beforeImport) : ""),
     );

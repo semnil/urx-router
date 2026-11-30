@@ -1,9 +1,13 @@
 // SETUP > Software Integration: whether a compatible DAW holds the unit (param 816), and the MIX
 // bus each FX bus is fed from post-fader while one does (879 / 880). State of the unit outside the
 // plan, read and written by the live session and shown on the SIM view's glass, which names the
-// buses as urx-lcd-sim does — MIX 1, MIX 2.
+// buses as urx-lcd-sim does — MIX 1, MIX 2. Read and written through the control package
+// (`integration.active`, `integration.post-fader-source`): a send that names neither MIX bus fails
+// the read, and one the unit announces stops the session (`refusedAnnouncement`).
 
-import { vdGet, vdSet } from "../platform";
+import { deviceRead, deviceReadRaw } from "./device-read";
+import { deviceSetting, postFaderSetting } from "./device-settings";
+import { deviceWrite } from "./device-write";
 import { PARAMS } from "./params";
 import { addrKey } from "./translate";
 import { writeSettle } from "./settle";
@@ -29,6 +33,9 @@ const SLOT_PARAM: Record<IntegrationSlot, number> = {
   fx1Send: PARAMS.POST_FADER_SEND_FX1.id,
   fx2Send: PARAMS.POST_FADER_SEND_FX2.id,
 };
+
+/** The FX bus each slot is, as the control package names it. */
+const SLOT_BUS: Record<IntegrationSlot, "fx-1" | "fx-2"> = { fx1Send: "fx-1", fx2Send: "fx-2" };
 export const INTEGRATION_SLOTS = Object.keys(SLOT_PARAM) as IntegrationSlot[];
 
 /** The glass's path for one slot, as urx-lcd-sim names it. */
@@ -86,21 +93,26 @@ export function withIntegrationNotify(state: DawIntegration, paramId: number, va
   return field === "active" ? { ...state, active: value !== 0 } : { ...state, [field]: decodeIntegrationSend(value) };
 }
 
-/** Read 816, 879 and 880. The caller must have connected first. */
-export async function readDawIntegration(): Promise<DawIntegration> {
-  const active = (await vdGet(PARAMS.DAW_INTEGRATION.id, 0, 0)) !== 0;
-  const fx1Send = decodeIntegrationSend(await vdGet(SLOT_PARAM.fx1Send, 0, 0));
-  const fx2Send = decodeIntegrationSend(await vdGet(SLOT_PARAM.fx2Send, 0, 0));
+/** Read 816, 879 and 880 through the control package: a send that names neither MIX bus rejects.
+ *  The caller must have connected first. */
+export async function readDawIntegration(model: string): Promise<DawIntegration> {
+  const active =
+    (await deviceRead(deviceSetting(model, "integration.active"), PARAMS.DAW_INTEGRATION.id, 0, 0)) === true;
+  const send = async (slot: IntegrationSlot): Promise<IntegrationSend | null> =>
+    decodeIntegrationSend((await deviceReadRaw(postFaderSetting(model, SLOT_BUS[slot]), SLOT_PARAM[slot], 0, 0)).raw);
+  const fx1Send = await send("fx1Send");
+  const fx2Send = await send("fx2Send");
   return { active, fx1Send, fx2Send };
 }
 
-/** Write one slot, resolving once the unit has announced it — or once the settle window has
- *  passed, for a write that changed nothing and so is announced by nothing. The caller must have
- *  connected first. */
-export async function writeIntegrationSend(slot: IntegrationSlot, raw: number): Promise<void> {
+/** Write one slot through the control package, resolving once the unit has announced it — or once
+ *  the settle window has passed, for a write that changed nothing and so is announced by nothing. The
+ *  caller writes it only while a DAW holds the unit, where the package would write it at any time. The
+ *  caller must have connected first. */
+export async function writeIntegrationSend(model: string, slot: IntegrationSlot, raw: number): Promise<void> {
   const id = SLOT_PARAM[slot];
   const mark = writeSettle.mark();
-  await vdSet(id, 0, 0, raw);
+  await deviceWrite({ paramId: id, x: 0, y: 0, setting: postFaderSetting(model, SLOT_BUS[slot]) }, raw);
   await writeSettle.settle(new Map([[addrKey(id, 0, 0), mark]]));
 }
 

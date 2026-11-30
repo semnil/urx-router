@@ -906,7 +906,7 @@ export async function runSelfTest(
       return report;
     }
     // 0. A unit under Console Lock is not written to; one that goes into it stops the run.
-    run = await watchRun(outer);
+    run = await watchRun(model.id, outer);
     signal = run.signal;
     if (run.lockedAtStart) {
       report.errors.push("refusing to sweep: the unit is under Console Lock");
@@ -1378,7 +1378,7 @@ export async function restoreSelfTest(
       report.refusal = "modelMismatch";
       return report;
     }
-    run = await watchRun(outer);
+    run = await watchRun(model.id, outer);
     signal = run.signal;
     if (run.lockedAtStart) {
       report.errors.push("refusing to restore: the unit is under Console Lock");
