@@ -6875,7 +6875,7 @@ if (!DEMO) {
     // During a session the file can change how the unit is clocked, which is asked about
     // before anything is imported.
     const source = paramSourceOf(current);
-    const clock = live
+    let clock = live
       ? await confirmImportClock(source)
       : { followUsb: undefined, takeRate: true, underFollowUsb: false };
     if (!clock) return;
@@ -6902,6 +6902,11 @@ if (!DEMO) {
     }
     // …and the unit can have gone into Console Lock behind the confirms.
     if (refusedForLock()) return;
+    // …and Follow USB can have come on behind them. The rate they agreed to was asked with it off, and the control
+    // package refuses a rate written now, so the rate stays the unit's, as for a file imported under Follow USB on —
+    // unless the import turns Follow USB off itself.
+    if (live && clock.takeRate && clock.followUsb !== false && followUsbState === true)
+      clock = { ...clock, takeRate: false, underFollowUsb: true };
     // The file's Follow USB goes to the unit first, so the rate the session then writes lands
     // on a unit clocked the way the file says.
     if (live && clock.followUsb !== undefined) {

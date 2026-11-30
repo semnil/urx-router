@@ -546,6 +546,29 @@ describe("importing a settings file", () => {
       expect(live().getAttribute("aria-checked"), "the session goes on").toBe("true");
     });
 
+    // Follow USB turned on at the unit while the re-clock confirm is up: what the confirm agreed to was asked with it
+    // off, and a rate written now is one the control package refuses. The import keeps the unit's rate, as one made
+    // under Follow USB on does, says so, and the session goes on.
+    it("keeps the rate when Follow USB comes on behind the re-clock confirm", SLOW, async () => {
+      let shell: TauriShell | undefined;
+      shell = await liveImport(file(false, 96_000), unit(false), async (message) => {
+        if (shell && message.startsWith(reclock)) {
+          notifyChannel(shell).onmessage([{ param_id: FOLLOW, x: 0, y: 0, value: 1 }]);
+          await shell.delivered();
+        }
+        return "Ok";
+      });
+      const from = await importNow(shell);
+      await vi.waitFor(() => expect(statusText()).toContain(t().status.settingsRateFollowUsb), { timeout: 15_000 });
+      expect(
+        confirms(shell).some((m) => m.startsWith(reclock)),
+        "the premise: the re-clock was asked",
+      ).toBe(true);
+      expect(written(shell, RATE, from)).toEqual([]);
+      expect($<HTMLSelectElement>("rate-picker").value).toBe("48000");
+      expect(live().getAttribute("aria-checked"), "the session goes on").toBe("true");
+    });
+
     // A rate the unit does not run at is not the file's rate: nothing asks about re-clocking to
     // it and nothing writes it.
     it("neither asks about nor writes a rate the unit does not run at", SLOW, async () => {
