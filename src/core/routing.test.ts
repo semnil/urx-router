@@ -122,7 +122,10 @@ describe("canConnect on URX44", () => {
 
   it("enforces single-input on an output patch", () => {
     plan.connections.push({ from: ref("bus.stereo", "out"), to: ref("out.main", "in"), kind: "patch" });
-    expect(canConnect(u44, plan, ref("bus.mix1", "out"), ref("out.main", "in")).reason).toBe("singleInput");
+    // MAIN OUT takes a MONO IN pair as its one two-wire form, so its refusal names that form.
+    expect(canConnect(u44, plan, ref("bus.mix1", "out"), ref("out.main", "in")).reason).toBe("monoPairOnly");
+    plan.connections.push({ from: ref("bus.stereo", "out"), to: ref("bus.mon1", "in"), kind: "source" });
+    expect(canConnect(u44, plan, ref("bus.mix1", "out"), ref("bus.mon1", "in")).reason).toBe("singleInput");
   });
 });
 
@@ -798,6 +801,47 @@ describe("isStereoLinkedPair / mirrorLinkedInsertFx", () => {
   });
 });
 
+// The routes the unit takes and holds when written over the link, beyond its own screen's
+// lists: a channel at MAIN / LINE OUT and at a MONITOR, STREAMING and the other MONITOR at a
+// MONITOR, a MONITOR at a USB output, STREAMING and a MONITOR at a record track pair.
+describe("routes the unit holds over the link", () => {
+  it("draws each as a rule, on every model that has the receiver", () => {
+    for (const model of Object.values(MODELS)) {
+      const has = (id: string) => model.nodes.some((n) => n.id === id);
+      const kind = (from: string, to: string) => ruleKind(model, ref(from, "out"), ref(to, "in"));
+      const channels = model.nodes.filter((n) => n.kind === "channel").map((n) => n.id);
+      const analog = ["out.main", ...(has("out.line") ? ["out.line"] : [])];
+      for (const c of channels) {
+        for (const o of analog) expect(kind(c, o), `${model.id} ${c} -> ${o}`).toBe("patch");
+        for (const mon of ["bus.mon1", "bus.mon2"]) expect(kind(c, mon), `${model.id} ${c} -> ${mon}`).toBe("source");
+      }
+      expect(kind("bus.stream", "bus.mon1"), model.id).toBe("source");
+      expect(kind("bus.mon2", "bus.mon1"), model.id).toBe("source");
+      expect(kind("bus.mon1", "bus.mon2"), model.id).toBe("source");
+      // A MONITOR's own output never routes back into itself.
+      expect(kind("bus.mon1", "bus.mon1"), model.id).toBeUndefined();
+      expect(kind("bus.mon2", "bus.mon2"), model.id).toBeUndefined();
+      for (const o of ["out.usbmain_a", "out.usbmain_b", "out.usbmain_c", "out.usbsub"])
+        for (const mon of ["bus.mon1", "bus.mon2"]) expect(kind(mon, o), `${model.id} ${mon} -> ${o}`).toBe("patch");
+      if (has("out.sdrec.t1"))
+        for (const t of [1, 8])
+          for (const b of ["bus.stream", "bus.mon1", "bus.mon2"])
+            expect(kind(b, `out.sdrec.t${t}`), `${model.id} ${b} -> t${t}`).toBe("record");
+    }
+  });
+
+  it("walks a MONITOR fed from the other MONITOR, both ways round, to an end", () => {
+    const plan = emptyPlan("URX44V");
+    plan.connections.push(
+      { from: ref("bus.mon2", "out"), to: ref("bus.mon1", "in"), kind: "source" },
+      { from: ref("bus.mon1", "out"), to: ref("bus.mon2", "in"), kind: "source" },
+      { from: ref("bus.mon1", "out"), to: ref("out.main", "in"), kind: "patch" },
+    );
+    expect([...upstreamNodes(plan, "out.main", () => true)].sort()).toEqual(["bus.mon1", "bus.mon2", "out.main"]);
+    expect(validatePlan(MODELS.URX44V, plan)).toEqual([]);
+  });
+});
+
 describe("upstreamNodes", () => {
   // A small explicit chain: two inputs feed a channel each, both channels feed a
   // bus, the bus feeds an output. Ids are arbitrary — the walk only reads
@@ -957,13 +1001,14 @@ describe("USB output mono pair", () => {
     for (const f of froms) plan.connections.push({ from: ref(f, "out"), to: ref(to, "in"), kind: "patch" });
   };
 
-  it("takes exactly the model's channel pairs, on the USB outputs and nowhere else", () => {
+  it("takes exactly the model's channel pairs, on the USB and analog outputs and nowhere else", () => {
     for (const model of Object.values(MODELS)) {
-      for (const out of USB_OUTS)
+      const outs = [...USB_OUTS, "out.main", ...(model.nodes.some((n) => n.id === "out.line") ? ["out.line"] : [])];
+      for (const out of outs)
         expect(monoPairsInto(model, ref(out, "in")), `${model.id} ${out}`).toEqual(model.channelPairs);
-      // The receivers the same channels reach under another kind take no pair: an analog
-      // output (buses only), a channel's own input, a ducker's key, an SD Rec track.
-      const others = model.rules.map((r) => r.to).filter((to) => !USB_OUTS.some((o) => to === ref(o, "in")));
+      // The receivers the same channels reach under another kind take no pair: a MONITOR's
+      // source, a channel's own input, a ducker's key, an SD Rec track.
+      const others = model.rules.map((r) => r.to).filter((to) => !outs.some((o) => to === ref(o, "in")));
       for (const to of new Set(others)) expect(monoPairsInto(model, to), `${model.id} ${to}`).toEqual([]);
     }
     expect(MODELS.URX22.channelPairs).toEqual([["ch1", "ch2"]]);
@@ -976,7 +1021,8 @@ describe("USB output mono pair", () => {
     expect(monoPairOf(u44, to, [ref("ch2", "out"), ref("ch3", "out")])).toBeNull();
     expect(monoPairOf(u44, to, [ref("ch3", "out")])).toBeNull();
     expect(monoPairOf(u44, to, [ref("ch3", "out"), ref("ch4", "out"), ref("ch1", "out")])).toBeNull();
-    expect(monoPairOf(u44, ref("out.main", "in"), [ref("ch3", "out"), ref("ch4", "out")])).toBeNull();
+    expect(monoPairOf(u44, ref("out.main", "in"), [ref("ch4", "out"), ref("ch3", "out")])).toEqual(["ch3", "ch4"]);
+    expect(monoPairOf(u44, ref("bus.mon1", "in"), [ref("ch3", "out"), ref("ch4", "out")])).toBeNull();
   });
 
   it("takes the partner as a second wire, and refuses every other second wire", () => {
@@ -1040,10 +1086,14 @@ describe("USB output mono pair", () => {
     ]);
     expect(check(u44, ["bus.stereo", "ch3"])).toEqual(["monoPairOnly bus.stereo:out", "monoPairOnly ch3:out"]);
     expect(check(u22, ["ch_3_4", "ch1"])).toEqual(["monoPairOnly ch_3_4:out", "monoPairOnly ch1:out"]);
-    // A receiver that takes no pair still says so in its own words.
+    // MAIN OUT takes a pair too; a receiver that takes no pair still says so in its own words.
     const main = emptyPlan("URX44");
-    into(main, "out.main", "bus.stereo", "bus.mix1");
-    expect(validatePlan(u44, main).map((p) => p.reason)).toEqual(["singleInput", "singleInput"]);
+    into(main, "out.main", "ch4", "ch3");
+    expect(validatePlan(u44, main)).toEqual([]);
+    const mon = emptyPlan("URX44");
+    for (const f of ["bus.stereo", "bus.mix1"])
+      mon.connections.push({ from: ref(f, "out"), to: ref("bus.mon1", "in"), kind: "source" });
+    expect(validatePlan(u44, mon).map((p) => p.reason)).toEqual(["singleInput", "singleInput"]);
   });
 
   // The unit leaves a USB output's source where it was when the pair is linked or
@@ -1120,12 +1170,13 @@ describe("an output's halves held apart (lanes)", () => {
       for (const [primary, partner] of model.channelPairs) {
         for (const r of model.rules.filter((x) => x.kind === "record" && x.from === ref(primary, "out")))
           expect(laneWireKind(model, ref(partner, "out"), r.to), `${model.id} ${partner} -> ${r.to}`).toBe("record");
-        expect(laneWireKind(model, ref(primary, "out"), "out.main:in"), model.id).toBeUndefined();
+        expect(laneWireKind(model, ref(primary, "out"), "bus.stream:in"), model.id).toBeUndefined();
       }
     }
     expect(laneWireKind(u44v, "ch2:out", "out.usbmain_a:in"), "its own rule there").toBe("patch");
-    expect(laneWireKind(u44v, "ch2:out", "out.main:in"), "no record pair, no route").toBeUndefined();
-    expect(laneWireKind(u44v, "ch_5_6:out", "out.main:in")).toBeUndefined();
+    expect(laneWireKind(u44v, "ch2:out", "out.main:in"), "its own rule there too").toBe("patch");
+    expect(laneWireKind(u44v, "ch2:out", "bus.stream:in"), "no record pair, no route").toBeUndefined();
+    expect(laneWireKind(u44v, "ch_5_6:out", "bus.stream:in")).toBeUndefined();
     expect(canConnect(u44v, emptyPlan("URX44V"), "ch2:out", t1).reason, "no drag draws it").toBe("noRule");
     const plain = withWires(t1, { from: "ch2:out", to: t1, kind: "record" });
     expect(reasons(plain)).toEqual([`noRule ch2:out -> ${t1}`]);
@@ -1268,7 +1319,7 @@ describe("an output's halves held apart (lanes)", () => {
         ).toEqual([{ from, to: "out.usbmain_a:in", kind: "patch" }]);
     }
     const swap = withWires("out.main:in", laned("bus.stereo:out", "out.main:in", { L: "R", R: "L" }));
-    expect(canConnect(u44v, swap, "bus.stereo:out", "out.main:in").reason).toBe("singleInput");
+    expect(canConnect(u44v, swap, "bus.stereo:out", "out.main:in").reason).toBe("monoPairOnly");
     // At a record pair the pair's primary replaces the lanes, its second channel among them, with
     // the pair's one wire.
     const t1 = "out.sdrec.t1:in";

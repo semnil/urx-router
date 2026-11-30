@@ -92,6 +92,19 @@ test("a USB direct out cannot be wired from the channel's mixer output", async (
   await expect(page.locator("#statusbar")).toContainText("Rec Point tap");
 });
 
+// The unit takes a channel at MAIN OUT and at a MONITOR when it is written over the link, and a
+// MONITOR carries the channel's Rec Point (fader and ON ahead of it make no difference), so those
+// routes leave the tap as a USB output's does.
+test("a channel reaches MAIN OUT and a MONITOR from its Rec Point tap only", async ({ page }) => {
+  for (const to of ["out.main:in", "bus.mon1:in"]) {
+    await drag(page, port(page, CH), port(page, to));
+    await expect(wire(page, CH, to), to).toHaveCount(0);
+    await expect(page.locator("#statusbar")).toContainText("Rec Point tap");
+    await drag(page, tapJack(page, CH), port(page, to));
+    await expect(wire(page, CH, to), to).toHaveCount(1);
+  }
+});
+
 test("the Rec Point tap cannot be wired to a ducker key", async ({ page }) => {
   // A ducker key is not one of the tap's routes (it is a trigger, and it leaves
   // the mixer output), so dropping one on the tap is refused. The bus sends can't
@@ -99,7 +112,7 @@ test("the Rec Point tap cannot be wired to a ducker key", async ({ page }) => {
   await drag(page, tapJack(page, CH), port(page, DUCKER1_IN));
 
   await expect(wire(page, CH, DUCKER1_IN)).toHaveCount(0);
-  await expect(page.locator("#statusbar")).toContainText("USB outputs and microSD Rec");
+  await expect(page.locator("#statusbar")).toContainText("the outputs, the MONITORs and microSD Rec");
 });
 
 test("a target neither jack can reach reports no route, not the wrong jack", async ({ page }) => {

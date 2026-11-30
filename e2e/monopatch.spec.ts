@@ -107,9 +107,8 @@ test("the hover note on the patch wire matches the selected one", async ({ page 
 });
 
 test("a USB output gets no MONO row", async ({ page }) => {
-  // Scope: the row belongs where a routing change can remove the lock. USB outputs
-  // cannot take a MONITOR source at all, so a standing note there would be a lock
-  // nothing can unlock.
+  // Scope: the row belongs to the analog outputs, whose own source list offers a
+  // MONITOR. A USB output takes a MONITOR over the link too, and still carries no row.
   await faceplate(page, "out.usbmain_a").click();
   await expect(monoRow(page)).toHaveCount(0);
 });

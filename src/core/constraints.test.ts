@@ -524,14 +524,22 @@ describe("formatRate", () => {
 describe("directOutTarget", () => {
   const u44v = getModel("URX44V");
 
-  it("classifies a channel tap by destination — USB vs microSD Rec", () => {
-    expect(directOutTarget(u44v, ref("ch_5_6", "out"), ref("out.usbmain_b", "in"))).toBe("usb");
+  it("classifies a channel tap by destination — an output or a MONITOR vs microSD Rec", () => {
+    expect(directOutTarget(u44v, ref("ch_5_6", "out"), ref("out.usbmain_b", "in"))).toBe("out");
     expect(directOutTarget(u44v, ref("ch_5_6", "out"), ref("out.sdrec.t1", "in"))).toBe("sdRec");
+    // A channel at MAIN / LINE or a MONITOR leaves the same Rec Point.
+    for (const to of ["out.main", "out.line", "bus.mon1", "bus.mon2"])
+      expect(directOutTarget(u44v, ref("ch3", "out"), ref(to, "in")), to).toBe("out");
+  });
+
+  it("is null for a channel's input source (an input, not a channel, feeds it)", () => {
+    expect(directOutTarget(u44v, ref("in.aux", "out"), ref("ch_5_6", "in"))).toBeNull();
   });
 
   it("is null for a bus source into the same direct out (post-Ducker)", () => {
     expect(directOutTarget(u44v, ref("bus.stereo", "out"), ref("out.usbmain_b", "in"))).toBeNull();
     expect(directOutTarget(u44v, ref("bus.mix1", "out"), ref("out.usbmain_b", "in"))).toBeNull();
+    expect(directOutTarget(u44v, ref("bus.stream", "out"), ref("bus.mon1", "in"))).toBeNull();
   });
 
   it("is null for a bus send (not a patch/record)", () => {
@@ -560,6 +568,18 @@ describe("duckerBypassWarnings", () => {
     plan.nodeParams["out.ducker1"] = { duckerOn: true };
     plan.connections.push({ from: ref("ch_5_6", "out"), to: ref("out.usbmain_b", "in"), kind: "patch" });
     expect(duckerBypassWarnings(u44v, plan)).toEqual(["ch_5_6"]);
+  });
+
+  it("flags a channel whose ducker is on and is tapped to MAIN OUT or a MONITOR", () => {
+    for (const [to, kind] of [
+      ["out.main", "patch"],
+      ["bus.mon1", "source"],
+    ] as const) {
+      const plan = emptyPlan("URX44V");
+      plan.nodeParams["out.ducker1"] = { duckerOn: true };
+      plan.connections.push({ from: ref("ch_5_6", "out"), to: ref(to, "in"), kind });
+      expect(duckerBypassWarnings(u44v, plan), to).toEqual(["ch_5_6"]);
+    }
   });
 
   it("does not flag a microSD Rec tap (dry recording is intentional)", () => {
@@ -674,9 +694,9 @@ describe("outputMono", () => {
 });
 
 describe("canPatchFromMonitor / isMonitorBus", () => {
-  // The scope rule: the row exists where a routing change can remove the lock. A
-  // USB output cannot take a MONITOR source at all, so it is not an analog output
-  // here however much it is an output.
+  // The scope rule: the row exists on the analog outputs, whose own source list offers
+  // a MONITOR bus. A USB output and a record track take a MONITOR source over the link
+  // too, and still carry no row.
   it("covers MAIN / LINE and excludes the USB and microSD outputs", () => {
     const m = getModel("URX44V");
     expect(canPatchFromMonitor(m, "out.main")).toBe(true);
