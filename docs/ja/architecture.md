@@ -1748,7 +1748,7 @@ CONSOLE のフェーダーとインスペクタの Level スライダー (バス
   実機 URX44V で確認した値で、写像の無い機種は表示しない。CUE バスのメーターはサイドチェーンのタップと同じく
   ノードごとの表の外に置くので、メーター・ポイントの選択には出ない。CUE バスのメーターのアドレスが分かっている
   機種は、機種の登録の `cueMeter` が示す 3 機種すべて。アドレスを確かめたのは URX44V と URX22 で、URX44 は URX44V と
-  同じに動くとみなし、確かめていない (decisions/device-control.md の "The URX44 is assumed to behave as the URX44V")。
+  同じに動くとみなし、確かめていない。
 - **配信経路** — Rust 側 (`src-tauri/src/vd.rs`) はメーター購読 (`MetersSubscribe`/`MetersUnsubscribe`) を、
   `vendor/urx-device` サブモジュールの共通の transport (`urx-device-transport`) を通して扱う。購読はトークンで表し、
   transport がそのアドレスを 1 件ずつ登録し (次を送る前に応答を確かめる)、届いた通知を専用の配信スレッドで
@@ -4793,9 +4793,7 @@ NONE を見つけた follow の読み出しと `.urxf` 取り込みは、プラ�
 実機はそれを受け取り、プランは与えられた raw を持ち続ける。`comparePlan` は正規化した値どうしを比べて実機が
 一致していると見るので、この差を報告できない。読み込みは文書を直すので、こうした値が入る道はデバイスからの
 読み取りで、0.5 dB の刻みの外か、その側の Limit の外の Flex12GEQ のバンドのゲインがそれに当たる (control
-パッケージの読みは、本体が持つとおりに受け取る)。プランは書込が送った値へは移らず、どの行もそれを知らせない
-([decisions/device-control.md](decisions/device-control.md)「The plan does not take back a value the write
-normalised」)。
+パッケージの読みは、本体が持つとおりに受け取る)。プランは書込が送った値へは移らず、どの行もそれを知らせない。
 
 converge が自分の読み取りから残すものはもっと狭い: `ConvergeResult.held` (`control/client.ts`) で、プランの値が
 2 つの形を持つところで実機が保持している値である。ライブ同期は converge の後にこれを記録する (上の「本体がパッケージの

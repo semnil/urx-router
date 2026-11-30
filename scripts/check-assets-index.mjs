@@ -260,11 +260,6 @@ const DOC_MENTIONS = new Map([
     "architecture.md|latest.json",
     "the updater manifest tauri-action publishes to a GitHub Release, served from a URL and never a file in the tree",
   ],
-  [
-    "development-process.md|CLAUDE.md",
-    "the name the project instructions had before AGENTS.md; the decision that renamed them names the old file",
-  ],
-  ["midi-control.md|CLAUDE.md", "the name the project instructions had when the incident the record narrates happened"],
   // The asset index is a document as well as the table, so the docs half reads its rows too.
   // The table half pardons these three its own way (a placeholder is stripped, `.git` is a
   // PROSE_TOKENS entry); here they are the same three spans seen as file names.

@@ -360,8 +360,7 @@ Codecov が報告する必須のコンテキストには、すべてのプルリ
 遅くなるのではなく、赤になる。
 
 各ガードをどう走らせるか、なぜガードは単体のテストでなければならないか、下限とシャードの読みが何を足すかは、
-[reusable-assets.md](reusable-assets.md)「資産の索引」の `pnpm check:skips` の行にある。決定は
-[decisions/race-harness.md](decisions/race-harness.md)「The permanent-skip ledger」である。
+[reusable-assets.md](reusable-assets.md)「資産の索引」の `pnpm check:skips` の行にある。
 
 ## 編集のときのフック
 

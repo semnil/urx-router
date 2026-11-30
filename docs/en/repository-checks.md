@@ -355,8 +355,7 @@ so a corpus that changed size under a fixed split, or a Playwright that stopped 
 rather than slow.
 
 How it runs each guard, why a guard has to be a unit test, and what the floor and the shard reading
-add are in the `pnpm check:skips` row of [reusable-assets.md](reusable-assets.md) "The asset index";
-the decision is [decisions/race-harness.md](decisions/race-harness.md) "The permanent-skip ledger".
+add are in the `pnpm check:skips` row of [reusable-assets.md](reusable-assets.md) "The asset index".
 
 ## The edit-time hooks
 

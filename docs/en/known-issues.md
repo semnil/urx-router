@@ -99,8 +99,7 @@ CONSOLE strip meters the CUE bus.
 
 > Confirmed on a URX44V and a URX22 (System 1.5.0.1): the CUE bus meter, and each monitor's
 > output replaced by the CUE bus as its own Cue Interrupt says. Not confirmed on the URX44, which
-> is assumed to behave as the URX44V ([decisions/device-control.md](decisions/device-control.md),
-> "The URX44 is assumed to behave as the URX44V").
+> is assumed to behave as the URX44V.
 
 The unit's **CUE Mode** (System firmware V1.5: *Mix CUE* or *Last CUE*, on its MONITOR
 screen) is the session's in the same way. While Live sync is on, the status bar and each
@@ -428,9 +427,7 @@ connection reaches only part of it:
 > columns were not tried), the refused [Safe], and that none of the listed addresses of the control connection moves with
 > Incoming Sends or the Others tab, and that the numbers outside the list answer no value at their
 > first instance.
-> Not confirmed on the URX44, which is assumed to behave as the URX44V
-> ([decisions/device-control.md](decisions/device-control.md), "The URX44 is assumed to behave as
-> the URX44V").
+> Not confirmed on the URX44, which is assumed to behave as the URX44V.
 
 ## Linking a MONO IN pair copies part of CH1's Sweet Spot Data into CH2
 

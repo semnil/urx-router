@@ -1,6 +1,6 @@
 // The unit's [Console Lock] (System firmware V1.5): its panel locked until the password is
 // entered. The unit goes on taking writes over the link while it is locked, so it is the app that
-// holds its own writes back — the operator's decision — and the app reads the lock and never
+// holds its own writes back, and the app reads the lock and never
 // writes it (params.ts CONSOLE_LOCK).
 //
 // The app learns it two ways. A live session reads it with its starting read and follows its

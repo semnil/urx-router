@@ -2159,7 +2159,7 @@ drag lands on the nearest.
   mapping show no meter. The CUE bus's meter sits outside the per-node tables, as the side-chain tap does, so the
   meter-point selector never offers it, and the model registry's `cueMeter` names the models whose CUE bus meter
   the app reads: all three. The address was confirmed on the URX44V and the URX22; the URX44 is assumed to behave
-  as the URX44V and is not confirmed (decisions/device-control.md, "The URX44 is assumed to behave as the URX44V").
+  as the URX44V and is not confirmed.
 - **Streaming path** — the Rust side (`src-tauri/src/vd.rs`) handles a meter subscription
   (`MetersSubscribe`/`MetersUnsubscribe`) through the shared transport, `urx-device-transport` from the
   `vendor/urx-device` submodule. The subscription is a token whose addresses the transport registers one at a time,
@@ -5511,9 +5511,7 @@ the control admits, the unit takes it, and the plan still holds the raw it was g
 cannot report the difference, because it compares the normalised value too and finds the device agreeing.
 The load path repairs a document, so the way one arrives is a device read: a Flex12GEQ band gain off the
 0.5 dB steps, or outside its side's Limit, which the control package's read takes as the unit holds it. The
-plan is not brought onto the value the write sent, and no line reports it
-([decisions/device-control.md](decisions/device-control.md) "The plan does not take back a value the write
-normalised").
+plan is not brought onto the value the write sent, and no line reports it.
 
 What a converge does keep from its own reads is narrower: `ConvergeResult.held` (`control/client.ts`), the value
 the unit holds where the plan's value has two forms, which Live sync records after the converge ("A value the unit

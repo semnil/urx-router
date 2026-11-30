@@ -84,7 +84,7 @@ MONITOR のストリップは CUE バスのメーターを示します。
 
 > URX44V と URX22 (System 1.5.0.1) で確認しました: CUE バスのメーターと、各モニターの出力がそのモニター自身の
 > Cue Interrupt のとおりに CUE バスへ置き換わること。URX44 では確認しておらず、URX44V と同じに動くとみなして
-> います ([decisions/device-control.md](decisions/device-control.md) の "The URX44 is assumed to behave as the URX44V")。
+> います。
 
 本体の **CUE Mode** (System ファームウェア V1.5。MONITOR 画面の *Mix CUE* / *Last CUE*) も、同じく
 ライブ同期中の状態です。ライブ同期中は、ステータスバーと MONITOR の各ノードのインスペクタが本体の
@@ -371,8 +371,7 @@ System ファームウェア V1.5 で、本体の SCENE メニューに **[Recal
 > 行では、制御接続から書いた選択にシーンの呼び出しが従うこと (CH ON の列で確かめ、ほかの列は試していません)、
 > [Safe] の書き込みを断ること、Incoming Sends と Others のタブを操作しても制御接続の一覧のどの番号も動かず、一覧の外の
 > 番号は最初の番地で値を返さないこと。
-> URX44 では確かめておらず、URX44V と同じ動きとみなしています
-> ([decisions/device-control.md](decisions/device-control.md)「The URX44 is assumed to behave as the URX44V」)。
+> URX44 では確かめておらず、URX44V と同じ動きとみなしています。
 
 ## MONO IN のペアをリンクすると、CH1 の Sweet Spot Data の一部が CH2 へ写る
 
