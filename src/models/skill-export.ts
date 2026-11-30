@@ -83,7 +83,7 @@ export interface SkillModel {
    *  STEREO holds one insert effect between its two channels, so the validator has to
    *  collapse it to one slot holder the way `insertFxCensus` does — a rule it cannot
    *  reach from the routing data, and one it would otherwise have to spell out itself;
-   *  and because a USB output takes a pair's two channels as two wires, which the
+   *  and because an output patch takes a pair's two channels as two wires, which the
    *  validator derives from these pairs and the patch rules the way routing.ts
    *  `monoPairsInto` does. */
   channelPairs: [string, string][];
@@ -550,7 +550,7 @@ const ROUTE_KIND_ORDER: ConnectionKind[] = ["source", "patch", "key", "record", 
 
 const ROUTE_KIND_DESC: Record<ConnectionKind, string> = {
   source: "input source select (single-input: at most one wire into the destination)",
-  patch: "output patch select (single-input; a USB output also takes a MONO IN pair as two wires)",
+  patch: "output patch select (single-input; also takes a MONO IN pair as two wires)",
   key: "ducker side-chain key select (single-input)",
   record: "microSD record-track source select (single-input)",
   send: "summing send into a bus (many sources allowed; carries level/pan/tap)",

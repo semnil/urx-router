@@ -269,10 +269,10 @@ export function channelDuckerOn(model: DeviceModel, plan: Plan, channelId: strin
   );
 }
 
-// Channels whose Ducker is ON while the channel is also tapped straight to a USB
-// direct out (USB MAIN / SUB). That tap is the channel Rec Point, which the block
-// diagram places ahead of the fader and Ducker, so the ducked signal never reaches
-// the USB output — a silent surprise on a live output worth flagging (route via a
+// Channels whose Ducker is ON while the channel is also tapped straight to a direct
+// out (a USB output, MAIN / LINE or a MONITOR). That tap is the channel Rec Point, which
+// the block diagram places ahead of the fader and Ducker, so the ducked signal never
+// reaches the output — a silent surprise on a live output worth flagging (route via a
 // STEREO / MIX bus instead). microSD Rec is deliberately excluded: recording the
 // dry (pre-Ducker) signal is a standard workflow, so a standing warning there would
 // be noise. A ducked recording takes a STEREO / MIX bus as the track source.
@@ -296,7 +296,7 @@ export function duckerBypassCandidates(model: DeviceModel, plan: Plan): { ducker
     if (node.kind !== "ducker" || !node.attachTo) continue;
     const host = node.attachTo;
     const tapped = plan.connections.some(
-      (c) => parseRef(c.from).nodeId === host && directOutTarget(model, c.from, c.to) === "usb",
+      (c) => parseRef(c.from).nodeId === host && directOutTarget(model, c.from, c.to) === "out",
     );
     if (tapped) out.push({ ducker: node.id, host });
   }
@@ -306,9 +306,8 @@ export function duckerBypassCandidates(model: DeviceModel, plan: Plan): { ducker
 // The analog outputs speakers are patched to. They are the only destinations
 // where a missing MONO is a routing choice rather than a permanent fact: the
 // device carries [MONO] on the MONITOR buses alone (device-model.md §4), and a
-// MONITOR can be patched to MAIN / LINE — while a USB output cannot take a
-// MONITOR source at all (§6), so a standing "no MONO here" note there would be a
-// lock nothing can unlock. State the caveat only where acting on it is possible.
+// MONITOR is on MAIN / LINE's own source list. State the caveat only where
+// acting on it is possible.
 // The monitor buses — the only nodes carrying the device's [MONO] switch, and the
 // single home for these two ids: the console, the inspector and the MIDI catalog
 // each used to spell them out again. Private: `isMonitorBus` is the question every
@@ -323,13 +322,16 @@ export function isMonitorBus(nodeId: string): boolean {
   return MONITOR_BUSES.has(nodeId);
 }
 
-/** Whether this output's MONO lock is one a routing change can remove — which is
- *  the same question as "may a MONITOR bus be patched here", so it is read from
- *  the model's own rules rather than from a list of ids. MAIN / LINE OUT qualify;
- *  a USB output cannot take a MONITOR source at all, so a standing note there
- *  would be a lock nothing can unlock. A model that gains an output is covered by
- *  whatever rules gave it one, which a hardcoded list would not be. */
+/** The analog outputs: the outputs whose source list on the unit's own screen offers a
+ *  MONITOR bus. A USB output and a record track take a MONITOR source over the link too,
+ *  but the MONO row and note stay with these two. */
+const ANALOG_OUTPUTS = new Set(["out.main", "out.line"]);
+
+/** Whether this output's MONO lock is one a routing change can remove: an analog
+ *  output the model's own rules let a MONITOR bus be patched into. MAIN / LINE OUT
+ *  qualify; the URX22 has no LINE OUT, so its rules give none. */
 export function canPatchFromMonitor(model: DeviceModel, nodeId: string): boolean {
+  if (!ANALOG_OUTPUTS.has(nodeId)) return false;
   for (const from of possibleSources(model, ref(nodeId, "in"))) if (isMonitorBus(parseRef(from).nodeId)) return true;
   return false;
 }

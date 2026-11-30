@@ -82,9 +82,9 @@ Each wire is one object:
 - `kind` — must equal the kind the model declares for that route. The model
   reference groups every legal route by kind; copy it from there. Kinds:
   - `source` — input → channel select (single-input).
-  - `patch` — bus → physical/USB output select, and channel → USB output (a
-    direct out). Single-input, except that a USB output also takes a MONO IN pair
-    as two wires (below).
+  - `patch` — bus → physical/USB output select, and channel → output (a direct
+    out). Single-input, except that an output also takes a MONO IN pair as two
+    wires (below).
   - `record` — channel/bus → microSD record-track select (single-input).
   - `key` — channel/bus → ducker side-chain select (single-input).
   - `send` — channel/FX → bus summing send (many allowed; carries level/pan/tap).
@@ -99,12 +99,13 @@ Each wire is one object:
 
 **Single-input rule:** a `source`/`patch`/`record`/`key` destination accepts at
 most one incoming wire. Two wires into the same `:in` of that kind is the
-`singleInput` validation error — except a USB output (`out.usbmain_*:in` /
-`out.usbsub:in`), which takes one source OR the two channels of one MONO IN pair
-(`ch1:out` + `ch2:out`, and on URX44 / URX44V `ch3:out` + `ch4:out`), in either
-order. That pair is the unit's `CH 1/2` / `CH 3/4` selection and is written L = the
-first channel's slot, R = the second's. Any other set of wires into a USB output
-is the `monoPairOnly` validation error.
+`singleInput` validation error — except an output (`out.usbmain_*:in` /
+`out.usbsub:in`, `out.main:in` / `out.line:in`), which takes one source OR the two
+channels of one MONO IN pair (`ch1:out` + `ch2:out`, and on URX44 / URX44V `ch3:out`
++ `ch4:out`), in either order. At a USB output that pair is the unit's `CH 1/2` /
+`CH 3/4` selection; at every output it is written L = the first channel's slot, R =
+the second's. Any other set of wires into an output is the `monoPairOnly`
+validation error.
 
 **An output's halves held apart (`lanes`).** The unit stores the patch of
 `out.main` / `out.line`, the source of every USB output, of `bus.mon1` / `bus.mon2`
@@ -147,7 +148,7 @@ as `laneShape` on every wire into that receiver:
   stereo channel;
 - never the ordinary shapes spelled as lanes — one source's `L`→`L` and `R`→`R`, a
   mono channel's `M` on both halves of a USB or an analog output, or a MONO IN pair
-  primary on L and partner on R (at a USB output its two plain wires, at a record
+  primary on L and partner on R (at an output its two plain wires, at a record
   track pair the primary's one plain wire). Write those as ordinary wires.
 
 A `lanes` that is not an object naming `"L"` and / or `"R"`, each `"L"`, `"R"` or

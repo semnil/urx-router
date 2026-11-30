@@ -702,7 +702,7 @@ export const en = {
       sendSwitch: tr("Bus send (ON/OFF switch)"),
       record: tr("SD Rec source select (single)"),
     },
-    // A USB output's patch, which takes one source or the two channels of a MONO IN pair.
+    // An output's patch, which takes one source or the two channels of a MONO IN pair.
     connKindMonoPair: tr("Output patch (one source or a MONO IN pair)"),
     nodeKind: {
       input: tr("Input source"),
@@ -921,16 +921,18 @@ export const en = {
     addNote: tr("Add a note"),
     collapseNote: tr("Minimize note"),
     expandNote: tr("Expand note"),
-    recPointTap: tr("Rec Point tap — before the fader and Ducker. Drag from here to a USB output or microSD Rec."),
+    recPointTap: tr(
+      "Rec Point tap — before the fader and Ducker. Drag from here to an output, a MONITOR or microSD Rec.",
+    ),
   },
   warning: {
     title: tr("Sample-rate notes"),
     insFx: tr("Insert FX (MONO IN channels, MIX, STEREO) unavailable above 96 kHz."),
     stereoEq: tr("Stereo channel (CH 5/6–11/12) EQ unavailable at 176.4 / 192 kHz."),
     fx2: tr("FX2 bus unavailable above 96 kHz."),
-    duckerTitle: tr("Ducker not on USB direct out"),
+    duckerTitle: tr("Ducker not on a direct out"),
     duckerBypass: (label: string): string =>
-      `${label} — Ducker is on, but the USB direct out taps before it. Route via a STEREO or MIX bus to include it.`,
+      `${label} — Ducker is on, but its direct out taps before it. Route via a STEREO or MIX bus to include it.`,
   },
   status: {
     loaded: (model: string): string => `Loaded ${model} — drag to place and connect`,
@@ -1500,16 +1502,18 @@ export const en = {
     noRule: tr("This route cannot be connected"),
     duplicate: tr("Already connected"),
     singleInput: tr("This input accepts only one source (remove the existing connection first)"),
-    monoPairOnly: tr("A USB output takes one source, or both channels of a MONO IN pair (remove a connection first)"),
+    monoPairOnly: tr("An output takes one source, or both channels of a MONO IN pair (remove a connection first)"),
     cannotConnect: tr("Cannot connect"),
     // What a failure that described itself as nothing is reported as. `errorText`
     // substitutes it so an empty description cannot reach the operator as an empty
     // dialog, or as a frame with nothing after its colon. A lower-case fragment
     // like the shell codes below, since most of its uses are framed.
     noReason: tr("the failure reported no reason"),
-    recPointRequired: tr("Connect USB outputs and microSD Rec from the Rec Point tap — the jack on top of the channel"),
+    recPointRequired: tr(
+      "Connect the outputs, the MONITORs and microSD Rec from the Rec Point tap — the jack on top of the channel",
+    ),
     recPointTargets: tr(
-      "The Rec Point tap reaches only USB outputs and microSD Rec — use the channel's output for the rest",
+      "The Rec Point tap reaches only the outputs, the MONITORs and microSD Rec — use the channel's output for the rest",
     ),
     /**
      * Stable error codes raised outside the UI layer — the Rust shell (lib.rs file

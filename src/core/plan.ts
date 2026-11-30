@@ -460,7 +460,7 @@ export interface PlanConnection {
   params?: ConnParams;
   /**
    * Present only where the receiver holds something other than one source's L and R in order
-   * (or, at a USB output, a MONO IN pair primary first): the receiver's sides this wire feeds,
+   * (or, at an output patch, a MONO IN pair primary first): the receiver's sides this wire feeds,
    * each with the part of the source it takes. A receiver whose wires carry lanes is the
    * receivers `takesLanes` names — an analog output, a USB output, a microSD Rec track pair,
    * MONITOR and STREAMING — and every wire into it then carries them, no side twice
@@ -1253,7 +1253,7 @@ export function removeConnection(plan: Plan, from: string, to: string): void {
 }
 
 // Exclusive routing selectors (source / patch / key / record) accept one incoming wire
-// into a destination — a USB output also the two wires of a MONO IN pair; these read
+// into a destination — an output patch also the two wires of a MONO IN pair; these read
 // and replace what a selector holds.
 export function incomingConnection(plan: Plan, to: string, kind: ConnectionKind): PlanConnection | undefined {
   return plan.connections.find((c) => c.to === to && c.kind === kind);

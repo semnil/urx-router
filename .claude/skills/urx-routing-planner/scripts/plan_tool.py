@@ -141,7 +141,8 @@ def node_of(ref):
 def mono_pairs_into(model, by_pair, to):
     """The mono pairs `to` takes as two wires, primary first: every channelPairs entry
     both of whose channels have a `patch` rule into it (core/routing.ts `monoPairsInto`).
-    Only a USB output has channel patch rules, so every other receiver takes none."""
+    Only an output patch (USB, MAIN or LINE OUT) has channel patch rules, so every other
+    receiver takes none."""
     return [
         (a, b)
         for a, b in model.get("channelPairs", [])

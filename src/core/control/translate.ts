@@ -2612,7 +2612,7 @@ export function inputNodeForPort(port: number): string | null {
 // to a bus/channel port: [destNode, kind, paramL, paramR, yL, yR]. Every selector
 // has both an L and an R slot (some reuse one param id at two y instances).
 // `sourcePorts` maps the wire's source to its L/R port; the param's own encoding
-// applies the tag (streaming) or not. A USB output also takes the two wires of a
+// applies the tag (streaming) or not. An output patch also takes the two wires of a
 // mono pair (monoPairOf), written L = the primary's slot, R = the partner's. Wires that
 // carry `lanes` write each half from its lane (`lanedHalves`, `laneAtPort` the read's
 // inverse). Drives both emit and readback so the two directions cannot drift. (Input source and

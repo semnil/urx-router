@@ -45,10 +45,15 @@ nearest legal alternative. A grounded yes/no with the concrete route (or the
 reason there isn't one) is the deliverable. Because the signal flow is
 one-directional (input → channel → bus → output), the common "not possible" cases
 are requests that fight it — channel → channel, output → channel, or two sources
-into one single-input selector. The one two-wire exception is a USB output fed a
-MONO IN pair (`ch1` + `ch2`, and on URX44 / URX44V `ch3` + `ch4`): that is the
-unit's own `CH 1/2` / `CH 3/4` selection, so sending a mono pair to a USB output as
-a stereo pair IS possible. The unit also stores each output's L and R halves apart
+into one single-input selector. The one two-wire exception is an output (a USB
+output, MAIN or LINE OUT) fed a MONO IN pair (`ch1` + `ch2`, and on URX44 / URX44V
+`ch3` + `ch4`): at a USB output that is the unit's own `CH 1/2` / `CH 3/4`
+selection, so sending a mono pair to an output as a stereo pair IS possible.
+Beyond what each of the unit's own lists offers, the route table also lists the
+routes the unit takes and holds when the app writes them: a channel at MAIN / LINE
+OUT and at a MONITOR, STREAMING and the other MONITOR at a MONITOR, a MONITOR at a
+USB output, STREAMING and a MONITOR at a microSD Rec track pair. The unit's own
+screen has no way to pick these, so they are set from the app. The unit also stores each output's L and R halves apart
 (MAIN / LINE, the USB outputs, MONITOR, STREAMING, each microSD Rec track), and a
 plan fetched from a unit holding a swap or two sources there carries `lanes` on
 those wires (`references/plan-schema.md`, "An output's halves held apart"). That is
@@ -56,8 +61,9 @@ not a route the unit's own lists offer: do not author it to answer a request, an
 keep any `lanes` a plan the user hands you already carries.
 
 **A caveat the route table can't show — direct outs are pre-fader/pre-Ducker.**
-A channel wired straight to a USB output (`out.usbmain_*` / `out.usbsub`) or a
-microSD Rec track is tapped at the channel's **Rec Point**, which sits before the
+A channel wired straight to an output (`out.usbmain_*` / `out.usbsub`, `out.main` /
+`out.line`), a MONITOR (`bus.mon1` / `bus.mon2`) or a microSD Rec track is tapped at
+the channel's **Rec Point**, which sits before the
 fader and the Ducker. So a legal channel → USB/SD route carries the *dry* channel:
 the fader, pan, and Ducker are **not** included. When the user wants a ducked or
 faded signal on a USB output (a common streaming ask — "why isn't my ducking on the
@@ -181,8 +187,9 @@ read, and what it costs is the unit's own setting for that key. Where the user
 wants the unit's current values kept, they have to be IN the document — fetch the
 plan from the unit and edit that. Remember:
    - **Single-input** destinations (`source`/`patch`/`record`/`key`) take one
-     wire only — except a USB output (`out.usbmain_*` / `out.usbsub`), which also
-     takes the two channels of a MONO IN pair as two `patch` wires, one from each
+     wire only — except an output (`out.usbmain_*` / `out.usbsub`, `out.main` /
+     `out.line`), which also takes the two channels of a MONO IN pair as two `patch`
+     wires, one from each
      channel. The app writes that L = the pair's first (odd) channel, R = its
      second, whatever order the wires are listed in; no other pair of plain wires
      is legal there (not two channels of different pairs, not a channel beside a
@@ -240,7 +247,7 @@ Reason codes:
      reference; you likely used a wrong node id or an unsupported path.
    - `singleInput` — more than one wire into a single-input destination. Remove
      the extra(s); a channel/output/ducker/record slot takes one source.
-   - `monoPairOnly` — a USB output holds a set of wires that is neither one
+   - `monoPairOnly` — an output holds a set of wires that is neither one
      source nor the two channels of one MONO IN pair. Keep one source, or exactly
      the pair's two channels.
    - `duplicate` — the same `from -> to` is listed twice. Drop the repeat.

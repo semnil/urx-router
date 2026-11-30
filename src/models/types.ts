@@ -53,7 +53,7 @@ export function fullLabel(node: DeviceNode): string {
   return node.sublabel ? `${node.label} ${node.sublabel}` : node.label;
 }
 
-// source / patch / key / record: single-input receiver (a selector) — a USB output's
+// source / patch / key / record: single-input receiver (a selector) — an output's
 // patch also takes the two channels of a MONO IN pair (routing.ts monoPairOf). send: summing
 // receiver (a bus) that accepts many incoming wires, each with LEVEL / PAN /
 // PRE-POST. sendSwitch: an ON/OFF assign into a summing bus, with no LEVEL / PAN
@@ -127,7 +127,7 @@ export function laneOnlyKind(model: DeviceModel, from: string, to: string): Conn
   return model.rules.some((r) => r.from === primary && r.to === to && r.kind === "record") ? "record" : undefined;
 }
 
-/** Receivers of these kinds accept at most one incoming wire, except a USB output, which
+/** Receivers of these kinds accept at most one incoming wire, except an output patch, which
  *  also takes the two channels of a MONO IN pair (routing.ts monoPairOf). */
 export function isSingleInput(kind: ConnectionKind): boolean {
   return kind === "source" || kind === "patch" || kind === "key" || kind === "record";

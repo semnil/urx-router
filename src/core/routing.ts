@@ -1,6 +1,6 @@
 // Connection constraint engine. A wire is legal only when the DeviceModel
 // declares a matching rule, and single-input receivers (selectors / patches)
-// reject a second wire — except a USB output, which takes the two channels of a
+// reject a second wire — except an output patch (USB, MAIN or LINE OUT), which takes the two channels of a
 // mono pair as two wires, and a receiver holding its L and R halves apart, whose
 // wires carry `lanes` (takesLanes).
 
@@ -57,7 +57,7 @@ export function isLastRequiredSource(model: DeviceModel, plan: Plan, from: strin
 /**
  * The receivers a change leaves in a shape the unit cannot hold that `before` did not
  * already have: a single-input receiver carrying more wires than it takes (two sources, or
- * on a USB output anything but one source or the two channels of a mono pair), or a
+ * on an output patch anything but one source or the two channels of a mono pair), or a
  * receiver the unit never leaves without a source left with none. A plan that arrived with
  * such a receiver is not blamed on the change.
  */
@@ -222,17 +222,19 @@ export function sendTapWritable(model: DeviceModel, from: string, to: string): b
 // which the block diagram places BEFORE the fader and the Ducker. So the fader, pan
 // and Ducker never reach this route; only a bus source (STEREO / MIX) carries the
 // post-Ducker signal to the same outputs. The routing kind already carries the
-// destination split — a channel → USB MAIN / SUB is `patch`, a channel → microSD
-// Rec is `record` — so callers read the concept here rather than re-deriving it
-// from node-id spelling. (A bus → USB is `patch` too, hence the source-kind test;
-// the DAW Rec 1:1 taps share this trait but are fixed, so they are not editable.)
+// destination split — a channel → USB MAIN / SUB or MAIN / LINE is `patch`, a channel →
+// MONITOR is `source`, a channel → microSD Rec is `record` — so callers read the concept
+// here rather than re-deriving it from node-id spelling. (A bus → an output is `patch` too,
+// hence the source-kind test; the DAW Rec 1:1 taps share this trait but are fixed, so they
+// are not editable.) A channel's lane at a MONITOR carries the same Rec Point, and follows
+// its choice of stage, as a USB output's does.
 // A MONO IN pair's second channel into a microSD Rec track pair, a route only a lane takes
 // (`laneOnlyKind`), is one too: it leaves that channel's own tap.
-export function directOutTarget(model: DeviceModel, from: string, to: string): "usb" | "sdRec" | null {
+export function directOutTarget(model: DeviceModel, from: string, to: string): "out" | "sdRec" | null {
   const kind = laneWireKind(model, from, to);
-  if (kind !== "patch" && kind !== "record") return null;
+  if (kind !== "patch" && kind !== "record" && kind !== "source") return null;
   if (model.nodes.find((n) => n.id === parseRef(from).nodeId)?.kind !== "channel") return null;
-  return kind === "patch" ? "usb" : "sdRec";
+  return kind === "record" ? "sdRec" : "out";
 }
 
 // A ducker's key (sidechain trigger) select, classified by source. A channel key is
@@ -270,7 +272,7 @@ export function canConnect(model: DeviceModel, plan: Plan, from: string, to: str
   // A single-input receiver rejects a second incoming wire, counting any existing
   // wire into the port regardless of its stored kind (a malformed/garbled plan
   // could carry a wrong-kind wire into the slot). Summing receivers have a
-  // non-single-input rule.kind, so their fan-in stays unrestricted. A USB output
+  // non-single-input rule.kind, so their fan-in stays unrestricted. An output patch
   // holding one channel of a mono pair takes the other channel's wire, and that
   // is the only second wire it takes.
   if (isSingleInput(rule.kind)) {
@@ -401,7 +403,7 @@ function laneProblems(model: DeviceModel, plan: Plan, laned: ReadonlySet<string>
 // against the live plan), this checks an already-built plan: a wire is a problem
 // when no rule matches (noRule), a single-input receiver carries more than one
 // incoming wire (singleInput — reported for each wire into that port so every
-// offender is listed; monoPairOnly for a USB output, whose two wires are legal
+// offender is listed; monoPairOnly for an output patch, whose two wires are legal
 // only as the two channels of one mono pair), or the same from->to pair appears
 // twice (duplicate). A receiver whose wires carry lanes is held to laneProblems
 // instead of the single-input count: two laned wires are two sources on two halves.
@@ -434,7 +436,7 @@ export function validatePlan(model: DeviceModel, plan: Plan): PlanProblem[] {
 }
 
 /** The other channel of the mono pair containing `nodeId`, if any: the channel that
- *  shares its input source, and the one that joins it on a USB output as a pair. */
+ *  shares its input source, and the one that joins it on an output patch as a pair. */
 export function partnerChannel(model: DeviceModel, nodeId: string): string | undefined {
   for (const [a, b] of model.channelPairs) {
     if (a === nodeId) return b;
@@ -452,8 +454,8 @@ export function pairPrimary(model: DeviceModel, nodeId: string): string | null {
 }
 
 /** The mono pairs `to` takes as two wires, primary first: every channelPairs entry both
- *  of whose channels have a `patch` rule into it. Only a USB output has channel patch
- *  rules, so every other receiver takes none. */
+ *  of whose channels have a `patch` rule into it. Only an output patch (USB, MAIN or LINE
+ *  OUT) has channel patch rules, so every other receiver takes none. */
 export function monoPairsInto(model: DeviceModel, to: string): Array<[string, string]> {
   return model.channelPairs.filter(
     ([a, b]) => ruleKind(model, ref(a, "out"), to) === "patch" && ruleKind(model, ref(b, "out"), to) === "patch",
@@ -462,7 +464,7 @@ export function monoPairsInto(model: DeviceModel, to: string): Array<[string, st
 
 /** The mono pair the wires from `froms` (out refs) make into `to`, primary first
  *  whichever order they are in — or null unless they are exactly the two channels of a
- *  pair `to` takes. Two wires into a USB output mean that pair and nothing else: the
+ *  pair `to` takes. Two wires into an output patch mean that pair and nothing else: the
  *  output is written L = the primary's slot, R = the partner's. */
 export function monoPairOf(model: DeviceModel, to: string, froms: readonly string[]): [string, string] | null {
   if (froms.length !== 2) return null;
@@ -470,7 +472,7 @@ export function monoPairOf(model: DeviceModel, to: string, froms: readonly strin
   return monoPairsInto(model, to).find(([a, b]) => (x === a && y === b) || (x === b && y === a)) ?? null;
 }
 
-/** The partner a patch of `out` onto the USB output `into` takes along: the other channel of
+/** The partner a patch of `out` onto the output `into` takes along: the other channel of
  *  a STEREO-linked mono pair, when that output accepts it and `shown` says it is on the board.
  *  Null for anything else. */
 export function linkedPatchPartner(
@@ -508,7 +510,7 @@ export function completesLinkedPatch(
 
 /** What a drop of `out` onto `into` leaves wired, as the board takes it: a wire into an input
  *  that takes one source replaces the one there (`replaces`), a channel's source is mirrored
- *  onto its pair partner, and a STEREO-linked pair goes onto a USB output together. A drop
+ *  onto its pair partner, and a STEREO-linked pair goes onto an output patch together. A drop
  *  the board refuses gives the reason, when the rules name one. */
 export function dropWire(
   model: DeviceModel,

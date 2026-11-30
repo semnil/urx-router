@@ -247,22 +247,37 @@ export function buildModel(p: ModelParams): DeviceModel {
   for (const s of ["bus.stereo", "bus.mix1", "bus.mix2"]) r(ref(s, "out"), ref("bus.stream", "in"), "source");
   const requiredSources = { [ref("bus.stream", "in")]: ref("bus.stereo", "out") };
 
-  // 6. Monitor source select.
-  for (const mon of ["bus.mon1", "bus.mon2"])
-    for (const s of ["bus.stereo", "bus.mix1", "bus.mix2"]) r(ref(s, "out"), ref(mon, "in"), "source");
+  // 6. Monitor source select: STEREO / MIX 1 / MIX 2 on the unit's own list, and STREAMING, the other MONITOR
+  //    and every channel, which the unit takes and holds when they are written over the link. A MONITOR's own
+  //    output never routes back into itself.
+  for (const [mon, other] of [
+    ["bus.mon1", "bus.mon2"],
+    ["bus.mon2", "bus.mon1"],
+  ]) {
+    for (const s of ["bus.stereo", "bus.mix1", "bus.mix2", "bus.stream", other])
+      r(ref(s, "out"), ref(mon, "in"), "source");
+    for (const c of channels) r(ref(c, "out"), ref(mon, "in"), "source");
+  }
 
   // 7. Output patch: analog outs (MAIN / LINE). PHONES 1/2/front are fixed to
   //    MONITOR 1 / MONITOR 2 / MONITOR 1 respectively (no source select), so
   //    they carry no rule.
   const patchSources = ["bus.stereo", "bus.mix1", "bus.mix2", "bus.stream", "bus.mon1", "bus.mon2"];
   const analogOuts = p.hasLineOut ? ["out.main", "out.line"] : ["out.main"];
-  for (const o of analogOuts) for (const s of patchSources) r(ref(s, "out"), ref(o, "in"), "patch");
+  for (const o of analogOuts) {
+    for (const s of patchSources) r(ref(s, "out"), ref(o, "in"), "patch");
+    // Every channel as well — one wire, or a MONO IN pair as two (routing.ts monoPairsInto) — which the
+    // unit takes and holds when it is written over the link.
+    for (const c of channels) r(ref(c, "out"), ref(o, "in"), "patch");
+  }
 
   // 8. USB OUT signal assign: one source each, or a MONO IN pair as two channel wires
   //    (routing.ts monoPairsInto reads these channel rules with channelPairs).
   const usbOuts = ["out.usbmain_a", "out.usbmain_b", "out.usbmain_c", "out.usbsub"];
   for (const o of usbOuts) {
-    for (const s of ["bus.stereo", "bus.stream", "bus.mix1", "bus.mix2"]) r(ref(s, "out"), ref(o, "in"), "patch");
+    // MONITOR 1 / 2 as well, which the unit takes and holds when written over the link.
+    for (const s of ["bus.stereo", "bus.stream", "bus.mix1", "bus.mix2", "bus.mon1", "bus.mon2"])
+      r(ref(s, "out"), ref(o, "in"), "patch");
     for (const c of channels) r(ref(c, "out"), ref(o, "in"), "patch");
   }
 
@@ -281,6 +296,10 @@ export function buildModel(p: ModelParams): DeviceModel {
       "bus.stereo",
       "bus.mix1",
       "bus.mix2",
+      // STREAMING and MONITOR 1 / 2, which the unit takes and holds at every track when written over the link.
+      "bus.stream",
+      "bus.mon1",
+      "bus.mon2",
     ];
     for (let t = 1; t <= SD_REC_PAIRS; t++)
       for (const s of recSources) r(ref(s, "out"), ref(`out.sdrec.t${t}`, "in"), "record");

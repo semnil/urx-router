@@ -3036,7 +3036,7 @@ export class Graph {
   }
 
   /** Select the wire feeding `inputRef` among those on the board: the only one, the
-   *  primary's when both wires of a mono pair on a USB output are shown, or the one feeding
+   *  primary's when both wires of a mono pair on an output patch are shown, or the one feeding
    *  the L half where the halves are held apart. */
   private selectInputWire(inputRef: string): void {
     const wires = this.plan.connections.filter((c) => c.to === inputRef && this.isWireShown(c));
