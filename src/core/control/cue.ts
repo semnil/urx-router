@@ -17,9 +17,11 @@
 // last input cue off. A switch of the mode turns every cue off.
 
 import type { DeviceModel } from "../../models/types";
-import { vdGet, vdSet } from "../platform";
+import { deviceWrite } from "./device-write";
+import { deviceRead, RefusedReadingError } from "./device-read";
+import { decodeSetting, type PackageSetting, type PackageValue } from "./package-setting";
 import { PARAMS } from "./params";
-import { addrKey, cueAddrOf, cueAddrs, type CueAddr, type CueGroup } from "./translate";
+import { addrKey, cueAddrOf, cueAddrs, cueModeSetting, cueSetting, type CueAddr, type CueGroup } from "./translate";
 import { writeSettle } from "./settle";
 import { LcdEchoes } from "./lcd-selection";
 
@@ -198,42 +200,70 @@ export class CueEchoes {
   }
 }
 
-/** Read the unit's [CUE Mode]. The caller must have connected first. */
-export async function readCueMode(
-  get: (paramId: number, x: number, y: number) => Promise<number> = vdGet,
-): Promise<CueMode> {
-  return cueModeOf(await get(...CUE_MODE_ADDR));
+/** A raw reader, standing in for the unit (a test's). */
+type RawGet = (paramId: number, x: number, y: number) => Promise<number>;
+
+/** `setting` at `paramId`/`x`/`y` read through the control package — from the unit, or decoded with the package's
+ *  codec from what `get` answers — strictly: a raw the package reads as an invalid response fails the read. */
+async function readStrictly(
+  setting: PackageSetting,
+  paramId: number,
+  x: number,
+  y: number,
+  get?: RawGet,
+): Promise<PackageValue> {
+  if (!get) return deviceRead(setting, paramId, x, y);
+  const raw = await get(paramId, x, y);
+  const value = decodeSetting(setting, raw);
+  if (value === undefined) throw new RefusedReadingError(raw, `broker-bad-response: ${paramId}:${x}:${y}`);
+  return value;
 }
 
-/** Write the unit's [CUE Mode], resolving once the unit has announced it — or once the settle
- *  window has passed, for a write of the mode it already holds. The unit turns every cue off with
- *  the switch and announces none of those flags, so the caller reads the flags back behind this.
- *  The caller must have connected first. */
-export async function writeCueMode(mode: CueMode): Promise<void> {
+/** The [CUE Mode] an announced raw value stands for by the control package's codec, or null for one it refuses. */
+export function cueModeOfNotify(model: Pick<DeviceModel, "id">, raw: number): CueMode | null {
+  const value = decodeSetting(cueModeSetting(model), raw);
+  return value === "last" ? "last" : value === "mix" ? "mix" : null;
+}
+
+/** Whether an announced raw value of a [CUE] flag is one the control package reads (a switch's 0 or 1). */
+export const cueFlagOfNotify = (model: Pick<DeviceModel, "id">, addr: CueAddr, raw: number): boolean | null => {
+  const value = decodeSetting(cueSetting(model, addr), raw);
+  return typeof value === "boolean" ? value : null;
+};
+
+/** Read the unit's [CUE Mode] through the control package, strictly. The caller must have connected first. */
+export async function readCueMode(model: Pick<DeviceModel, "id">, get?: RawGet): Promise<CueMode> {
+  return (await readStrictly(cueModeSetting(model), ...CUE_MODE_ADDR, get)) === "last" ? "last" : "mix";
+}
+
+/** Write the unit's [CUE Mode] through the control package, resolving once the unit has announced
+ *  it — or once the settle window has passed, for a write of the mode it already holds. The unit
+ *  turns every cue off with the switch and announces none of those flags, so the caller reads the
+ *  flags back behind this. The caller must have connected first. */
+export async function writeCueMode(model: Pick<DeviceModel, "id">, mode: CueMode): Promise<void> {
   const [param, x, y] = CUE_MODE_ADDR;
   const mark = writeSettle.mark();
-  await vdSet(param, x, y, cueModeRaw(mode));
+  await deviceWrite({ paramId: param, x, y, setting: cueModeSetting(model) }, cueModeRaw(mode));
   await writeSettle.settle(new Map([[addrKey(param, x, y), mark]]));
 }
 
-/** Read every cue flag of the model from the unit. The caller must have connected first.
- *  Rejects when a read fails, so a partial answer is never taken for the unit's state. */
-export async function readCues(
-  model: DeviceModel,
-  get: (paramId: number, x: number, y: number) => Promise<number> = vdGet,
-): Promise<string[]> {
+/** Read every cue flag of the model from the unit, through the control package, strictly. The caller must have
+ *  connected first. Rejects when a read fails or the package refuses a flag's value, so a partial answer is never
+ *  taken for the unit's state. */
+export async function readCues(model: DeviceModel, get?: RawGet): Promise<string[]> {
   const out: string[] = [];
-  for (const a of cueAddrs(model)) if ((await get(a.param, 0, a.y)) !== 0) out.push(a.node);
+  for (const a of cueAddrs(model))
+    if ((await readStrictly(cueSetting(model, a), a.param, 0, a.y, get)) === true) out.push(a.node);
   return out;
 }
 
-/** Write one strip's flag, resolving once the unit has announced it — or once the settle window
- *  has passed, for a write that changed nothing and so is announced by nothing. The unit acks a
- *  write before the flag is readable, and the flags it clears or puts back with it become readable
- *  with that announcement, so a read of the flags taken after this resolves answers what the write
- *  left. The caller must have connected first. */
-export async function writeCueFlag(addr: CueAddr, on: boolean): Promise<void> {
+/** Write one strip's flag through the control package, resolving once the unit has announced it — or
+ *  once the settle window has passed, for a write that changed nothing and so is announced by
+ *  nothing. The unit acks a write before the flag is readable, and the flags it clears or puts back
+ *  with it become readable with that announcement, so a read of the flags taken after this resolves
+ *  answers what the write left. The caller must have connected first. */
+export async function writeCueFlag(model: Pick<DeviceModel, "id">, addr: CueAddr, on: boolean): Promise<void> {
   const mark = writeSettle.mark();
-  await vdSet(addr.param, 0, addr.y, on ? 1 : 0);
+  await deviceWrite({ paramId: addr.param, x: 0, y: addr.y, setting: cueSetting(model, addr) }, on ? 1 : 0);
   await writeSettle.settle(new Map([[addrKey(addr.param, 0, addr.y), mark]]));
 }

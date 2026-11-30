@@ -6,7 +6,15 @@
 import { test, expect, type Locator, type Page } from "./fixtures";
 import { chooseOption } from "./choose-option";
 import { planParamZ } from "./plan-param";
-import { deviceValueOf, LIVE_COMMANDS, notifyParam, setDeviceValue, stubTauriDevice } from "./tauri-stub";
+import {
+  deviceValueOf,
+  dialogsOf,
+  LIVE_COMMANDS,
+  notifyParam,
+  setDeviceValue,
+  stubTauriDevice,
+  writesOf,
+} from "./tauri-stub";
 import { PARAMS } from "../src/core/control/params";
 import { en } from "../src/i18n/en";
 
@@ -176,4 +184,33 @@ test("live, STEREO's bands above 20 Hz show the unit's value, follow it, and are
   for (const y of [0, 1]) await setDeviceValue(page, STEREO_TYPE, y, 0);
   await notifyParam(page, STEREO_TYPE, 0, 0);
   await expect(box(page)).toContainText(en.dynTuning.geq.notSelected);
+});
+
+// The control package reads the unit's EQ Type before each GEQ write: a bus the unit has put back on 4band PEQ before
+// it announced so takes no band, and the session stops with what the unit holds, as on any write that fails.
+test("live, a GEQ band the unit's EQ Type refuses stops the session with the reason, and nothing is sent", async ({
+  page,
+}) => {
+  await stubTauriDevice(page, {
+    commands: LIVE_COMMANDS,
+    values: { 766: 48000, 848: 0, [STEREO_TYPE]: 2, [STEREO_EQ_ON]: 1 },
+  });
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  await page.click("#btn-device");
+  await page.click("#btn-live");
+  await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+  const sec = await eqSection(page, "bus.stereo");
+  await sec.locator("#btn-geq-screen").click();
+  await expect(box(page)).toBeVisible();
+
+  // The unit on 4band PEQ, not yet announced.
+  for (const y of [0, 1]) await setDeviceValue(page, STEREO_TYPE, y, 0);
+  const before = (await writesOf(page)).length;
+  await step(page, 0, 1);
+  await expect
+    .poll(async () => (await dialogsOf(page)).filter((d) => d.startsWith("Live sync stopped:")))
+    .toEqual([en.status.liveError(en.error.shell.geqTypeMismatch(`${STEREO_BAND}:0:0`))]);
+  await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "false");
+  expect((await writesOf(page)).slice(before), "no band was sent").toEqual([]);
 });

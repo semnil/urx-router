@@ -2778,6 +2778,10 @@ describe("applyDeviceState and the outputs", () => {
     ["a MONITOR's MONO at a value no switch holds", PARAMS.MONITOR_MONO.id, 0, 2, "bus.mon1"],
     ["a MONITOR's CUE interrupt at a value no switch holds", PARAMS.MONITOR_CUE_INTERRUPT.id, 1, 2, "bus.mon2"],
     ["a PHONES level above 10", PARAMS.PHONES_LEVEL.id, 1, 101, "bus.mon2"],
+    ["a MIX's GEQ Link off its menu", PARAMS.OUT_GEQ_LINK.id, 0, 3, "bus.mix1"],
+    ["STEREO's [GEQ] button at a value no switch holds", PARAMS.STEREO_GEQ_ON.id, 1, 2, "bus.stereo"],
+    ["a MIX's GEQ Limit off its menu", PARAMS.OUT_GEQ_LIMIT.id, 3, 4, "bus.mix2"],
+    ["a MIX's GEQ band gain above +15 dB", PARAMS.OUT_GEQ_BAND.id + 30, 1, 1501, "bus.mix1"],
   ] as const)("fails the read on %s", async (_, paramId, y, raw, node) => {
     const { result } = await read((t) => t.set(`${paramId}:0:${y}`, raw));
     expect(result.errors).toEqual([expect.stringContaining(`broker-bad-response: ${paramId}:0:${y}`)]);
@@ -2793,6 +2797,18 @@ describe("applyDeviceState and the outputs", () => {
     });
     expect(target.nodeParams["bus.mon1"]?.mono).not.toBe(true);
     expect(target.nodeParams["bus.mon1"]?.level).not.toBe(-6);
+  });
+
+  // STEREO's bands sit on x of one parameter; the read takes each as its band, the ones the write never sends included.
+  it("fails the read on a STEREO GEQ band below -24 dB, and takes one the unit holds off the 0.5 dB step", async () => {
+    const refused = await read((t) => t.set(`${PARAMS.STEREO_GEQ_BAND.id}:30:1`, -2401));
+    expect(refused.result.errors).toEqual([
+      expect.stringContaining(`broker-bad-response: ${PARAMS.STEREO_GEQ_BAND.id}:30:1`),
+    ]);
+    expect([...refused.result.unreadNodes]).toEqual(["bus.stereo"]);
+    const { result, target } = await read((t) => t.set(`${PARAMS.STEREO_GEQ_BAND.id}:30:1`, 25));
+    expect(result.errors).toEqual([]);
+    expect(target.nodeParams["bus.stereo"]?.geq?.sides?.[1]?.bands?.[30]?.gain).toBe(0.25);
   });
 
   // A MIX's second instance is the unit's own: a read takes the first alone, whatever the second holds.

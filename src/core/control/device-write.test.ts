@@ -221,6 +221,64 @@ describe("an effect parameter the package's check stops", () => {
   });
 });
 
+// A Flex12GEQ write through the package reads the unit's EQ Type first, and a band gain the side's Limit: a bus the
+// unit holds on 4band PEQ, or a gain outside the Limit the unit holds, is refused before anything is sent, and worded
+// as what the unit holds.
+describe("deviceWrite: the Flex12GEQ bank's refusals", () => {
+  const gain: PackageSetting = {
+    model: "URX44V",
+    id: "bus.geq.gain",
+    target: { bus: "mix-1", side: "left", band: "1000" },
+  };
+  const on: PackageSetting = { model: "URX44V", id: "bus.geq.on", target: { bus: "mix-1", side: "left" } };
+  // MIX 1 on `type` with the ±6 dB Limit at its left side.
+  const unit = (type: string) => (args: Args) =>
+    args.method === "getNumeric"
+      ? reading(args.paramId === 590 ? type : args.paramId === 894 ? "2" : "0")
+      : { record: accepted };
+  const setsOf = (shell: ReturnType<typeof installShell>) =>
+    shell.calls.filter(([cmd, a]) => cmd === "vd_package_request" && a.method === "setNumeric");
+
+  it("refuses a GEQ write to a bus the unit holds on 4band PEQ, worded as that", async () => {
+    const shell = installShell({ vd_package_request: unit("0"), ...quiet });
+    for (const [setting, paramId, raw] of [
+      [on, 636, 1],
+      [gain, 655, 300],
+    ] as const) {
+      const error = (await deviceWrite({ paramId, x: 0, y: 0, setting }, raw).catch((e: unknown) => e)) as Error;
+      expect(error.message).toBe(`geq-type-mismatch: ${paramId}:0:0`);
+      expect(platform.refusedBeforeSending(error)).toBe(true);
+      expect(errorText(error)).toBe(t().error.shell.geqTypeMismatch(`${paramId}:0:0`));
+    }
+    expect(setsOf(shell)).toEqual([]);
+  });
+
+  it("refuses a gain outside the Limit the unit holds on that side, worded as that, and sends one inside it", async () => {
+    const shell = installShell({ vd_package_request: unit("2"), ...quiet });
+    const error = (await deviceWrite({ paramId: 655, x: 0, y: 0, setting: gain }, 1000).catch(
+      (e: unknown) => e,
+    )) as Error;
+    expect(error.message).toBe("geq-limit-refused: 655:0:0");
+    expect(platform.refusedBeforeSending(error)).toBe(true);
+    expect(errorText(error)).toBe(t().error.shell.geqLimitRefused("655:0:0"));
+    expect(setsOf(shell)).toEqual([]);
+    await deviceWrite({ paramId: 655, x: 0, y: 0, setting: gain }, 550);
+    expect(setsOf(shell).map(([, a]) => a.value)).toEqual(["550"]);
+  });
+
+  it("keeps the effect wording for an effect parameter's refusal", () => {
+    const failure = new OperationFailureError({ code: "precondition_failed", phase: "preparation", progress: null });
+    expect(writeErrorOf(failure, "701:0:6", "channel.insert-fx.parameter").message).toBe("effect-mismatch: 701:0:6");
+    expect(
+      writeErrorOf(
+        new OperationFailureError({ code: "invalid_input", phase: "preparation", progress: null }),
+        "1:0:1",
+        "bus.geq.on",
+      ).message,
+    ).toBe("broker-bad-response: 1:0:1 could not be framed");
+  });
+});
+
 const reading = (value: string) => ({ record: { kind: "success", value, evidence: { state: "read" } } });
 
 describe("deviceRead", () => {

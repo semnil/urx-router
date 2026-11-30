@@ -233,6 +233,21 @@ test("a press on the unit's panel is followed, and the outputs it displaced come
   expect((await writesOf(page)).filter(([id]) => id === CUE_MONO || id === CUE_STEREO)).toEqual([]);
 });
 
+// The flags are read through the control package, strictly: a flag the unit holds at a value no switch has is taken
+// from nothing when announced, and the read behind it refuses it, which ends the session as any failed read does.
+test("a flag the unit holds at a value no switch has ends the session, and is not shown as cued", async ({ page }) => {
+  await goLive(page);
+  await page.click("#btn-view-console");
+  await expect(chip(page, "ch1")).toHaveAttribute("aria-pressed", "false");
+  await setDeviceValue(page, CUE_MONO, 0, 2);
+  await notifyParam(page, CUE_MONO, 0, 2);
+  await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "false", { timeout: 30_000 });
+  await expect
+    .poll(async () => (await dialogsOf(page)).filter((d) => d.startsWith("Live sync stopped:")))
+    .toEqual([`Live sync stopped: Device Center sent an unexpected response (${CUE_MONO}:0:0)`]);
+  await expect(chip(page, "ch1")).toHaveAttribute("aria-pressed", "false");
+});
+
 test("a pair linked on the unit takes its primary's cue, which clears a cue on the partner alone", async ({ page }) => {
   await setDeviceValue(page, CUE_MONO, 1, 1);
   await goLive(page);

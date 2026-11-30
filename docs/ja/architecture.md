@@ -1086,7 +1086,7 @@ Insert FX のセレクタとその ON (MONO IN のチャンネル、STEREO、MIX
   を本体から読んで確かめる。Insert FX では、エンジンの別の持ち主が違う形を持っていないことも確かめる。REV-X の
   Reverb Time は、そこで読んだ Room Size の刻みで書く。そのため、書き出しは、全ての持ち主のセレクタ、全てのエンジンの
   値、全ての ON の順に送り、FX リターンは種類、Room Size、配列の残りの順に送る (`translate.ts`)。送る側は、パラメータの
-  前に、それより先に送ったセレクタ・種類・Room Size を本体が知らせるのを待つ (`client.ts` の `EffectHold`。
+  前に、それより先に送ったセレクタ・種類・Room Size を本体が知らせるのを待つ (`client.ts` の `PrerequisiteHold`。
   `sendCommands` とライブ同期の flush)。書いた直後の読みは、その知らせが届くまで書く前の値を返すため。MIX の
   セレクタと ON は最初のインスタンスに 1 回、STEREO にリンクした MONO IN の組はプライマリに 1 回送る。もう片方は
   本体がどちら向きでも一緒に動かす。Pitch Fix の Coarse・Fine・Formant は自分のスロットにだけ送る。それぞれの 2 つ目の
@@ -1110,19 +1110,37 @@ Insert FX のセレクタとその ON (MONO IN のチャンネル、STEREO、MIX
 
 ### 出力とモニター: control パッケージを通す
 
-出力バス (STEREO と MIX) の EQ Type・EQ ON・4 バンドの PEQ・EQ の 1-knob、STREAMING のディレイ、MONITOR の
-MONO・CUE 割り込み・PHONES のレベルは、control パッケージを通して書き、読む (K35「Outputs and monitoring」)。
-MONITOR の ON とレベルは送りとバスの系統が扱う (「送りとバスの操作: control パッケージを通す」)。Flex12GEQ の
-まとまり — リンク、[GEQ] ボタン、リミット、各バンドのゲイン — と出力の割り当てと CUE は、これまでどおりルーター
-自身が書き、読む (`vdSet`・`vdGet`):
+出力バス (STEREO と MIX) の EQ Type・EQ ON・4 バンドの PEQ・EQ の 1-knob・Flex12GEQ のまとまり — Link、[GEQ]
+ボタン、Limit、各バンドのゲイン — 、STREAMING のディレイ、MONITOR の MONO・CUE 割り込み・PHONES のレベルは、
+control パッケージを通して書き、読む (K35「Outputs and monitoring」)。MONITOR の ON とレベルは送りとバスの系統が扱う
+(「送りとバスの操作: control パッケージを通す」)。[CUE] のフラグと [CUE Mode] も、それぞれの代表にパッケージを通して
+書き、読む (`translate.ts` の `cueSetting`、`cue.ts` の `writeCueFlag`・`writeCueMode`・`readCues`・`readCueMode`)。
+settle・こだまの抑え・書いた後の読み直しはこれまでどおり。パッケージが断るフラグやモードは読み取りの失敗になり、ほかの
+読み取りの失敗と同じくセッションを止める。パッケージが断る値の告知は何も取らず、代わりにフラグとモードを読み直す。
+出力の割り当ては、これまでどおりルーター自身が書き、読む (`vdSet`・`vdGet`):
 
 - **書き込み。** 代表に 1 回だけ書く: MIX の EQ Type・EQ ON・PEQ のバンド・1-knob は 1 つ目のインスタンスに
   1 回 — 2 つ目は本体が一緒に動かす — 、STEREO・STREAMING・MONITOR のものは、それぞれ 1 か所のアドレスに書く
   (`translate.ts` の `outputSettingAt`)。値はまずルーターがこれまでどおり範囲に収め、パッケージは本体が持つ刻みの
   まま書く。そのため、プランの値をパッケージが動かす設定はここには無い。
+- **Flex12GEQ のまとまり。** Link はバスの 1 つ目のインスタンスに 1 回、各側の [GEQ] ボタン・Limit・バンドはその側の
+  インスタンスに書く。STEREO の 20 Hz より上のバンドは、これまでどおり書かない。パッケージは、それぞれを書く前に本体を
+  読む: バスの EQ Type (Flex12GEQ でなければならない) と、バンドのゲインの前にはその側の Limit (その範囲がゲインを
+  縛る)。そのため送る側は、そうした書き込みの前に、それより先に送った EQ Type・Limit・バスの Link (Link は片側の
+  Limit をもう片側へ写す) を本体が知らせるのを、settle の上限まで待つ (`client.ts` の `PrerequisiteHold`)。書いた
+  直後の読みは、その知らせが届くまで書く前の値を返すため。ゲインは、ルーターがこれまでどおりプランの Limit の中の
+  本体の 0.5 dB の刻みに収め、本体なしで計画する。パッケージは、このまとまりを本体に対してしか計画しないため
+  (`package-setting.ts`)。パッケージの確かめが止めた書き込みは、何も送らずに断り、本体が持つものの名前で知らせる:
+  本体が 4band PEQ に置いているバス (`geq-type-mismatch`)、本体がその側に持つ Limit の外のゲイン
+  (`geq-limit-refused`)。ライブ同期の最中なら、ほかの書き込みの失敗と同じくセッションを止める (「失敗時の中断」)。本体が 0.5 dB の刻みから外れた
+  ゲインか、その側の Limit の外のゲインを持つときは、self-test は最初の書き込みの前に断る
+  (`refusal: "geqUnwritable"`)。復元がその値を戻せないため。最初に読んだ後、走る前の確かめまでの間に本体の Flex12GEQ の値が
+  動いたとき (走り始めにパネルが使われたとき) も断る (`refusal: "geqMoved"`)。本体の上ではまとまりの値どうしが動かし合う
+  (狭い Limit はその側のゲインを中へ寄せ、Link は片側を写す) ので、最初の読みも後の読みも、復元がまとめて戻せると言えない。
 - **読み取り。** どれもパッケージの `readSetting` で読み、その値についてパッケージが送る生の値として渡す
-  (`readback.ts` の `outputSource`)。EQ Type は、Flex12GEQ のまとまりを読む前にこの形で読む。パッケージが不正な
-  応答として読む生の値は読み取りの失敗になる: EQ の値のものはそのバスを、ディレイの値のものは STREAMING を、
+  (`readback.ts` の `outputSource`)。Flex12GEQ のまとまりもこの形で読み、STEREO の書き込みが送らないバンドも含む。
+  パッケージが不正な応答として読む生の値は読み取りの失敗になる: EQ・GEQ の値のものはそのバスを、ディレイの値のものは
+  STREAMING を、
   MONITOR の MONO・CUE 割り込み・PHONES のレベルのものは、ON とレベルも含めて MONITOR 全体を、読めなかったものに
   する。知らされた PHONES のレベルは、追従がパッケージのコーデックで復号し、復号できない値は MONITOR の読み取りに
   任せる (`applyDirect`)。

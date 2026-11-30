@@ -37,6 +37,7 @@ import {
   RETRY_ASK,
   SAVES,
   WRITE_ASK,
+  deviceReadAt,
   deviceWriteLog,
   deviceWrites,
   nameWriteLog,
@@ -413,8 +414,9 @@ describe("Console Lock during a live session", () => {
     await up();
     await quiet(shell);
     selectNode("ch1");
+    // Either way: the flags are read through the control package.
     const cueReads = (): number =>
-      shell.invokes.filter((cmd, i) => cmd === "vd_get" && shell.args[i]?.paramId === PARAMS.CUE_MONO.id).length;
+      shell.invokes.filter((_, i) => deviceReadAt(shell, i)?.paramId === PARAMS.CUE_MONO.id).length;
     const press = (label: string): void =>
       [...paramRow(t().inspector.cue).querySelectorAll<HTMLButtonElement>("button")]
         .find((b) => b.textContent === label)!

@@ -8,18 +8,22 @@ import {
   decodeCentiDb,
   decodeSwitch,
   INPUT_GAIN_DB,
+  planOnGrid,
   settingDefinitions,
   SOURCE_GAIN_DB,
 } from "@urx/device-control/catalog";
 import type {
   BusBandTarget,
   BusInsertParameterTarget,
+  BusSideBandTarget,
+  BusSideTarget,
   BusTarget,
   ChannelBandTarget,
   ChannelInsertParameterTarget,
   ChannelSideTarget,
   ChannelSsmcsBandTarget,
   ChannelTarget,
+  DeviceTarget,
   FxParameterTarget,
   InputTarget,
   Model,
@@ -149,6 +153,15 @@ export type BusBandSettingId =
 /** A PHONES output's level the package writes (K35 "Outputs and monitoring"). */
 export type OutputSettingId = "output.level";
 
+/** An output bus's Flex12GEQ bank the package writes (K35 "Outputs and monitoring"): the Link, at the
+ *  bus, and per side the [GEQ] button, the Limit and the band gains. Each write reads the unit first —
+ *  the bus's EQ Type, and for a gain the side's Limit — so the package plans none of them without it. */
+export type GeqSettingId = "bus.geq.link" | "bus.geq.on" | "bus.geq.limit" | "bus.geq.gain";
+
+/** The [CUE] flags and the device-wide [CUE Mode] the package writes (K35 "Outputs and monitoring"): a mixer
+ *  channel's flag, an FX channel's or an output bus's, at its representative only. */
+export type CueSettingId = "channel.cue" | "bus.cue" | "cue.mode";
+
 export type PackageSettingId =
   | InputSettingId
   | ChannelSettingId
@@ -157,7 +170,12 @@ export type PackageSettingId =
   | BusSettingId
   | BusBandSettingId
   | OutputSettingId
+  | GeqSettingId
+  | CueSettingId
   | EffectSettingId;
+
+/** Whether `id` is one of the Flex12GEQ bank's settings. */
+export const isGeqSetting = (id: PackageSettingId): id is GeqSettingId => id.startsWith("bus.geq.");
 
 /** Whether `id` is one of a channel's processing settings (K35 "Channel processing"). */
 export const isProcessingSetting = (id: PackageSettingId): id is ProcessingSettingId =>
@@ -180,7 +198,10 @@ export interface PackageSetting {
     | SendTarget
     | BusTarget
     | BusBandTarget
+    | BusSideTarget
+    | BusSideBandTarget
     | OutputTarget
+    | DeviceTarget
     | ChannelInsertParameterTarget
     | BusInsertParameterTarget
     | FxParameterTarget;
@@ -272,6 +293,7 @@ export function ruleFor(setting: PackageSetting): ValueRule {
     if (!rule) throw new Error(`no ${setting.id} rule for ${JSON.stringify(setting.target)}`);
     return rule as ValueRule;
   }
+  if (setting.id === "bus.geq.gain") return GEQ_GAIN_RULE;
   const definition = (
     settingDefinitions as unknown as Record<
       string,
@@ -291,6 +313,49 @@ export function ruleFor(setting: PackageSetting): ValueRule {
     if (!next) throw new Error(`no ${setting.id} rule for ${JSON.stringify(setting.target)}`);
     rule = next;
   }
+}
+
+/** The package's rule of a Flex12GEQ band gain: the range a read takes, the Limits a write is bounded by, and the
+ *  step it is written on. */
+const GEQ_GAIN = (
+  settingDefinitions as unknown as Record<
+    string,
+    {
+      rule: {
+        limits: readonly { min: number; max: number }[];
+        scale: number;
+        step: number;
+        read: { min: number; max: number };
+      };
+    }
+  >
+)["bus.geq.gain"]!.rule;
+
+/** A band gain as a value rule: dB on the package's 0.01 dB raw, in the range its read takes, on its write step. The
+ *  package keeps the gain's range in the unit's Limit, so its rule has no value rule of its own. */
+const GEQ_GAIN_RULE: ValueRule = {
+  kind: "grid",
+  unit: "dB",
+  min: GEQ_GAIN.read.min / GEQ_GAIN.scale,
+  max: GEQ_GAIN.read.max / GEQ_GAIN.scale,
+  scale: GEQ_GAIN.scale,
+  step: GEQ_GAIN.step,
+} as ValueRule;
+
+/** The value the control package writes for `value` of a Flex12GEQ setting, planned without the unit: the package
+ *  plans them only after reading the unit's EQ Type and Limit. A Link, a [GEQ] button and a Limit go as they are; a
+ *  gain on the package's step (a tie rounding down), within every Limit's range — the unit's own Limit is the
+ *  package's check when it writes. Throws for a value the setting does not have. */
+function plannedGeq(setting: PackageSetting, value: PackageValue): PackageValue {
+  if (setting.id !== "bus.geq.gain") {
+    encodeSetting(setting, value);
+    return value;
+  }
+  const min = Math.min(...GEQ_GAIN.limits.map((l) => l.min));
+  const max = Math.max(...GEQ_GAIN.limits.map((l) => l.max));
+  const planned = typeof value === "number" ? planOnGrid(value, min, max, 1 / GEQ_GAIN.step) : undefined;
+  if (planned === undefined) throw new Error(`bus.geq.gain has no value for ${JSON.stringify(value)}`);
+  return planned;
 }
 
 /** The index of the stop `value` names in public units, or -1. */
@@ -397,6 +462,8 @@ const previewHeldSetting = previewSetting as unknown as (
 export function plannedValue(setting: PackageSetting, value: PackageValue): PackageValue {
   // The package plans a parameter only against the unit (its preview refuses it); the rule plans it the same way.
   if (isParameter(setting)) return plannedParameter(parameterOf(setting), value);
+  // The package plans the Flex12GEQ bank only against the unit, too (its preview refuses it).
+  if (isGeqSetting(setting.id)) return plannedGeq(setting, value);
   return previewHeldSetting(setting.model, setting.id, setting.target, value).planned;
 }
 
