@@ -41,9 +41,9 @@ export function boundByRead(before: readonly ParamRangeProblem[], after: Plan): 
  * The node-param bounds among `leaves` that the device's confirmation covers.
  *
  * A leaf's addresses are the ones whose command took its value from that leaf
- * (`planToCommandOrigins`), so a value the emit sends to every linked instance names each of
- * them, and a shared address another owner's command won names none. Every one of them has to
- * be confirmed. And the bound has to be what was SENT there: the plan holding it emits the same
+ * (`planToCommandOrigins`), so a value the emit sends to several addresses names each of them,
+ * and a shared address another owner's command won names none. Every one of them has to be
+ * confirmed. And the bound has to be what was SENT there: the plan holding it emits the same
  * value at each of those addresses as the plan the converge ran against. A leaf the load bounds
  * to a narrower window than the write does (a gain, the oscillator level, the HPF frequency)
  * passes it only where the encoder's own clamp lands on the bound; elsewhere the unit holds the
@@ -83,8 +83,9 @@ function confirmedNodeLeaves(
  * The values the plan may take back after a converge, given the addresses the device confirmed:
  * an FX channel's effect parameter, and any node-param leaf the write bounds. What a plan reaches
  * here with is a leaf a device read stored as the unit reported it — the oscillator's, an output
- * bus's EQ, STREAMING's DELAY Frame rate; an FX or Insert-FX value outside what the app writes is
- * read through the control package, which refuses it, so none arrives that way.
+ * bus's Flex12GEQ; an FX or Insert-FX value, an output bus's 4band PEQ or 1-knob value and the
+ * STREAMING delay's outside what the app writes are read through the control package, which
+ * refuses them, so none arrives that way.
  *
  * `sent` is the plan the converge ran against and `live` the plan the values would be written
  * into. They are the same object on the write path and DIFFERENT on the live one, which clones

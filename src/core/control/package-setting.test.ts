@@ -1,6 +1,6 @@
 // The control package's codec for the families the router takes from it (the input stage, the basic
-// channel controls, a channel's processing, the sends and the bus controls; the Insert FX and the FX
-// returns are effect-setting.test.ts's), as the router
+// channel controls, a channel's processing, the sends and the bus controls, the outputs; the Insert FX
+// and the FX returns are effect-setting.test.ts's), as the router
 // keeps the raw value beside a command: what a raw decodes to, what the package writes for a value,
 // and whether a raw the unit holds is one the package writes back as it is.
 import { describe, expect, it } from "vitest";
@@ -22,7 +22,7 @@ import { mixerChannelOf } from "./input-targets";
 import { PARAMS } from "./params";
 import { MONO_CHANNELS, STEREO_CHANNELS, settingDefinitions } from "@urx/device-control/catalog";
 import { settingHandlers } from "@urx/device-control/operations";
-import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "./processing-factory.test-util";
+import { OUTPUT_FACTORY_RAW, PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "./processing-factory.test-util";
 
 const gain: PackageSetting = { model: "URX44V", id: "input.gain", target: { input: 3 } };
 const source: PackageSetting = { model: "URX44V", id: "source.gain", target: { source: "aux" } };
@@ -181,6 +181,8 @@ const samples = (rule: Rule, model: string): PackageValue[] => {
     }
     case "numeric-set":
       return [...(rule.values as number[])];
+    case "selector":
+      return (rule.choices as { token: string }[]).map((c) => c.token);
     case "port-choice": {
       const tokens = ((rule.byModel as Record<string, { token: string }[]>)[model] ?? []).map((c) => c.token);
       const writes = rule.writes as string[] | undefined;
@@ -353,6 +355,88 @@ describe("the sends and the bus controls", () => {
       }
     }
     expect(checked).toBeGreaterThan(500);
+  });
+});
+
+// The outputs (K35 "Outputs and monitoring") the router writes through the package: every value of
+// every setting, at every bus, band and PHONES output the package addresses on every model, encodes to
+// a raw the package reads back as that value; and the fakes answer the factory raw at each of their
+// addresses whose raw 0 the package refuses.
+describe("the outputs", () => {
+  const busIds: PackageSetting["id"][] = [
+    "bus.eq.type",
+    "bus.eq.on",
+    "bus.peq.one-knob.on",
+    "bus.peq.one-knob.type",
+    "bus.peq.one-knob.level",
+    "bus.delay.on",
+    "bus.delay.time",
+    "bus.delay.frame-rate",
+    "bus.mono",
+    "bus.cue-interrupt",
+  ];
+  const bandIds: PackageSetting["id"][] = [
+    "bus.peq.band.on",
+    "bus.peq.band.type",
+    "bus.peq.band.q",
+    "bus.peq.band.frequency",
+    "bus.peq.band.gain",
+  ];
+  const buses = ["stereo", "mix-1", "mix-2", "fx-1", "fx-2", "stream", "monitor-1", "monitor-2"] as const;
+  const targets = (): Pick<PackageSetting, "id" | "target">[] =>
+    [
+      ...busIds.flatMap((id) => buses.map((bus) => ({ id, target: { bus } }))),
+      ...bandIds.flatMap((id) =>
+        buses.flatMap((bus) => ["low", "low-mid", "high-mid", "high"].map((band) => ({ id, target: { bus, band } }))),
+      ),
+      ...(["phones-1", "phones-2"] as const).map((output) => ({ id: "output.level" as const, target: { output } })),
+    ] as Pick<PackageSetting, "id" | "target">[];
+  const at = (setting: PackageSetting): { paramId: number } =>
+    (settingHandlers as unknown as Record<string, { locate: (m: string, t: unknown) => { at: { paramId: number } } }>)[
+      setting.id
+    ]!.locate(setting.model, setting.target).at;
+
+  it("encode every value of every setting the way the package decodes it", () => {
+    let checked = 0;
+    for (const model of ["URX22", "URX44", "URX44V"] as const)
+      for (const { id, target } of targets()) {
+        const setting = { model, id, target } as PackageSetting;
+        let rule: Rule;
+        try {
+          at(setting);
+          rule = ruleFor(setting) as unknown as Rule;
+        } catch {
+          continue; // the bus or the band lacks the setting
+        }
+        for (const value of samples(rule, model)) {
+          const planned = plannedValue(setting, value);
+          const raw = encodeSetting(setting, planned);
+          expect(decodeSetting(setting, raw), `${model} ${id} ${JSON.stringify(target)} ${String(planned)}`).toBe(
+            planned,
+          );
+          checked++;
+        }
+      }
+    expect(checked).toBeGreaterThan(300);
+  });
+
+  it("have a factory raw for every address whose raw 0 the package refuses", () => {
+    const refusing = new Set<number>();
+    for (const model of ["URX22", "URX44", "URX44V"] as const)
+      for (const { id, target } of targets()) {
+        const setting = { model, id, target } as PackageSetting;
+        let paramId: number;
+        try {
+          paramId = at(setting).paramId;
+        } catch {
+          continue;
+        }
+        if (decodeSetting(setting, 0) === undefined) refusing.add(paramId);
+        const factory = OUTPUT_FACTORY_RAW[paramId];
+        if (factory !== undefined)
+          expect(decodeSetting(setting, factory), `${model} ${id} ${JSON.stringify(target)} ${factory}`).toBeDefined();
+      }
+    expect([...refusing].sort((a, b) => a - b)).toEqual(Object.keys(OUTPUT_FACTORY_RAW).map(Number));
   });
 });
 

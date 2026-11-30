@@ -22,7 +22,15 @@ import { applyDeviceState, applySilentState, applySourceState, formatReadbackRep
 import { readableContestKey } from "../plan-history";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
-import { addrKey, insertFxControl, MIX_FADER_INSTANCES, planToCommands, sendControl } from "./translate";
+import {
+  addrKey,
+  eqOneKnob,
+  insertFxControl,
+  MIX_FADER_INSTANCES,
+  outputEq,
+  planToCommands,
+  sendControl,
+} from "./translate";
 import {
   insertFxDefaults,
   insertFxEngine,
@@ -2727,5 +2735,74 @@ describe("applyDeviceState and the sends and bus controls", () => {
       t.set(`${PARAMS.MONITOR_MONO.id}:0:0`, 1);
     });
     expect(target.nodeParams["bus.mon1"]?.mono).not.toBe(true);
+  });
+});
+
+// The outputs are read through the control package too, strictly: an output bus's EQ Type, EQ ON, PEQ
+// bands and 1-knob leave the bus unread on a raw the package reads as an invalid response, a delay
+// value STREAMING, and a MONITOR's MONO, CUE interrupt or PHONES level the whole MONITOR.
+describe("applyDeviceState and the outputs", () => {
+  const read = async (edit: (table: Map<string, number>) => void) => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    const table = deviceTableFor(plan);
+    edit(table);
+    mockVdGetFrom(table);
+    const target = emptyPlan("URX44V");
+    ensureFixedConnections(model, target);
+    return { target, result: await applyDeviceState(model, target) };
+  };
+  const stereoLow = outputEq("bus.stereo")!.bands[0]!;
+  const mixLow = outputEq("bus.mix2")!.bands[0]!;
+  const mixKnob = eqOneKnob(model, "bus.mix1", 0)!;
+  const stereoKnob = eqOneKnob(model, "bus.stereo", 0)!;
+
+  it("reads a unit nothing wrote with every output node taken", async () => {
+    const { result, target } = await read(() => {});
+    expect(result.errors).toEqual([]);
+    expect([...result.unreadNodes]).toEqual([]);
+    expect(target.nodeParams["bus.stream"]?.delay?.time).toBe(1);
+    expect(target.nodeParams["bus.mix1"]?.eqBands?.[0]?.q).toBe(0.71);
+  });
+
+  it.each([
+    ["STEREO's EQ ON at a value no switch holds", PARAMS.STEREO_EQ_ON.id, 0, 2, "bus.stereo"],
+    ["a MIX's EQ Type off its menu", PARAMS.OUT_EQ_TYPE.id, 0, 1, "bus.mix1"],
+    ["a PEQ band's Q of 0", stereoLow.q, 0, 0, "bus.stereo"],
+    ["a MIX's PEQ band frequency below 20 Hz", mixLow.freq, 2, 199, "bus.mix2"],
+    ["a MIX's LOW band type off its menu", mixLow.type!, 2, 3, "bus.mix2"],
+    ["a MIX's 1-knob level past 100 %", mixKnob.level, 0, 101, "bus.mix1"],
+    ["STEREO's 1-knob type off its menu", stereoKnob.type, 0, 3, "bus.stereo"],
+    ["the STREAMING delay time of 0", PARAMS.STREAM_DELAY_TIME.id, 0, 0, "bus.stream"],
+    ["the STREAMING delay frame rate off its menu", PARAMS.STREAM_DELAY_FRAME_RATE.id, 0, 8, "bus.stream"],
+    ["a MONITOR's MONO at a value no switch holds", PARAMS.MONITOR_MONO.id, 0, 2, "bus.mon1"],
+    ["a MONITOR's CUE interrupt at a value no switch holds", PARAMS.MONITOR_CUE_INTERRUPT.id, 1, 2, "bus.mon2"],
+    ["a PHONES level above 10", PARAMS.PHONES_LEVEL.id, 1, 101, "bus.mon2"],
+  ] as const)("fails the read on %s", async (_, paramId, y, raw, node) => {
+    const { result } = await read((t) => t.set(`${paramId}:0:${y}`, raw));
+    expect(result.errors).toEqual([expect.stringContaining(`broker-bad-response: ${paramId}:0:${y}`)]);
+    expect([...result.unreadNodes]).toEqual([node]);
+  });
+
+  // The rest of a MONITOR is not taken behind its refused PHONES level, its ON and level included.
+  it("takes nothing of a MONITOR whose PHONES level the package refuses", async () => {
+    const { target } = await read((t) => {
+      t.set(`${PARAMS.PHONES_LEVEL.id}:0:0`, 101);
+      t.set(`${PARAMS.MONITOR_MONO.id}:0:0`, 1);
+      t.set(`${PARAMS.MONITOR_LEVEL.id}:0:0`, -600);
+    });
+    expect(target.nodeParams["bus.mon1"]?.mono).not.toBe(true);
+    expect(target.nodeParams["bus.mon1"]?.level).not.toBe(-6);
+  });
+
+  // A MIX's second instance is the unit's own: a read takes the first alone, whatever the second holds.
+  it("reads a MIX's EQ at its first instance only", async () => {
+    const { result, target } = await read((t) => {
+      t.set(`${PARAMS.OUT_EQ_ON.id}:0:1`, 2);
+      t.set(`${mixKnob.level}:0:1`, 101);
+      t.set(`${PARAMS.OUT_EQ_ON.id}:0:0`, 0);
+    });
+    expect(result.errors).toEqual([]);
+    expect(target.nodeParams["bus.mix1"]?.eqOn).toBe(false);
   });
 });

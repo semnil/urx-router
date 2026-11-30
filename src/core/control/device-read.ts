@@ -1,5 +1,6 @@
 // The reads from the unit through the control package (K35) — the input stage, a channel's basic
-// controls and its processing, the sends and the bus controls, the Insert FX and the FX returns:
+// controls and its processing, the sends and the bus controls, the Insert FX and the FX returns, the
+// outputs:
 // `readSetting` over the shell's transport (`package-transport.ts`), its failure worded as `vdGet`'s
 // would be. Only the unit is read this way; the readback's overlays and a settings file answer what
 // they hold, decoded with the package's codec (`decodeSetting`).

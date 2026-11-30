@@ -411,9 +411,9 @@ flowchart TD
       `switchSide` から書く
     - `device-write.ts` パラメータの書き込みが全て通る 1 本の口 (`sendCommands`・ライブ同期の flush)。
       control パッケージが持つ命令 (`VdCommand.setting`。入力段、チャンネルの基本の設定、チャンネルの処理系、送りと
-      バスの操作、Insert FX と FX リターン。「チャンネルの基本の設定: control パッケージを通す」「チャンネルの処理系:
+      バスの操作、Insert FX と FX リターン、出力。「チャンネルの基本の設定: control パッケージを通す」「チャンネルの処理系:
       control パッケージを通す」「送りとバスの操作: control パッケージを通す」「Insert FX と FX リターン: control
-      パッケージを通す」) は、
+      パッケージを通す」「出力とモニター: control パッケージを通す」) は、
       ページ自身の止めを通った後、パッケージの `writeSetting` でシェルの経路の
       上に書き、失敗は `vdSet` と同じ文と印にする。それ以外は `vdSet` で送る。self-test の書き戻しも、ここを通る。
       チャンネルの名前、パッケージが書くバスの名前、SSMCS の Sweet Spot のプリセットは、その隣の `deviceWriteName`
@@ -1053,7 +1053,7 @@ controls」):
 チャンネルや FX の戻りから MIX や FX バスへの送りと、バスの操作 — STEREO と MIX のマスターのフェーダー・
 バランス・ON、MIX の BUS Type・Pan Link・TO ST、FX の戻りのフェーダー・バランス・ON・STEREO への送り、バスの色と
 名前 — は、control パッケージを通して書き、読む (K35「Sends and buses」)。K35 の「Outputs and monitoring」に
-属する MONITOR の ON とレベルも同じく扱う:
+属する MONITOR の ON とレベルも同じく扱う (その系統の残りは「出力とモニター: control パッケージを通す」):
 
 - **書き込み。** 代表に 1 回だけ書く: 送りは L のスロットに 1 回 — MIX への送りは、本体が R のスロットも
   一緒に動かす — 、MIX のフェーダー・バランス・ON・BUS Type・Pan Link は 1 つ目のインスタンスに 1 回
@@ -1107,6 +1107,25 @@ Insert FX のセレクタとその ON (MONO IN のチャンネル、STEREO、MIX
 - **self-test。** Compander の値や Ping Pong のディレイタイムを、パッケージが書く刻みから外れた値で持つ本体では、
   最初の書き込みの前に走行を断る (`refusal: "effectUnwritable"`)。本体が THRU として読む Rev.R3 やディレイの HPF の
   生の値では断らない。
+
+### 出力とモニター: control パッケージを通す
+
+出力バス (STEREO と MIX) の EQ Type・EQ ON・4 バンドの PEQ・EQ の 1-knob、STREAMING のディレイ、MONITOR の
+MONO・CUE 割り込み・PHONES のレベルは、control パッケージを通して書き、読む (K35「Outputs and monitoring」)。
+MONITOR の ON とレベルは送りとバスの系統が扱う (「送りとバスの操作: control パッケージを通す」)。Flex12GEQ の
+まとまり — リンク、[GEQ] ボタン、リミット、各バンドのゲイン — と出力の割り当てと CUE は、これまでどおりルーター
+自身が書き、読む (`vdSet`・`vdGet`):
+
+- **書き込み。** 代表に 1 回だけ書く: MIX の EQ Type・EQ ON・PEQ のバンド・1-knob は 1 つ目のインスタンスに
+  1 回 — 2 つ目は本体が一緒に動かす — 、STEREO・STREAMING・MONITOR のものは、それぞれ 1 か所のアドレスに書く
+  (`translate.ts` の `outputSettingAt`)。値はまずルーターがこれまでどおり範囲に収め、パッケージは本体が持つ刻みの
+  まま書く。そのため、プランの値をパッケージが動かす設定はここには無い。
+- **読み取り。** どれもパッケージの `readSetting` で読み、その値についてパッケージが送る生の値として渡す
+  (`readback.ts` の `outputSource`)。EQ Type は、Flex12GEQ のまとまりを読む前にこの形で読む。パッケージが不正な
+  応答として読む生の値は読み取りの失敗になる: EQ の値のものはそのバスを、ディレイの値のものは STREAMING を、
+  MONITOR の MONO・CUE 割り込み・PHONES のレベルのものは、ON とレベルも含めて MONITOR 全体を、読めなかったものに
+  する。知らされた PHONES のレベルは、追従がパッケージのコーデックで復号し、復号できない値は MONITOR の読み取りに
+  任せる (`applyDirect`)。
 
 ## 多言語対応 (i18n)
 

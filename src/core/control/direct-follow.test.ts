@@ -71,6 +71,7 @@ describe("device-follow direct path is complete over the catalog", () => {
       PAN_LINK: "bus.mix1",
       MONITOR_ON: "bus.mon1",
       MONITOR_LEVEL: "bus.mon1",
+      PHONES_LEVEL: "bus.mon1",
       STEREO_MASTER_FADER: "bus.stereo",
       STEREO_MASTER_ON: "bus.stereo",
       STEREO_MASTER_BAL: "bus.stereo",
@@ -271,8 +272,9 @@ describe("applyDirect and the basic channel controls", () => {
   });
 });
 
-// A bus's controls — the STEREO and MIX masters, an FX return, TO ST, Pan Link and a MONITOR — are
-// decoded as the control package reads the bus: a raw its codec refuses is left to the node's read.
+// A bus's controls — the STEREO and MIX masters, an FX return, TO ST, Pan Link and a MONITOR, its
+// PHONES level included — are decoded as the control package reads the bus: a raw its codec
+// refuses is left to the node's read.
 describe("applyDirect and the bus controls", () => {
   const mainOf = (plan: Plan, node: string) =>
     plan.connections.find((c) => c.from === `${node}:out` && c.to === "bus.stereo:in");
@@ -291,6 +293,8 @@ describe("applyDirect and the bus controls", () => {
     ["an FX return fader above +10 dB", "bus.fx1", "FX_CHANNEL_FADER", 1001],
     ["an FX return's STEREO assignment at a value no switch holds", "bus.fx2", "STEREO_ASSIGN_ON", 2],
     ["a MONITOR level above +10 dB", "bus.mon1", "MONITOR_LEVEL", 1001],
+    ["a PHONES level above 10", "bus.mon2", "PHONES_LEVEL", 101],
+    ["a PHONES level on a node with no PHONES output", "bus.stereo", "PHONES_LEVEL", 25],
   ] as const)("takes no value from %s", (_, node, name, raw) => {
     const plan = seededPlan();
     const before = JSON.stringify(plan);
@@ -314,5 +318,7 @@ describe("applyDirect and the bus controls", () => {
     expect(mainOf(plan, "bus.fx2")?.params?.pan).toBe(20);
     expect(applyDirect(plan, "bus.mon2", "MONITOR_ON", 0)).toBe(true);
     expect(plan.nodeParams["bus.mon2"]?.on).toBe(false);
+    expect(applyDirect(plan, "bus.mon1", "PHONES_LEVEL", 25)).toBe(true);
+    expect(plan.nodeParams["bus.mon1"]?.phonesLevel).toBe(2.5);
   });
 });
