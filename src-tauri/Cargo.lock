@@ -4253,7 +4253,7 @@ dependencies = [
 
 [[package]]
 name = "urx-device-transport"
-version = "0.12.0"
+version = "0.19.0"
 dependencies = [
  "serde_json",
 ]

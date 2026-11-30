@@ -224,7 +224,7 @@ describe("the Follow USB badge", () => {
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
 
     const armedAt = shell.invokes.length;
-    shell.failOnce("vd_set", new Error("link-gone"));
+    shell.failOnce("vd_set", new Error(`broker-rejected: ${PARAMS.FOLLOW_USB.id}:0:0 response_code 400`));
     badge().click();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 10_000 });
     expect(badge().dataset.state).toBe("unknown");
@@ -233,9 +233,9 @@ describe("the Follow USB badge", () => {
     // would let the case pass on a session that fell over for an unrelated reason. The
     // ledger is ordered, so the first write after the arming point settles which one it
     // caught — no predicate on the latch needed.
-    const refused = shell.invokes.indexOf("vd_set", armedAt);
+    const refused = shell.invokes.findIndex((_, i) => i >= armedAt && deviceWriteAt(shell, i) !== null);
     expect(refused).toBeGreaterThan(-1);
-    expect(shell.args[refused]?.paramId).toBe(PARAMS.FOLLOW_USB.id);
+    expect(deviceWriteAt(shell, refused)?.paramId).toBe(PARAMS.FOLLOW_USB.id);
     expect(followUsbWrites(shell)).toHaveLength(1);
   });
 
@@ -795,7 +795,7 @@ describe("the sample rate a write happens at", () => {
     const shell = await bootDevice({ vd_get: clockReads(true, 96_000) });
     await askedToChoose(shell);
 
-    shell.failOnce("vd_set", new Error("refused"));
+    shell.failOnce("vd_set", new Error(`broker-rejected: ${PARAMS.FOLLOW_USB.id}:0:0 response_code 400`));
     $("rate-choice-release").click();
     await invoked(shell, "vd_disconnect");
     await new Promise((r) => setTimeout(r, 100));
@@ -804,7 +804,11 @@ describe("the sample rate a write happens at", () => {
     // Aborting in silence is the other way this ends, and it looks the same from the
     // counts: nothing on screen, nothing on the wire.
     expect(followUsbWrites(shell)).toEqual([0]);
-    expect(errors(shell).at(-1)).toBe(t().status.writeError(t().error.followUsbWrite("refused")));
+    expect(errors(shell).at(-1)).toBe(
+      t().status.writeError(
+        t().error.followUsbWrite(t().error.shell.brokerRejected(`${PARAMS.FOLLOW_USB.id}:0:0 response_code 400`)),
+      ),
+    );
   });
 
   // Above 96 kHz whole features drop out, so adopting names them before the choice is
