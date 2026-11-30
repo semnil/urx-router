@@ -232,8 +232,7 @@ screen: they address the protocol, not the signal.
 
 Rose with a hatch, never the green/yellow/red signal zones, because a reduction is not a level. It does
 not stand in a column of its own on any screen; the rule and its arithmetic are in
-[How a reduction is drawn](#how-a-reduction-is-drawn--one-rule-for-every-screen). Two rejected
-alternatives are recorded below.
+[How a reduction is drawn](#how-a-reduction-is-drawn--one-rule-for-every-screen).
 
 ### METER
 
@@ -359,10 +358,8 @@ doing to the signal. The gate's curve keeps its press-to-set-threshold, because 
 editable value and the gesture cannot be misread.
 
 **The reduction reads off the SHARED tick column**, on every screen. A compressor's reduction
-occupies a few dB of a 54 dB ruler, so at -8 dB it is 15% of the lane, visible but not readable; a
-scale of its own printed beside the lane would answer that, but two rulers side by side read as one,
-which is the alternative rejected for the gate below. Merging it into the level column it was taken off
-answers the same problem better, and a merged lane is on that column's ruler by construction.
+occupies a few dB of a 54 dB ruler, so at -8 dB it is 15% of the lane, visible but not readable. Merged
+into the level column it was taken off, it is on that column's ruler by construction.
 
 **Some values belong to the device while it drives them.** With 1-knob on, the unit owns
 threshold / ratio / gain / knee / attack / release — switching the knob on sets all six (an
