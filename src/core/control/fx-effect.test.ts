@@ -467,6 +467,32 @@ describe("fx-effect encodings (live calibration anchors)", () => {
 describe("fx-effect translate", () => {
   const model = getModel("URX44V");
 
+  // Slots 1 and 2 of the effect array are written NOWHERE. No control of the unit's own
+  // reaches either — its effect screen does not show them and the effect guide lists them for
+  // none of the five types — so this app leaves what the unit holds there. Asked on both
+  // channels and on every type either one offers, as an EQUALITY with the selected type's
+  // descriptor slots: a plan that emitted nothing at all fails it, and so does one extra slot.
+  it("writes the selected type's descriptor slots and nothing else, on either channel", () => {
+    for (const [node, arrId, fxIndex] of [
+      ["bus.fx1", 681, 0],
+      ["bus.fx2", 685, 1],
+    ] as const) {
+      for (const opt of fxEffectTypes(fxIndex)) {
+        const plan = emptyPlan("URX44V");
+        plan.nodeParams[node] = { fxEffect: { type: opt.value } };
+        const sent = planToCommands(model, plan)
+          .filter((c) => c.paramId === arrId)
+          .map((c) => c.y)
+          .sort((a, b) => a - b);
+        const laidOut = fxParams(opt.value)
+          .map((d) => d.slot)
+          .sort((a, b) => a - b);
+        expect(laidOut.length, `${node} ${opt.label}: the type lays out no slot`).toBeGreaterThan(0);
+        expect(sent, `${node} ${opt.label}`).toEqual(laidOut);
+      }
+    }
+  });
+
   it("emits the EFFECT TYPE (679/683) and the family's parameter slots", () => {
     const plan = emptyPlan("URX44V");
     plan.nodeParams["bus.fx1"] = {
@@ -831,10 +857,6 @@ describe("fx-effect readback round-trip", () => {
   });
 });
 
-// The join between what the loader REPORTS about a plan (a node and a key) and the address the
-// write path sends it to. A caller adopting a normalised value has to ask whether the device
-// confirmed that address, and the two halves name the value differently; without this the
-// question could only be answered by rebuilding the addressing a second time.
 // The third layer of the ownership list. The screen locks the row and the MIDI catalogue
 // refuses it; the writer has to skip it too, and that is not redundancy: the unit ACCEPTS a
 // write to the delay-time slot while Sync is on and holds it, so re-sending the plan's copy
