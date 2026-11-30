@@ -132,9 +132,9 @@ export function rateAction(planRate: number, clock: ClockState): RateAction {
  * params.ts FOLLOW_USB). The caller must have connected first.
  *
  * Through the control package on a model whose recorder the package's write does not read
- * first (the URX22, which has none). On a URX44 / URX44V the package's write would first
- * refuse a recorder that is playing or recording, and what the unit does with a Follow USB
- * written then has not been measured, so it stays the router's own `vdSet` there.
+ * first (the URX22, which has none). On a URX44 / URX44V the pinned package's write would first
+ * refuse a recorder that is playing or recording, which the unit does not need, so it stays the
+ * router's own `vdSet` there until the router adopts a release whose write does not read the recorder.
  *
  * Recorded in the Follow USB hold as it goes out (`followUsbHold`): the sample rate's
  * write reads Follow USB first, and a read straight after this write answers the value it

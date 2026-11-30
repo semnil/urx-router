@@ -230,12 +230,14 @@ the router's own write of the rate, or the session stopping on the package's ref
 the package and keeping the router's own watch; taking an announced value the package does not read as the
 router used to, or dropping it and reading the address again; leaving a knob's strings on the router's own read.
 
-**Not decided yet.** Follow USB written while the microSD recorder plays or records (URX44 / URX44V), which the
-package's write refuses: what the unit does with it has not been measured, so that write stays the router's own
-until it has.
+**Waiting on the package.** Follow USB on a URX44 / URX44V stays the router's own write: the control package release
+this router pins refuses it while the microSD recorder plays or records. On a URX44V (System 1.5.0.1, 48 kHz), a
+Follow USB write during recording and during the playback of a file stopped neither and left the rate as it was;
+the URX44 is assumed to behave the same. urx-device 0.18.0 no longer reads the recorder before that write, and the
+write moves onto the package with the pull request that adopts that release.
 
-**Reopen when.** That measurement is made; the unit is found to announce or hold a value of these settings the
-package does not read in ordinary use.
+**Reopen when.** The unit is found to announce or hold a value of these settings the package does not read in
+ordinary use.
 
 ## A missed response deadline ends the session
 
