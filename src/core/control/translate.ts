@@ -47,7 +47,13 @@ import {
 } from "./insert-fx-effect";
 import { isFixedConnection, monoPairOf, requiresSource, sendTapWritable } from "../routing";
 import { jackGainRange } from "../input-lock";
-import { SOURCE_GAIN, type BusTarget, type ChannelBandTarget } from "@urx/device-control/catalog";
+import {
+  SOURCE_GAIN,
+  type BusBandTarget,
+  type BusTarget,
+  type ChannelBandTarget,
+  type OutputTarget,
+} from "@urx/device-control/catalog";
 import { channelOf, mixerChannelOf, sourceTokenOf } from "./input-targets";
 import { fxContextSlot, fxEffectOf, fxParameterAt, insertEffectOf, insertParameterAt } from "./effect-setting";
 import {
@@ -60,6 +66,7 @@ import {
   type PackageSetting,
   type PackageValue,
   type ProcessingSettingId,
+  type BusBandSettingId,
   type BusSettingId,
   type SendSettingId,
 } from "./package-setting";
@@ -598,6 +605,93 @@ export function nameSettingAt(
   if (!BUS_TOKEN[nodeId] || y !== nameControl(model, nodeId)?.instances[0]) return undefined;
   const setting = busSetting(model, nodeId, "bus.name");
   return PAIRED_IDENTITY.has(nodeId) ? { read: setting } : { read: setting, write: setting };
+}
+
+/** The y axis of each MONITOR node, and the PHONES output whose level the node's knob drives:
+ *  PHONES 1 ↔ MONITOR 1 = y0, PHONES 2 ↔ MONITOR 2 = y1. */
+const MONITOR_Y: Readonly<Record<string, number>> = { "bus.mon1": 0, "bus.mon2": 1 };
+const PHONES_OF: Readonly<Record<string, OutputTarget["output"]>> = { "bus.mon1": "phones-1", "bus.mon2": "phones-2" };
+
+/** The control package's PHONES level setting of the MONITOR node `nodeId`, or undefined for any other node. */
+export function phonesLevelSetting(model: Pick<DeviceModel, "id">, nodeId: string): PackageSetting | undefined {
+  const output = PHONES_OF[nodeId];
+  return output === undefined ? undefined : { model: model.id, id: "output.level", target: { output } };
+}
+
+/** An output PEQ band field's package setting, by the band control's field. */
+const OUTPUT_BAND_SETTING: Record<"on" | "type" | "q" | "freq" | "gain", BusBandSettingId> = {
+  on: "bus.peq.band.on",
+  type: "bus.peq.band.type",
+  q: "bus.peq.band.q",
+  freq: "bus.peq.band.frequency",
+  gain: "bus.peq.band.gain",
+};
+
+/** The STREAMING delay's package settings, by parameter id. */
+const DELAY_SETTING: Readonly<Record<number, BusSettingId>> = {
+  [PARAMS.STREAM_DELAY_ON.id]: "bus.delay.on",
+  [PARAMS.STREAM_DELAY_TIME.id]: "bus.delay.time",
+  [PARAMS.STREAM_DELAY_FRAME_RATE.id]: "bus.delay.frame-rate",
+};
+
+/**
+ * The control package's setting an output address of the bus node `nodeId` holds (K35 "Outputs and
+ * monitoring"): an output bus's EQ Type, EQ ON, 4-band PEQ band or EQ 1-knob at its first instance —
+ * a MIX's second follows the first on the unit, so the package writes the first alone and the second
+ * holds none — the STREAMING delay, and a MONITOR's MONO, CUE interrupt and PHONES level at the
+ * monitor's y. Undefined for every other address: the Flex12GEQ bank, the output routing and the
+ * CUE stay the router's own, and the bus controls of the sends' family name their setting themselves
+ * (`busSetting`).
+ */
+export function outputSettingAt(
+  model: Pick<DeviceModel, "id">,
+  nodeId: string,
+  paramId: number,
+  y: number,
+): PackageSetting | undefined {
+  const bus = BUS_TOKEN[nodeId];
+  if (!bus) return undefined;
+  const of = (id: BusSettingId): PackageSetting => ({ model: model.id, id, target: { bus } });
+  const monitorY = MONITOR_Y[nodeId];
+  if (monitorY !== undefined) {
+    if (y !== monitorY) return undefined;
+    if (paramId === PARAMS.MONITOR_MONO.id) return of("bus.mono");
+    if (paramId === PARAMS.MONITOR_CUE_INTERRUPT.id) return of("bus.cue-interrupt");
+    return paramId === PARAMS.PHONES_LEVEL.id ? phonesLevelSetting(model, nodeId) : undefined;
+  }
+  if (nodeId === "bus.stream") {
+    const id = DELAY_SETTING[paramId];
+    return id === undefined || y !== 0 ? undefined : of(id);
+  }
+  const eq = busEqOn(nodeId);
+  if (!eq || y !== eq.instances[0]) return undefined;
+  if (paramId === busGeq(nodeId)?.type.param) return of("bus.eq.type");
+  if (paramId === eq.param) return of("bus.eq.on");
+  const knob = eqOneKnobFrom(eq.param, eq.instances);
+  if (paramId === knob.on) return of("bus.peq.one-knob.on");
+  if (paramId === knob.type) return of("bus.peq.one-knob.type");
+  if (paramId === knob.level) return of("bus.peq.one-knob.level");
+  for (const band of eqBandsFrom(eq.param, eq.instances).bands) {
+    const field = (["on", "type", "q", "freq", "gain"] as const).find((f) => band[f] === paramId);
+    if (field === undefined) continue;
+    const target: BusBandTarget = { bus, band: PACKAGE_EQ_BAND[band.name] as BusBandTarget["band"] };
+    return { model: model.id, id: OUTPUT_BAND_SETTING[field], target };
+  }
+  return undefined;
+}
+
+/** `cmd`, an output command of the bus node `nodeId`, written through the control package
+ *  (`outputSettingAt`); throws for an address the package holds no output setting at. */
+function viaOutput(cmd: VdCommand, model: DeviceModel, nodeId: string): VdCommand {
+  const setting = outputSettingAt(model, nodeId, cmd.paramId, cmd.y);
+  if (!setting) throw new Error(`${cmd.name} ${cmd.paramId}:${cmd.y} is no output setting of ${nodeId}`);
+  return viaPackageRaw(cmd, setting);
+}
+
+/** Puts each command `out` holds from `first` on, the output commands of the bus node `nodeId`,
+ *  through the control package (`viaOutput`). */
+function wrapOutput(out: VdCommand[], first: number, model: DeviceModel, nodeId: string): void {
+  for (let i = first; i < out.length; i++) out[i] = viaOutput(out[i]!, model, nodeId);
 }
 
 /** The package setting `id` of the send from `sourceId` — a mixer channel, by its number, or an FX
@@ -1148,9 +1242,9 @@ function eqBandsFrom(eqOnParam: number, instances: number[]): EqControl {
 
 /**
  * Resolve an output bus 4-band PEQ, or null if the node has none. Reuses the
- * EQ-ON anchor (busEqOn): the band block starts 5 params later and writes the
- * same instances — STEREO a single slot (498→503), MIX the L/R-linked out pair
- * (591→596).
+ * EQ-ON anchor (busEqOn): the band block starts 5 params later on the same
+ * instances — STEREO a single slot (498→503), MIX the L/R-linked out pair
+ * (591→596), whose first the emit writes and the unit moves the second with.
  */
 export function outputEq(nodeId: string): EqControl | null {
   const eq = busEqOn(nodeId);
@@ -2236,7 +2330,8 @@ function pushSsmcsCommands(
 
 // Push the value-set commands for one node's PEQ bands (input or output). Each
 // band emits only the fields the plan set; a fixed-peaking mid band (type null)
-// never writes a filter type. A linked control (MIX) writes both L/R instances.
+// never writes a filter type. It writes every instance `ctrl` names; an output bus's
+// caller names its first alone, the unit moving a MIX's second with it.
 function pushEqBandCommands(out: VdCommand[], ctrl: EqControl, bands: EqBand[]): void {
   for (const band of ctrl.bands) {
     const v = bands[band.index];
@@ -2258,8 +2353,9 @@ function pushEqBandCommands(out: VdCommand[], ctrl: EqControl, bands: EqBand[]):
 }
 
 // Push the EQ 1-knob commands (ON / TYPE / LEVEL) for one node's EQ, on every
-// linked instance. When 1-knob is on the device drives the 4-band PEQ, so the
-// caller skips the band commands — the bands are device-driven, not authored.
+// instance `ctrl` names (an output bus's caller names its first alone). When 1-knob
+// is on the device drives the 4-band PEQ, so the caller skips the band commands —
+// the bands are device-driven, not authored.
 // ON / TYPE / LEVEL is a reset chain: an OFF->ON transition discards the type back to
 // Intensity, and any type write discards the level to that type's neutral point
 // (Intensity 50, the presets 0). Sending them in this order lands all three — but
@@ -3345,6 +3441,8 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   // and the write below puts the plan's back. Above 48 kHz the unit offers no Flex12GEQ and holds
   // 4band PEQ, so a plan that still names Flex12GEQ there — a document loaded as written, where an
   // edit of the rate would have moved it (core/geq.ts `geqOffAtRate`) — writes no type at all.
+  // The EQ Type, EQ ON, 1-knob and PEQ bands go out through the control package once, at the bus's
+  // first instance: a MIX's second follows the first on the unit (`outputSettingAt`).
   for (const node of model.nodes) {
     if (node.kind !== "bus") continue;
     const geq = busGeq(node.id);
@@ -3352,17 +3450,17 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     if (!geq || type === undefined) continue;
     if (type === EQ_TYPE_GEQ && geqUnavailable(plan.sampleRate)) continue;
     const v = admitLeaf(menuRule(EQ_TYPE_OPTIONS, EQ_TYPE_PEQ), type);
-    for (const inst of geq.typeAt) out.push(rawCommand(geq.type.name, geq.type.param, "enum", inst, v));
+    out.push(viaOutput(rawCommand(geq.type.name, geq.type.param, "enum", geq.typeAt[0]!, v), model, node.id));
     own(node.id);
   }
 
-  // Output bus EQ ON: STEREO (498, single) and MIX (591, L/R-linked).
+  // Output bus EQ ON: STEREO (498) and MIX (591).
   for (const node of model.nodes) {
     if (node.kind !== "bus") continue;
     const eq = busEqOn(node.id);
     const np = plan.nodeParams[node.id];
     if (!eq || np?.eqOn === undefined) continue;
-    for (const inst of eq.instances) out.push(rawCommand(eq.name, eq.param, "bool", inst, np.eqOn ? 1 : 0));
+    out.push(viaOutput(rawCommand(eq.name, eq.param, "bool", eq.instances[0]!, np.eqOn ? 1 : 0), model, node.id));
     own(node.id);
   }
 
@@ -3371,17 +3469,25 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     if (node.kind !== "bus") continue;
     const ok = plan.nodeParams[node.id]?.eqOneKnob;
     const ctrl = eqOneKnob(model, node.id, COMP_EQ_COMP_FIRST);
-    if (ctrl && ok) pushEqOneKnobCommands(out, ctrl, ok);
+    if (ctrl && ok) {
+      const first = out.length;
+      pushEqOneKnobCommands(out, { ...ctrl, instances: ctrl.instances.slice(0, 1) }, ok);
+      wrapOutput(out, first, model, node.id);
+    }
     own(node.id);
   }
 
-  // Output bus 4-band PEQ band values: STEREO (single) and MIX (L/R-linked).
+  // Output bus 4-band PEQ band values: STEREO and MIX.
   // Skipped when 1-knob is on (the device computes the bands).
   for (const node of model.nodes) {
     if (node.kind !== "bus") continue;
     const np = plan.nodeParams[node.id];
     const oeq = outputEq(node.id);
-    if (oeq && np?.eqBands && (emit.includeDeviceDriven || !np.eqOneKnob?.on)) pushEqBandCommands(out, oeq, np.eqBands);
+    if (oeq && np?.eqBands && (emit.includeDeviceDriven || !np.eqOneKnob?.on)) {
+      const first = out.length;
+      pushEqBandCommands(out, { ...oeq, instances: oeq.instances.slice(0, 1) }, np.eqBands);
+      wrapOutput(out, first, model, node.id);
+    }
     own(node.id);
   }
 
@@ -3599,15 +3705,17 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     ["bus.mon2", 1],
   ] as const) {
     const np = plan.nodeParams[id];
-    // ON and level through the control package; the rest are a later family's.
+    // ON and level through the control package, as the bus controls of the sends' family.
     if (np?.on !== undefined)
       out.push(viaPackageRaw(command("MONITOR_ON", y, np.on ? 1 : 0), busSetting(model, id, "bus.on")));
     if (np?.level !== undefined)
       out.push(viaPackageRaw(command("MONITOR_LEVEL", y, np.level), busSetting(model, id, "bus.fader")));
-    if (np?.cueInterrupt !== undefined) out.push(command("MONITOR_CUE_INTERRUPT", y, np.cueInterrupt ? 1 : 0));
-    if (np?.mono !== undefined) out.push(command("MONITOR_MONO", y, np.mono ? 1 : 0));
-    // PHONES level shares the monitor's y axis (PHONES 1 ↔ mon1 = y0, PHONES 2 ↔ mon2 = y1).
-    if (np?.phonesLevel !== undefined) out.push(command("PHONES_LEVEL", y, np.phonesLevel));
+    // CUE interrupt, MONO and the PHONES level too, the outputs' family (`outputSettingAt`). PHONES
+    // level shares the monitor's y axis (PHONES 1 ↔ mon1 = y0, PHONES 2 ↔ mon2 = y1).
+    if (np?.cueInterrupt !== undefined)
+      out.push(viaOutput(command("MONITOR_CUE_INTERRUPT", y, np.cueInterrupt ? 1 : 0), model, id));
+    if (np?.mono !== undefined) out.push(viaOutput(command("MONITOR_MONO", y, np.mono ? 1 : 0), model, id));
+    if (np?.phonesLevel !== undefined) out.push(viaOutput(command("PHONES_LEVEL", y, np.phonesLevel), model, id));
     own(id);
   }
 
@@ -3624,10 +3732,11 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   if (isRaw(osc?.interval)) out.push(command("OSC_BURST_INTERVAL", 0, boundRaw(osc.interval, 1, 30)));
   own("bus.osc");
 
-  // STREAMING DELAY (bus.stream node, global y = 0): on / time / frame rate.
-  // Emitted only when the plan carries delay settings, leaving the device's
-  // delay untouched otherwise (like the oscillator generator above).
+  // STREAMING DELAY (bus.stream node, global y = 0): on / time / frame rate, through the control
+  // package. Emitted only when the plan carries delay settings, leaving the device's delay untouched
+  // otherwise (like the oscillator generator above).
   const delay = plan.nodeParams["bus.stream"]?.delay;
+  const firstDelay = out.length;
   if (delay?.on !== undefined) out.push(command("STREAM_DELAY_ON", 0, delay.on ? 1 : 0));
   if (delay?.time !== undefined) out.push(command("STREAM_DELAY_TIME", 0, delay.time));
   if (delay?.frameRate !== undefined)
@@ -3638,6 +3747,7 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
         boundEnum(delay.frameRate, DELAY_FRAME_RATE_OPTIONS, DELAY_FRAME_RATE_DEFAULT),
       ),
     );
+  wrapOutput(out, firstDelay, model, "bus.stream");
   own("bus.stream");
 
   // OSC → bus assign — absolute over every OSC-assignable bus. A wire turns the

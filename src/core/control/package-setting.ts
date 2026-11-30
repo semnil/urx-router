@@ -12,6 +12,7 @@ import {
   SOURCE_GAIN_DB,
 } from "@urx/device-control/catalog";
 import type {
+  BusBandTarget,
   BusInsertParameterTarget,
   BusTarget,
   ChannelBandTarget,
@@ -22,6 +23,7 @@ import type {
   FxParameterTarget,
   InputTarget,
   Model,
+  OutputTarget,
   SendTarget,
   SourceTarget,
   ValueRule,
@@ -117,12 +119,45 @@ export type ProcessingSettingId =
 /** A source's send to a bus the package writes (K35 "Sends and buses"). */
 export type SendSettingId = "send.on" | "send.level" | "send.pan" | "send.tap";
 
-/** A bus's own controls the package writes (K35 "Sends and buses"). */
+/** A bus's own controls the package writes (K35 "Sends and buses"), and the outputs' (K35 "Outputs
+ *  and monitoring"): an output bus's EQ Type, EQ ON and EQ 1-knob, the STREAMING delay, and a
+ *  MONITOR's MONO and CUE interrupt. */
 export type BusSettingId =
-  "bus.on" | "bus.fader" | "bus.balance" | "bus.type" | "bus.pan-link" | "bus.stereo-assign" | "bus.name" | "bus.color";
+  | "bus.on"
+  | "bus.fader"
+  | "bus.balance"
+  | "bus.type"
+  | "bus.pan-link"
+  | "bus.stereo-assign"
+  | "bus.name"
+  | "bus.color"
+  | "bus.eq.type"
+  | "bus.eq.on"
+  | "bus.peq.one-knob.on"
+  | "bus.peq.one-knob.type"
+  | "bus.peq.one-knob.level"
+  | "bus.delay.on"
+  | "bus.delay.time"
+  | "bus.delay.frame-rate"
+  | "bus.mono"
+  | "bus.cue-interrupt";
+
+/** An output bus's 4-band PEQ band the package writes (K35 "Outputs and monitoring"). */
+export type BusBandSettingId =
+  "bus.peq.band.on" | "bus.peq.band.type" | "bus.peq.band.q" | "bus.peq.band.frequency" | "bus.peq.band.gain";
+
+/** A PHONES output's level the package writes (K35 "Outputs and monitoring"). */
+export type OutputSettingId = "output.level";
 
 export type PackageSettingId =
-  InputSettingId | ChannelSettingId | ProcessingSettingId | SendSettingId | BusSettingId | EffectSettingId;
+  | InputSettingId
+  | ChannelSettingId
+  | ProcessingSettingId
+  | SendSettingId
+  | BusSettingId
+  | BusBandSettingId
+  | OutputSettingId
+  | EffectSettingId;
 
 /** Whether `id` is one of a channel's processing settings (K35 "Channel processing"). */
 export const isProcessingSetting = (id: PackageSettingId): id is ProcessingSettingId =>
@@ -144,6 +179,8 @@ export interface PackageSetting {
     | ChannelSsmcsBandTarget
     | SendTarget
     | BusTarget
+    | BusBandTarget
+    | OutputTarget
     | ChannelInsertParameterTarget
     | BusInsertParameterTarget
     | FxParameterTarget;
