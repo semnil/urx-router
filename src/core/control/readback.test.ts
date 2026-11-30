@@ -39,7 +39,7 @@ import {
   seedInsertFxParams,
 } from "./insert-fx-effect";
 import { unwrittenRaw, unwrittenText } from "./device-io.test-util";
-import { deviceReadHeldName } from "./device-read";
+import { deviceRead, deviceReadHeldName } from "./device-read";
 import { LEVEL_OFF_DB, VD_LEVEL_OFF } from "./vd";
 
 const model = getModel("URX44V");
@@ -1206,6 +1206,29 @@ describe("applyDeviceState write overlay", () => {
     const target = emptyPlan("URX44V");
     await applyDeviceState(model, target);
     expect(target.nodeParams["out.sdrec"]?.sdRecTrackCount).toBe(16);
+  });
+
+  // The rate is read through the control package: one outside the unit's set is a reading it refuses, so the read
+  // of it fails — named for the rate — and the plan keeps its own; one inside it is taken.
+  it.each([0, 47_999, 32_000])(
+    "fails the rate read on a rate outside the unit's set (%i), keeping the plan's",
+    async (rate) => {
+      mockVdGetFrom(recorderTable(rate));
+      const target = emptyPlan("URX44V");
+      target.sampleRate = 96_000;
+      const result = await applyDeviceState(model, target);
+      expect(target.sampleRate).toBe(96_000);
+      expect(result.errors).toContain(`sample rate: broker-bad-response: ${SAMPLE_RATE_ID}:0:0`);
+      expect(vi.mocked(deviceRead).mock.calls.some(([setting]) => setting.id === "device.sample-rate")).toBe(true);
+    },
+  );
+
+  it("takes a rate inside the unit's set from the package's read", async () => {
+    mockVdGetFrom(recorderTable(88_200));
+    const target = emptyPlan("URX44V");
+    const result = await applyDeviceState(model, target);
+    expect(target.sampleRate).toBe(88_200);
+    expect(result.errors.filter((e) => e.startsWith("sample rate"))).toEqual([]);
   });
 
   it("answers the announced write and reads the one beside it that nothing announced", async () => {

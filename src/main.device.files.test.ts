@@ -503,24 +503,48 @@ describe("importing a settings file", () => {
       });
     const reclock = t().confirm.reclock(formatRate(48_000), formatRate(96_000));
 
+    it("asks about another rate with Follow USB off on both, and writes it once agreed", SLOW, async () => {
+      const shell = await liveImport(file(false, 96_000), unit(false));
+      const from = await importNow(shell);
+      await imported();
+      expect(
+        confirms(shell).some((m) => m.startsWith(reclock)),
+        "asked as a rate chosen in the app",
+      ).toBe(true);
+      await vi.waitFor(() => expect(written(shell, RATE, from)).toContain(96_000), { timeout: 15_000 });
+      expect(written(shell, FOLLOW, from), "Follow USB is the file's already").toEqual([]);
+    });
+
+    // With Follow USB on at the unit — the file's own, or turned on by the import — the unit takes its clock from the
+    // computer and the control package refuses a rate written then: the import imports the rest, writes no rate,
+    // asks nothing about one, and says so.
     it.each([
-      ["off on both", false, false],
-      ["on on both", true, true],
-    ])(
-      "asks about another rate with Follow USB %s, and writes it once agreed",
-      SLOW,
-      async (_, unitFollow, fileFollow) => {
-        const shell = await liveImport(file(fileFollow, 96_000), unit(unitFollow));
-        const from = await importNow(shell);
-        await imported();
-        expect(
-          confirms(shell).some((m) => m.startsWith(reclock)),
-          "asked as a rate chosen in the app",
-        ).toBe(true);
-        await vi.waitFor(() => expect(written(shell, RATE, from)).toContain(96_000), { timeout: 15_000 });
-        expect(written(shell, FOLLOW, from), "Follow USB is the file's already").toEqual([]);
-      },
-    );
+      ["on on both", true],
+      ["turned on by the file", false],
+    ])("writes no other rate with Follow USB %s, and says so", SLOW, async (_, unitFollow) => {
+      const shell = await liveImport(file(true, 96_000), unit(unitFollow));
+      const from = await importNow(shell);
+      await vi.waitFor(() => expect(statusText()).toContain(t().status.settingsRateFollowUsb), { timeout: 15_000 });
+      expect(
+        confirms(shell).some((m) => m.startsWith(reclock)),
+        "nothing asks about a rate that is not written",
+      ).toBe(false);
+      // The rest of the file goes to the unit in the import's flush.
+      await vi.waitFor(
+        () =>
+          expect(
+            shell.invokes.some(
+              (_, i) => i >= from && deviceWriteAt(shell, i) !== null && deviceWriteAt(shell, i)?.paramId !== FOLLOW,
+            ),
+            "the import's flush",
+          ).toBe(true),
+        { timeout: 15_000 },
+      );
+      expect(written(shell, RATE, from)).toEqual([]);
+      expect(written(shell, FOLLOW, from)).toEqual(unitFollow ? [] : [1]);
+      expect($<HTMLSelectElement>("rate-picker").value).toBe("48000");
+      expect(live().getAttribute("aria-checked"), "the session goes on").toBe("true");
+    });
 
     // A rate the unit does not run at is not the file's rate: nothing asks about re-clocking to
     // it and nothing writes it.
@@ -1031,10 +1055,9 @@ describe("importing a settings file", () => {
       });
     });
 
-    // Under Follow USB on the unit takes a rate written to it back to the computer's, and the read
-    // that finds it takes the rate out of the import's undo step: the step undoes and redoes during
-    // the session, writing no rate, with the edit before it still behind it.
-    it("takes a rate the unit took back out of its undo step", SLOW, async () => {
+    // Under Follow USB on the import writes no rate (the unit takes its clock from the computer), so its undo step
+    // carries none: it undoes and redoes during the session, writing no rate, with the edit before it still behind it.
+    it("keeps the rate it did not write out of its undo step", SLOW, async () => {
       const bytes = buildUrxf([
         {
           chunk: "CURRENT",
@@ -1047,13 +1070,7 @@ describe("importing a settings file", () => {
           ],
         },
       ]);
-      const shell = await liveImport(
-        bytes,
-        unit(true),
-        () => "Ok",
-        false,
-        (a) => a.paramId === RATE,
-      );
+      const shell = await liveImport(bytes, unit(true));
       turnOscOn();
       selectNode("ch1"); // the press that ends the edit's entry
       await tick();
@@ -1061,10 +1078,9 @@ describe("importing a settings file", () => {
       const from = await importNow(shell);
       await importDone(shell);
       await vi.waitFor(() => expect(written(shell, SOURCE, from)).toEqual([256]), { timeout: 15_000 });
-      expect(written(shell, RATE, from), "the file's rate went to the unit").toContain(96_000);
-      notifyChannel(shell).onmessage([{ param_id: RATE, x: 0, y: 0, value: 48_000 }]);
-      await shell.delivered();
-      await vi.waitFor(() => expect($<HTMLSelectElement>("rate-picker").value).toBe("48000"), { timeout: 20_000 });
+      expect(written(shell, RATE, from), "the file's rate is not written").toEqual([]);
+      expect(statusText()).toContain(t().status.settingsRateFollowUsb);
+      expect($<HTMLSelectElement>("rate-picker").value).toBe("48000");
 
       const sent = (at: number): Record<string, number[]> => ({
         source: written(shell, SOURCE, at),

@@ -8,6 +8,7 @@ import * as platform from "../platform";
 import { readAddressOf } from "./client";
 import {
   deviceRead,
+  deviceReadKnob,
   deviceReadName,
   deviceReadRaw,
   deviceReadText,
@@ -15,7 +16,7 @@ import {
   RefusedReadingError,
 } from "./device-read";
 import { OperationFailureError } from "@urx/device-control/operations";
-import { deviceWrite, deviceWriteName, writeErrorOf } from "./device-write";
+import { deviceWrite, deviceWriteKnob, deviceWriteName, writeErrorOf } from "./device-write";
 import shared from "../package-records.fixture.json";
 import { errorText, t } from "../../i18n";
 import { decodeSetting, type PackageSetting } from "./package-setting";
@@ -434,5 +435,132 @@ describe("the SSMCS Sweet Spot preset", () => {
     expect(shell.calls.filter(([cmd]) => cmd === "vd_package_request").map(([, a]) => a.method)).toEqual(["getText"]);
     answer = read("");
     await expect(deviceReadText(preset, 91, 0)).rejects.toThrow("broker-bad-response: 91:0:0");
+  });
+});
+
+// The device controls (K35 "Device controls, integration and panel selection"): the sample rate's write reads
+// Follow USB first, and the microSD recorder on a model with one; a refusal names what refused it, at the rate's
+// address, with nothing sent, and a value there the package does not read names the address it was read at.
+describe("a device setting whose write reads the unit first", () => {
+  const rate = (model: string): PackageSetting => ({ model, id: "device.sample-rate", target: {} });
+  // The unit's Follow USB, and its recorder's state, as the package reads them before the rate.
+  const unit =
+    (followUsb: string, recorder: string) =>
+    (args: Args): unknown =>
+      args.method === "getNumeric"
+        ? reading(args.paramId === 848 ? followUsb : args.paramId === 836 ? recorder : "0")
+        : { record: accepted };
+  const sets = (calls: Array<[string, Args]>) =>
+    calls.filter(([cmd, a]) => cmd === "vd_package_request" && a.method === "setNumeric");
+  const reads = (calls: Array<[string, Args]>) =>
+    calls.filter(([cmd, a]) => cmd === "vd_package_request" && a.method === "getNumeric").map(([, a]) => a.paramId);
+
+  it("writes the rate once Follow USB is off, and the recorder stopped where the model has one", async () => {
+    for (const [model, read] of [
+      ["URX22", [848]],
+      ["URX44V", [848, 836]],
+    ] as const) {
+      const shell = installShell({ vd_package_request: unit("0", "0"), ...quiet });
+      await deviceWrite({ paramId: 766, x: 0, y: 0, setting: rate(model) }, 96000);
+      expect(reads(shell.calls), model).toEqual(read);
+      expect(
+        sets(shell.calls).map(([, a]) => [a.paramId, a.value]),
+        model,
+      ).toEqual([[766, "96000"]]);
+    }
+  });
+
+  it("refuses the rate while Follow USB is on, naming Follow USB, with nothing sent", async () => {
+    const shell = installShell({ vd_package_request: unit("1", "0"), ...quiet });
+    const error = (await deviceWrite({ paramId: 766, x: 0, y: 0, setting: rate("URX22") }, 96000).catch(
+      (e: unknown) => e,
+    )) as Error;
+    expect(error.message).toBe("follow-usb-on: 766:0:0");
+    expect(platform.refusedBeforeSending(error)).toBe(true);
+    expect(errorText(error)).toBe(t().error.shell.followUsbOn("766:0:0"));
+    expect(sets(shell.calls)).toEqual([]);
+  });
+
+  it.each(["1", "3", "5"])("refuses the rate while the recorder is not stopped (%s), naming it", async (state) => {
+    const shell = installShell({ vd_package_request: unit("0", state), ...quiet });
+    const error = (await deviceWrite({ paramId: 766, x: 0, y: 0, setting: rate("URX44V") }, 96000).catch(
+      (e: unknown) => e,
+    )) as Error;
+    expect(error.message).toBe("recorder-busy: 766:0:0");
+    expect(platform.refusedBeforeSending(error)).toBe(true);
+    expect(errorText(error)).toBe(t().error.shell.recorderBusy("766:0:0"));
+    expect(sets(shell.calls)).toEqual([]);
+  });
+
+  it("names the address a value it does not read came from, with nothing sent", async () => {
+    for (const [followUsb, recorder, at] of [
+      ["2", "0", "848:0:0"],
+      ["0", "6", "836:0:0"],
+    ] as const) {
+      const shell = installShell({ vd_package_request: unit(followUsb, recorder), ...quiet });
+      const error = (await deviceWrite({ paramId: 766, x: 0, y: 0, setting: rate("URX44V") }, 48000).catch(
+        (e: unknown) => e,
+      )) as Error;
+      expect(error.message).toBe(`broker-bad-response: ${at}`);
+      expect(platform.refusedBeforeSending(error)).toBe(true);
+      expect(sets(shell.calls)).toEqual([]);
+    }
+  });
+});
+
+// A User Defined Knob's assignment: its three strings as one setting of the package, written in order and read whole.
+describe("a knob's assignment", () => {
+  const text = (value: string) => ({ record: { kind: "success", value, evidence: { state: "read" } } });
+  const timedOut = {
+    record: {
+      kind: "failure",
+      failure: { kind: "cause", code: "response_timeout", phase: "response" },
+      evidence: { state: "unconfirmed" },
+    },
+  };
+
+  it("is written as its Function, Parameter 1 and Parameter 2 in that order, at the knob's slot", async () => {
+    const shell = installShell({ vd_package_request: () => ({ record: accepted }), ...quiet });
+    await deviceWriteKnob("URX44V", 9, { fn: "Monitor", p1: "Monitor 2", p2: "Level" });
+    expect(
+      shell.calls.filter(([cmd]) => cmd === "vd_package_request").map(([, a]) => [a.method, a.paramId, a.y, a.value]),
+    ).toEqual([
+      ["setText", 770, "9", "Monitor"],
+      ["setText", 771, "9", "Monitor 2"],
+      ["setText", 772, "9", "Level"],
+    ]);
+  });
+
+  it("is refused before any request off the package's seven assignments", async () => {
+    const shell = installShell({ vd_package_request: () => ({ record: accepted }), ...quiet });
+    await expect(deviceWriteKnob("URX44V", 0, { fn: "Monitor", p1: "Monitor 3", p2: "Level" })).rejects.toThrow(
+      "broker-bad-response: 770:0:0 could not be framed",
+    );
+    expect(shell.calls.some(([cmd]) => cmd === "vd_package_request")).toBe(false);
+  });
+
+  it("stops at the string that fails, named by its address", async () => {
+    const shell = installShell({
+      vd_package_request: (a) => (a.paramId === 771 ? timedOut : { record: accepted }),
+      ...quiet,
+    });
+    await expect(deviceWriteKnob("URX22", 4, { fn: "Brightness", p1: "Screen", p2: "" })).rejects.toThrow(
+      "broker-timeout: 771:0:4",
+    );
+    expect(shell.calls.filter(([cmd]) => cmd === "vd_package_request").map(([, a]) => a.paramId)).toEqual([770, 771]);
+  });
+
+  it("is read as its three strings, padding included, and fails whole on any of them", async () => {
+    const strings: Record<number, string> = { 770: "Phones  ", 771: "Phones 1", 772: "Level" };
+    let fail: number | null = null;
+    installShell({
+      vd_package_request: (a) => (a.paramId === fail ? timedOut : text(strings[Number(a.paramId)] ?? "")),
+      ...quiet,
+    });
+    expect(await deviceReadKnob("URX44V", 15)).toEqual({ fn: "Phones  ", p1: "Phones 1", p2: "Level" });
+    for (const at of [770, 771, 772]) {
+      fail = at;
+      await expect(deviceReadKnob("URX44V", 15)).rejects.toThrow(`broker-timeout: ${at}:0:15`);
+    }
   });
 });

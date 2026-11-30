@@ -133,18 +133,25 @@ describe("sample rate — readback round-trip", () => {
   });
 
   it("counts the sample-rate read in the applied total", async () => {
-    vi.mocked(vdGet).mockImplementation((paramId: number, x: number, y: number) =>
-      Promise.resolve(unset(paramId, x, y)),
-    );
+    const answer = (rate: number) =>
+      vi
+        .mocked(vdGet)
+        .mockImplementation((paramId: number, x: number, y: number) =>
+          Promise.resolve(paramId === SAMPLE_RATE_ID ? rate : unset(paramId, x, y)),
+        );
+    answer(44_100);
     const target = emptyPlan("URX44V");
     const before = target.sampleRate;
-    const result = await applyDeviceState(model, target);
-    expect(result.errors).toEqual([]);
-    // A 0 Hz device reply still writes through (raw passthrough); the count covers
-    // it. (0 is not a real rate, but readback reports verbatim — see the boundary
-    // note in the constraints/deserialize section below.)
-    expect(target.sampleRate).toBe(0);
+    const taken = await applyDeviceState(model, target);
+    expect(taken.errors).toEqual([]);
+    expect(target.sampleRate).toBe(44_100);
     expect(before).toBe(DEFAULT_SAMPLE_RATE);
+    // The rate is read through the control package: a 0 Hz reply is no rate, so its read fails, the plan keeps its
+    // own, and the count leaves it out.
+    answer(0);
+    const refused = await applyDeviceState(model, emptyPlan("URX44V"));
+    expect(refused.errors).toEqual([`sample rate: broker-bad-response: ${SAMPLE_RATE_ID}:0:0`]);
+    expect(refused.applied).toBe(taken.applied - 1);
   });
 });
 

@@ -57,6 +57,10 @@ test("a write whose diff cannot be read is canceled before anything is sent", as
   expect(await dialogsOf(page)).not.toContainEqual(expect.stringContaining("Write "));
 });
 
+/** A fetch's Follow USB read that does not come back, as Fetch reports it: the control package reads Follow USB, and
+ *  words the read it got no answer to as the shell does, at its address. */
+const FOLLOW_USB_READ_FAILED = "Device fetch failed: Device Center did not answer in time (848:0:0)";
+
 // Fetch reads Follow USB (848) on its own connection, and a refusal there aborts the fetch
 // like any other read on the link: the board and the badge keep what they had. Every other
 // read answers 0 here, so a plan read that ran would mute CH 1 — which the same fetch does
@@ -76,7 +80,7 @@ test("a fetch whose Follow USB read is refused leaves the board as it was", asyn
   await setRefusedReads(page, [848]);
   await page.click("#btn-device"); // the device actions live in a menu
   await page.click("#btn-fetch");
-  await expect.poll(() => dialogsOf(page)).toContainEqual("Device fetch failed: read timeout");
+  await expect.poll(() => dialogsOf(page)).toContainEqual(FOLLOW_USB_READ_FAILED);
   // Read once the dialog is up, which is after the fetch has stopped writing the line.
   await expect(page.locator("#statusbar")).not.toContainText("Fetched");
   // Repainted from the plan: a fetch that merged and then threw before its own repaint
@@ -282,7 +286,7 @@ test("a fetch that switched models and then failed leaves the plan and its model
   await setRefusedReads(page, [848]);
   await page.click("#btn-device"); // the device actions live in a menu
   await page.click("#btn-fetch");
-  await expect.poll(() => dialogsOf(page)).toContainEqual("Device fetch failed: read timeout");
+  await expect.poll(() => dialogsOf(page)).toContainEqual(FOLLOW_USB_READ_FAILED);
   expect(await dialogsOf(page)).toContainEqual(expect.stringContaining(switchAsk));
   await expect(picker).toHaveValue("URX44V");
   await expect(ch3).toHaveCount(1);
@@ -347,7 +351,7 @@ test("an edit made while a fetch that switched models reads is refused", async (
 
   await setRefusedReads(page, [848]);
   await setHeldReads(page, []);
-  await expect.poll(() => dialogsOf(page)).toContainEqual("Device fetch failed: read timeout");
+  await expect.poll(() => dialogsOf(page)).toContainEqual(FOLLOW_USB_READ_FAILED);
   await expect(picker).toHaveValue("URX44V");
   await expect(mute).toHaveAttribute("aria-pressed", "false");
 

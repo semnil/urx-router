@@ -441,7 +441,8 @@ test.describe("T2f shape-change", () => {
   }) => {
     // Phase 1 — the modal, offline (the only state it opens in). Every read it makes
     // must be one of the planExternal addresses and nothing else: this screen IS their
-    // whole surface, in the bare vdGet/vdSet shape Follow USB established.
+    // whole surface, one read or write each through the control package, in the shape
+    // Follow USB established.
     await page.click("#btn-device");
     await expect(page.locator("#btn-device-setup")).toBeEnabled();
     await mark(page, "setup-open");
@@ -463,18 +464,19 @@ test.describe("T2f shape-change", () => {
     );
 
     // Exactly the ten numeric rows a URX44V has (five globals + two HDMI + three
-    // Date/Time) and the knob bank, each asked once, and sixteen knob-function strings — and NOTHING
-    // else, which is what says the screen cannot reach a plan address even by
-    // accident. Both lists are exact, so an extra read anywhere fails them: the knob
-    // Parameter 1 / Parameter 2 columns (771 / 772) are absent because this fake
-    // answers "" for every string, which is not a catalogued function, so normalizeUdk
-    // maps the slot to No Assign and neither column is worth a round trip.
+    // Date/Time) and the knob bank, each asked once, and each of the sixteen knobs' three
+    // strings — Function, Parameter 1, Parameter 2, in that order, as the control package
+    // reads a knob's assignment — and NOTHING else, which is what says the screen cannot
+    // reach a plan address even by accident. Both lists are exact, so an extra read
+    // anywhere fails them.
     expect([...numReads].sort((a, b) => a - b)).toEqual([...SETUP_NUMERIC_IDS].sort((a, b) => a - b));
-    expect(strReads).toEqual(Array.from({ length: UDK_SLOTS }, () => UDK_FUNCTION_ID));
+    expect(strReads).toEqual(
+      Array.from({ length: UDK_SLOTS }, () => [UDK_FUNCTION_ID, UDK_FUNCTION_ID + 1, UDK_FUNCTION_ID + 2]).flat(),
+    );
     // Opening writes nothing: the screen is a batch, and the read is the whole open.
     expect(openWrites).toHaveLength(0);
 
-    // Apply one row. The diff is what is sent, so one changed row is one bare vd_set —
+    // Apply one row. The diff is what is sent, so one changed row is one write —
     // no snapshot to re-base, no converge round, and no read behind it but the Console Lock
     // a write outside a session asks first.
     await page.locator("#device-setup-brightness").fill("7");

@@ -23,6 +23,12 @@ export async function writeThroughVdSet(
     deviceWriteName: vi.fn((w: Parameters<typeof actual.deviceWriteName>[0], value: string) =>
       platform.vdSetStr(w.param, 0, w.y, value),
     ),
+    // A knob's three strings, in the package's order, stopping at the first that fails.
+    deviceWriteKnob: vi.fn(async (_model: string, y: number, a: { fn: string; p1: string; p2: string }) => {
+      await platform.vdSetStr(PARAMS.UDK_FUNCTION.id, 0, y, a.fn);
+      await platform.vdSetStr(PARAMS.UDK_PARAM1.id, 0, y, a.p1);
+      await platform.vdSetStr(PARAMS.UDK_PARAM2.id, 0, y, a.p2);
+    }),
   };
 }
 
@@ -96,6 +102,13 @@ export async function readThroughVdGet(
         ? platform.vdGetStr(paramId, 0, y)
         : textOfSetting(setting, await read(setting, paramId, 0, y)),
     ),
+    // A knob's three strings, each as the mocked platform holds it, in the package's order: one that fails fails the
+    // knob's read.
+    deviceReadKnob: vi.fn(async (_model: string, y: number) => ({
+      fn: await platform.vdGetStr(PARAMS.UDK_FUNCTION.id, 0, y),
+      p1: await platform.vdGetStr(PARAMS.UDK_PARAM1.id, 0, y),
+      p2: await platform.vdGetStr(PARAMS.UDK_PARAM2.id, 0, y),
+    })),
     // The mocked platform holds names as strings, so no channel reads as named by a preset.
     deviceReadHeldName: vi.fn(
       (
@@ -105,6 +118,113 @@ export async function readThroughVdGet(
       ): ReturnType<typeof actual.deviceReadHeldName> => platform.vdGetStr(paramId, 0, y),
     ),
   };
+}
+
+/** The K34 record the shell's package link answers with for a write or read that `vd_set` /
+ *  `vd_get` would have failed with `error` (vd.rs `request_text`, read the other way). */
+export function packageFailureOf(error: unknown): Record<string, unknown> {
+  const message = error instanceof Error ? error.message : String(error);
+  const rejected = /response_code (\S+)$/.exec(message)?.[1];
+  if (message === "not-connected" || message.startsWith("not-sent: "))
+    return {
+      kind: "failure",
+      failure: { kind: "cause", code: "not_connected", phase: "admission" },
+      evidence: { state: "not_sent" },
+    };
+  if (message.startsWith("writes-held:") || message.startsWith("notifications-lost:"))
+    return {
+      kind: "failure",
+      failure: { kind: "cause", code: "precondition_failed", phase: "admission" },
+      evidence: { state: "not_sent" },
+    };
+  if (message.startsWith("broker-timeout"))
+    return {
+      kind: "failure",
+      failure: { kind: "cause", code: "response_timeout", phase: "response" },
+      evidence: { state: "unconfirmed" },
+    };
+  // The link dropped with the request out: what the unit did with it is not known.
+  if (message.startsWith("device-lost"))
+    return {
+      kind: "failure",
+      failure: { kind: "cause", code: "connection_lost", phase: "response" },
+      evidence: { state: "unconfirmed" },
+    };
+  return {
+    kind: "failure",
+    failure: { kind: "cause", code: "device_rejected", phase: "response" },
+    evidence: { state: "rejected", responseCode: rejected ?? "0" },
+  };
+}
+
+/**
+ * `../package-transport` with `packageTransport` answering from the mocked platform, as the shell answers from the
+ * unit: a numeric read is the mocked `vdGet`, a text read `vdGetStr`, a write `vdSet` / `vdSetStr`, each as its K34
+ * record (`packageFailureOf` for a failure), and a subscription the mocked `vdParamsSubscribe`. What the control
+ * package's Console Lock guard reaches the unit through in a suite that mocks the platform (`watchConsoleLock`,
+ * `watchRun`).
+ */
+export async function transportOverPlatform(
+  actual: typeof import("../package-transport"),
+): Promise<typeof import("../package-transport")> {
+  const platform = await import("../platform");
+  type Transport = import("@urx/device-control/operations").Transport;
+  let tickets = 0;
+  const answer = async (call: () => Promise<unknown>, value: (v: unknown) => unknown, state: string) => {
+    try {
+      return { kind: "success", value: value(await call()), evidence: { state } };
+    } catch (error) {
+      return packageFailureOf(error);
+    }
+  };
+  const at = (a: { paramId: number; x: string; y: string }): [number, number, number] => [
+    a.paramId,
+    Number(a.x),
+    Number(a.y),
+  ];
+  const transport: Transport = {
+    createOperation: () => ({ cancel: () => {}, finish: () => {} }),
+    newRequestTicket: () => `request-${++tickets}`,
+    getNumeric: (a) => answer(() => platform.vdGet(...at(a)), String, "read"),
+    getText: (a) => answer(() => platform.vdGetStr(...at(a)), String, "read"),
+    getName: (a) =>
+      answer(
+        () => platform.vdGetStr(...at(a)),
+        (v) => ({ kind: "text", value: String(v) }),
+        "read",
+      ),
+    setNumeric: (a, v) =>
+      answer(
+        () => platform.vdSet(...at(a), Number(v)),
+        () => null,
+        "accepted",
+      ),
+    setText: (a, v) =>
+      answer(
+        () => platform.vdSetStr(...at(a), v),
+        () => null,
+        "accepted",
+      ),
+    prepareSubscription: (addresses, _operation, deliver) => {
+      let unsubscribe: (() => void) | undefined;
+      return {
+        activate: async () => {
+          unsubscribe = await platform.vdParamsSubscribe(addresses.map(at), (p) =>
+            deliver({
+              kind: "numeric",
+              address: { paramId: p.paramId, x: String(p.x), y: String(p.y) },
+              value: String(p.value),
+            }),
+          );
+        },
+        release: async () => unsubscribe?.(),
+      };
+    },
+    adoptResult: async () => {},
+    failDelivery: async () => {},
+    terminate: async () => {},
+  };
+  return { ...actual, packageTransport: () => transport };
 }
 
 /** What a fake unit answers at a string address nothing wrote: the SSMCS preset its factory text

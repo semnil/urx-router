@@ -29,6 +29,7 @@ import {
   connectAs,
   deviceWriteLog,
   deviceWriteAt,
+  deviceReadAt,
 } from "./main.device.test-util";
 
 // The side a stereo channel shows is linked to the unit's LCD selection while live: the
@@ -44,11 +45,9 @@ describe("the displayed side and the unit's LCD selection", () => {
     );
   const nameArea = (): HTMLElement => strip("CH 5/6")!.querySelector<HTMLElement>(".con-side")!;
   const showing = (): string => nameArea().getAttribute("aria-label") ?? "";
+  // Through the control package, as every write of the selection goes.
   const lcdWrites = (shell: TauriShell): number[] =>
-    shell.invokes.flatMap((cmd, i) => {
-      const a = shell.args[i];
-      return cmd === "vd_set" && a?.paramId === PARAMS.LCD_SELECTION.id ? [a.value as number] : [];
-    });
+    deviceWriteLog(shell).flatMap((w) => (w.paramId === PARAMS.LCD_SELECTION.id ? [w.value] : []));
   const goLive = async (): Promise<void> => {
     $("btn-view-console").click();
     $("btn-live").click();
@@ -275,8 +274,10 @@ describe("the displayed side and the unit's LCD selection", () => {
   it("ends the session on a refused write, and keeps the side", SLOW, async () => {
     const shell = await bootDevice(
       {
+        // The unit refuses it: through the control package, worded as the shell words a refusal.
         vd_set: (a: Record<string, unknown>) => {
-          if (a.paramId === PARAMS.LCD_SELECTION.id) throw new Error("write-refused");
+          if (a.paramId === PARAMS.LCD_SELECTION.id)
+            throw new Error(`broker-rejected: ${PARAMS.LCD_SELECTION.id}:0:0 response_code 400`);
         },
       },
       true,
@@ -285,7 +286,8 @@ describe("the displayed side and the unit's LCD selection", () => {
     await goLive();
     nameArea().click();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 25_000 });
-    expect(errors(shell).some((m) => m.includes("write-refused"))).toBe(true);
+    const refused = t().error.shell.brokerRejected(`${PARAMS.LCD_SELECTION.id}:0:0 response_code 400`);
+    expect(errors(shell).some((m) => m.includes(refused))).toBe(true);
     expect(showing()).toBe("C H 5 slash 6, showing C H 6 (R)");
   });
 });
@@ -500,9 +502,14 @@ describe("the SIM view over a live session", () => {
     await transport().write("setup.udk.1.B", "Monitor 2 Level");
     const knobs = await transport().snapshot();
     expect([knobs.get("setup.udk.1.A"), knobs.get("setup.udk.1.B")]).toEqual(["Monitor 2 Level", "Monitor 2 Level"]);
+    // A knob's Function goes out through the control package, as the first string of its assignment.
     const fnWrites = (): unknown[] =>
       shell.invokes.flatMap((cmd, i) =>
-        cmd === "vd_set_str" && shell.args[i]!.paramId === PARAMS.UDK_FUNCTION.id ? [shell.args[i]!.y] : [],
+        cmd === "vd_package_request" &&
+        shell.args[i]!.method === "setText" &&
+        shell.args[i]!.paramId === PARAMS.UDK_FUNCTION.id
+          ? [Number(shell.args[i]!.y)]
+          : [],
       );
     await vi.waitFor(() => expect(fnWrites(), "knob A and knob B").toEqual([0, 1]), { timeout: 10_000 });
   });
@@ -909,9 +916,9 @@ describe("the SIM view over a live session", () => {
   });
 
   // The reads a case's session made of one address.
+  // Whichever way a read went: the settings go through the control package.
   const readsOf = (shell: TauriShell, paramId: number): number =>
-    shell.invokes.filter((cmd, i) => cmd === "vd_get" && (shell.args[i] as Record<string, number>).paramId === paramId)
-      .length;
+    shell.invokes.filter((_, i) => deviceReadAt(shell, i)?.paramId === paramId).length;
 
   it(
     "reads SETUP again when the unit announces a setting changed on its panel, and follows its operation mode",
@@ -937,21 +944,26 @@ describe("the SIM view over a live session", () => {
     const shell = await bootDevice({ experimental_enabled: true });
     await openSim();
     await goLive();
-    shell.failOnce("vd_get", new Error("setup read lost"));
+    // Read through the control package, which words the timed-out read as the shell does, at its address.
+    shell.failOnce("vd_get", new Error(`broker-timeout: ${PARAMS.BRIGHTNESS.id}:0:0`));
     notifyChannel(shell).onmessage([{ param_id: PARAMS.BRIGHTNESS.id, x: 0, y: 0, value: 4 }]);
     await shell.delivered();
     await invoked(shell, "vd_disconnect");
-    expect(errors(shell).join(" "), "the failed re-read is what ended it").toContain("setup read lost");
+    expect(errors(shell).join(" "), "the failed re-read is what ended it").toContain(
+      t().error.shell.brokerTimeout(`${PARAMS.BRIGHTNESS.id}:0:0`),
+    );
   });
 
   it("ends the session when a SETUP setting written from the glass during Live sync is refused", SLOW, async () => {
     const shell = await bootDevice({ experimental_enabled: true });
     await openSim();
     await goLive();
-    shell.failOnce("vd_set", new Error("setup write refused"));
+    // Refused by the unit, through the control package: worded as the shell words a refusal.
+    const at = `${PARAMS.BRIGHTNESS.id}:0:0 response_code 400`;
+    shell.failOnce("vd_set", new Error(`broker-rejected: ${at}`));
     await transport().write("setup.brightness", 2);
     await invoked(shell, "vd_disconnect");
-    expect(errors(shell).join(" "), "the refused write is what ended it").toContain("setup write refused");
+    expect(errors(shell).join(" "), "the refused write is what ended it").toContain(t().error.shell.brokerRejected(at));
   });
 
   // A DAW that takes or lets go of the unit between the session's starting read and its notify
@@ -1136,10 +1148,12 @@ describe("the SIM view over a live session", () => {
     const shell = await bootDevice({ experimental_enabled: true }, true, { [`${PARAMS.DAW_INTEGRATION.id}/0/0`]: 2 });
     await openSim();
     await goLive();
-    shell.failOnce("vd_set", new Error("send write refused"));
+    // Refused by the unit, through the control package: worded as the shell words a refusal.
+    const at = `${PARAMS.POST_FADER_SEND_FX1.id}:0:0 response_code 400`;
+    shell.failOnce("vd_set", new Error(`broker-rejected: ${at}`));
     await transport().write("setup.integration.fx1Send", "MIX 2");
     await invoked(shell, "vd_disconnect");
-    expect(errors(shell).join(" "), "the refused write is what ended it").toContain("send write refused");
+    expect(errors(shell).join(" "), "the refused write is what ended it").toContain(t().error.shell.brokerRejected(at));
   });
 
   // A choice of the unit's own lands while one made on the glass is still to be written or answered.
@@ -1749,9 +1763,11 @@ describe("the SIM view over a live session", () => {
     "sends no RECALL SAFE selection made after a Console Lock when a write queued ahead of it fails",
     SLOW,
     async () => {
-      const { shell } = await lockedQueue(new Error("brightness write refused"));
+      // Refused by the unit, through the control package: worded as the shell words a refusal.
+      const at = `${PARAMS.BRIGHTNESS.id}:0:0 response_code 400`;
+      const { shell } = await lockedQueue(new Error(`broker-rejected: ${at}`));
       await invoked(shell, "vd_disconnect");
-      expect(errors(shell).join(" ")).toContain("brightness write refused");
+      expect(errors(shell).join(" ")).toContain(t().error.shell.brokerRejected(at));
       expect(setsOf(shell, SELECT)).toEqual([]);
     },
   );
@@ -2875,8 +2891,9 @@ describe("the SIM view over a live session", () => {
 
 describe("HOME's [Sends] destination", () => {
   const SENDS = `${PARAMS.SENDS_TARGET.id}/0/0`;
+  // Through the control package, as every read of the destination goes.
   const sendsReads = (shell: TauriShell): number =>
-    shell.invokes.filter((cmd, i) => cmd === "vd_get" && shell.args[i]?.paramId === PARAMS.SENDS_TARGET.id).length;
+    shell.invokes.filter((_, i) => deviceReadAt(shell, i)?.paramId === PARAMS.SENDS_TARGET.id).length;
   const goLive = async (): Promise<void> => {
     $("btn-live").click();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
@@ -2964,7 +2981,7 @@ describe("HOME's [Sends] destination", () => {
       experimental_enabled: true,
       vd_get: (a: Record<string, unknown>) => {
         if (a.paramId !== PARAMS.SENDS_TARGET.id) return unwrittenRead(a);
-        if (refuse) throw new Error("timeout");
+        if (refuse) throw new Error(`broker-timeout: ${PARAMS.SENDS_TARGET.id}:0:0`);
         return 17;
       },
     });
@@ -2973,7 +2990,10 @@ describe("HOME's [Sends] destination", () => {
     refuse = true;
     rateNotify(shell, 192000);
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 10_000 });
-    expect(errors(shell).join(" "), "the failed read is what ended it").toContain("timeout");
+    // Read through the control package, which words the timed-out read as the shell does, at its address.
+    expect(errors(shell).join(" "), "the failed read is what ended it").toContain(
+      t().error.shell.brokerTimeout(`${PARAMS.SENDS_TARGET.id}:0:0`),
+    );
     await invoked(shell, "vd_disconnect");
   });
 });

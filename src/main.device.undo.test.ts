@@ -25,6 +25,8 @@ import {
   oscOn,
   pressOscOn,
   undoTo,
+  FOLLOW_USB_TIMEOUT,
+  followUsbTimedOut,
 } from "./main.device.test-util";
 
 // A device read that did not land leaves the undo history as it was — an entry still open
@@ -50,8 +52,8 @@ describe("the undo history across a device read that did not land", () => {
   const liveEnded = (): Promise<void> =>
     vi.waitFor(() => expect($<HTMLSelectElement>("rate-picker").disabled).toBe(false), { timeout: 25_000 });
   const refuseFollowUsb = (a: Record<string, unknown>): number => {
-    if (a.paramId === PARAMS.FOLLOW_USB.id) throw new Error("read-refused");
-    return 0;
+    if (a.paramId === PARAMS.FOLLOW_USB.id) throw new Error(FOLLOW_USB_TIMEOUT);
+    return unwrittenRead(a);
   };
   const declineSwitch = {
     ...connectAs("URX22"),
@@ -66,7 +68,7 @@ describe("the undo history across a device read that did not land", () => {
     const shell = await bootDevice({ vd_get: refuseFollowUsb });
     await editHeldAcross(async () => {
       $("btn-fetch").click();
-      await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError("read-refused")]), {
+      await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError(followUsbTimedOut())]), {
         timeout: 10_000,
       });
       await fetchEnded();
@@ -110,7 +112,7 @@ describe("the undo history across a device read that did not land", () => {
     const shell = await bootDevice({ vd_get: refuseFollowUsb });
     await editHeldAcross(async () => {
       live().click();
-      await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.liveError("read-refused")]), {
+      await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.liveError(followUsbTimedOut())]), {
         timeout: 10_000,
       });
       await liveEnded();

@@ -106,10 +106,13 @@ describe("Compare with device", () => {
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
     let first = true;
-    const shell = await bootExperimental({
+    // The sweep's first read, held: through the control package or not, it is the table's `vd_get` that answers it.
+    let reading = false;
+    await bootExperimental({
       vd_get: async (a: Record<string, unknown>) => {
         if (first) {
           first = false;
+          reading = true;
           await held;
         }
         return unwrittenRead(a);
@@ -121,7 +124,7 @@ describe("Compare with device", () => {
     field.dispatchEvent(new Event("input", { bubbles: true }));
 
     (await compare()).click();
-    await invoked(shell, "vd_get");
+    await vi.waitFor(() => expect(reading).toBe(true), { timeout: 10_000 });
     $("btn-new").click();
     await vi.waitFor(() => expect(statusText()).toBe(t().status.newPlan), { timeout: 10_000 });
     release();
@@ -133,7 +136,10 @@ describe("Compare with device", () => {
   // which of the two it currently is.
   it("turns into its own cancel while it runs", SLOW, async () => {
     const shell = await bootExperimental();
-    shell.answer("vd_get", () => new Promise((r) => setTimeout(() => r(0), 1)));
+    shell.answer(
+      "vd_get",
+      (a: Record<string, unknown>) => new Promise((r) => setTimeout(() => r(unwrittenRead(a)), 1)),
+    );
     const btn = await compare();
     expect(btn.textContent).toBe(t().toolbar.compare);
 

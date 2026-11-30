@@ -559,8 +559,10 @@ describe("Console Lock and a write outside a session", () => {
       return answer;
     };
   const FIRMWARE_ASK = t().confirm.firmwareMismatch("0.0.1", SUPPORTED_SYSTEM_FIRMWARE);
+  // The unit as the shell reports it at connect, on a firmware the app has not been checked against: the model is
+  // part of the report, and the Console Lock guard reads the lock as that model's.
   const oldFirmware = (): Record<string, unknown> => ({
-    vd_connect: { ...(deviceCommands({}).vd_connect as Record<string, unknown>), firmware: "0.0.1" },
+    vd_connect: { model: "URX44V", label: "URX44V", firmware: "0.0.1" },
   });
 
   it("refuses Write to device on a locked unit, before it asks anything", SLOW, async () => {
@@ -775,13 +777,17 @@ describe("Console Lock and a write outside a session", () => {
   // A stop the page has heard while the write's watch starts ends the write on it, whatever the
   // registration or the read of the lock it came during then comes back with — a failure, or a read
   // that says the unit is locked or unlocked: the line says the stop, and neither the failure nor a
-  // lock at the start is raised in its place.
+  // lock at the start is raised in its place. A lock announced inside a registration that then fails is
+  // the one start that ends on the failure: the control package's guard that heard it goes with the
+  // registration (the case after these).
   it.each(
-    (["registration", "read"] as const).flatMap((phase) =>
-      (["lock", "loss"] as const).flatMap((stop) =>
-        (["fails", "says locked", "says unlocked"] as const).map((then) => [phase, stop, then] as const),
-      ),
-    ),
+    (["registration", "read"] as const)
+      .flatMap((phase) =>
+        (["lock", "loss"] as const).flatMap((stop) =>
+          (["fails", "says locked", "says unlocked"] as const).map((then) => [phase, stop, then] as const),
+        ),
+      )
+      .filter(([phase, stop, then]) => !(phase === "registration" && stop === "lock" && then === "fails")),
   )("ends Write to device on the stop when its watch's %s after a %s then %s", SLOW, async (phase, stop, then) => {
     const box: { shell: TauriShell | null } = { shell: null };
     const table = deviceCommands({ "plugin:dialog|message": "Ok" });
@@ -819,6 +825,29 @@ describe("Console Lock and a write outside a session", () => {
     expect(answered, "the premise: the call came back after the stop").toBe(true);
     expect(statusText()).toBe(stop === "lock" ? t().status.consoleLockedStopped : LOST_BEFORE_COUNT);
     expect(errors(shell), "neither the failure nor a lock at the start in the stop's place").toEqual([]);
+    expect(confirms(shell)).toEqual([]);
+    expect(deviceWrites(shell) + nameWriteLog(shell).length).toBe(0);
+  });
+
+  it("ends Write to device on the registration's failure when it fails after a lock it announced", SLOW, async () => {
+    const box: { shell: TauriShell | null } = { shell: null };
+    const table = deviceCommands({ "plugin:dialog|message": "Ok" });
+    const subscribe = table.vd_params_subscribe as (a: Record<string, unknown>) => unknown;
+    const shell = (await bootApp({
+      tauri: {
+        ...table,
+        vd_params_subscribe: (a: Record<string, unknown>) => {
+          subscribe(a);
+          announceLock(box.shell!, 1);
+          return new Promise((_, reject) => setTimeout(() => reject(new Error("connection-reset")), 100));
+        },
+        vd_get: clockReads(false, 48_000),
+      },
+    }))!;
+    box.shell = shell;
+    $("btn-write").click();
+    await invoked(shell, "vd_disconnect");
+    expect(errors(shell)).toEqual([t().status.writeError("connection-reset")]);
     expect(confirms(shell)).toEqual([]);
     expect(deviceWrites(shell) + nameWriteLog(shell).length).toBe(0);
   });

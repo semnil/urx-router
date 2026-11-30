@@ -38,6 +38,8 @@ import {
   turnOscOn,
   undoTo,
   deviceReads,
+  FOLLOW_USB_TIMEOUT,
+  followUsbTimedOut,
 } from "./main.device.test-util";
 
 /**
@@ -343,9 +345,9 @@ describe("the model the device turns out to be", () => {
         await tick();
         expect(statusText()).toBe(t().status.busySwitchRead);
       } finally {
-        unit.release(new Error("read-refused"));
+        unit.release(new Error(FOLLOW_USB_TIMEOUT));
       }
-      await vi.waitFor(() => expect(errors(shell)).toEqual([failure("read-refused")]), { timeout: 10_000 });
+      await vi.waitFor(() => expect(errors(shell)).toEqual([failure(followUsbTimedOut())]), { timeout: 10_000 });
       await invoked(shell, "vd_disconnect");
       await vi.waitFor(() => expect($<HTMLSelectElement>("rate-picker").disabled).toBe(false), { timeout: 25_000 });
 
@@ -383,9 +385,9 @@ describe("the model the device turns out to be", () => {
         expect(observe()).toBe(before);
         expect(statusText()).toBe(t().status.busySwitchRead);
       } finally {
-        unit.release(new Error("read-refused"));
+        unit.release(new Error(FOLLOW_USB_TIMEOUT));
       }
-      await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError("read-refused")]), {
+      await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError(followUsbTimedOut())]), {
         timeout: 10_000,
       });
       await invoked(shell, "vd_disconnect");
@@ -416,9 +418,11 @@ describe("the model the device turns out to be", () => {
       expect(statusText()).toBe(t().status.busySwitchRead);
       expect(oscFace()).toBe("ON");
     } finally {
-      unit.release(new Error("read-refused"));
+      unit.release(new Error(FOLLOW_USB_TIMEOUT));
     }
-    await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError("read-refused")]), { timeout: 10_000 });
+    await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError(followUsbTimedOut())]), {
+      timeout: 10_000,
+    });
     await invoked(shell, "vd_disconnect");
     await undoTo(shell, "OFF");
   });
@@ -474,9 +478,11 @@ describe("the model the device turns out to be", () => {
       await vi.waitFor(() => expect(statusText()).toBe(t().status.busySwitchRead), { timeout: 10_000 });
       expect(dashed()).toBeNull();
     } finally {
-      unit.release(new Error("read-refused"));
+      unit.release(new Error(FOLLOW_USB_TIMEOUT));
     }
-    await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError("read-refused")]), { timeout: 10_000 });
+    await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError(followUsbTimedOut())]), {
+      timeout: 10_000,
+    });
     await invoked(shell, "vd_disconnect");
     expect(dashed()).toBeNull();
     opened.channel.onmessage([{ bytes: [0xb0, CC, 127] }]);
@@ -588,9 +594,11 @@ describe("the model the device turns out to be", () => {
       expect(placeOf("ch1")).toBe(moved);
       boardSvg().dispatchEvent(pointerAt("pointerup", 90, 70));
     } finally {
-      unit.release(new Error("read-refused"));
+      unit.release(new Error(FOLLOW_USB_TIMEOUT));
     }
-    await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError("read-refused")]), { timeout: 10_000 });
+    await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError(followUsbTimedOut())]), {
+      timeout: 10_000,
+    });
     await fetchEnded();
     expect(placeOf("ch1")).toBe(moved);
     expect(shell.emit(EDIT_MENU_EVENT, EDIT_UNDO_ID)).toBe(1);
@@ -778,7 +786,7 @@ describe("the model the device turns out to be", () => {
       "fetch that failed",
       () => $("btn-fetch").click(),
       async (unit: ReturnType<typeof holdFollowUsb>) => {
-        unit.release(new Error("read-refused"));
+        unit.release(new Error(FOLLOW_USB_TIMEOUT));
         await fetchEnded();
       },
       "URX44V",
@@ -807,7 +815,7 @@ describe("the model the device turns out to be", () => {
       "live start that failed",
       () => live().click(),
       async (unit: ReturnType<typeof holdFollowUsb>) => {
-        unit.release(new Error("read-refused"));
+        unit.release(new Error(FOLLOW_USB_TIMEOUT));
         await vi.waitFor(() => expect($<HTMLSelectElement>("rate-picker").disabled).toBe(false), { timeout: 25_000 });
       },
       "URX44V",
@@ -902,7 +910,7 @@ describe("the model the device turns out to be", () => {
       const shell = await bootDevice({
         ...connectAs("URX22"),
         vd_get: (a: Record<string, unknown>) => {
-          if (a.paramId === PARAMS.FOLLOW_USB.id) throw new Error("read-refused");
+          if (a.paramId === PARAMS.FOLLOW_USB.id) throw new Error(FOLLOW_USB_TIMEOUT);
           return 0;
         },
         vd_disconnect: disconnect.answer,
@@ -922,7 +930,7 @@ describe("the model the device turns out to be", () => {
       } finally {
         disconnect.release();
       }
-      await vi.waitFor(() => expect(errors(shell)).toEqual([failure("read-refused")]), { timeout: 10_000 });
+      await vi.waitFor(() => expect(errors(shell)).toEqual([failure(followUsbTimedOut())]), { timeout: 10_000 });
       expect(sendValue()).not.toBe(before);
     });
   }
@@ -996,13 +1004,13 @@ describe("the model the device turns out to be", () => {
       const shell = await bootDevice({
         ...connectAs("URX22"),
         vd_get: (a: Record<string, unknown>) => {
-          if (a.paramId === PARAMS.FOLLOW_USB.id) throw new Error("read-refused");
+          if (a.paramId === PARAMS.FOLLOW_USB.id) throw new Error(FOLLOW_USB_TIMEOUT);
           return 0;
         },
       });
       await editFirst();
       start();
-      await vi.waitFor(() => expect(errors(shell)).toEqual([failure("read-refused")]), { timeout: 10_000 });
+      await vi.waitFor(() => expect(errors(shell)).toEqual([failure(followUsbTimedOut())]), { timeout: 10_000 });
       await invoked(shell, "vd_disconnect");
 
       expect(confirms(shell), "the premise: the switch was offered and taken").toEqual(TAKEN);

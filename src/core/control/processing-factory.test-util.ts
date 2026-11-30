@@ -111,13 +111,28 @@ export const OSCILLATOR_FACTORY_RAW: Readonly<Record<number, number>> = {
   715: 1,
 };
 
-/** Every unwritten raw a fake unit answers by parameter id: the processing, output and oscillator tables and the
- *  effect heads. */
+/**
+ * What a fake unit answers, where nothing wrote it, at each address of the device controls, integration and panel
+ * selection whose raw 0 the control package reads as an invalid response, by parameter id, the same on every model:
+ * the Auto Power Off time at the user guide's default of 20 minutes, the sample rate at the default plan's 48 kHz,
+ * and each FX bus's Post Fader Send at MIX 1, a source both offer and the one the SIM view's glass shows before it
+ * reads one. `package-setting.test.ts` holds the table to the package both ways, as the processing table.
+ */
+export const DEVICE_FACTORY_RAW: Readonly<Record<number, number>> = {
+  761: 20,
+  766: 48000,
+  879: 288,
+  880: 288,
+};
+
+/** Every unwritten raw a fake unit answers by parameter id: the processing, output, oscillator and device tables
+ *  and the effect heads. */
 export const FACTORY_RAW_BY_PARAM: Readonly<Record<number, number>> = {
   ...PROCESSING_FACTORY_RAW,
   ...OUTPUT_FACTORY_RAW,
   ...OSCILLATOR_FACTORY_RAW,
   ...EFFECT_FACTORY_RAW_BY_PARAM,
+  ...DEVICE_FACTORY_RAW,
 };
 
 /** The raw a fake unit answers at an FX array slot nothing wrote: the value of the type it holds for that FX there

@@ -48,8 +48,12 @@ import {
   sendPresetsAndReconverge,
   sendPresetsFirst,
   setFollowUsb,
+  FollowUsbHold,
+  readLcdSelection,
+  writeLcdSelection,
   type SendOutcome,
 } from "./client";
+import { deviceWrite } from "./device-write";
 import {
   addrKey,
   channelControl,
@@ -111,46 +115,152 @@ describe("clock state", () => {
     vi.mocked(vdGet).mockImplementation((id) =>
       Promise.resolve(id === PARAMS.FOLLOW_USB.id ? 1 : id === PARAMS.SAMPLE_RATE.id ? 48000 : 0),
     );
-    expect(await readClockState()).toEqual({ followUsb: true, sampleRate: 48000 });
+    vi.mocked(deviceRead).mockClear();
+    expect(await readClockState("URX44V")).toEqual({ followUsb: true, sampleRate: 48000 });
+    expect(vi.mocked(deviceRead).mock.calls.map(([setting]) => setting.id)).toEqual([
+      "device.follow-usb",
+      "device.sample-rate",
+    ]);
   });
 
   it("reports Follow USB off as false rather than the raw value", async () => {
-    vi.mocked(vdGet).mockResolvedValue(0);
-    expect(await readClockState()).toEqual({ followUsb: false, sampleRate: 0 });
-    expect(await readFollowUsb()).toBe(false);
+    vi.mocked(vdGet).mockImplementation((id) => Promise.resolve(id === PARAMS.SAMPLE_RATE.id ? 96000 : 0));
+    expect(await readClockState("URX22")).toEqual({ followUsb: false, sampleRate: 96000 });
+    expect(await readFollowUsb("URX22")).toBe(false);
   });
 
-  it("treats any non-zero Follow USB value as on", async () => {
-    vi.mocked(vdGet).mockResolvedValue(2);
-    expect(await readFollowUsb()).toBe(true);
+  // Read through the control package: a Follow USB that is neither on nor off, or a rate outside the unit's set, is
+  // no clock state, and the write that asked stops before anything is sent.
+  it.each([2, -1])("refuses a Follow USB value that is neither on nor off (%s)", async (raw) => {
+    vi.mocked(vdGet).mockImplementation((id) => Promise.resolve(id === PARAMS.SAMPLE_RATE.id ? 48000 : raw));
+    await expect(readFollowUsb("URX44V")).rejects.toThrow("broker-bad-response: 848:0:0");
+    await expect(readClockState("URX44V")).rejects.toThrow("broker-bad-response: 848:0:0");
+  });
+
+  it.each([0, 47999, 32000])("refuses a rate outside the unit's set (%s)", async (raw) => {
+    vi.mocked(vdGet).mockImplementation((id) => Promise.resolve(id === PARAMS.SAMPLE_RATE.id ? raw : 0));
+    await expect(readClockState("URX44V")).rejects.toThrow("broker-bad-response: 766:0:0");
   });
 
   it("rejects rather than reporting half a clock state when the rate read fails", async () => {
     vi.mocked(vdGet).mockImplementation((id) =>
       id === PARAMS.FOLLOW_USB.id ? Promise.resolve(1) : Promise.reject(new Error("timeout")),
     );
-    await expect(readClockState()).rejects.toThrow("timeout");
+    await expect(readClockState("URX44V")).rejects.toThrow("timeout");
   });
 
   it("rejects when the policy read fails, without reading the rate", async () => {
     vi.mocked(vdGet).mockRejectedValue(new Error("timeout"));
-    await expect(readClockState()).rejects.toThrow("timeout");
+    await expect(readClockState("URX44V")).rejects.toThrow("timeout");
     expect(vi.mocked(vdGet)).toHaveBeenCalledTimes(1);
   });
 
-  it("writes Follow USB as 1 / 0 on its own address", async () => {
+  // Through the control package where its write reads nothing first (the URX22, which has no recorder). On a
+  // URX44 / URX44V the package's write first refuses a recorder holding a file, which is not measured there, so the
+  // router's own write stays.
+  it("writes Follow USB as 1 / 0 on its own address, through the package on a URX22 alone", async () => {
     vi.mocked(vdSet).mockResolvedValue(undefined);
-    await setFollowUsb(true);
-    await setFollowUsb(false);
+    vi.mocked(deviceWrite).mockClear();
+    await setFollowUsb("URX22", true);
+    await setFollowUsb("URX22", false);
+    expect(vi.mocked(deviceWrite).mock.calls).toEqual([
+      [
+        { paramId: PARAMS.FOLLOW_USB.id, x: 0, y: 0, setting: { model: "URX22", id: "device.follow-usb", target: {} } },
+        1,
+      ],
+      [
+        { paramId: PARAMS.FOLLOW_USB.id, x: 0, y: 0, setting: { model: "URX22", id: "device.follow-usb", target: {} } },
+        0,
+      ],
+    ]);
+    for (const model of ["URX44", "URX44V"]) {
+      vi.mocked(deviceWrite).mockClear();
+      await setFollowUsb(model, true);
+      expect(vi.mocked(deviceWrite), model).not.toHaveBeenCalled();
+    }
     expect(vi.mocked(vdSet).mock.calls).toEqual([
       [PARAMS.FOLLOW_USB.id, 0, 0, 1],
       [PARAMS.FOLLOW_USB.id, 0, 0, 0],
+      [PARAMS.FOLLOW_USB.id, 0, 0, 1],
+      [PARAMS.FOLLOW_USB.id, 0, 0, 1],
     ]);
   });
 
   it("propagates a failed Follow USB write rather than reporting success", async () => {
     vi.mocked(vdSet).mockRejectedValue(new Error("nak"));
-    await expect(setFollowUsb(true)).rejects.toThrow("nak");
+    await expect(setFollowUsb("URX22", true)).rejects.toThrow("nak");
+    await expect(setFollowUsb("URX44V", true)).rejects.toThrow("nak");
+  });
+
+  // The sample rate's package write reads Follow USB first, and a read straight after this app's own Follow USB write
+  // answers the value it replaced until the unit announces it: the rate waits for that announcement, as long as the
+  // settle bound, counted from the Follow USB write.
+  it("holds a rate write behind the announcement of a Follow USB this app wrote just before", async () => {
+    const hold = new FollowUsbHold(10_000);
+    const rate = { setting: { model: "URX44V", id: "device.sample-rate" as const, target: {} } };
+    hold.sending(PARAMS.FOLLOW_USB.id, 0, 0, writeSettle.mark(), 0);
+    let done = false;
+    const waiting = hold.before(rate).then(() => (done = true));
+    await Promise.resolve();
+    // Another command, and another value at Follow USB, do not end it.
+    await hold.before({ setting: { model: "URX44V", id: "device.brightness", target: {} } });
+    writeSettle.note({ paramId: PARAMS.FOLLOW_USB.id, x: 0, y: 0, value: 1 });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(done, "waiting for Follow USB off").toBe(false);
+    writeSettle.note({ paramId: PARAMS.FOLLOW_USB.id, x: 0, y: 0, value: 0 });
+    await waiting;
+    expect(done).toBe(true);
+    // Taken once: the next rate write waits for nothing.
+    await hold.before(rate);
+  });
+
+  it("lets a rate write go once the bound has passed with no announcement, and waits for nothing it did not write", async () => {
+    const hold = new FollowUsbHold(20);
+    const rate = { setting: { model: "URX22", id: "device.sample-rate" as const, target: {} } };
+    const started = Date.now();
+    await hold.before(rate);
+    expect(Date.now() - started, "nothing written: no wait").toBeLessThan(15);
+    hold.sending(PARAMS.FOLLOW_USB.id, 0, 0, writeSettle.mark(), 0);
+    await hold.before(rate);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(15);
+  });
+
+  it("sends the rate after the Follow USB setFollowUsb wrote has been announced", async () => {
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    const model = getModel("URX22");
+    const rate = planToCommands(model, emptyPlan(model.id)).find((c) => c.name === "SAMPLE_RATE")!;
+    expect(rate.setting, "the rate goes through the control package").toEqual({
+      model: "URX22",
+      id: "device.sample-rate",
+      target: {},
+    });
+    await setFollowUsb("URX22", false);
+    vi.mocked(vdSet).mockClear();
+    const sent = sendCommands([rate]);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(vi.mocked(vdSet), "not before Follow USB is announced").not.toHaveBeenCalled();
+    writeSettle.note({ paramId: PARAMS.FOLLOW_USB.id, x: 0, y: 0, value: 0 });
+    await sent;
+    expect(vi.mocked(vdSet).mock.calls).toEqual([[PARAMS.SAMPLE_RATE.id, 0, 0, rate.vdValue]]);
+  });
+
+  // The LCD selection through the control package: a stereo channel's side, or anything else the LCD selects, is a
+  // reading; a value outside the selection's domain is not. A side goes out as the package's setting.
+  it("reads the LCD selection through the package, and writes a stereo channel's side as its setting", async () => {
+    const urx44v = getModel("URX44V");
+    for (const raw of [0, 257, 263, 300, 65535]) {
+      vi.mocked(vdGet).mockResolvedValue(raw);
+      expect(await readLcdSelection(urx44v), String(raw)).toBe(raw);
+    }
+    vi.mocked(vdGet).mockResolvedValue(65536);
+    await expect(readLcdSelection(urx44v)).rejects.toThrow("broker-bad-response: 762:0:0");
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    vi.mocked(deviceWrite).mockClear();
+    await writeLcdSelection(urx44v, 259);
+    expect(vi.mocked(deviceWrite).mock.calls).toEqual([
+      [{ paramId: 762, x: 0, y: 0, setting: { model: "URX44V", id: "panel.stereo-selection", target: {} } }, 259],
+    ]);
+    expect(vi.mocked(vdSet).mock.calls).toEqual([[762, 0, 0, 259]]);
   });
 
   // The matrix the rate three-way prompt is built from.
@@ -235,7 +345,8 @@ describe("diffPlan", () => {
 
   it("reports only the commands whose device value differs", async () => {
     const plan = basePlan();
-    const target = planToCommands(model, plan)[0];
+    // A value the router writes and reads itself, which any raw is a reading of.
+    const target = planToCommands(model, plan).find((c) => !c.setting && !c.readAs)!;
     const table = deviceTableFor(plan);
     table.set(`${target.paramId}:${target.x}:${target.y}`, target.vdValue + 1);
     vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(`${id}:${x}:${y}`) ?? 0));
@@ -1698,9 +1809,9 @@ describe("sendPresetsFirst", () => {
       return Promise.resolve();
     });
     vi.mocked(vdGetStr).mockResolvedValue("0001");
-    vi.mocked(vdGet).mockImplementation(() => {
+    vi.mocked(vdGet).mockImplementation((id, x, y) => {
       if (at === "reconverge" && vi.mocked(vdSetStr).mock.calls.length === 3) controller.abort();
-      return Promise.resolve(0);
+      return Promise.resolve(unwrittenRaw(id, x, y));
     });
 
     const r = await sendPresetsAndReconverge(model, threePresetPlan(), { settleMs: 0, signal: controller.signal });
@@ -1721,7 +1832,7 @@ describe("sendPresetsFirst", () => {
     const controller = new AbortController();
     vi.mocked(vdSetStr).mockResolvedValue(undefined);
     vi.mocked(vdGetStr).mockResolvedValue("0001");
-    vi.mocked(vdGet).mockResolvedValue(0);
+    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(unwrittenRaw(id, x, y)));
     vi.mocked(vdSet).mockResolvedValue(undefined);
     const boom = new Error("boom");
 
@@ -1891,7 +2002,8 @@ describe("comparePlan", () => {
 
   it("records the device's value beside the plan's on a mismatch", async () => {
     const plan = basePlan();
-    const target = planToCommands(model, plan)[0];
+    // A value the router writes and reads itself, which any raw is a reading of.
+    const target = planToCommands(model, plan).find((c) => !c.setting && !c.readAs)!;
     const table = deviceTableFor(plan);
     vi.mocked(vdGet).mockImplementation((id, x, y) => {
       const k = `${id}:${x}:${y}`;

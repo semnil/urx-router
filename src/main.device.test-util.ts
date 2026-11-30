@@ -451,6 +451,13 @@ export const TRACK_COUNT_ADDR = "839:0:0";
 export const PLAYBACK_SEED = "836/0/0";
 export const PLAYBACK_ADDR = "836:0:0";
 export const FOLLOW_USB_SEED = "848/0/0";
+/** The unit's sample rate, which answers its factory 48 kHz where nothing seeds it. */
+export const RATE_SEED = "766/0/0";
+/** A Follow USB read the link did not answer, as a case's `vd_get` fails it: the control package reads Follow USB, and
+ *  hands this failure on worded as the shell words it (`followUsbTimedOut`). */
+export const FOLLOW_USB_TIMEOUT = "broker-timeout: 848:0:0";
+/** What a flow's failure frame says for `FOLLOW_USB_TIMEOUT`. */
+export const followUsbTimedOut = (): string => t().error.shell.brokerTimeout("848:0:0");
 
 /** The messages of the dialogs that REPORTED a failure, in order. */
 export const errors = (shell: TauriShell): string[] =>
@@ -462,9 +469,10 @@ export const errors = (shell: TauriShell): string[] =>
  *  policy is one write among hundreds a plan write sends, so counting `vd_set` cannot
  *  say whether this particular one went out, nor which way. */
 export function followUsbWrites(shell: TauriShell): number[] {
-  return shell.invokes.flatMap((cmd, i) => {
-    const a = shell.args[i];
-    return cmd === "vd_set" && a?.paramId === PARAMS.FOLLOW_USB.id ? [a.value as number] : [];
+  // Whichever way it went: through the control package on a URX22, `vd_set` on a URX44 / URX44V.
+  return shell.invokes.flatMap((_, i) => {
+    const w = deviceWriteAt(shell, i);
+    return w && w.paramId === PARAMS.FOLLOW_USB.id ? [w.value] : [];
   });
 }
 

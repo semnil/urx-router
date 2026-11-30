@@ -20,6 +20,7 @@
 // a unit case. (In the ordinary E2E tier they are not even registered.)
 
 import { factoryRawAt, fxArrayRawAt, PROCESSING_FACTORY_TEXT } from "./core/control/processing-factory.test-util";
+import { packageFailureOf } from "./core/control/device-io.test-util";
 import { vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -300,43 +301,6 @@ export function deviceCommands(
   return table;
 }
 
-/** The K34 record the shell's package link answers with for a write or read that `vd_set` /
- *  `vd_get` would have failed with `error` (vd.rs `request_text`, read the other way). */
-function packageFailureOf(error: unknown): Record<string, unknown> {
-  const message = error instanceof Error ? error.message : String(error);
-  const rejected = /response_code (\S+)$/.exec(message)?.[1];
-  if (message === "not-connected" || message.startsWith("not-sent: "))
-    return {
-      kind: "failure",
-      failure: { kind: "cause", code: "not_connected", phase: "admission" },
-      evidence: { state: "not_sent" },
-    };
-  if (message.startsWith("writes-held:") || message.startsWith("notifications-lost:"))
-    return {
-      kind: "failure",
-      failure: { kind: "cause", code: "precondition_failed", phase: "admission" },
-      evidence: { state: "not_sent" },
-    };
-  if (message.startsWith("broker-timeout"))
-    return {
-      kind: "failure",
-      failure: { kind: "cause", code: "response_timeout", phase: "response" },
-      evidence: { state: "unconfirmed" },
-    };
-  // The link dropped with the request out: what the unit did with it is not known.
-  if (message.startsWith("device-lost"))
-    return {
-      kind: "failure",
-      failure: { kind: "cause", code: "connection_lost", phase: "response" },
-      evidence: { state: "unconfirmed" },
-    };
-  return {
-    kind: "failure",
-    failure: { kind: "cause", code: "device_rejected", phase: "response" },
-    evidence: { state: "rejected", responseCode: rejected ?? "0" },
-  };
-}
-
 /** Marks a `vd_package_request` built here, which a shell rebinds to its own table (`tauriShell`). */
 const PACKAGE_CALLS = Symbol("package calls");
 
@@ -582,6 +546,26 @@ export function tauriShell(commands: Record<string, unknown> = {}): TauriShell {
       const err = once.get(cmd);
       once.delete(cmd);
       return Promise.reject(err);
+    }
+    // A request the control package sends is the case's `vd_set` / `vd_set_str` / `vd_get` / `vd_get_str` as far as
+    // `failOnce` goes: the next numeric or string write or read fails whichever way it goes, the package's answered
+    // with the K34 record the shell builds for that failure (`packageFailureOf`).
+    const asked =
+      cmd === "vd_package_request"
+        ? (
+            {
+              setNumeric: "vd_set",
+              setText: "vd_set_str",
+              getNumeric: "vd_get",
+              getText: "vd_get_str",
+              getName: "vd_get_str",
+            } as Record<string, string>
+          )[String(a?.method)]
+        : undefined;
+    if (asked !== undefined && once.has(asked)) {
+      const err = once.get(asked);
+      once.delete(asked);
+      return Promise.resolve({ record: packageFailureOf(err) });
     }
     if (!(cmd in table)) return Promise.reject(new Error(`stub: unhandled command ${cmd}`));
     // Below the two failure checks, not above them: a registration the shell refused

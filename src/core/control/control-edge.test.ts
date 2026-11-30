@@ -138,6 +138,7 @@ vi.mock("../platform", () => ({ vdSet: vi.fn(), vdSetStr: vi.fn(), vdGet: vi.fn(
 import { getModel } from "../../models";
 import { emptyPlan, ensureFixedConnections, type Plan } from "../plan";
 import { vdSet, vdSetStr, vdGet } from "../platform";
+import { unwrittenRaw } from "./device-io.test-util";
 import { LiveSync } from "./live";
 
 const model = getModel("URX44V");
@@ -233,9 +234,11 @@ describe("LiveSync side-effect converge", () => {
   beforeEach(() => {
     vi.mocked(vdSet).mockReset().mockResolvedValue(undefined);
     vi.mocked(vdSetStr).mockReset().mockResolvedValue(undefined);
-    // A blank device (every read 0): after a side-effect write, the converge round
-    // re-diffs against this and re-sends the plan, then the snapshot is rebuilt.
-    vi.mocked(vdGet).mockReset().mockResolvedValue(0);
+    // A blank device (every read what a unit holds where nothing wrote it, `unwrittenRaw`): after a side-effect
+    // write, the converge round re-diffs against this and re-sends the plan, then the snapshot is rebuilt.
+    vi.mocked(vdGet)
+      .mockReset()
+      .mockImplementation((id, x, y) => Promise.resolve(unwrittenRaw(id, x, y)));
     vi.useFakeTimers();
   });
   afterEach(() => vi.useRealTimers());
