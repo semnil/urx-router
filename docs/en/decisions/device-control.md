@@ -203,6 +203,40 @@ is unlocked.
 **Reopen when.** A write over the link that moves the unit to its Console Lock menu turns up (it
 would make a lock from the app possible), or the unit starts refusing writes while it is locked.
 
+## The unit's own settings go through the control package, read strictly
+
+**Decision (2026-11-30, the operator).** SETUP > GENERAL, the User Defined Knobs and their bank, the sample
+rate, Follow USB, Console Lock, Software Integration, HOME's [Sends] destination and the LCD's stereo selection
+are written and read through the control package, with the router's own waits, echoes, gates and stops around
+them ([architecture.md](../architecture.md), "Device controls, integration and panel selection: through the
+control package"):
+
+- **A value the package does not read fails the whole read it is part of.** Device setup does not open on it, a
+  session's re-read stops the session, a Live-sync start fails. The unit holds an Auto Power Off time past 20
+  minutes or a time zone past the city list when one is written over the link, and the screen no longer opens on
+  either.
+- **A rate after the app's own Follow USB write waits for Follow USB's announcement**, as long as the settle
+  bound: a read straight after the write answers the value it replaced, and the rate's package write would
+  refuse on it.
+- **A settings file imported while Follow USB is on writes no rate**, says so, and imports the rest.
+- **The package's Console Lock guard** watches a write outside a session.
+- **An announced value of these settings the package does not read stops Live sync.**
+- **A knob's three strings are read through the package**, three reads per knob.
+
+**Turned down.** Reading only strictly and leaving every write the router's; leaving the clock pair on the
+router's own write until the Follow USB questions were settled; a value the package does not read leaving that
+row unread and the rest open; writing the rate without waiting, the write stopping on a refusal; for the import,
+the router's own write of the rate, or the session stopping on the package's refusal; reading the lock through
+the package and keeping the router's own watch; taking an announced value the package does not read as the
+router used to, or dropping it and reading the address again; leaving a knob's strings on the router's own read.
+
+**Not decided yet.** Follow USB written while the microSD recorder plays or records (URX44 / URX44V), which the
+package's write refuses: what the unit does with it has not been measured, so that write stays the router's own
+until it has.
+
+**Reopen when.** That measurement is made; the unit is found to announce or hold a value of these settings the
+package does not read in ordinary use.
+
 ## A missed response deadline ends the session
 
 **Decision (2026-11-26, the operator).** Over the shared transport crate, a command whose response
