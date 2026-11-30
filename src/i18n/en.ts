@@ -1092,6 +1092,9 @@ export const en = {
     selfTestRefusedGeq: tr(
       "Self-test did not start — a Flex12GEQ band gain on the unit is between the 0.5 dB steps the app writes, or outside the GEQ Limit of its side, so the run could not restore it. Set it to one of those steps inside the Limit on the unit first. The device was not touched.",
     ),
+    selfTestRefusedGeqMoved: tr(
+      "Self-test did not start — a Flex12GEQ value on the unit changed while the run was starting, so it could not be sure of putting the bank back. Leave the unit's panel alone and start the self-test again. The device was not touched.",
+    ),
     selfTestModelMismatch: (device: string, model: string): string =>
       `Self-test did not start — the connected device is ${device}, not ${model}. The device was not touched.`,
     selfTestCancelled: tr("Self-test canceled — device left silent; fetch again to restore your state"),

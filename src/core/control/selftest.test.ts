@@ -1110,21 +1110,25 @@ describe("runSelfTest", () => {
       expect(table).toEqual(before);
     });
 
-    // A gain that moves after the capture is not what the restore writes from the captured plan: the check before the
-    // sweep finds the unit away from the capture, reads the gain again just before the first write and writes that
-    // reading back at the end. The same steps and Limit apply to that reading, so the run declines before writing.
+    // A Flex12GEQ value the unit moves after the capture: the panel used while the run starts. A bank's values move each
+    // other on the unit (a narrower Limit pulls its side's gains in), so the run declines before its first write
+    // whatever the move — onto a step inside the Limit too.
+    const limit1 = `${PARAMS.OUT_GEQ_LIMIT?.id ?? 894}:0:0`;
     it.each([
-      ["between the 0.5 dB steps", 0, 25, "0.25"],
-      ["outside the side's Limit", 2, 1000, "10"],
-    ] as const)("does not start when a gain moves %s after the capture", async (_, limit, raw, value) => {
+      ["a gain between the 0.5 dB steps", 0, band1k, 25, 0],
+      ["a gain outside the side's Limit", 2, band1k, 1000, 0],
+      ["a gain onto a step inside the Limit", 2, band1k, 550, 0],
+      ["the side's Limit narrowed under a gain it no longer holds", 0, limit1, 2, 1000],
+    ] as const)("does not start when %s moves after the capture", async (_, limit, at, raw, gain) => {
       const seed = defaultPlan("URX44V");
       onGeq(limit)(seed);
       const table = installMockDevice(seed);
+      if (gain) table.set(band1k, gain);
       const read = vi.mocked(vdGet).getMockImplementation()!;
       let reads = 0;
       vi.mocked(vdGet).mockImplementation((id, x, y) => {
-        // The capture reads the gain first; from the next read on, the unit holds the moved value.
-        if (`${id}:${x}:${y}` === band1k && ++reads === 2) table.set(band1k, raw);
+        // The capture reads the address first; from the next read on, the unit holds the moved value.
+        if (`${id}:${x}:${y}` === at && ++reads === 2) table.set(at, raw);
         return read(id, x, y);
       });
       vi.mocked(deviceWrite).mockClear();
@@ -1133,28 +1137,10 @@ describe("runSelfTest", () => {
 
       expect(reads, "the premise: read at the capture and again before the sweep").toBeGreaterThanOrEqual(2);
       expect(report.phase).toBe("refused");
-      expect(report.refusal).toBe("geqUnwritable");
-      expect(report.errors.join("\n")).toContain(`${band1k} (${value} dB)`);
+      expect(report.refusal).toBe("geqMoved");
+      expect(report.errors.join("\n")).toContain(at);
       expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
       expect(vi.mocked(deviceWrite)).not.toHaveBeenCalled();
-    });
-
-    it("starts when a gain moves after the capture to a step inside its Limit", async () => {
-      const seed = defaultPlan("URX44V");
-      onGeq(2)(seed);
-      const table = installMockDevice(seed);
-      const read = vi.mocked(vdGet).getMockImplementation()!;
-      let reads = 0;
-      vi.mocked(vdGet).mockImplementation((id, x, y) => {
-        if (`${id}:${x}:${y}` === band1k && ++reads === 2) table.set(band1k, 550);
-        return read(id, x, y);
-      });
-
-      const report = await runSelfTest(model, 0);
-
-      expect(reads, "the premise: read at the capture and again before the sweep").toBeGreaterThanOrEqual(2);
-      expect(report.refusal).not.toBe("geqUnwritable");
-      expect(report.phase).not.toBe("refused");
     });
 
     it("starts on a unit holding every gain on a step inside its Limit", async () => {

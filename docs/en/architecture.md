@@ -1436,7 +1436,10 @@ stays the router's own writes and reads (`vdSet`, `vdGet`):
   (`geq-type-mismatch`), a gain outside the Limit the unit holds on that side (`geq-limit-refused`). During Live sync
   such a refusal stops the session, as any failed write does ("Aborting on failure"). A unit holding a band gain off
   the 0.5 dB steps, or outside its side's Limit, makes the self-test decline before its first write
-  (`refusal: "geqUnwritable"`), since the restore could not put it back.
+  (`refusal: "geqUnwritable"`), since the restore could not put it back. So does a Flex12GEQ value the unit moves
+  between the capture and the check before the sweep — its panel used while the run starts (`refusal: "geqMoved"`):
+  a bank's values move each other on the unit (a narrower Limit pulls its side's gains in, the Link copies a side), so
+  neither the capture nor a later reading is one the restore could be sure of putting back whole.
 - **Read.** Each of them is read with the package's `readSetting` and handed on as the raw the package sends for its
   value (`outputSource` in `readback.ts`), the Flex12GEQ bank among them, every band STEREO's write leaves out
   included. A raw the package reads as an invalid response fails the read: an EQ or GEQ value's leaves the bus unread,

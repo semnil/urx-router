@@ -58,7 +58,6 @@ import { stoppedByNotificationsLost, vdConnect, vdDisconnect, vdGet, vdGetStr } 
 import { deviceRead, deviceReadHeldName, type HeldNameValue } from "./device-read";
 import { deviceWrite } from "./device-write";
 import { encodeSetting, isProcessingSetting, valueOfRaw, writesBackAsIs, type PackageSetting } from "./package-setting";
-import { GEQ_LIMIT_15, GEQ_STEP_DB, geqLimitRange } from "../geq";
 import { GEQ_BANDS } from "@urx/device-control/catalog";
 import { isEffectParameterSetting } from "./effect-setting";
 import {
@@ -290,6 +289,7 @@ export interface SelfTestReport {
     | "processingUnwritable"
     | "effectUnwritable"
     | "geqUnwritable"
+    | "geqMoved"
     | "consoleLock";
   /** True when the unit went into Console Lock while the run was going: it stopped at the next
    *  command, as a cancel stops it (`aborted` is true with it). */
@@ -1143,13 +1143,38 @@ export async function runSelfTest(
       report.refusal = "effectUnwritable";
       return report;
     }
+    // A Flex12GEQ value the unit moved after the capture, found by the check before the sweep: its panel was used while
+    // the run started. A bank's values move each other on the unit — a Limit pulls its side's gains inside it, the Link
+    // copies one side onto the other — so neither the captured plan nor a later reading is one the restore can be sure
+    // of putting back whole, and the run declines before its first write. A value the capture could not read is the
+    // write-back's, as everywhere else.
+    // A band gain the capture took as held — off the steps, or outside its Limit — differs from the command the restore
+    // sends without having moved; that one is the check below.
+    const geqMoved = held.diffs
+      .filter(
+        ({ command: c, current }) =>
+          isGeqValue(c) &&
+          c.node !== undefined &&
+          !cap.unreadNodes.has(c.node) &&
+          !(
+            c.setting?.id === "bus.geq.gain" &&
+            current !== null &&
+            capturedGeqGain(c, original) === valueOfRaw(c.setting, current)
+          ),
+      )
+      .map(({ command: c }) => `${c.name} ${formatAddrKey(cmdAddr(c))}`);
+    if (geqMoved.length) {
+      report.errors.push(
+        `refusing to sweep: the unit's Flex12GEQ ${geqMoved.join(", ")} changed after the capture, so the restore could not be sure of putting the bank back`,
+      );
+      report.phase = "refused";
+      report.refusal = "geqMoved";
+      return report;
+    }
     // A Flex12GEQ band gain the unit holds off the 0.5 dB steps, or outside the Limit it holds on that side: the
     // control package writes a gain on those steps and inside the unit's Limit only, so the restore could not put it
     // back either.
-    const geqOff = [
-      ...geqRestoredOtherwise(restoreCommands, original),
-      ...geqWrittenBackOtherwise(writeBack, preSweep, original),
-    ];
+    const geqOff = geqRestoredOtherwise(restoreCommands, original);
     if (geqOff.length) {
       report.errors.push(
         `refusing to sweep: the unit holds ${geqOff.join(", ")} off the steps or outside the Limit the control package writes a Flex12GEQ gain in, so the restore could not put it back`,
@@ -1702,53 +1727,29 @@ function leftRounded(
 
 /** The Flex12GEQ band gains the restore would write as a value other than the one the captured plan holds — a gain
  *  off the 0.5 dB steps, or outside its side's Limit — each named with what the unit holds. */
+/** The band gain the captured plan holds at the address of the GEQ gain command `c`. */
+function capturedGeqGain(c: VdCommand, original: Plan): number | undefined {
+  const target = c.setting?.target as { side: "left" | "right"; band: (typeof GEQ_BANDS)[number] };
+  return c.node === undefined
+    ? undefined
+    : original.nodeParams[c.node]?.geq?.sides?.[target.side === "left" ? 0 : 1]?.bands?.[GEQ_BANDS.indexOf(target.band)]
+        ?.gain;
+}
+
 function geqRestoredOtherwise(restore: readonly VdCommand[], original: Plan): string[] {
   const out: string[] = [];
   for (const c of restore) {
     if (c.setting?.id !== "bus.geq.gain" || !c.node) continue;
-    const target = c.setting.target as { side: "left" | "right"; band: (typeof GEQ_BANDS)[number] };
-    const held =
-      original.nodeParams[c.node]?.geq?.sides?.[target.side === "left" ? 0 : 1]?.bands?.[GEQ_BANDS.indexOf(target.band)]
-        ?.gain;
+    const held = capturedGeqGain(c, original);
     if (held !== undefined && held !== valueOfRaw(c.setting, c.vdValue))
       out.push(`${c.name} ${formatAddrKey(cmdAddr(c))} (${held} dB)`);
   }
   return out;
 }
 
-/**
- * The write-back's Flex12GEQ band gains the restore could not put back either: the readings taken just before the first
- * write, for gains the captured plan has no command for (a bank its bus is not on), written back as read at the end. A
- * reading off the 0.5 dB steps, or outside the range of the Limit its side holds when the restore writes it — that
- * side's own reading where the write-back carries its Limit too, the captured plan's otherwise — is one the control
- * package would not write as it was.
- */
-function geqWrittenBackOtherwise(
-  writeBack: ReadonlyMap<number, VdCommand>,
-  preSweep: ReadonlyMap<number, number>,
-  original: Plan,
-): string[] {
-  const sideOf = (c: VdCommand): 0 | 1 => ((c.setting?.target as { side?: string }).side === "right" ? 1 : 0);
-  const limits = new Map<string, number>();
-  for (const [addr, c] of writeBack) {
-    const raw = preSweep.get(addr);
-    if (c.setting?.id === "bus.geq.limit" && c.node && raw !== undefined) limits.set(`${c.node}/${sideOf(c)}`, raw);
-  }
-  const out: string[] = [];
-  for (const [addr, c] of writeBack) {
-    const raw = preSweep.get(addr);
-    if (c.setting?.id !== "bus.geq.gain" || !c.node || raw === undefined) continue;
-    const side = sideOf(c);
-    const limit =
-      limits.get(`${c.node}/${side}`) ?? original.nodeParams[c.node]?.geq?.sides?.[side]?.limit ?? GEQ_LIMIT_15;
-    const [min, max] = geqLimitRange(limit);
-    const gain = valueOfRaw(c.setting, raw);
-    const onStep = typeof gain === "number" && Number.isInteger(Math.round((gain / GEQ_STEP_DB) * 1e6) / 1e6);
-    if (!onStep || (gain as number) < min || (gain as number) > max)
-      out.push(`${c.name} ${formatAddrKey(addr)} (${String(gain)} dB)`);
-  }
-  return out;
-}
+/** A value of a bus's Flex12GEQ bank, or the EQ Type that selects it. */
+const isGeqValue = (c: VdCommand): boolean =>
+  c.setting !== undefined && (c.setting.id.startsWith("bus.geq.") || c.setting.id === "bus.eq.type");
 
 /** An input gain, A.Gain or D.Gain, which the control package writes in whole dB. */
 const isGain = (setting: PackageSetting): boolean => setting.id === "input.gain" || setting.id === "source.gain";

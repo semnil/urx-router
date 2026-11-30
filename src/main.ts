@@ -7221,9 +7221,11 @@ if (!DEMO) {
                               ? t().status.selfTestRefusedEffect
                               : report.refusal === "geqUnwritable"
                                 ? t().status.selfTestRefusedGeq
-                                : report.refusal === "consoleLock"
-                                  ? t().status.selfTestRefusedLock
-                                  : t().status.selfTestRefused
+                                : report.refusal === "geqMoved"
+                                  ? t().status.selfTestRefusedGeqMoved
+                                  : report.refusal === "consoleLock"
+                                    ? t().status.selfTestRefusedLock
+                                    : t().status.selfTestRefused
                   : !report.restored
                     ? t().status.selfTestRestoreFail
                     : report.unverified.length
