@@ -154,10 +154,12 @@ describe("how a tagged item was settled", () => {
     expect(run(text).status).toBe(0);
   });
 
-  it("passes the same item left open on the operator's quoted instruction", () => {
-    const text = body(`${tagged}\n    - Left open by the operator: "open it with this unmeasured".`);
-    expect(unsettled(text)).toEqual([]);
-    expect(run(text).status).toBe(0);
+  it("passes the same item left open, saying what stays open", () => {
+    for (const entry of ["Left open: not measured.", 'Left open by the operator: "open it with this unmeasured".']) {
+      const text = body(`${tagged}\n    - ${entry}`);
+      expect(unsettled(text), entry).toEqual([]);
+      expect(run(text).status, entry).toBe(0);
+    }
   });
 
   // A result written as a sentence of the item's own text, or under a sibling, settles
@@ -169,9 +171,16 @@ describe("how a tagged item was settled", () => {
   });
 
   // A label with nothing after it is the template of an answer, not an answer: what settled
-  // the item, or the operator's words, has to be written there.
-  it("refuses a Result or an operator entry with nothing written after its label", () => {
-    for (const label of ["Result:", "**Result**:", "Left open by the operator:", "Result (after publish):"]) {
+  // the item, or what stays open, has to be written there.
+  it("refuses a Result or a Left open entry with nothing written after its label", () => {
+    for (const label of [
+      "Result:",
+      "**Result**:",
+      "Left open:",
+      "Left open by the operator:",
+      "**Left open by the operator** (URX44V):",
+      "Result (after publish):",
+    ]) {
       const text = body(`${tagged}\n    - ${label}`);
       expect(unsettled(text)).toHaveLength(1);
       expect(run(text).status).toBe(1);
@@ -188,12 +197,12 @@ describe("how a tagged item was settled", () => {
   // entry, not to the entry: it does not fill in a label left empty. One at the entry's text
   // column does.
   it("does not fill an empty label with the item's own paragraph after a blank line", () => {
-    for (const label of ["Result:", "Left open by the operator:"]) {
+    for (const label of ["Result:", "Left open:", "Left open by the operator:"]) {
       const text = body(`${tagged}\n    - ${label}\n\n    A note about the item itself.`);
       expect(unsettled(text)).toHaveLength(1);
       expect(run(text).status).toBe(1);
     }
-    for (const label of ["Result:", "Left open by the operator:"]) {
+    for (const label of ["Result:", "Left open:", "Left open by the operator:"]) {
       const wrapped = body(
         `${tagged}\n    - ${label}\n\n    A note about the item itself,\n    continued onto a second line.`,
       );

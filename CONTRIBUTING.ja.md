@@ -131,8 +131,8 @@ UPDATE_SKILL=1 pnpm test skill-export
   観測が要する外部依存で始める — `[hardware]` 実機からの読み取り、`[operator]` 人の手や目、
   `[other-checkout]` このマシンではない環境 — であり、どれも要らない観測には**書くタグが無い**:
   取ってその行を消すか、"none" と答える。タグの付いた項目もプルリクエストを開く前に決着させ、
-  何で決着したかを項目の下に `Result` の項目として書く (メンテナーが項目を残したまま開くよう求めた
-  ときは、その言葉を引用した `Left open by the operator` の項目を書く)。`pnpm check:pr-assumptions`
+  測った事実か、決まった仕様を項目の下に `Result` の項目として書く (メンテナーが項目を残したまま開くよう
+  はっきり求めたときだけは、何が残るかを書いた `Left open` の項目を書く)。`pnpm check:pr-assumptions`
   はタグの無い項目と、どちらの項目も持たないタグ付きの項目を拒否し、横のチェックボックスが付いて
   いるかどうかに関わらず、書かれた内容を読む。
 - マージは `ci-required` / `docs-required` / `format` / `race-required` / `auto-merge` と、Codecov の

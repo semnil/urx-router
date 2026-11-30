@@ -14,10 +14,10 @@
 // silence. Whether a tag is TRUE is a judgement, the same way the message catalog's
 // dev/fixed/tr markers are: this asks that one was made.
 //
-// A tagged item is settled with the operator before the pull request is opened, so each one
-// carries what settled it as an entry under it: a `Result` entry, or — where the operator
-// told the author to open the pull request with the item still open — a `Left open by the
-// operator` entry quoting that instruction. A tagged item with neither is a deferral the tag
+// A tagged item is settled before the pull request is opened, so each one carries what settled it
+// as an entry under it: a `Result` entry stating the measured fact or the spec it came to, or —
+// where it is opened with the item still open — a `Left open` entry saying what stays open. Who
+// decided and when is not written in the body. A tagged item with neither is a deferral the tag
 // only describes.
 //
 // Narrow on purpose. What it reads is what someone WROTE — the items under the field, and
@@ -41,7 +41,8 @@ const LABEL = /^- \[[ xX]\]\s*Assumptions this PR rests on/;
 const EMPTY = /^(none|none\.|無し|なし)$/i;
 
 /** The sub-entry that says how a tagged item was settled, read from its start. */
-const SETTLED = /^(result|left open by the operator)\b/i;
+// The older label is matched whole ahead of the newer, so none of its words is read as an answer.
+const SETTLED = /^(result|left open by the operator|left open)\b/i;
 
 /**
  * The assumption items a body lists, or null when the field is absent altogether. An item
@@ -217,9 +218,10 @@ function main() {
   for (const item of open) console.error(`unsettled assumption: ${item.slice(0, 160)}`);
   if (open.length)
     console.error(
-      `\n${open.length} tagged assumption(s) carry no "Result" or "Left open by the operator" entry.\n` +
-        "Settle each with the operator before opening the pull request and write the result under it,\n" +
-        "or quote the operator's instruction to open it with the item still open.",
+      `\n${open.length} tagged assumption(s) carry no "Result" or "Left open" entry.\n` +
+        "Settle each before opening the pull request and write the fact or the spec it came to under it,\n" +
+        "or, only where you were explicitly told to open it with the item still open, write what stays open\n" +
+        "under a Left open entry.",
     );
   process.exitCode = 1;
 }
