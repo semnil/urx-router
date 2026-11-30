@@ -498,7 +498,7 @@ carries a one-line map of the same directories and points here.
       unit
     - `recall-safe.ts` SCENE > [Recall Safe] (System 1.5): each row's [Safe] (read only — the unit takes none
       from the link) and its selection of parameters, one bit field per column laid out by the kind of row,
-      with their read, their write and the LCD's paths. The address of each row is `recallSafeRows` in
+      with their read and write through the control package and the LCD's paths. The address of each row is `recallSafeRows` in
       `translate.ts`, where the URX44 guess is registered. In experimental mode `main.ts` reads every row
       at a Live-sync start, takes their notifies through the follow `intercept` (an answer to its own write
       told apart with `CueEchoes`), and writes a selection the SIM view's LCD makes, one write per row a press
@@ -1577,8 +1577,9 @@ controls, integration and panel selection"): SETUP > GENERAL — Brightness, Aut
 USB Main's suppression, the date and time formats, the time zone, HDMI HDCP and Input Audio Channels — the User
 Defined Knobs and the bank the unit is on, the sample rate, Follow USB, Console Lock, Software Integration (whether
 a DAW holds the unit, and each FX bus's Post Fader Send), HOME's [Sends] destination and the LCD's stereo channel
-side (`device-settings.ts` names the setting of each address). Console Lock, the knob bank and whether a DAW holds
-the unit are only read. The router's own waits, echoes, gates and stops stay around them:
+side (`device-settings.ts` names the setting of each address). SCENE > [Recall Safe]'s rows and, on the URX44V, the
+input Guitar engine's ON while no input holds the engine go through it too (below). Console Lock, the knob bank and
+whether a DAW holds the unit are only read. The router's own waits, echoes, gates and stops stay around them:
 
 - **Write.** Each value goes out with the package's `writeSetting` (`deviceWrite` with a setting): Device setup's
   differences (`sendDeviceSetup`), the sample rate the plan's write sends first, HOME's [Sends] destination, a Post
@@ -1598,6 +1599,15 @@ the unit are only read. The router's own waits, echoes, gates and stops stay aro
   (`FollowUsbHold` in `client.ts`, in `sendCommands` and in Live sync's flush). Follow USB itself goes through the
   package on every model (`setFollowUsb`): its write reads nothing first, so a recorder that is playing or recording
   does not stop it, as it does not stop the unit.
+- **SCENE > [Recall Safe].** A row's selection is written as the package's whole selection of the row (`recall-safe.selection`,
+  one integer), and its [Safe] and selection are read through the package (`recall-safe.safe`, on wherever the value is not
+  0); a selection its codec does not take fails the read. The router keeps its own row state, pending presses, copies
+  of a linked pair and echoes around them ("SCENE > [Recall Safe]" under "SIM view (the unit's LCD)"). The package
+  orders one row's writes per connection, and the page makes a transport per operation, so every transport of one
+  connection gives the package the same connection object (`package-transport.ts`).
+- **The Guitar engine's ON.** The self-test's write-back of the engine's ON while no input holds it
+  ("The input stage: on the jack and the source", its diagnostics) goes out as the package's
+  `insert-fx.guitar-engine.on`.
 - **A settings file's rate under Follow USB on.** During Live sync, an import made while the unit's Follow USB is
   on — the file's own, turned on by the import, or turned on at the unit while the import's confirms were up —
   writes no rate: the unit takes its clock from the computer, and the package refuses a rate written then. The rest of the file is imported, and the status line says the rate was
