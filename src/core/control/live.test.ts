@@ -479,57 +479,6 @@ function setCh1CompEqType(plan: Plan, type: number): void {
 }
 
 describe("LiveSync sideEffect converge", () => {
-  // What the converge hands its caller alongside the addresses it confirmed. The addresses come
-  // from the plan the loop SENT, which is a clone taken before its own await — an edit landing
-  // in that window is exactly what the case below asserts survives — so a caller resolving them
-  // against the live plan would be joining one moment's addresses to another moment's keys.
-  it("hands the confirmed addresses over with the plan they came from", async () => {
-    const plan = basePlan();
-    plan.nodeParams["bus.fx2"] = { fxEffect: { type: 1024 } };
-    // A unit that keeps what it is sent, holding the plan as it stands before the edit.
-    const key = (id: number, x: number, y: number): string => `${id}:${x}:${y}`;
-    const table = new Map(planToCommands(model, plan).map((c) => [key(c.paramId, c.x, c.y), c.vdValue]));
-    // The COMP/EQ type head moves the ch1 fader on the unit as it lands, so the converge finds
-    // an address that differs, sends it again and reads it back: a confirmed address.
-    const fader = planToCommands(model, plan).find((c) => c.name === "CH_FADER" && c.node === "ch1")!;
-    vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
-      table.set(key(id, x, y), v);
-      if (id === PARAMS.COMP_EQ_TYPE.id) table.set(key(fader.paramId, fader.x, fader.y), fader.vdValue + 100);
-      return Promise.resolve();
-    });
-    // The FX2 effect type moves on the converge's first read, after its plan was frozen.
-    let edited = false;
-    vi.mocked(vdGet).mockImplementation((id, x, y) => {
-      if (!edited) {
-        edited = true;
-        plan.nodeParams["bus.fx2"] = { fxEffect: { type: 768 } };
-      }
-      return Promise.resolve(table.get(key(id, x, y)) ?? unwrittenRaw(id));
-    });
-    const seen: Array<{ addrs: ReadonlySet<number>; sent: Plan }> = [];
-    const live = new LiveSync({
-      getModel: () => model,
-      getPlan: () => plan,
-      onError: () => {},
-      onSent: () => {},
-      onCollapsed: () => {},
-      onConfirmed: (addrs, sent) => void seen.push({ addrs, sent }),
-    });
-    live.begin();
-    setCh1CompEqType(plan, 1);
-    live.schedule();
-    await vi.advanceTimersByTimeAsync(120);
-    await vi.advanceTimersByTimeAsync(CONVERGE_TO_CAP_MS);
-
-    expect(edited, "the premise: the edit landed inside the converge").toBe(true);
-    expect(seen, "a sideEffect param converges, so the hook fires").toHaveLength(1);
-    expect(seen[0]!.addrs.has(cmdAddr(fader)), "the address the converge sent again and read back").toBe(true);
-    // The plan as the converge froze it, not one taken when the hook fires: the effect type the
-    // confirmed addresses were laid out by is the one before the edit.
-    expect(seen[0]!.sent.nodeParams["bus.fx2"]?.fxEffect?.type).toBe(1024);
-    expect(plan.nodeParams["bus.fx2"]?.fxEffect?.type).toBe(768);
-  });
-
   // The park in front of the converge. Three families announce nothing when the unit's own
   // panel moves them, and a converge re-sends whatever differs across the WHOLE write scope
   // — so with no read first, the plan's copy of those goes back over what the operator
@@ -537,7 +486,16 @@ describe("LiveSync sideEffect converge", () => {
   it("reads the silent addresses into the plan the converge sends from", async () => {
     const plan = basePlan();
     setExclusiveConnection(plan, "in.aux:out", "ch_5_6:in", "source");
-    const seen: Plan[] = [];
+    // Where the converge sends AUX IN's D.Gain, and what it sends for the parked value.
+    const parked = structuredClone(plan);
+    parked.nodeParams["in.aux"] = { ...parked.nodeParams["in.aux"], dGain: 12 };
+    const dGain = planToCommands(model, parked).find((c) => c.name === "D_GAIN" && c.node === "in.aux")!;
+    expect(dGain, "the premise: AUX IN's D.Gain is in the write").toBeDefined();
+    const dGainWrites = (): number[] =>
+      vi
+        .mocked(vdSet)
+        .mock.calls.filter(([id, x, y]) => id === dGain.paramId && x === dGain.x && y === dGain.y)
+        .map((w) => w[3]);
     const excluded: ReadonlySet<string>[] = [];
     const live = new LiveSync({
       getModel: () => model,
@@ -545,7 +503,6 @@ describe("LiveSync sideEffect converge", () => {
       onError: () => {},
       onSent: () => {},
       onCollapsed: () => {},
-      onConfirmed: (_addrs, sent) => void seen.push(sent),
       parkSilent: async (scope) => {
         // The park in front of the CONVERGE. The one in front of the writes names `only`,
         // and is the case above.
@@ -567,9 +524,10 @@ describe("LiveSync sideEffect converge", () => {
     // not touch, on the same node) is still parked. Named per node instead, the converge
     // sent the plan's copy of that engine array over whatever the panel had done to it.
     expect([...excluded[0]!]).toEqual([]);
-    // Ahead of the freeze — what the park wrote is in the copy the converge sends from.
-    // Behind it, the read lands in a plan the converge is no longer looking at.
-    expect(seen[0]?.nodeParams["in.aux"]?.dGain, "the parked value in the converged copy").toBe(12);
+    // Ahead of the freeze — what the park wrote is in the copy the converge sends from, so the
+    // converge, finding the stub unit away from it, sends the parked value. Behind it, the read lands
+    // in a plan the converge is no longer looking at, and the converge sends the plan's old copy.
+    expect(dGainWrites(), "the parked value, sent from the converged copy").toContain(dGain.vdValue);
   });
 
   // A write that fails at an address an unverified mapping names hands the session's end that
@@ -949,49 +907,6 @@ describe("LiveSync sideEffect converge", () => {
     resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(idle).toBe(true);
-  });
-
-  it("hands the confirmed addresses over even when a later round's send fails", async () => {
-    // The failure ends the session, and what earlier rounds confirmed is the plan's only chance
-    // at those values: the write that landed is what stops the address differing, so no later
-    // flush produces a diff that would carry it again.
-    const plan = basePlan();
-    plan.nodeParams.ch1 = { on: true };
-    const table = new Map<string, number>();
-    const key = (id: number, x: number, y: number): string => `${id}:${x}:${y}`;
-    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(key(id, x, y)) ?? unwrittenRaw(id)));
-    // One address the device accepts and does not keep, so a second round happens, and then
-    // refuses — which is what stops the loop before it can re-read.
-    const stuck = planToCommands(model, plan).find((c) => c.name === "CH_ON")!;
-    let stuckSets = 0;
-    vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
-      if (id === stuck.paramId && x === stuck.x && y === stuck.y) {
-        return ++stuckSets > 1 ? Promise.reject(new Error("nak")) : Promise.resolve();
-      }
-      table.set(key(id, x, y), v);
-      return Promise.resolve();
-    });
-    const seen: ReadonlySet<number>[] = [];
-    const errors: string[] = [];
-    const live = new LiveSync({
-      getModel: () => model,
-      getPlan: () => plan,
-      onError: (message) => void errors.push(String(message)),
-      onSent: () => {},
-      onCollapsed: () => {},
-      onConfirmed: (addrs) => void seen.push(addrs),
-    });
-    live.begin();
-    setCh1CompEqType(plan, 1);
-    live.schedule();
-    await vi.advanceTimersByTimeAsync(120);
-    await vi.advanceTimersByTimeAsync(2000);
-
-    expect(errors, "a refused send tears the session down").toHaveLength(1);
-    expect(seen).toHaveLength(1);
-    // The refused address is not among them; everything round 1 landed and round 2 left alone is.
-    expect(seen[0]!.has(cmdAddr(stuck))).toBe(false);
-    expect(seen[0]!.size).toBeGreaterThan(0);
   });
 
   it("goes back to waiting for quiet while flushes are converging", async () => {

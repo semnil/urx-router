@@ -214,16 +214,12 @@ export interface DiffOptions {
    *  `emit`, which decides what the plan emits at all: this drops addresses the plan does
    *  emit and that this one pass must not push back on. */
   exclude?: ReadonlySet<number>;
-  /** A ledger of addresses the device is holding at the plan's value, kept CURRENT as this
-   *  pass runs: an address read at the plan's value goes in, one read at any other value
-   *  comes out. Passed in rather than returned because an abort throws out of this loop and
-   *  takes the return value with it, while what the pass had already established stays true.
+  /** Where the plan's value has two forms (`VdCommand.exact`), the one the read found the unit
+   *  holding, kept CURRENT as this pass runs: an address read at the plan's value goes in, one read
+   *  at any other value comes out (`ConvergeResult.held`).
    *
    *  A read that FAILS leaves the address as it was. Its last successful read still says
    *  where the device is, and a link that cannot answer now is not a device that moved. */
-  matched?: Set<number>;
-  /** Kept with `matched`: where the plan's value has two forms (`VdCommand.exact`), the one the
-   *  read found the unit holding (`ConfirmLedger.held`). */
   held?: Map<number, number>;
 }
 
@@ -270,7 +266,7 @@ export async function readAddressOf(command: VdCommand): Promise<number> {
 const isSsmcsInternal = (name: string): boolean => SSMCS_INTERNAL_SETTINGS.some((s) => s.name === name);
 
 export async function diffPlan(model: DeviceModel, plan: Plan, opts: DiffOptions = {}): Promise<DiffResult> {
-  const { signal, stopOnError = false, scope = "all", emit = {}, exclude, matched, held } = opts;
+  const { signal, stopOnError = false, scope = "all", emit = {}, exclude, held } = opts;
   const diffs: CommandDiff[] = [];
   const errors: string[] = [];
   const causes: string[] = [];
@@ -284,10 +280,8 @@ export async function diffPlan(model: DeviceModel, plan: Plan, opts: DiffOptions
       const current = await readAddressOf(command);
       if (!heldAsAsked(command, current)) {
         diffs.push({ command, current });
-        matched?.delete(cmdAddr(command));
         held?.delete(cmdAddr(command));
       } else {
-        matched?.add(cmdAddr(command));
         if (command.exact !== undefined) held?.set(cmdAddr(command), current);
       }
     } catch (e) {
@@ -295,7 +289,6 @@ export async function diffPlan(model: DeviceModel, plan: Plan, opts: DiffOptions
       // goes out — after the selector the same write sends first.
       if (e instanceof EffectNotHeldError) {
         diffs.push({ command, current: null });
-        matched?.delete(cmdAddr(command));
         held?.delete(cmdAddr(command));
         continue;
       }
@@ -544,34 +537,6 @@ export async function sendCommands(
  *  Both are ok:false, so every reader of an outcome list needs the distinction. */
 export const reachedAndFailed = (o: SendOutcome): boolean => !o.ok && !o.skipped;
 
-/**
- * What a converge has confirmed, address by address, held where a caller can still reach it
- * after the loop stops.
- *
- * Two sets, because the confirmation is a conjunction of two things the loop learns at
- * different moments: a send the device acknowledged, and a read that then found the device at
- * the plan's value. Both are written as the loop runs rather than assembled at the end of a
- * round — `acked` grows with each send that LANDS, and the same ack takes the address it just
- * overwrote out of `matched` — so the pair is current at every instant, including one a cancel
- * stops at.
- *
- * A caller passes one in when it needs the answer after a THROW: a cancel unwinds the loop with
- * no result to read a ledger off, and the addresses the unit had already confirmed are then
- * here and nowhere else.
- */
-export interface ConfirmLedger {
-  /** Addresses a send in this converge acknowledged. */
-  acked: Set<number>;
-  /** Addresses the loop's most recent successful read of each found the device holding the
-   *  plan's value, minus every address a write has LANDED on since. */
-  matched: Set<number>;
-  /** Of those, the ones where the plan's value has two forms (`VdCommand.exact`): what the read
-   *  found the unit holding, which one of the two only the read can say. */
-  held: Map<number, number>;
-}
-
-export const newConfirmLedger = (): ConfirmLedger => ({ acked: new Set(), matched: new Set(), held: new Map() });
-
 // Params whose write makes the device move OTHER values (ParamSpec.sideEffect). Which ones is
 // not enumerated for a converge head — settling them by re-reading is what this loop is for —
 // so once one of these LANDS the loop can vouch for no address it is not about to re-read.
@@ -580,28 +545,6 @@ const SIDE_EFFECT_PARAMS = new Set<string>(
     .filter(([, spec]) => spec.sideEffect !== undefined)
     .map(([name]) => name),
 );
-
-/** The addresses a converge left the device demonstrably holding the plan's value: sent,
- *  acknowledged, and read back at that value with no write landing since that could move it.
- *
- *  It is a set of ADDRESSES rather than a verdict on the run, because the two questions have
- *  different answers. A caller that wants to take a value the write path normalised — the plan
- *  says one thing, the wire carried another — may only take it for an address the device was
- *  actually asked about: a session whose snapshot already agrees sends nothing, so "the write
- *  succeeded" is true while that address was never in it. Keyed on the run rather than on the
- *  address, the decision adopts values no write had touched, and an unrelated fader move is
- *  enough to set that off.
- *
- *  An address is confirmed by having been READ at the plan's value, not by not having failed.
- *  `stopOnError` breaks a diff at its first failure, so the addresses after it are in neither
- *  the differences nor the failures — never asked about, and a subtraction leaves them in. Only
- *  a read that returned the plan's value puts an address in `matched`, so there is nothing for
- *  a subtraction to miss. */
-export function confirmedAddrs(l: ConfirmLedger): Set<number> {
-  const out = new Set<number>();
-  for (const a of l.acked) if (l.matched.has(a)) out.add(a);
-  return out;
-}
 
 export interface NameOutcome {
   write: NameWrite;
@@ -910,9 +853,10 @@ export interface ConvergeResult {
   /** The commands behind them (see DiffResult.unread), so a caller can decide per
    *  address rather than per message. */
   unread: VdCommand[];
-  /** What this loop confirmed, address by address (see ConfirmLedger). The one the caller
-   *  passed in, when it passed one. */
-  ledger: ConfirmLedger;
+  /** Where the plan's value has two forms (`VdCommand.exact`), the one this loop's most recent
+   *  successful read of each address found the unit holding, minus every address a write has
+   *  LANDED on since (`DiffOptions.held`). */
+  held: Map<number, number>;
 }
 
 /**
@@ -1019,9 +963,6 @@ export interface ConvergeOptions {
   exclude?: ReadonlySet<number>;
   /** Keep a per-round record (see ConvergeRound). Diagnostics only. */
   trace?: boolean;
-  /** The ledger this loop confirms into (see ConfirmLedger). A caller passes its own when it
-   *  has to read the answer on a path where this call THROWS — a cancel leaves no result. */
-  ledger?: ConfirmLedger;
   /**
    * Abandon a sweep at its first read failure instead of finishing it.
    *
@@ -1078,14 +1019,13 @@ export async function sendConverging(
     trace: wantTrace = false,
     stopOnError = true,
     exclude,
-    ledger = newConfirmLedger(),
   } = opts;
   const outcomes: SendOutcome[] = [];
   const readErrors: string[] = [];
   const readCauses: string[] = [];
   const unread: VdCommand[] = [];
   const trace: ConvergeRound[] = [];
-  const matched = ledger.matched;
+  const held = new Map<number, number>();
   let residual = initialDiffs;
   if (!residual) {
     // The whole write set holds this wait, not a subset: the seed read asks the
@@ -1101,7 +1041,7 @@ export async function sendConverging(
         timeoutMs: settleMs,
         signal,
       });
-    const seed = await diffPlan(model, plan, { signal, scope, emit, stopOnError, exclude, matched, held: ledger.held });
+    const seed = await diffPlan(model, plan, { signal, scope, emit, stopOnError, exclude, held });
     readErrors.push(...seed.errors);
     readCauses.push(...seed.causes);
     unread.push(...seed.unread);
@@ -1125,7 +1065,6 @@ export async function sendConverging(
       signal,
       (o) => {
         const addr = cmdAddr(o.command);
-        if (o.result === "accepted") ledger.acked.add(addr);
         // Invalidated as each write RESOLVES, not when the round is planned: a command the
         // device declined moved nothing, and neither did one a cancel stopped before it went
         // out, so what an earlier read established about every other address still holds. An
@@ -1134,13 +1073,8 @@ export async function sendConverging(
         // side-effect head resets addresses the catalogue does not enumerate, so it takes every
         // address out rather than its own.
         if (o.result === "refused" || o.unsent) return void onSent?.(o);
-        if (SIDE_EFFECT_PARAMS.has(o.command.name)) {
-          matched.clear();
-          ledger.held.clear();
-        } else {
-          matched.delete(addr);
-          ledger.held.delete(addr);
-        }
+        if (SIDE_EFFECT_PARAMS.has(o.command.name)) held.clear();
+        else held.delete(addr);
         onSent?.(o);
       },
       onSending,
@@ -1153,10 +1087,10 @@ export async function sendConverging(
       if (wantTrace) trace.push({ sent: sending, elapsedMs: Date.now() - startedAt, reread });
     };
     if (sent.some(reachedAndFailed)) {
-      // No re-read follows, so nothing that LANDED this round is confirmed — including the
+      // No re-read follows, so nothing that LANDED this round is known to be held — including the
       // group members `roundCommands` pulled in that were never in the diff to begin with.
-      // Each ack above has already taken its own address out. What an earlier round confirmed
-      // and no ack in this one moved stays.
+      // Each write that resolved above has already taken its own address out of `held`. What an
+      // earlier round read and no write in this one moved stays.
       record(null);
       break;
     }
@@ -1172,14 +1106,14 @@ export async function sendConverging(
     // diff's own notifies would return while the rest of the group was still inside
     // its own window.
     if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
-    const next = await diffPlan(model, plan, { signal, scope, emit, stopOnError, exclude, matched, held: ledger.held });
+    const next = await diffPlan(model, plan, { signal, scope, emit, stopOnError, exclude, held });
     readErrors.push(...next.errors);
     readCauses.push(...next.causes);
     unread.push(...next.unread);
     residual = next.diffs;
     record(residual);
   }
-  return { outcomes, rounds, trace, residual, readErrors, readCauses, unread, ledger };
+  return { outcomes, rounds, trace, residual, readErrors, readCauses, unread, held };
 }
 
 /**

@@ -24,8 +24,6 @@ vi.mock("../platform", async (importOriginal) => ({
 import { vdGet, vdGetStr, vdSet, vdSetStr } from "../platform";
 import {
   compareCounts,
-  confirmedAddrs,
-  newConfirmLedger,
   compareNames,
   comparePlan,
   diffHeldNames,
@@ -2117,12 +2115,13 @@ describe("compareNames", () => {
 // were reading wrong: `stopOnError` breaks the diff at the first read failure, so the addresses
 // AFTER it are in neither `residual` nor `unread`, and subtracting those two left them
 // confirmed although nothing had read them.
-describe("confirmedAddrs", () => {
+describe("the raws a converge found the unit holding", () => {
   const dirty = (): Plan => {
     const plan = basePlan();
     plan.nodeParams["ch1"] = { on: true, hpf: true };
     return plan;
   };
+  const key = (c: VdCommand): string => `${c.paramId}:${c.x}:${c.y}`;
   /** A device that stores what it is written, with `breakAt` deciding which read throws. */
   const device = (breakAt?: (id: number, x: number, y: number) => boolean): Map<string, number> => {
     const table = new Map<string, number>();
@@ -2145,6 +2144,22 @@ describe("confirmedAddrs", () => {
     return cmd;
   };
 
+  // The address every case watches: a ducker threshold the unit holds between the package's whole-dB
+  // steps, which the plan read off it says and the package would send on its step. The one form of
+  // address `held` records, since only there does the read say which of two values the unit holds.
+  const ducker = model.nodes.find((n) => n.kind === "ducker")!;
+  /** `plan` with its ducker threshold between the steps, and the unit holding it there. */
+  const between = (plan: Plan, table: Map<string, number>): VdCommand => {
+    plan.nodeParams[ducker.id] = {
+      ...plan.nodeParams[ducker.id],
+      ducker: { ...plan.nodeParams[ducker.id]?.ducker, threshold: -40.5 },
+    };
+    const cmd = planToCommands(model, plan).find((c) => c.name === "DUCKER_THRESHOLD" && c.node === ducker.id)!;
+    expect([cmd.vdValue, cmd.exact], "the premise: the package sends it on its step").toEqual([-4100, -4050]);
+    table.set(key(cmd), -4050);
+    return cmd;
+  };
+
   /** The shell's own message for an answer that DECLINED a write, as `vd.rs` spells it. A
    *  bare "nak" is a failure whose fate is UNKNOWN, which is a different case and the one a
    *  stand-in silently turned every refusal into. */
@@ -2154,7 +2169,7 @@ describe("confirmedAddrs", () => {
   /** A device that drops every write to `cmd`'s address — so it is still differing when the
    *  round's re-read comes round — and then answers the second one with `fail`, stopping the
    *  loop. */
-  const stubborn = (cmd: VdCommand, fail: (c: VdCommand) => Error = refusal): void => {
+  const stubborn = (cmd: VdCommand, fail: (c: VdCommand) => Error = refusal): Map<string, number> => {
     const table = device();
     let sets = 0;
     vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
@@ -2164,106 +2179,12 @@ describe("confirmedAddrs", () => {
       table.set(`${id}:${x}:${y}`, v);
       return Promise.resolve();
     });
+    return table;
   };
 
-  it("confirms what the loop sent, read back and found matching", async () => {
-    device();
-    const plan = dirty();
-    const r = await sendConverging(model, plan, { settleMs: 0 });
-    const confirmed = confirmedAddrs(r.ledger);
-    expect(r.residual).toEqual([]);
-    expect(r.outcomes.length).toBeGreaterThan(0);
-    // Everything it sent, since the device kept all of it and the re-read saw no difference.
-    expect([...confirmed].sort()).toEqual([...new Set(r.outcomes.map((o) => cmdAddr(o.command)))].sort());
-  });
-
-  it("confirms nothing the re-diff never asked about, not just what it failed on", async () => {
-    // The seed diff reads the whole scope, a round goes out, and THEN reads start failing — so
-    // the re-diff breaks at its first address and asks about none of them. The addresses the
-    // round sent are in neither `residual` nor `unread`, which is what subtraction missed.
-    let sets = 0;
-    device(() => sets > 0);
-    vi.mocked(vdSet).mockImplementation(() => {
-      sets++;
-      return Promise.resolve();
-    });
-    const r = await sendConverging(model, dirty(), { settleMs: 0 });
-    expect(r.readErrors).toHaveLength(1);
-    expect(r.outcomes.some((o) => o.ok)).toBe(true);
-    // Nothing is confirmed: the only diff that read anything ran BEFORE the write, and the one
-    // after it read nothing at all. An earlier reading kept the seed's reads and confirmed them.
-    expect(confirmedAddrs(r.ledger).size).toBe(0);
-  });
-
-  it("confirms nothing from a round that broke on a send failure", async () => {
-    // No re-read follows such a round, so what it sent is unverified — including the group
-    // members `roundCommands` pulls in that were never in the diff. The seed diff DID read the
-    // scope, and it read it BEFORE the write: a read is what a confirmation rests on, and this
-    // one predates everything this round did.
-    device();
-    vi.mocked(vdSet).mockRejectedValue(new Error("nak"));
-    const r = await sendConverging(model, dirty(), { settleMs: 0 });
-    expect(r.outcomes.some(reachedAndFailed)).toBe(true);
-    expect(confirmedAddrs(r.ledger).size).toBe(0);
-  });
-
-  // The pair below differ in ONE thing — which parameter the device refuses — so what the
-  // second one measures is the side-effect head and not the failure.
   const failedAt = (r: { outcomes: SendOutcome[] }, cmd: VdCommand): boolean =>
     r.outcomes.some((o) => reachedAndFailed(o) && cmdAddr(o.command) === cmdAddr(cmd));
 
-  /** An address round 1 is bound to SEND: the device answers 0 for everything, so a command
-   *  whose value is 0 never differs, is never sent, and could confirm nothing either way. */
-  const otherThan = (plan: Plan, stuck: VdCommand): VdCommand => {
-    const cmd = planToCommands(model, plan).find((c) => c.vdValue !== 0 && cmdAddr(c) !== cmdAddr(stuck))!;
-    expect(cmd).toBeDefined();
-    return cmd;
-  };
-
-  it("keeps what an earlier round confirmed when a later round's send fails", async () => {
-    // Round 1 sends the whole diff and its re-read confirms all but one address; round 2
-    // re-sends that one and the device refuses it. The refusal says nothing about the addresses
-    // round 2 never touched, and there is no later chance to confirm them: the write that
-    // landed is what stopped them differing, so no subsequent diff offers them again.
-    const plan = defaultPlan("URX44V");
-    const stuck = cmdFor(plan, "CH_ON");
-    const kept = otherThan(plan, stuck);
-    stubborn(stuck);
-    const r = await sendConverging(model, plan, { settleMs: 0 });
-    expect(r.rounds).toBe(2);
-    expect(failedAt(r, stuck)).toBe(true);
-    const confirmed = confirmedAddrs(r.ledger);
-    expect(confirmed.has(cmdAddr(stuck))).toBe(false);
-    expect(confirmed.has(cmdAddr(kept))).toBe(true);
-  });
-
-  it("takes back an address a later read found moved", async () => {
-    // A confirmation is the LAST read's answer rather than the first: an address that agreed at
-    // round 1 and disagrees at round 2 is one the unit is no longer holding at the plan's value,
-    // and the front panel is a reachable way there while a converge is running.
-    const plan = defaultPlan("URX44V");
-    const stuck = cmdFor(plan, "CH_ON");
-    const moved = otherThan(plan, stuck);
-    const table = device();
-    let stuckSets = 0;
-    vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
-      if (id === stuck.paramId && x === stuck.x && y === stuck.y) {
-        // Dropped every time, so a second round happens at all; on the second one the OTHER
-        // address moves under the loop, the way a front-panel turn would move it.
-        if (++stuckSets === 2) table.set(`${moved.paramId}:${moved.x}:${moved.y}`, moved.vdValue + 1);
-        return Promise.resolve();
-      }
-      table.set(`${id}:${x}:${y}`, v);
-      return Promise.resolve();
-    });
-    const r = await sendConverging(model, plan, { settleMs: 0, maxRounds: 2 });
-    expect(r.rounds).toBe(2);
-    expect(r.residual.map((d) => cmdAddr(d.command))).toContain(cmdAddr(moved));
-    // The control is the case above, where the same address is not moved and IS confirmed.
-    expect(confirmedAddrs(r.ledger).has(cmdAddr(moved))).toBe(false);
-  });
-
-  /** The commands whose write moves values the catalogue does not enumerate. */
   /** The factory plan with FX2's type moved off its factory value, so a head the device does not already hold
    *  is in the write. */
   const headedPlan = (): Plan => {
@@ -2272,65 +2193,161 @@ describe("confirmedAddrs", () => {
     return plan;
   };
 
+  /** The commands whose write moves values the catalogue does not enumerate, of those the device does
+   *  not already hold: its unwritten answer differs from what the plan sends. */
   const headCmds = (plan: Plan): VdCommand[] => {
     const heads = new Set(
       Object.entries(PARAMS as Record<string, ParamSpec>)
         .filter(([, spec]) => spec.sideEffect !== undefined)
         .map(([name]) => name),
     );
-    // One the device does not already hold: its unwritten answer differs from what the plan sends.
     return planToCommands(model, plan).filter(
       (c) => heads.has(c.name) && c.vdValue !== unwrittenRaw(c.paramId, c.x, c.y),
     );
   };
 
-  it("keeps what an earlier round confirmed when a side-effect head is REFUSED", async () => {
-    // A refused write moved nothing — not the address it names and not the values a head of
-    // this kind resets — so it says nothing about what an earlier round read back. Invalidating
-    // on the round being PLANNED discarded those, and the plan then kept a value the unit is
-    // not at with no diff left to offer it again.
-    const plan = headedPlan();
-    const stuck = headCmds(plan)[0]!;
-    expect(stuck).toBeDefined();
-    const kept = otherThan(plan, stuck);
-    stubborn(stuck);
+  it("records the raw a read found where the plan's value has two forms, and nothing else", async () => {
+    const plan = dirty();
+    const watched = between(plan, device());
+    const r = await sendConverging(model, plan, { settleMs: 0 });
+    expect(r.residual).toEqual([]);
+    expect(r.outcomes.length, "the premise: the loop sent something").toBeGreaterThan(0);
+    expect([...r.held]).toEqual([[cmdAddr(watched), -4050]]);
+  });
+
+  it("takes an address out once a later read finds it moved", async () => {
+    // The last read's answer rather than the first: an address that agreed at round 1 and disagrees at
+    // round 2 is one the unit no longer holds, and the front panel is a reachable way there while a
+    // converge is running.
+    const plan = defaultPlan("URX44V");
+    const stuck = cmdFor(plan, "CH_ON");
+    const table = device();
+    const watched = between(plan, table);
+    let stuckSets = 0;
+    vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
+      if (id === stuck.paramId && x === stuck.x && y === stuck.y) {
+        // Dropped every time, so a second round happens at all; on the second one the watched
+        // address moves under the loop, the way a front-panel turn would move it.
+        if (++stuckSets === 2) table.set(key(watched), -3000);
+        return Promise.resolve();
+      }
+      table.set(`${id}:${x}:${y}`, v);
+      return Promise.resolve();
+    });
+    const r = await sendConverging(model, plan, { settleMs: 0, maxRounds: 2 });
+    expect(r.rounds).toBe(2);
+    expect(r.residual.map((d) => cmdAddr(d.command))).toContain(cmdAddr(watched));
+    expect(r.held.has(cmdAddr(watched))).toBe(false);
+  });
+
+  it("leaves an address as it was when a later read of it fails", async () => {
+    // The seed read reads the whole scope, a round goes out, and THEN the watched address's read fails.
+    // Its last successful read still says where the unit is: a link that cannot answer now is not a unit
+    // that moved.
+    let sets = 0;
+    let watchedAt = "";
+    const plan = dirty();
+    const watched = between(
+      plan,
+      device((id, x, y) => sets > 0 && `${id}:${x}:${y}` === watchedAt),
+    );
+    watchedAt = key(watched);
+    const set = vi.mocked(vdSet).getMockImplementation()!;
+    vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
+      sets++;
+      return set(id, x, y, v);
+    });
+    const r = await sendConverging(model, plan, { settleMs: 0 });
+    expect(r.unread.map(cmdAddr), "the premise: the re-read of it failed").toEqual([cmdAddr(watched)]);
+    expect(r.held.get(cmdAddr(watched))).toBe(-4050);
+  });
+
+  it("keeps an address a refused write cannot have moved", async () => {
+    // Round 1 sends the whole diff and its re-read finds the watched address held; round 2 re-sends one
+    // other address and the device refuses it. A refusal moved nothing.
+    const plan = defaultPlan("URX44V");
+    const stuck = cmdFor(plan, "CH_ON");
+    const watched = between(plan, stubborn(stuck));
     const r = await sendConverging(model, plan, { settleMs: 0 });
     expect(r.rounds).toBe(2);
     expect(failedAt(r, stuck)).toBe(true);
-    expect(confirmedAddrs(r.ledger).has(cmdAddr(kept))).toBe(true);
+    expect(r.held.get(cmdAddr(watched))).toBe(-4050);
+  });
+
+  it("keeps the addresses an ordinary command's unknown answer cannot have moved", async () => {
+    // A write whose fate is unknown takes out what IT would have written, and an ordinary parameter
+    // moves nothing else.
+    const plan = defaultPlan("URX44V");
+    const stuck = cmdFor(plan, "CH_ON");
+    const watched = between(
+      plan,
+      stubborn(stuck, (c) => new Error(`broker-timeout: write at ${c.paramId}:${c.x}:${c.y}`)),
+    );
+    const r = await sendConverging(model, plan, { settleMs: 0 });
+    expect(r.rounds).toBe(2);
+    expect(r.outcomes.some((o) => o.result === "unknown" && cmdAddr(o.command) === cmdAddr(stuck))).toBe(true);
+    expect(r.held.get(cmdAddr(watched))).toBe(-4050);
+  });
+
+  // The three below differ from each other in ONE thing — how the side-effect head's write ends — so
+  // what each measures is that ending.
+  it("keeps every address when a side-effect head is REFUSED", async () => {
+    const plan = headedPlan();
+    const head = headCmds(plan)[0]!;
+    expect(head).toBeDefined();
+    const watched = between(plan, stubborn(head));
+    const r = await sendConverging(model, plan, { settleMs: 0 });
+    expect(r.rounds).toBe(2);
+    expect(failedAt(r, head)).toBe(true);
+    expect(r.held.get(cmdAddr(watched))).toBe(-4050);
   });
 
   it("vouches for nothing when a side-effect head's answer never came", async () => {
     // The shell SENDS before it waits (the transport `vd.rs` runs on), so a timeout, a device-lost push
-    // mid-write or a closed link leaves the request on the wire with its fate unknown — the
-    // head may have landed and reset the very address an earlier round confirmed. Only an
-    // explicit refusal says otherwise, and treating the two alike adopted a value the unit no
-    // longer held.
+    // mid-write or a closed link leaves the request on the wire with its fate unknown — the head may
+    // have landed and reset the very address an earlier round read. Only an explicit refusal says
+    // otherwise.
     const plan = headedPlan();
-    const stuck = headCmds(plan)[0]!;
-    const kept = otherThan(plan, stuck);
-    stubborn(stuck, (c) => new Error(`device-lost: ${c.paramId}:${c.x}:${c.y}`));
+    const head = headCmds(plan)[0]!;
+    between(
+      plan,
+      stubborn(head, (c) => new Error(`device-lost: ${c.paramId}:${c.x}:${c.y}`)),
+    );
     const r = await sendConverging(model, plan, { settleMs: 0 });
     expect(r.rounds).toBe(2);
-    expect(r.outcomes.some((o) => o.result === "unknown" && cmdAddr(o.command) === cmdAddr(stuck))).toBe(true);
-    // The case above is the control: the SAME arrangement with an explicit refusal keeps it.
-    expect(confirmedAddrs(r.ledger).has(cmdAddr(kept))).toBe(false);
+    expect(r.outcomes.some((o) => o.result === "unknown" && cmdAddr(o.command) === cmdAddr(head))).toBe(true);
+    expect(r.held.size).toBe(0);
   });
 
-  it("keeps the addresses an ordinary command's unknown answer cannot have moved", async () => {
-    // The other half: a write whose fate is unknown invalidates what IT would have written,
-    // and an ordinary parameter moves nothing else — so a round that ends this way is not a
-    // reason to discard every other address.
-    const plan = defaultPlan("URX44V");
-    const stuck = cmdFor(plan, "CH_ON");
-    const kept = otherThan(plan, stuck);
-    stubborn(stuck, (c) => new Error(`broker-timeout: write at ${c.paramId}:${c.x}:${c.y}`));
+  it("drops everything once a side-effect head LANDS", async () => {
+    // This round's head is acknowledged and the command after it is refused, so the loop stops with no
+    // re-read: which values the head reset is what this loop settles by re-reading, and it never got to.
+    const plan = headedPlan();
+    const order = planToCommands(model, plan);
+    const head = headCmds(plan)[0]!;
+    const at = (c: VdCommand): number => order.findIndex((o) => cmdAddr(o) === cmdAddr(c));
+    // After the head in EMIT order, since the send stops at the first refusal: written the other way
+    // round the head never goes out and the case measures the refusal instead.
+    const refused = order.find((c) => c.vdValue !== 0 && at(c) > at(head))!;
+    expect(refused).toBeDefined();
+    const table = device();
+    between(plan, table);
+    let refusedSets = 0;
+    vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
+      const same = (c: VdCommand): boolean => id === c.paramId && x === c.x && y === c.y;
+      // Both accepted and not kept, so a second round sends them again; only the later one is refused
+      // there.
+      if (same(head)) return Promise.resolve();
+      if (same(refused)) return ++refusedSets > 1 ? Promise.reject(new Error("nak")) : Promise.resolve();
+      table.set(`${id}:${x}:${y}`, v);
+      return Promise.resolve();
+    });
     const r = await sendConverging(model, plan, { settleMs: 0 });
     expect(r.rounds).toBe(2);
-    expect(r.outcomes.some((o) => o.result === "unknown" && cmdAddr(o.command) === cmdAddr(stuck))).toBe(true);
-    const confirmed = confirmedAddrs(r.ledger);
-    expect(confirmed.has(cmdAddr(stuck))).toBe(false);
-    expect(confirmed.has(cmdAddr(kept))).toBe(true);
+    // The head landed and the command behind it did not, which is what leaves no re-read.
+    expect(r.outcomes.some((o) => o.ok && cmdAddr(o.command) === cmdAddr(head))).toBe(true);
+    expect(failedAt(r, refused)).toBe(true);
+    expect(r.held.size).toBe(0);
   });
 
   it("reads the shell's own codes for what a failure says about the write", async () => {
@@ -2357,44 +2374,10 @@ describe("confirmedAddrs", () => {
     expect((await sendCommands([cmd]))[0]!.result).toBe("accepted");
   });
 
-  it("drops everything once a side-effect head LANDS", async () => {
-    // The other half of the same rule. This round's head is acknowledged and the command after
-    // it is refused, so the loop stops with no re-read: which values the head reset is what
-    // this loop settles by re-reading, and it never got to.
-    const plan = headedPlan();
-    const order = planToCommands(model, plan);
-    const head = headCmds(plan)[0]!;
-    const at = (c: VdCommand): number => order.findIndex((o) => cmdAddr(o) === cmdAddr(c));
-    // After the head in EMIT order, since the send stops at the first refusal: written the
-    // other way round the head never goes out and the case measures the refusal instead.
-    const refused = order.find((c) => c.vdValue !== 0 && at(c) > at(head))!;
-    expect(refused).toBeDefined();
-    const kept = otherThan(plan, head);
-    const table = device();
-    let refusedSets = 0;
-    vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
-      const same = (c: VdCommand): boolean => id === c.paramId && x === c.x && y === c.y;
-      // Both accepted and not kept, so a second round sends them again; only the later one is
-      // refused there.
-      if (same(head)) return Promise.resolve();
-      if (same(refused)) return ++refusedSets > 1 ? Promise.reject(new Error("nak")) : Promise.resolve();
-      table.set(`${id}:${x}:${y}`, v);
-      return Promise.resolve();
-    });
-    const r = await sendConverging(model, plan, { settleMs: 0 });
-    expect(r.rounds).toBe(2);
-    // The head landed and the command behind it did not, which is what leaves no re-read.
-    expect(r.outcomes.some((o) => o.ok && cmdAddr(o.command) === cmdAddr(head))).toBe(true);
-    expect(failedAt(r, refused)).toBe(true);
-    // The case above is the control: the same head REFUSED leaves this address confirmed.
-    expect(confirmedAddrs(r.ledger).has(cmdAddr(kept))).toBe(false);
-  });
-
   it("stops differing once the unit takes the value the emit sends", async () => {
-    // Why a confirmation this loop drops is not an opportunity that comes round again. The plan
-    // holds a raw the app cannot send, the emit sends the value the control admits, and the
-    // unit takes it. From then on the plan and the unit name different settings and no diff
-    // says so, because the comparison uses that same admitted value.
+    // The plan holds a raw the app cannot send, the emit sends the value the control admits, and the
+    // unit takes it. From then on the plan and the unit name different settings and no diff says so,
+    // because the comparison uses that same admitted value — and the plan keeps the value it held.
     const lpf = fxParams(FX_EFFECT_TYPE_DEFAULT[1]).find((d) => d.key === "delayLpf")!;
     const below = lpf.rawMin! - 1;
     const plan = basePlan();
@@ -2410,49 +2393,5 @@ describe("confirmedAddrs", () => {
     expect(after.diffs.some((d) => cmdAddr(d.command) === cmdAddr(slot))).toBe(false);
     // …while the plan still names the value the unit is not at.
     expect(plan.nodeParams["bus.fx2"]!.fxEffect!.params!.delayLpf).toBe(below);
-  });
-
-  it("hands a canceled converge the addresses it had already confirmed", async () => {
-    // The cancel lands during the re-read, after the address in question has answered.
-    // `diffPlan` throws and there is no result to read the answer off, so the caller's own
-    // ledger is where it is — and the plan's chance to take a normalised value is this write,
-    // since the value it sent is what stops the address differing.
-    const plan = dirty();
-    const target = cmdFor(plan, "CH_ON");
-    device();
-    const ac = new AbortController();
-    let writes = 0;
-    const answer = vi.mocked(vdGet).getMockImplementation()!;
-    vi.mocked(vdGet).mockImplementation((id, x, y) => {
-      const reply = answer(id, x, y);
-      // Aborted as this read is issued: the loop checks at the top of the NEXT command, so this
-      // one still answers and lands in the ledger.
-      if (writes > 0 && id === target.paramId && x === target.x && y === target.y) ac.abort();
-      return reply;
-    });
-    const set = vi.mocked(vdSet).getMockImplementation()!;
-    vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
-      writes++;
-      return set(id, x, y, v);
-    });
-    const ledger = newConfirmLedger();
-    await expect(sendConverging(model, plan, { settleMs: 0, signal: ac.signal, ledger })).rejects.toThrow();
-    expect(confirmedAddrs(ledger).has(cmdAddr(target))).toBe(true);
-  });
-
-  it("drops an address the converge left differing", async () => {
-    // One address accepts the write and does not keep it: it is read back, and differs.
-    const stuck = planToCommands(model, dirty()).find((c) => c.name === "CH_ON")!;
-    const table = device();
-    vi.mocked(vdSet).mockImplementation((id, x, y, v) => {
-      if (!(id === stuck.paramId && x === stuck.x && y === stuck.y)) table.set(`${id}:${x}:${y}`, v);
-      return Promise.resolve();
-    });
-    const r = await sendConverging(model, dirty(), { settleMs: 0 });
-    const confirmed = confirmedAddrs(r.ledger);
-    expect(r.residual.map((d) => cmdAddr(d.command))).toContain(cmdAddr(stuck));
-    expect(confirmed.has(cmdAddr(stuck))).toBe(false);
-    // The positive control: its neighbours, which the same rounds sent, ARE confirmed.
-    expect(confirmed.size).toBeGreaterThan(0);
   });
 });
