@@ -74,9 +74,36 @@ export const EFFECT_FACTORY_RAW_AT: Readonly<Record<string, number>> = Object.fr
   ),
 );
 
-/** Every unwritten raw a fake unit answers by parameter id: the processing table and the effect heads. */
+/**
+ * What the unit holds before anything writes it at each output address whose raw 0 the control package
+ * reads as an invalid response — an output bus's PEQ band Q and frequency, and the STREAMING delay
+ * time — by parameter id: `defaultPlan`'s emit, the same at every instance and on every model.
+ * `package-setting.test.ts` holds the table to the package both ways, as the processing table.
+ */
+export const OUTPUT_FACTORY_RAW: Readonly<Record<number, number>> = {
+  505: 71,
+  506: 1250,
+  510: 71,
+  511: 10000,
+  515: 71,
+  516: 40000,
+  520: 71,
+  521: 100000,
+  598: 71,
+  599: 1250,
+  603: 71,
+  604: 10000,
+  608: 71,
+  609: 40000,
+  613: 71,
+  614: 100000,
+  708: 100,
+};
+
+/** Every unwritten raw a fake unit answers by parameter id: the processing and output tables and the effect heads. */
 export const FACTORY_RAW_BY_PARAM: Readonly<Record<number, number>> = {
   ...PROCESSING_FACTORY_RAW,
+  ...OUTPUT_FACTORY_RAW,
   ...EFFECT_FACTORY_RAW_BY_PARAM,
 };
 

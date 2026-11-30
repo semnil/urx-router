@@ -20,7 +20,11 @@ import { formatRate, trackCountCeiling } from "./core/constraints";
 import { SETTLE_TIMEOUT_MS } from "./core/control/settle";
 import { EDIT_MENU_EVENT, EDIT_REDO_ID, EDIT_UNDO_ID } from "./core/platform";
 import { t } from "./i18n";
-import { PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "./core/control/processing-factory.test-util";
+import {
+  OUTPUT_FACTORY_RAW,
+  PROCESSING_FACTORY_RAW,
+  PROCESSING_FACTORY_TEXT,
+} from "./core/control/processing-factory.test-util";
 import {
   SLOW,
   bootDevice,
@@ -1187,9 +1191,9 @@ describe("importing a settings file", () => {
       const numbers = new Set<number>();
       const strings = new Set<number>();
       // Every address a full read asks for, found by a read of a unit nothing wrote: the control
-      // package refuses a 0 at some processing addresses and a blank preset, and a refused read
-      // would end the walk of its channel there.
-      const unwritten = (id: number): number => PROCESSING_FACTORY_RAW[id] ?? 0;
+      // package refuses a 0 at some processing and output addresses and a blank preset, and a
+      // refused read would end the walk of its channel or bus there.
+      const unwritten = (id: number): number => PROCESSING_FACTORY_RAW[id] ?? OUTPUT_FACTORY_RAW[id] ?? 0;
       const unwrittenText = (id: number): string => PROCESSING_FACTORY_TEXT[id] ?? "";
       await applySourceState(model, defaultPlan("URX44V"), {
         get: async (id, x) => (numbers.add(id + x), unwritten(id + x)),

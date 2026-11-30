@@ -9,15 +9,9 @@ import { describe, expect, it, vi } from "vitest";
 import { $, bootApp, deviceCommands, statusText } from "./main.test-util";
 import type { TauriShell } from "./main.test-util";
 import { fxParams } from "./core/control/fx-effect";
-import {
-  EQ_ONE_KNOB_LEVEL_MAX,
-  EQ_ONE_KNOB_TYPE_ALL_OPTIONS,
-  EQ_ONE_KNOB_TYPE_DEFAULT,
-  INSERT_FX_NONE,
-  OSC_MODE_BURST,
-  PARAMS,
-} from "./core/control/params";
+import { INSERT_FX_NONE, OSC_MODE_BURST, PARAMS } from "./core/control/params";
 import { ENGINE_COMPANDER_INPUT, insertFxDefaults } from "./core/control/insert-fx-effect";
+import { EQ_TYPE_GEQ, GEQ_LIMIT_15, GEQ_LIMIT_OPTIONS, GEQ_LINK_OPTIONS, geqLinkFactory } from "./core/geq";
 import { cmdAddr, nodeLeafRules, planToCommandOrigins, planToCommands } from "./core/control/translate";
 import { nodeParamContestPath } from "./core/plan-history";
 import { getModel } from "./models";
@@ -50,9 +44,9 @@ import {
 // A raw the unit holds and this app cannot write. The load path repairs a document, so the way
 // one reaches the plan is a DEVICE read: the unit's own encoder stops where the window does,
 // but the wire does not, and an earlier build of this app could put one there. Only a value the
-// read still takes as the unit's raw arrives this way — the oscillator's, the output buses' EQ,
-// STREAMING's DELAY Frame rate: an FX or Insert-FX value is read through the control package,
-// which refuses one outside what it writes.
+// read still takes as the unit's raw arrives this way — the oscillator's, the output buses'
+// Flex12GEQ: an FX or Insert-FX value, an output bus's 4band PEQ or 1-knob value and the STREAMING
+// delay's are read through the control package, which refuses one outside what it writes.
 //
 // What the plan may take from a write is keyed on the ADDRESSES the device confirmed, not on
 // the write having succeeded — the last case is why. A live session whose snapshot already
@@ -689,45 +683,50 @@ describe("a value the unit holds and the app cannot write", () => {
   // Two nodes and two keys on one of them. Every flow case above carries exactly one problem,
   // so neither the per-node loop nor the count is pinned by them: adopting one node and
   // leaving the other stranded, or reporting 1 where 3 were taken, both pass. The other node is
-  // MIX 1, whose EQ 1-knob the unit holds at a Type its list does not offer and a Level past the
-  // top, at every instance the write sends them to.
+  // MIX 1, on Flex12GEQ, whose GEQ Link the unit holds at a value its list does not offer and its
+  // L side's Limit likewise — values the read still takes as the unit holds them, where an output
+  // EQ value off its range leaves the bus unread.
   it("takes every confirmed value, across keys and across channels", SLOW, async () => {
     const model = getModel("URX44V");
-    const factory = defaultPlan("URX44V");
-    const origins = planToCommandOrigins(model, factory);
+    const onGeq = defaultPlan("URX44V");
+    onGeq.nodeParams["bus.mix1"] = { ...onGeq.nodeParams["bus.mix1"], eqType: EQ_TYPE_GEQ };
+    const origins = planToCommandOrigins(model, onGeq);
     const addrsOf = (path: string): string[] =>
-      planToCommands(model, factory)
+      planToCommands(model, onGeq)
         .filter((c) => origins.get(cmdAddr(c)) === nodeParamContestPath("bus.mix1", path))
         .map((c) => `${c.paramId}/${c.x}/${c.y}`);
     const seed = unitHoldingLowInterval();
-    const TYPE_OFF_LIST = EQ_ONE_KNOB_TYPE_ALL_OPTIONS.length;
-    const LEVEL_PAST = EQ_ONE_KNOB_LEVEL_MAX + 1;
-    for (const at of addrsOf("eqOneKnob.type")) seed[at] = TYPE_OFF_LIST;
-    for (const at of addrsOf("eqOneKnob.level")) seed[at] = LEVEL_PAST;
-    expect(addrsOf("eqOneKnob.type").length * addrsOf("eqOneKnob.level").length, "the premise").toBeGreaterThan(0);
+    const LINK_OFF_LIST = GEQ_LINK_OPTIONS.length;
+    const LIMIT_OFF_LIST = GEQ_LIMIT_OPTIONS.length;
+    for (const at of addrsOf("eqType")) seed[at] = EQ_TYPE_GEQ;
+    for (const at of addrsOf("geq.link")) seed[at] = LINK_OFF_LIST;
+    for (const at of addrsOf("geq.sides.0.limit")) seed[at] = LIMIT_OFF_LIST;
+    expect(
+      addrsOf("eqType").length * addrsOf("geq.link").length * addrsOf("geq.sides.0.limit").length,
+      "the premise",
+    ).toBeGreaterThan(0);
     const shell = await bootDevice(SAVES, true, seed);
-    const saved = async (): Promise<Record<string, unknown>> => {
+    const saved = async (): Promise<{ link: unknown; limit: unknown }> => {
       const before = shell.count("write_text_file");
       $("btn-save").click();
       await vi.waitFor(() => expect(shell.count("write_text_file")).toBe(before + 1), { timeout: 10_000 });
       const doc = JSON.parse(
         String((shell.args[shell.invokes.lastIndexOf("write_text_file")] as { contents: string }).contents),
       );
-      return doc.nodeParams["bus.mix1"].eqOneKnob;
+      const geq = doc.nodeParams["bus.mix1"].geq;
+      return { link: geq.link, limit: geq.sides[0].limit };
     };
     $("btn-fetch").click();
     await invoked(shell, "vd_disconnect");
     expect(shownInterval()).toBe(interval(BELOW));
-    const read = await saved();
-    expect([read.type, read.level], "the premise: both read verbatim").toEqual([TYPE_OFF_LIST, LEVEL_PAST]);
+    expect(await saved(), "the premise: both read verbatim").toEqual({ link: LINK_OFF_LIST, limit: LIMIT_OFF_LIST });
 
     $("btn-write").click();
     await invoked(shell, "vd_disconnect", 2);
     expect(statusText()).toContain(t().status.paramsBounded(3));
     expect(shownInterval()).toBe(interval(MIN));
     // …and the OTHER node's two keys, which a loop over one node would have left where they were.
-    const taken = await saved();
-    expect([taken.type, taken.level]).toEqual([EQ_ONE_KNOB_TYPE_DEFAULT, EQ_ONE_KNOB_LEVEL_MAX]);
+    expect(await saved()).toEqual({ link: geqLinkFactory("bus.mix1"), limit: GEQ_LIMIT_15 });
   });
 
   // The adoption lands in the history BASELINE rather than as an entry, so an undo taken after

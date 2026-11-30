@@ -51,6 +51,7 @@ import {
   nameSettingAt,
   processingSetting,
   processingSettingAt,
+  outputSettingAt,
   heldAsAsked,
   sendControl,
   SSMCS_INTERNAL_SETTINGS,
@@ -62,6 +63,7 @@ import { COMP_RATIO_CH_STEPS, COMP_RATIO_INF, COMP_RATIO_STEPS } from "./comp-ra
 import { GATE_RANGE_OFF_DB, VD_LEVEL_OFF } from "./vd";
 import { channelOf } from "./input-targets";
 import { isProcessingSetting } from "./package-setting";
+import { settingHandlers } from "@urx/device-control/operations";
 
 // The broker REST uri a command addresses ("/vd/parameters/{id}:{x}:{y}?operation=value").
 // The transport addresses hardware by paramId/x/y, so the uri is derived here for
@@ -775,7 +777,9 @@ describe("planToCommands", () => {
     expect(cmds.find((c) => c.name === "FX_CHANNEL_BAL" && c.paramId === 339 && c.y === 1)!.vdValue).toBe(20);
   });
 
-  it("emits output EQ ON for STEREO (498, single) and MIX (591, L/R-linked)", () => {
+  // A MIX's second instance follows its first on the unit, so the control package writes the first
+  // alone.
+  it("emits output EQ ON for STEREO (498) and MIX (591), once at the first instance", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
     plan.nodeParams["bus.stereo"] = { eqOn: false };
@@ -785,14 +789,11 @@ describe("planToCommands", () => {
     const mix = cmds.filter((c) => c.name === "OUT_EQ_ON");
     expect(stereo.map((c) => uri(c))).toEqual(["/vd/parameters/498:0:0?operation=value"]);
     expect(stereo[0].vdValue).toBe(0);
-    expect(mix.map((c) => uri(c))).toEqual([
-      "/vd/parameters/591:0:0?operation=value",
-      "/vd/parameters/591:0:1?operation=value",
-    ]);
+    expect(mix.map((c) => uri(c))).toEqual(["/vd/parameters/591:0:0?operation=value"]);
     expect(mix.every((c) => c.vdValue === 0)).toBe(true);
   });
 
-  it("emits output PEQ band values: STEREO single, MIX L/R-linked, encodings", () => {
+  it("emits output PEQ band values: STEREO and MIX once at the first instance, encodings", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
     // STEREO LOW band: HPF type, 200 Hz, +6 dB. MIX1 HIGH-MID band: Q 2.0.
@@ -806,12 +807,9 @@ describe("planToCommands", () => {
     expect(cmds.find((c) => c.paramId === 506)!.vdValue).toBe(2000); // 200 Hz × 10
     expect(cmds.find((c) => c.paramId === 507)!.vdValue).toBe(600); // +6 dB centi
     // A pass filter still writes freq/type; gain was set so it is emitted too.
-    // MIX1 band3 (HIGH-MID) Q = param 596 + 10 + 2 = 608, both L/R instances.
+    // MIX1 band3 (HIGH-MID) Q = param 596 + 10 + 2 = 608, at the L instance alone.
     const mq = cmds.filter((c) => c.name === "EQ_BAND_Q" && c.paramId === 608);
-    expect(mq.map((c) => uri(c))).toEqual([
-      "/vd/parameters/608:0:0?operation=value",
-      "/vd/parameters/608:0:1?operation=value",
-    ]);
+    expect(mq.map((c) => uri(c))).toEqual(["/vd/parameters/608:0:0?operation=value"]);
     expect(mq.every((c) => c.vdValue === 200)).toBe(true); // Q 2.0 × 100
   });
 
@@ -874,7 +872,7 @@ describe("planToCommands", () => {
     expect(planToCommands(model, plan).some((c) => c.name === "EQ_BAND_GAIN" && c.y === 0)).toBe(true);
   });
 
-  it("emits EQ 1-knob for output STEREO (500/501/502) and MIX (593-595, L/R linked)", () => {
+  it("emits EQ 1-knob for output STEREO (500/501/502) and MIX (593-595, once at the first instance)", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);
     plan.nodeParams["bus.stereo"] = { eqOneKnob: { on: true, type: 2, level: 60 } }; // Loudness
@@ -882,9 +880,9 @@ describe("planToCommands", () => {
     const cmds = planToCommands(model, plan);
     expect(cmds.find((c) => c.name === "EQ_ONE_KNOB_TYPE" && c.paramId === 501)!.vdValue).toBe(2);
     expect(cmds.find((c) => c.name === "EQ_ONE_KNOB_LEVEL" && c.paramId === 502)!.vdValue).toBe(60);
-    // MIX 1 writes both linked L/R instances (y0, y1).
+    // MIX 1 writes its first instance (y0); the second follows it on the unit.
     const mixLevel = cmds.filter((c) => c.name === "EQ_ONE_KNOB_LEVEL" && c.paramId === 595);
-    expect(mixLevel.map((c) => c.y).sort()).toEqual([0, 1]);
+    expect(mixLevel.map((c) => c.y)).toEqual([0]);
     expect(mixLevel.every((c) => c.vdValue === 50)).toBe(true);
   });
 
@@ -2503,12 +2501,13 @@ describe("Flex12GEQ (V1.5)", () => {
   const named = (cmds: VdCommand[], name: string) => cmds.filter((c) => c.name === name);
 
   // STEREO's EQ Type is one address, at its L instance: there is none at y1, and a write there
-  // is answered with no value, which stops a Live sync session.
+  // is answered with no value, which stops a Live sync session. A MIX's is written at its L
+  // instance alone, the R one following it on the unit.
   it("writes each bus's EQ Type ahead of its EQ ON, where the unit holds it", () => {
     const cmds = planToCommandsUncollapsed(model, withGeq());
     for (const [type, on, ys] of [
       ["STEREO_EQ_TYPE", "STEREO_EQ_ON", [0]],
-      ["OUT_EQ_TYPE", "OUT_EQ_ON", [0, 1, 2, 3]],
+      ["OUT_EQ_TYPE", "OUT_EQ_ON", [0, 2]],
     ] as const) {
       const t = named(cmds, type);
       expect(
@@ -2585,9 +2584,7 @@ describe("Flex12GEQ (V1.5)", () => {
     const cmds = planToCommandsUncollapsed(model, p);
     expect(named(cmds, "OUT_EQ_TYPE").map((c) => [c.y, c.vdValue])).toEqual([
       [0, 2],
-      [1, 2],
       [2, 0],
-      [3, 0],
     ]);
     for (const name of ["OUT_GEQ_ON", "OUT_GEQ_LINK", "OUT_GEQ_LIMIT", "OUT_GEQ_BAND"])
       expect(
@@ -2686,6 +2683,83 @@ describe("the basic channel controls through the control package", () => {
     ensureFixedConnections(m, plan);
     plan.nodeColors["bus.mix1"] = COLOR_PALETTE[1]!.hex;
     expect(planToCommands(m, plan).find((c) => c.name === "MIX_COLOR")?.setting).toBeUndefined();
+  });
+});
+
+// The outputs go out through the control package (K35 "Outputs and monitoring"): each output bus's
+// EQ Type, EQ ON, 1-knob and PEQ bands, the STREAMING delay, and a MONITOR's MONO, CUE interrupt and
+// PHONES level carry the package's setting, at the address the package writes it — a MIX's first
+// instance alone — and a read names the same setting at each of those addresses (`outputSettingAt`).
+// The Flex12GEQ bank stays the router's own.
+describe("the outputs through the control package", () => {
+  const OUTPUT_NAMES = new Set([
+    "STEREO_EQ_TYPE",
+    "OUT_EQ_TYPE",
+    "STEREO_EQ_ON",
+    "OUT_EQ_ON",
+    "EQ_ONE_KNOB_ON",
+    "EQ_ONE_KNOB_TYPE",
+    "EQ_ONE_KNOB_LEVEL",
+    "EQ_BAND_ON",
+    "EQ_BAND_TYPE",
+    "EQ_BAND_Q",
+    "EQ_BAND_FREQ",
+    "EQ_BAND_GAIN",
+    "STREAM_DELAY_ON",
+    "STREAM_DELAY_TIME",
+    "STREAM_DELAY_FRAME_RATE",
+    "MONITOR_MONO",
+    "MONITOR_CUE_INTERRUPT",
+    "PHONES_LEVEL",
+  ]);
+  const isOutput = (node: string | undefined): boolean => node !== undefined && /^bus\./.test(node);
+  // The package's address for the setting; its preview, which the emit plans every value with, has
+  // already refused a setting the package does not write there.
+  const located = (c: VdCommand): { paramId: number; x: string; y: string } =>
+    (
+      settingHandlers as unknown as Record<
+        string,
+        { locate: (m: string, t: unknown) => { at: { paramId: number; x: string; y: string } } }
+      >
+    )[c.setting!.id]!.locate(c.setting!.model, c.setting!.target).at;
+  const withOutputs = (id: ModelId): Plan => {
+    const plan = defaultPlan(id);
+    // Every 1-knob off, so the bands go out beside it, and the delay present.
+    for (const bus of ["bus.stereo", "bus.mix1", "bus.mix2"]) {
+      const np = plan.nodeParams[bus]!;
+      plan.nodeParams[bus] = { ...np, eqOneKnob: { on: false, type: 1, level: 30 } };
+    }
+    return plan;
+  };
+
+  it("carries the package's setting at the address the package writes it, on every model", () => {
+    for (const id of MODEL_IDS) {
+      const commands = planToCommands(getModel(id), withOutputs(id)).filter(
+        (c) => OUTPUT_NAMES.has(c.name) && isOutput(c.node),
+      );
+      expect(commands.length, `${id}: the premise, every output went out`).toBeGreaterThan(60);
+      for (const c of commands) {
+        expect(c.setting, `${id} ${c.name} ${c.node} ${c.paramId}:${c.y}`).toBeDefined();
+        expect(located(c), `${id} ${c.name} ${c.node}`).toEqual({ paramId: c.paramId, x: "0", y: String(c.y) });
+      }
+      // A MIX's second instance is written by none of them.
+      expect(commands.filter((c) => /^bus\.mix/.test(c.node!) && c.y % 2 === 1)).toEqual([]);
+    }
+  });
+
+  it("names the same setting at each address a read takes, and none at a MIX's second instance or the GEQ", () => {
+    const model = getModel("URX44V");
+    let checked = 0;
+    for (const c of planToCommands(model, withOutputs("URX44V"))) {
+      if (!OUTPUT_NAMES.has(c.name) || !isOutput(c.node)) continue;
+      expect(outputSettingAt(model, c.node!, c.paramId, c.y), `${c.name} ${c.node}`).toEqual(c.setting);
+      expect(outputSettingAt(model, c.node!, c.paramId, c.y + 1), `${c.name} ${c.node} at y + 1`).toBeUndefined();
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(60);
+    expect(outputSettingAt(model, "bus.mix1", PARAMS.OUT_GEQ_ON.id, 0)).toBeUndefined();
+    expect(outputSettingAt(model, "bus.stereo", PARAMS.STEREO_GEQ_LINK.id, 0)).toBeUndefined();
+    expect(outputSettingAt(model, "ch1", PARAMS.EQ_BAND_FREQ.id, 0)).toBeUndefined();
   });
 });
 

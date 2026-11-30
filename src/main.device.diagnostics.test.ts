@@ -48,7 +48,8 @@ describe("Compare with device", () => {
     (await compare()).click();
     await invoked(shell, "vd_disconnect");
 
-    expect(shell.count("vd_get")).toBeGreaterThan(100);
+    // Every read, whichever way it went: most settings are read through the control package now.
+    expect(deviceReads(shell)).toBeGreaterThan(100);
     expect(deviceWrites(shell)).toBe(0);
     expect(nameWriteLog(shell).length).toBe(0);
     expect(statusText()).not.toBe(t().status.compareConnecting);

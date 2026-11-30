@@ -3,7 +3,7 @@ import { boundByRead, confirmedAdoptions } from "./adopt-writes";
 import { paramRangeProblems } from "../core/plan-validate";
 import { emptyPlan, setExclusiveConnection, type Plan } from "../core/plan";
 import { getModel } from "../models";
-import { cmdAddr, planToCommands } from "../core/control/translate";
+import { addrKey, cmdAddr, planToCommands } from "../core/control/translate";
 import { fxParams } from "../core/control/fx-effect";
 
 const model = getModel("URX44V");
@@ -129,13 +129,16 @@ describe("confirmedAdoptions — node-param leaves", () => {
     expect(confirmedAdoptions(model, sent, compander(99_999), new Set([addr!]))).toHaveLength(1);
   });
 
-  // A MIX bus's 1-knob level goes to both of its instances, and the plan holds one value for
-  // the two. Taken back only once each of them holds what the write sent.
-  it("takes a leaf sent to several addresses only once every one of them is confirmed", () => {
+  // A MIX bus's 1-knob level goes to its first instance alone — the unit moves the second with
+  // it — so the leaf is taken back once that one address holds what the write sent, and a
+  // confirmation of the second instance's address, which the write never sent, takes nothing.
+  it("takes a MIX's leaf back once the one address the write sent it to is confirmed", () => {
     const sent = withNodes({ "bus.mix1": { eqOneKnob: { level: 150 } } });
     const addrs = addrsOf(sent, "bus.mix1", "EQ_ONE_KNOB_LEVEL", [0, 1]);
-    expect(addrs, "the premise: one value, two instances").toHaveLength(2);
-    expect(confirmedAdoptions(model, sent, sent, new Set([addrs[0]!]))).toEqual([]);
+    expect(addrs, "the premise: one value, one instance").toHaveLength(1);
+    const level = planToCommands(model, sent).find((c) => c.node === "bus.mix1" && c.name === "EQ_ONE_KNOB_LEVEL")!;
+    const second = addrKey(level.paramId, level.x, 1);
+    expect(confirmedAdoptions(model, sent, sent, new Set([second]))).toEqual([]);
     expect(confirmedAdoptions(model, sent, sent, new Set(addrs)).map((p) => [p.key, p.bound])).toEqual([
       ["eqOneKnob.level", 100],
     ]);
