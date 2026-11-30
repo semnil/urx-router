@@ -30,7 +30,7 @@ import type { SharedOwners, NameWrite, VdCommand, WriteScope } from "./translate
 import type { HeldNameValue } from "./device-read";
 import { nameTick } from "./name-clock";
 import { normalizeNodeName } from "../plan";
-import { ClipSafeHold, PrerequisiteHold, reachedAndFailed, sendConverging } from "./client";
+import { ClipSafeHold, followUsbHold, PrerequisiteHold, reachedAndFailed, sendConverging } from "./client";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
 import { consoleLockAbort, stoppedByConsoleLock } from "./console-lock";
@@ -1430,6 +1430,8 @@ export class LiveSync {
         // An effect parameter waits for the selector, FX type or Room Size its package write reads first, and a
         // Flex12GEQ write for its bus's EQ Type, Limit or Link.
         await this.effectHold.before(c, signal);
+        // The sample rate waits for a Follow USB this app wrote just before, which its package write reads first.
+        await followUsbHold.before(c, signal);
         if (this.sessionGen !== gen) return;
         // Asked again after the waits above: a lock that arrived during one stops this command
         // as it stops the next, even when it has been taken off again by now.

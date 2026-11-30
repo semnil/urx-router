@@ -8,6 +8,7 @@ import {
   decodeCentiDb,
   decodeSwitch,
   INPUT_GAIN_DB,
+  isModel,
   planOnGrid,
   settingDefinitions,
   SOURCE_GAIN_DB,
@@ -26,13 +27,14 @@ import type {
   DeviceTarget,
   FxParameterTarget,
   InputTarget,
+  KnobTarget,
   Model,
   OutputTarget,
   SendTarget,
   SourceTarget,
   ValueRule,
 } from "@urx/device-control/catalog";
-import { previewSetting, settingHandlers } from "@urx/device-control/operations";
+import { previewSetting, settingHandlers, validateSetting } from "@urx/device-control/operations";
 import {
   decodeParameter,
   encodeParameter,
@@ -172,6 +174,31 @@ export type OscillatorSettingId =
   | "oscillator.burst-interval"
   | "oscillator.assign";
 
+/** The device controls, integration and panel selection the package reads and writes (K35 "Device
+ *  controls, integration and panel selection"): SETUP > GENERAL, the clock, Console Lock, the User
+ *  Defined Knobs and their bank, Software Integration, HOME's [Sends] destination and the LCD's
+ *  stereo selection. Console Lock, the knob bank and whether a DAW holds the unit are read only. */
+export type DeviceControlSettingId =
+  | "device.brightness"
+  | "device.auto-power-off"
+  | "device.auto-power-off-time"
+  | "device.language"
+  | "device.usb-suppression"
+  | "device.date-format"
+  | "device.time-format"
+  | "device.time-zone-index"
+  | "device.hdmi-hdcp"
+  | "device.hdmi-input-channels"
+  | "device.sample-rate"
+  | "device.follow-usb"
+  | "device.console-lock"
+  | "knob.assignment"
+  | "knob.bank"
+  | "integration.active"
+  | "integration.post-fader-source"
+  | "panel.sends-target"
+  | "panel.stereo-selection";
+
 export type PackageSettingId =
   | InputSettingId
   | ChannelSettingId
@@ -183,7 +210,8 @@ export type PackageSettingId =
   | GeqSettingId
   | CueSettingId
   | OscillatorSettingId
-  | EffectSettingId;
+  | EffectSettingId
+  | DeviceControlSettingId;
 
 /** Whether `id` is one of the Flex12GEQ bank's settings. */
 export const isGeqSetting = (id: PackageSettingId): id is GeqSettingId => id.startsWith("bus.geq.");
@@ -215,7 +243,9 @@ export interface PackageSetting {
     | DeviceTarget
     | ChannelInsertParameterTarget
     | BusInsertParameterTarget
-    | FxParameterTarget;
+    | FxParameterTarget
+    | DeviceTarget
+    | KnobTarget;
   /** REV-X Reverb Time only (`bus.fx.parameter`): the Room Size raw whose stops its raw indexes. */
   readonly roomSize?: number;
 }
@@ -308,12 +338,14 @@ export function ruleFor(setting: PackageSetting): ValueRule {
   const definition = (
     settingDefinitions as unknown as Record<
       string,
-      { rule: { value: HeldRule; address?: Record<string, { value?: HeldRule } | undefined> } }
+      { rule: { value?: HeldRule; address?: Record<string, { value?: HeldRule } | undefined> } }
     >
   )[setting.id]!.rule;
+  // A knob's assignment is three strings with no value rule of their own (`deviceReadKnob`, `deviceWriteKnob`).
+  if (definition.value === undefined) throw new Error(`no ${setting.id} rule: it is read and written whole`);
   // A rule whose value differs by bus (the FX type's menu) carries it at the bus's address.
   const bus = (setting.target as { bus?: string }).bus;
-  let rule = (bus === undefined ? undefined : definition.address?.[bus]?.value) ?? definition.value;
+  let rule: HeldRule = (bus === undefined ? undefined : definition.address?.[bus]?.value) ?? definition.value;
   for (;;) {
     if (rule.kind !== "by-kind" && rule.kind !== "by-band") return rule as ValueRule;
     const key =
@@ -408,6 +440,17 @@ function encodeRule(rule: ValueRule, value: PackageValue, model: string): string
       return typeof value === "number" && Number.isInteger(value)
         ? String(value).padStart(rule.digits, "0")
         : undefined;
+    case "flag":
+      // Any integer but 0 reads as set; a set flag is handed on as 1.
+      return typeof value === "boolean" ? (value ? "1" : "0") : undefined;
+    case "stereo-selection": {
+      // A fixed stereo channel's side, as the package names the channel by its first number. "unmapped" stands
+      // for every other element of the LCD, and so for no one raw.
+      const match = typeof value === "string" ? /^channel-([1-9][0-9]*)-(left|right)$/.exec(value) : null;
+      const channel = match && isModel(model) ? channelIndex(model, Number(match[1])) : undefined;
+      if (!match || channel?.kind !== "stereo") return undefined;
+      return String(rule.base + 2 * channel.index + (match[2] === "right" ? 1 : 0));
+    }
     case "port-choice": {
       if (value === rule.none.value) return rule.none.raw;
       const choice = (rule.byModel[model] ?? []).find((c) => c.token === value);
@@ -475,7 +518,34 @@ export function plannedValue(setting: PackageSetting, value: PackageValue): Pack
   if (isParameter(setting)) return plannedParameter(parameterOf(setting), value);
   // The package plans the Flex12GEQ bank only against the unit, too (its preview refuses it).
   if (isGeqSetting(setting.id)) return plannedGeq(setting, value);
+  // A write that reads the unit first has no preview: its value is checked without traffic, and the exact member
+  // or the switch it names is written as it is.
+  if (readsUnitFirst(setting)) {
+    validateHeldSetting(setting.model, setting.id, setting.target, value);
+    return value;
+  }
   return previewHeldSetting(setting.model, setting.id, setting.target, value).planned;
+}
+
+/** `validateSetting` for a setting held as data rather than spelled at the call. */
+const validateHeldSetting = validateSetting as unknown as (
+  model: string,
+  id: PackageSettingId,
+  target: PackageSetting["target"],
+  value: PackageValue,
+) => void;
+
+/** Whether the package's write of `setting` reads the unit before it writes, on its model: the sample rate reads
+ *  Follow USB, and the microSD recorder on a model with one; Follow USB reads the recorder there. The package
+ *  previews no such write, since its plan needs the unit's state. */
+export function readsUnitFirst(setting: PackageSetting): boolean {
+  const rule = (
+    settingDefinitions as unknown as Record<
+      string,
+      { rule: { writePrerequisites?: readonly { readonly models: readonly string[] }[] } }
+    >
+  )[setting.id]?.rule;
+  return rule?.writePrerequisites?.some((check) => check.models.includes(setting.model)) === true;
 }
 
 /** Whether the unit's raw value of `setting` is one the control package writes back as it is,

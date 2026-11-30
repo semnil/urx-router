@@ -23,11 +23,12 @@ import {
   chooseRate,
   errors,
   byMessage,
+  deviceWriteLog,
 } from "./main.device.test-util";
 
 describe("the desktop-only surfaces", () => {
   it("opens the device setup modal", SLOW, async () => {
-    const shell = await bootDevice({ vd_get: 0, vd_get_str: "" });
+    const shell = await bootDevice({ vd_get_str: "" });
     $("btn-device-setup").click();
     await vi.waitFor(() => expect($("device-setup-modal").hidden).toBe(false), { timeout: 20_000 });
     expect(shell.count("vd_connect")).toBeGreaterThan(0);
@@ -49,16 +50,19 @@ describe("the desktop-only surfaces", () => {
     lang.value = "1";
     lang.dispatchEvent(new Event("change", { bubbles: true }));
     $<HTMLButtonElement>("device-setup-apply").click();
+    // Through the control package, as its own setting.
     await vi.waitFor(
       () =>
         expect(
-          shell.invokes.some(
-            (cmd, i) =>
-              cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.DEVICE_LANGUAGE.id && shell.args[i]?.value === 1,
-          ),
+          deviceWriteLog(shell).some((w) => w.paramId === PARAMS.DEVICE_LANGUAGE.id && w.value === 1),
+          "the language went out",
         ).toBe(true),
       { timeout: 10_000 },
     );
+    expect(
+      shell.invokes.some((cmd, i) => cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.DEVICE_LANGUAGE.id),
+      "not as vd_set",
+    ).toBe(false);
     expect(shell.count("vd_connect"), "over the session's own connection").toBe(connects);
     expect(live().getAttribute("aria-checked"), "and the session is still up").toBe("true");
   });
@@ -72,10 +76,13 @@ describe("the desktop-only surfaces", () => {
     const lang = document.querySelector<HTMLSelectElement>("#device-setup-language")!;
     lang.value = "1";
     lang.dispatchEvent(new Event("change", { bubbles: true }));
-    shell.failOnce("vd_set", new Error("setup write refused"));
+    // The unit refuses it: through the control package, worded as the shell words a refusal.
+    shell.failOnce("vd_set", new Error(`broker-rejected: ${PARAMS.DEVICE_LANGUAGE.id}:0:0 response_code 400`));
     $<HTMLButtonElement>("device-setup-apply").click();
     await invoked(shell, "vd_disconnect");
-    expect(errors(shell).join(" "), "the refused write is what ended it").toContain("setup write refused");
+    expect(errors(shell).join(" "), "the refused write is what ended it").toContain(
+      t().error.shell.brokerRejected(`${PARAMS.DEVICE_LANGUAGE.id}:0:0 response_code 400`),
+    );
   });
 
   // A second pick of the entry while the session's read is outstanding starts no second read, so

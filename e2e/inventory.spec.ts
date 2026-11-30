@@ -597,8 +597,9 @@ test("the device setup screen shows every page, on the model that has it and the
   await expect(page.locator("#device-setup-pending")).toContainText("unapplied changes");
   await inv.take(page, "#device-setup-modal");
 
-  // A unit holding a Time Zone index past the city list, which the screen offers as unknown.
-  await stubTauriDevice(page, { values: { 831: 200 } });
+  // A unit holding a knob Function the catalog does not have, which the screen offers as unknown. (A Time Zone
+  // index past the city list is a value the control package refuses, so the screen does not open on one.)
+  await stubTauriDevice(page, { strings: { "770:0": "Warp Drive" } });
   await page.goto("/");
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
   await openSetup();

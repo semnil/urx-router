@@ -15,6 +15,7 @@ import { chooseOption } from "./choose-option";
 /** Param ids under test (control/params.ts). */
 const BRIGHTNESS = 758;
 const AUTO_POWER_OFF = 760;
+const AUTO_POWER_OFF_TIME = 761;
 const TIME_ZONE = 831;
 const UDK_FUNCTION = 770;
 const UDK_PARAM1 = 771;
@@ -49,23 +50,44 @@ test("opens on the values read from the device and writes nothing", async ({ pag
   expect(await strWritesOf(page)).toEqual([]);
 });
 
-// A Time Zone index past the city list is the unit's own state — the broker stores one
-// verbatim — and not the nearest city. Shown as that city, nothing was pending for it and
-// choosing the city wrote nothing, so the unit stayed where it was.
-test("a time zone past the city list opens as unknown, and the city picked for it is written", async ({ page }) => {
-  await stubTauriDevice(page, { values: { ...DEVICE_VALUES, [TIME_ZONE]: 200 } });
+// The settings are read through the control package, which reads a value off a setting's own list as an invalid
+// response: the unit can hold a Time Zone past the city list or an Auto Power Off time past 20 minutes when either was
+// written over the link, and a screen opened on one would be a screen whose baseline the app could not read. So the
+// whole read fails, the screen stays unopened, and nothing is written.
+for (const [name, at, raw] of [
+  ["a time zone past the city list", TIME_ZONE, 200],
+  ["an Auto Power Off time past 20 minutes", AUTO_POWER_OFF_TIME, 120],
+] as const) {
+  test(`${name} fails the read: the screen stays unopened and nothing is written`, async ({ page }) => {
+    await stubTauriDevice(page, { values: { ...DEVICE_VALUES, [at]: raw } });
+    await page.goto("/");
+    await page.click("#btn-device");
+    await page.click("#btn-device-setup");
+
+    await expect
+      .poll(async () => (await dialogsOf(page)).join("\n"))
+      .toContain(`Could not read the device's settings: Device Center sent an unexpected response (${at}:0:0)`);
+    // The dialog is the flow's end, so the screen not showing is now an observation.
+    await expect(page.locator("#device-setup-modal")).toBeHidden();
+    expect(await writesOf(page)).toEqual([]);
+    expect(await strWritesOf(page)).toEqual([]);
+  });
+}
+
+// A Time Zone index at the end of the city list is read and written as it is, through the package.
+test("the last time zone on the city list opens as itself, and a city picked in its place is written", async ({
+  page,
+}) => {
+  await stubTauriDevice(page, { values: { ...DEVICE_VALUES, [TIME_ZONE]: 153 } });
   await page.goto("/");
   await openSetup(page);
 
-  await expect(page.locator("#device-setup-timezone")).toHaveValue("200");
-  await expect(page.locator("#device-setup-timezone option:checked")).toHaveText("unknown (200)");
-  await expect(page.locator("#device-setup-apply")).toBeDisabled();
-
-  await chooseOption(page.locator("#device-setup-timezone"), "153");
+  await expect(page.locator("#device-setup-timezone")).toHaveValue("153");
+  await chooseOption(page.locator("#device-setup-timezone"), "0");
   await expect(page.locator("#device-setup-pending")).toHaveText("1 unapplied change");
   await page.click("#device-setup-apply");
   await expect(page.locator("#statusbar")).toContainText("Applied 1 setting to the device");
-  expect(await writesOf(page)).toEqual([[TIME_ZONE, 153]]);
+  expect(await writesOf(page)).toEqual([[TIME_ZONE, 0]]);
 });
 
 // Brightness 0 is the unit's own floor, not a dump artefact (hardware: the LCD

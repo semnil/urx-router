@@ -181,6 +181,10 @@ describe("errorText", () => {
       // gain lies outside the Limit the unit holds on that side (device-write.ts).
       "geq-type-mismatch: 655:0:0",
       "geq-limit-refused: 655:0:0",
+      // Raised by the control package's write of the sample rate, before anything is sent: the unit's Follow USB is
+      // on, or its microSD recorder holds a file (device-write.ts).
+      "follow-usb-on: 766:0:0",
+      "recorder-busy: 766:0:0",
       // Raised by the platform bridge, not the shell: the notifications could not be fetched.
       "notifications-lost",
       "file-not-found",

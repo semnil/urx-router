@@ -12,6 +12,9 @@ vi.mock("./device-read", async (importOriginal) =>
 vi.mock("../platform", () => ({ vdGet: vi.fn(), vdSet: vi.fn(), vdGetStr: vi.fn(), vdSetStr: vi.fn() }));
 
 import { vdGet, vdGetStr, vdSet, vdSetStr } from "../platform";
+import { deviceRead, deviceReadKnob } from "./device-read";
+import { deviceWrite, deviceWriteKnob } from "./device-write";
+import { unwrittenRaw } from "./device-io.test-util";
 import {
   AUTO_POWER_OFF_MAX,
   AUTO_POWER_OFF_MIN,
@@ -271,20 +274,23 @@ describe("readDeviceSetup", () => {
     vi.mocked(vdSetStr).mockReset();
     numFor.clear();
     strFor.clear();
-    vi.mocked(vdGet).mockImplementation((id) => Promise.resolve(numFor.get(id) ?? 0));
+    vi.mocked(deviceRead).mockClear();
+    vi.mocked(deviceReadKnob).mockClear();
+    // An address nothing set answers what a unit holds there (`unwrittenRaw`): 0 is no Auto Power Off time.
+    vi.mocked(vdGet).mockImplementation((id) => Promise.resolve(numFor.get(id) ?? unwrittenRaw(id)));
     vi.mocked(vdGetStr).mockImplementation((id, _x, y) =>
       Promise.resolve(strFor.get(`${id}:${y}`) ?? UDK_UNASSIGNED.fn),
     );
   });
 
-  it("reads every global the model has, one blocking round trip each", async () => {
+  it("reads every global the model has, one blocking round trip each, through the control package", async () => {
     numFor.set(PARAMS.BRIGHTNESS.id, 5);
     numFor.set(PARAMS.AUTO_POWER_OFF.id, 1);
-    numFor.set(PARAMS.AUTO_POWER_OFF_TIME.id, 120);
+    numFor.set(PARAMS.AUTO_POWER_OFF_TIME.id, 15);
     numFor.set(PARAMS.DEVICE_LANGUAGE.id, 1);
     numFor.set(PARAMS.USB_SUPPRESSION.id, 1);
     numFor.set(PARAMS.HDMI_HDCP.id, 1);
-    numFor.set(PARAMS.HDMI_INPUT_CHANNELS.id, 2);
+    numFor.set(PARAMS.HDMI_INPUT_CHANNELS.id, 1);
     numFor.set(PARAMS.DATE_FORMAT.id, 1);
     numFor.set(PARAMS.TIME_FORMAT.id, 1);
     numFor.set(PARAMS.TIME_ZONE.id, 30);
@@ -294,17 +300,55 @@ describe("readDeviceSetup", () => {
     expect(setup).toMatchObject({
       brightness: 5,
       autoPowerOff: true,
-      autoPowerOffTime: 120,
+      autoPowerOffTime: 15,
       language: 1,
       usbSuppression: 1,
       hdcp: true,
-      hdmiChannels: 2,
+      hdmiChannels: 1,
       dateFormat: 1,
       timeFormat: 1,
       timeZone: 30,
       knobBank: 2,
     });
     expect(setup.knobs).toHaveLength(UDK_SLOTS);
+    // Each global is the package's setting of its own, at its own address.
+    const ids = vi.mocked(deviceRead).mock.calls.map(([setting, paramId]) => `${setting.id}@${paramId}`);
+    expect(ids).toEqual([
+      `device.brightness@${PARAMS.BRIGHTNESS.id}`,
+      `device.auto-power-off@${PARAMS.AUTO_POWER_OFF.id}`,
+      `device.auto-power-off-time@${PARAMS.AUTO_POWER_OFF_TIME.id}`,
+      `device.language@${PARAMS.DEVICE_LANGUAGE.id}`,
+      `device.usb-suppression@${PARAMS.USB_SUPPRESSION.id}`,
+      `knob.bank@${PARAMS.UDK_BANK.id}`,
+      `device.hdmi-hdcp@${PARAMS.HDMI_HDCP.id}`,
+      `device.hdmi-input-channels@${PARAMS.HDMI_INPUT_CHANNELS.id}`,
+      `device.date-format@${PARAMS.DATE_FORMAT.id}`,
+      `device.time-format@${PARAMS.TIME_FORMAT.id}`,
+      `device.time-zone-index@${PARAMS.TIME_ZONE.id}`,
+    ]);
+  });
+
+  // A value the control package reads as an invalid response is no reading: the whole read fails, so the screen
+  // does not open on it. The unit can hold the first two over the link (a time of 120 minutes, a time zone of
+  // 200); the rest are values off each setting's menu.
+  it.each([
+    ["AUTO_POWER_OFF_TIME", 120],
+    ["TIME_ZONE", 200],
+    ["AUTO_POWER_OFF_TIME", 0],
+    ["AUTO_POWER_OFF_TIME", 1],
+    ["UDK_BANK", 4],
+    ["HDMI_INPUT_CHANNELS", 2],
+    ["DEVICE_LANGUAGE", 3],
+    ["USB_SUPPRESSION", 2],
+    ["DATE_FORMAT", 3],
+    ["TIME_FORMAT", 2],
+    ["BRIGHTNESS", 11],
+    ["AUTO_POWER_OFF", 2],
+    ["HDMI_HDCP", 2],
+  ] as const)("fails the whole read on %s = %s, which the control package refuses", async (name, raw) => {
+    numFor.set(PARAMS[name].id, raw);
+    await expect(readDeviceSetup(V)).rejects.toThrow(`broker-bad-response: ${PARAMS[name].id}:0:0`);
+    expect(vi.mocked(vdGetStr), "no knob is read after it").not.toHaveBeenCalled();
   });
 
   // The bank the unit is on is read on every model, like the knob assignments, and is never a
@@ -324,7 +368,7 @@ describe("readDeviceSetup", () => {
   // other read does: the whole read rejects and nothing after it is asked.
   it("rejects the whole read when the knob bank cannot be read", async () => {
     vi.mocked(vdGet).mockImplementation((id) =>
-      id === PARAMS.UDK_BANK.id ? Promise.reject(new Error("timeout")) : Promise.resolve(0),
+      id === PARAMS.UDK_BANK.id ? Promise.reject(new Error("timeout")) : Promise.resolve(unwrittenRaw(id)),
     );
     await expect(readDeviceSetup(V)).rejects.toThrow("timeout");
     expect(vi.mocked(vdGetStr)).not.toHaveBeenCalled();
@@ -352,10 +396,10 @@ describe("readDeviceSetup", () => {
     expect(asked).toContain(PARAMS.BRIGHTNESS.id);
   });
 
-  // Parameter 1 only carries information where the function offers a choice, and
-  // Parameter 2 never offers more than one value — reading either elsewhere would
-  // cost a round trip for a value normalizeUdk discards.
-  it("reads a knob's parameter column only where the function offers a choice", async () => {
+  // The control package reads a knob's assignment whole: its Function, Parameter 1 and Parameter 2, three reads
+  // per knob. Parameter 1 is kept only where the function offers a choice, and Parameter 2, which never offers more
+  // than one value, is the catalog's.
+  it("reads each knob's three strings as one assignment, and keeps Parameter 1 only where it is a choice", async () => {
     const fnId = PARAMS.UDK_FUNCTION.id;
     strFor.set(`${fnId}:0`, "Monitor");
     strFor.set(`${fnId}:1`, "Brightness");
@@ -365,34 +409,62 @@ describe("readDeviceSetup", () => {
     expect(setup.knobs[0]).toEqual({ fn: "Monitor", p1: "Monitor 2", p2: "Level" });
     expect(setup.knobs[1]).toEqual({ fn: "Brightness", p1: "Screen", p2: "" });
 
-    const p1Reads = vi.mocked(vdGetStr).mock.calls.filter(([id]) => id === PARAMS.UDK_PARAM1.id);
-    expect(p1Reads.map(([, , y]) => y)).toEqual([0]);
-    expect(vi.mocked(vdGetStr).mock.calls.filter(([id]) => id === PARAMS.UDK_PARAM2.id)).toHaveLength(0);
+    expect(vi.mocked(deviceReadKnob).mock.calls.map(([model, y]) => `${model}:${y}`)).toEqual(
+      Array.from({ length: UDK_SLOTS }, (_, y) => `URX44V:${y}`),
+    );
+    for (const name of ["UDK_FUNCTION", "UDK_PARAM1", "UDK_PARAM2"] as const)
+      expect(
+        vi
+          .mocked(vdGetStr)
+          .mock.calls.filter(([id]) => id === PARAMS[name].id)
+          .map(([, , y]) => y),
+      ).toEqual(Array.from({ length: UDK_SLOTS }, (_, y) => y));
   });
 
-  // On a factory unit every knob is No Assign, which skips the parameter reads
-  // entirely — the saving the split above exists for.
-  it("reads no parameter column at all on a factory unit", async () => {
-    await readDeviceSetup(V);
-    expect(vi.mocked(vdGetStr).mock.calls.every(([id]) => id === PARAMS.UDK_FUNCTION.id)).toBe(true);
-  });
+  // A knob's read fails whole on any of its three strings, and so does the screen's.
+  it.each(["UDK_FUNCTION", "UDK_PARAM1", "UDK_PARAM2"] as const)(
+    "fails the whole read when a knob's %s cannot be read",
+    async (name) => {
+      vi.mocked(vdGetStr).mockImplementation((id, _x, y) =>
+        id === PARAMS[name].id && y === 5 ? Promise.reject(new Error("timeout")) : Promise.resolve(UDK_UNASSIGNED.fn),
+      );
+      await expect(readDeviceSetup(V)).rejects.toThrow("timeout");
+      expect(
+        vi
+          .mocked(deviceReadKnob)
+          .mock.calls.map(([, y]) => y)
+          .at(-1),
+        "no knob after it",
+      ).toBe(5);
+    },
+  );
 
   // The device right-pads its stored strings; a leading space would be the device's
   // own spelling if it ever used one.
   it("trims the device's right padding but not a leading space", async () => {
     strFor.set(`${PARAMS.UDK_FUNCTION.id}:0`, "Oscillator   ");
+    strFor.set(`${PARAMS.UDK_FUNCTION.id}:1`, "Phones");
+    strFor.set(`${PARAMS.UDK_PARAM1.id}:1`, "Phones 2  ");
+    strFor.set(`${PARAMS.UDK_FUNCTION.id}:2`, " Monitor");
     const setup = await readDeviceSetup(V);
     expect(setup.knobs[0].fn).toBe("Oscillator");
+    expect(setup.knobs[1], "the package hands each string on padded; the screen trims it").toEqual({
+      fn: "Phones",
+      p1: "Phones 2",
+      p2: "Level",
+    });
+    expect(setup.knobs[2].fn).toBe(" Monitor");
   });
 
   // The unit stores and shows an unknown Function verbatim, which is not the state No Assign
   // is, so the reading keeps it: reduced to No Assign here, the screen named an assignment
   // the unit was not on, and choosing No Assign to clear it sent nothing.
-  it("keeps a function the catalog does not have as the unit holds it, reading no parameter", async () => {
+  it("keeps a function the catalog does not have as the unit holds it, and neither parameter", async () => {
     strFor.set(`${PARAMS.UDK_FUNCTION.id}:0`, "Warp Drive");
+    strFor.set(`${PARAMS.UDK_PARAM1.id}:0`, "Engine");
+    strFor.set(`${PARAMS.UDK_PARAM2.id}:0`, "Level");
     const setup = await readDeviceSetup(V);
     expect(setup.knobs[0]).toEqual({ fn: "Warp Drive", p1: "", p2: "" });
-    expect(vi.mocked(vdGetStr).mock.calls.filter(([id, , y]) => id === PARAMS.UDK_PARAM1.id && y === 0)).toEqual([]);
   });
 
   // The same for a Monitor / Phones knob's Parameter 1: reduced to Monitor 1, an off-catalog
@@ -417,7 +489,7 @@ describe("readDeviceSetup", () => {
   // were never established.
   it("rejects on the first failure rather than reporting a partial screen", async () => {
     vi.mocked(vdGet).mockImplementation((id) =>
-      id === PARAMS.DEVICE_LANGUAGE.id ? Promise.reject(new Error("timeout")) : Promise.resolve(0),
+      id === PARAMS.DEVICE_LANGUAGE.id ? Promise.reject(new Error("timeout")) : Promise.resolve(unwrittenRaw(id)),
     );
     await expect(readDeviceSetup(V)).rejects.toThrow("timeout");
     expect(vi.mocked(vdGetStr)).not.toHaveBeenCalled();
@@ -428,15 +500,63 @@ describe("sendDeviceSetup", () => {
   beforeEach(() => {
     vi.mocked(vdSet).mockReset().mockResolvedValue(undefined);
     vi.mocked(vdSetStr).mockReset().mockResolvedValue(undefined);
+    vi.mocked(deviceWrite).mockClear();
+    vi.mocked(deviceWriteKnob).mockClear();
   });
 
-  it("routes each write to the transport its kind names, in order", async () => {
-    await sendDeviceSetup([
+  // Each value goes out through the control package as its own setting, and a knob's three strings as the
+  // package's one knob assignment.
+  it("writes each value as its package setting, and a knob's triple as one assignment, in order", async () => {
+    await sendDeviceSetup(V, [
       { kind: "num", name: "BRIGHTNESS", y: 0, value: 3 },
       { kind: "str", name: "UDK_FUNCTION", y: 2, value: "Phones" },
+      { kind: "str", name: "UDK_PARAM1", y: 2, value: "Phones 1" },
+      { kind: "str", name: "UDK_PARAM2", y: 2, value: "Level" },
+      { kind: "num", name: "TIME_ZONE", y: 0, value: 30 },
     ]);
-    expect(vi.mocked(vdSet).mock.calls).toEqual([[PARAMS.BRIGHTNESS.id, 0, 0, 3]]);
-    expect(vi.mocked(vdSetStr).mock.calls).toEqual([[PARAMS.UDK_FUNCTION.id, 0, 2, "Phones"]]);
+    expect(vi.mocked(deviceWrite).mock.calls).toEqual([
+      [
+        {
+          paramId: PARAMS.BRIGHTNESS.id,
+          x: 0,
+          y: 0,
+          setting: { model: "URX44V", id: "device.brightness", target: {} },
+        },
+        3,
+      ],
+      [
+        {
+          paramId: PARAMS.TIME_ZONE.id,
+          x: 0,
+          y: 0,
+          setting: { model: "URX44V", id: "device.time-zone-index", target: {} },
+        },
+        30,
+      ],
+    ]);
+    expect(vi.mocked(deviceWriteKnob).mock.calls).toEqual([
+      ["URX44V", 2, { fn: "Phones", p1: "Phones 1", p2: "Level" }],
+    ]);
+    expect(vi.mocked(vdSetStr).mock.calls).toEqual([
+      [PARAMS.UDK_FUNCTION.id, 0, 2, "Phones"],
+      [PARAMS.UDK_PARAM1.id, 0, 2, "Phones 1"],
+      [PARAMS.UDK_PARAM2.id, 0, 2, "Level"],
+    ]);
+  });
+
+  // The package writes a knob's assignment only whole: a write of part of one is no change the screen makes.
+  it("refuses a knob's string that is not part of its whole triple, before sending anything of it", async () => {
+    await expect(sendDeviceSetup(V, [{ kind: "str", name: "UDK_FUNCTION", y: 2, value: "Phones" }])).rejects.toThrow(
+      "knob 2's assignment is written whole",
+    );
+    await expect(
+      sendDeviceSetup(V, [
+        { kind: "str", name: "UDK_FUNCTION", y: 2, value: "Phones" },
+        { kind: "str", name: "UDK_PARAM1", y: 3, value: "Phones 1" },
+        { kind: "str", name: "UDK_PARAM2", y: 2, value: "Level" },
+      ]),
+    ).rejects.toThrow("knob 2's assignment is written whole");
+    expect(vi.mocked(deviceWriteKnob)).not.toHaveBeenCalled();
   });
 
   // Order matters within a knob's triple, and stopping keeps the unit in a state the
@@ -444,7 +564,7 @@ describe("sendDeviceSetup", () => {
   it("stops at the first failure instead of writing past it", async () => {
     vi.mocked(vdSet).mockRejectedValue(new Error("nak"));
     await expect(
-      sendDeviceSetup([
+      sendDeviceSetup(V, [
         { kind: "num", name: "BRIGHTNESS", y: 0, value: 3 },
         { kind: "num", name: "TIME_ZONE", y: 0, value: 1 },
       ]),
@@ -453,7 +573,7 @@ describe("sendDeviceSetup", () => {
   });
 
   it("writes nothing for an empty change set", async () => {
-    await sendDeviceSetup([]);
+    await sendDeviceSetup(V, []);
     expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
     expect(vi.mocked(vdSetStr)).not.toHaveBeenCalled();
   });

@@ -6,7 +6,7 @@
 // which also states what the device table does and does not model.
 
 import { describe, expect, it, vi } from "vitest";
-import { $, bootApp, deviceCommands, statusText } from "./main.test-util";
+import { $, bootApp, deviceCommands, statusText, unwrittenRead } from "./main.test-util";
 import type { TauriShell } from "./main.test-util";
 import { formatRate } from "./core/constraints";
 import { PARAMS } from "./core/control/params";
@@ -30,6 +30,7 @@ import {
   PLAYBACK_SEED,
   PLAYBACK_ADDR,
   FOLLOW_USB_SEED,
+  RATE_SEED,
   errors,
   byMessage,
   invariantOf,
@@ -51,16 +52,34 @@ import {
 import type { DeviceWrite } from "./main.device.test-util";
 
 describe("Write to device", () => {
-  // The store answers the unwritten clock with 0, so the device reads as being on a rate
-  // the plan is not — and the RATE confirm is what comes up. Named for
-  // it, because the write-count confirm is a different dialog on a later line and the
-  // case below is the one that reaches it.
+  // The unit is seeded on 44.1 kHz, a rate the plan is not on — and the RATE confirm is what
+  // comes up. Named for it, because the write-count confirm is a different dialog on a later
+  // line and the case below is the one that reaches it.
   it("asks before writing at a rate the device is not on, and writes nothing when declined", SLOW, async () => {
-    const shell = await bootDevice({}, false); // decline every confirm
+    const shell = await bootDevice({}, false, { [RATE_SEED]: 44_100 }); // decline every confirm
     $("btn-write").click();
     await vi.waitFor(() => expect(confirms(shell).length).toBeGreaterThan(0), { timeout: 10_000 });
     await new Promise((r) => setTimeout(r, 200));
-    expect(confirms(shell).at(-1)).toBe(t().confirm.reclock(formatRate(0), formatRate(48_000)));
+    expect(confirms(shell).at(-1)).toBe(t().confirm.reclock(formatRate(44_100), formatRate(48_000)));
+    expect(deviceWrites(shell)).toBe(0);
+  });
+
+  // The clock is read through the control package: a rate outside the unit's set is no clock
+  // state, and the write stops with nothing asked or sent, as it does for a read that fails.
+  it("writes nothing, and asks nothing, when the device's rate is one the package does not read", SLOW, async () => {
+    const shell = await bootDevice({}, true, { [RATE_SEED]: 47_999 });
+    $("btn-write").click();
+    await invoked(shell, "vd_disconnect");
+    await vi.waitFor(
+      () =>
+        expect(errors(shell)).toEqual([
+          t().status.writeError(
+            t().error.clockUnread(t().error.shell.brokerBadResponse(`${PARAMS.SAMPLE_RATE.id}:0:0`)),
+          ),
+        ]),
+      { timeout: 10_000 },
+    );
+    expect(confirms(shell)).toEqual([]);
     expect(deviceWrites(shell)).toBe(0);
   });
 
@@ -77,7 +96,7 @@ describe("Write to device", () => {
     await invoked(shell, "vd_disconnect");
     const asked = confirms(shell).at(-1) ?? "";
     // Both halves: the rate question it was already asking, and the cost it was not.
-    expect(asked).toContain(t().confirm.reclock(formatRate(0), formatRate(96_000)));
+    expect(asked).toContain(t().confirm.reclock(formatRate(48_000), formatRate(96_000)));
     expect(asked).toContain(t().confirm.trackCountDrop(16, 8));
     expect(deviceWrites(shell)).toBe(0);
   });
@@ -91,7 +110,7 @@ describe("Write to device", () => {
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
     const asked = confirms(shell).at(-1) ?? "";
-    expect(asked).toContain(t().confirm.reclock(formatRate(0), formatRate(96_000)));
+    expect(asked).toContain(t().confirm.reclock(formatRate(48_000), formatRate(96_000)));
     expect(asked).not.toContain("Track Count");
     expect(deviceWrites(shell)).toBe(0);
   });
@@ -104,7 +123,7 @@ describe("Write to device", () => {
       {
         vd_get: (a: Record<string, unknown>) => {
           if (`${a.paramId}:${a.x}:${a.y}` === TRACK_COUNT_ADDR) throw new Error("timeout");
-          return 0;
+          return unwrittenRead(a);
         },
       },
       false,
@@ -135,7 +154,7 @@ describe("Write to device", () => {
       await vi.waitFor(
         () =>
           expect(errors(shell)).toEqual([
-            t().status.writeError(t().error.rateDuringPlayback(formatRate(0), formatRate(96_000))),
+            t().status.writeError(t().error.rateDuringPlayback(formatRate(48_000), formatRate(96_000))),
           ]),
         { timeout: 10_000 },
       );
@@ -156,7 +175,7 @@ describe("Write to device", () => {
       await vi.waitFor(
         () =>
           expect(errors(shell)).toEqual([
-            t().status.writeError(t().error.rateDuringRecording(formatRate(0), formatRate(96_000))),
+            t().status.writeError(t().error.rateDuringRecording(formatRate(48_000), formatRate(96_000))),
           ]),
         { timeout: 10_000 },
       );
@@ -170,7 +189,7 @@ describe("Write to device", () => {
       {
         vd_get: (a: Record<string, unknown>) => {
           if (`${a.paramId}:${a.x}:${a.y}` === PLAYBACK_ADDR) throw new Error("timeout");
-          return 0;
+          return unwrittenRead(a);
         },
       },
       true,
@@ -202,7 +221,7 @@ describe("Write to device", () => {
       $("rate-choice-release").click();
       await invoked(release, "vd_disconnect");
       await vi.waitFor(
-        () => expect(errors(release)).toEqual([t().status.writeError(refusal(formatRate(0), formatRate(96_000)))]),
+        () => expect(errors(release)).toEqual([t().status.writeError(refusal(formatRate(48_000), formatRate(96_000)))]),
         { timeout: 10_000 },
       );
       expect(deviceWrites(release)).toBe(0);

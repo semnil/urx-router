@@ -12,6 +12,10 @@ vi.mock("./device-write", async (importOriginal) =>
 vi.mock("./device-read", async (importOriginal) =>
   (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
 );
+// The control package's Console Lock guard reads the lock and registers for its notify on the mocked platform.
+vi.mock("../package-transport", async (importOriginal) =>
+  (await import("./device-io.test-util")).transportOverPlatform(await importOriginal()),
+);
 vi.mock("../platform", async (importOriginal) => ({
   // How a stop the loss of the connection's notifications made is told apart, as the bridge says it.
   NOTIFICATIONS_LOST: (await importOriginal<typeof import("../platform")>()).NOTIFICATIONS_LOST,
@@ -3037,12 +3041,16 @@ describe("runSelfTest and Console Lock", () => {
   // A stop that comes while the run's watch starts ends the run on it, whatever the registration or
   // the read it came during then comes back with — a failure, or a read that says the unit is locked
   // or unlocked: the run returns its report, which says the stop and no refusal, and nothing is
-  // written — the self-test and the restore alike.
-  const WATCH_START_CASES = (["registration", "read"] as const).flatMap((phase) =>
-    (["lock", "loss"] as const).flatMap((stop) =>
-      (["fails", "says locked", "says unlocked"] as const).map((then) => [phase, stop, then] as const),
-    ),
-  );
+  // written — the self-test and the restore alike. A lock announced inside a registration that then
+  // fails is the one start that ends on the failure: the control package's guard that heard it goes
+  // with the registration (the case after these).
+  const WATCH_START_CASES = (["registration", "read"] as const)
+    .flatMap((phase) =>
+      (["lock", "loss"] as const).flatMap((stop) =>
+        (["fails", "says locked", "says unlocked"] as const).map((then) => [phase, stop, then] as const),
+      ),
+    )
+    .filter(([phase, stop, then]) => !(phase === "registration" && stop === "lock" && then === "fails"));
   // The watch's registration or its read of the lock announces the stop, then fails or answers.
   const failWatchStart = (
     phase: "registration" | "read",
@@ -3081,6 +3089,16 @@ describe("runSelfTest and Console Lock", () => {
       return Promise.resolve(then === "says locked" ? 1 : 0);
     });
   };
+
+  it("does not start, writing nothing, when the watch's registration fails after a lock it announced", async () => {
+    const table = installMockDevice(populatedPlan());
+    const before = new Map(table);
+    failWatchStart("registration", "lock", "fails");
+    await expect(runSelfTest(model, 0)).rejects.toThrow("connection-reset");
+    vi.mocked(onNotificationsLost).mockImplementation(() => () => {});
+    expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
+    expect(table).toEqual(before);
+  });
 
   it.each(WATCH_START_CASES)("ends with its report on a %s after a %s that then %s", async (phase, stop, then) => {
     const table = installMockDevice(populatedPlan());

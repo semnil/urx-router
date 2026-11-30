@@ -33,6 +33,10 @@ vi.mock("./device-write", async (importOriginal) =>
 vi.mock("./device-read", async (importOriginal) =>
   (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
 );
+// The control package's Console Lock guard reads the lock and registers for its notify on the mocked platform.
+vi.mock("../package-transport", async (importOriginal) =>
+  (await import("./device-io.test-util")).transportOverPlatform(await importOriginal()),
+);
 vi.mock("../platform", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../platform")>()),
   vdConnect: mocks.vdConnect,
@@ -404,15 +408,35 @@ describe("runPrepareModified", () => {
     expect(mocks.vdDisconnect).toHaveBeenCalledWith(3);
   });
 
+  // A lock announced inside a registration that then fails: the control package's guard that heard it goes with
+  // the registration, so the run does not start, on the registration's failure, and nothing is written.
+  it("does not start, writing nothing, when the watch's registration fails after a lock it announced", async () => {
+    captureOk();
+    mocks.vdParamsSubscribe.mockImplementation(
+      async (_addrs: unknown, onUpdate: (p: { paramId: number; x: number; y: number; value: number }) => void) => {
+        mocks.lock.deliver = onUpdate;
+        onUpdate({ paramId: PARAMS.CONSOLE_LOCK.id, x: 0, y: 0, value: 1 });
+        throw new Error("connection-reset");
+      },
+    );
+    mocks.vdGet.mockImplementation(async () => 0);
+    await expect(runPrepareModified(model)).rejects.toThrow("connection-reset");
+    expect(mocks.vdSet).not.toHaveBeenCalled();
+    expect(mocks.vdDisconnect).toHaveBeenCalledWith(3);
+  });
+
   // A stop that comes while the run's watch starts ends the run on it, whatever the registration or
   // the read it came during then comes back with — a failure, or a read that says the unit is locked
-  // or unlocked: the report says the stop, and nothing is written.
+  // or unlocked: the report says the stop, and nothing is written. The case above is the one start that
+  // ends on a failure instead.
   it.each(
-    (["registration", "read"] as const).flatMap((phase) =>
-      (["lock", "loss"] as const).flatMap((stop) =>
-        (["fails", "says locked", "says unlocked"] as const).map((then) => [phase, stop, then] as const),
-      ),
-    ),
+    (["registration", "read"] as const)
+      .flatMap((phase) =>
+        (["lock", "loss"] as const).flatMap((stop) =>
+          (["fails", "says locked", "says unlocked"] as const).map((then) => [phase, stop, then] as const),
+        ),
+      )
+      .filter(([phase, stop, then]) => !(phase === "registration" && stop === "lock" && then === "fails")),
   )("ends with its report on a %s after a %s that then %s", async (phase, stop, then) => {
     captureOk();
     const announce = (): void => {

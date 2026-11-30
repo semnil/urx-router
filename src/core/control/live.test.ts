@@ -85,7 +85,10 @@ beforeEach(() => {
   // vdSetStr was the one of the four this reset left out, so its calls accumulated across
   // the file and a case asserting the whole call list saw earlier cases' name writes.
   vi.mocked(vdSetStr).mockReset().mockResolvedValue(undefined);
-  vi.mocked(vdGet).mockReset().mockResolvedValue(0);
+  // What a unit holds where nothing wrote it (`unwrittenRaw`): 0 is no sample rate, which every converge reads.
+  vi.mocked(vdGet)
+    .mockReset()
+    .mockImplementation((id, x, y) => Promise.resolve(unwrittenRaw(id, x, y)));
   vi.mocked(vdGetStr)
     .mockReset()
     .mockImplementation((id) => Promise.resolve(unwrittenText(id)));
@@ -874,12 +877,12 @@ describe("LiveSync sideEffect converge", () => {
     setCh1CompEqType(plan, 1);
     let gets = 0;
     let setsAtEnd = -1;
-    vi.mocked(vdGet).mockImplementation(async () => {
+    vi.mocked(vdGet).mockImplementation(async (id, x, y) => {
       if (++gets === 3) {
         setsAtEnd = vi.mocked(vdSet).mock.calls.length;
         live.end();
       }
-      return 0;
+      return unwrittenRaw(id, x, y);
     });
     live.schedule();
     await vi.advanceTimersByTimeAsync(120);
@@ -1145,7 +1148,7 @@ describe("LiveSync sideEffect converge", () => {
     setCh1CompEqType(plan, 1);
     // Let the direct writes through, then fail every write the converge issues.
     let direct = true;
-    vi.mocked(vdGet).mockResolvedValue(0);
+    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(unwrittenRaw(id, x, y)));
     vi.mocked(vdSet).mockImplementation(() => (direct ? Promise.resolve() : Promise.reject(new Error("converge nak"))));
     const flushed = live.schedule();
     await vi.advanceTimersByTimeAsync(120);
@@ -1172,7 +1175,7 @@ describe("LiveSync sideEffect converge", () => {
     live.begin();
     setCh1CompEqType(plan, 1);
     let direct = true;
-    vi.mocked(vdGet).mockResolvedValue(0);
+    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(unwrittenRaw(id, x, y)));
     vi.mocked(vdSet).mockImplementation(() => (direct ? Promise.resolve() : Promise.reject(new Error(""))));
     const flushed = live.schedule();
     await vi.advanceTimersByTimeAsync(120);

@@ -1,14 +1,15 @@
 // The reads from the unit through the control package (K35) — the input stage, a channel's basic
 // controls and its processing, the sends and the bus controls, the Insert FX and the FX returns, the
-// outputs and the oscillator:
+// outputs, the oscillator, the device controls:
 // `readSetting` over the shell's transport (`package-transport.ts`), its failure worded as `vdGet`'s
 // would be. Only the unit is read this way; the readback's overlays and a settings file answer what
 // they hold, decoded with the package's codec (`decodeSetting`).
 
+import type { KnobTarget } from "@urx/device-control/catalog";
 import { OperationContext, operationFailureOf, readSetting, validateNumericRead } from "@urx/device-control/operations";
 import type { Transport } from "@urx/device-control/operations";
 import { packageTransport } from "../package-transport";
-import { writeErrorOf } from "./device-write";
+import { KNOB_COMPONENTS, knobTargetOf, writeErrorOf } from "./device-write";
 import {
   decodeSetting,
   textOfSetting,
@@ -164,6 +165,31 @@ export async function deviceReadHeldName(setting: PackageSetting, param: number,
 export async function deviceReadName(setting: PackageSetting, param: number, y: number): Promise<string> {
   const held = await deviceReadHeldName(setting, param, y);
   return typeof held === "string" ? held : "";
+}
+
+/** `readSetting` of a knob's assignment: each of its three strings as the unit holds it. */
+const readHeldKnob = readSetting as unknown as (
+  context: OperationContext,
+  id: "knob.assignment",
+  target: KnobTarget,
+) => Promise<{ value: Record<(typeof KNOB_COMPONENTS)[number]["name"], { value: string }> }>;
+
+/** Reads the User Defined Knob at slot `y` (bank × 4 + knob) through the control package: its Function, Parameter 1
+ *  and Parameter 2, each exactly as the unit holds it, padding included. A read of any of the three that fails fails
+ *  the knob's, named by the address of the string that failed. */
+export async function deviceReadKnob(model: string, y: number): Promise<{ fn: string; p1: string; p2: string }> {
+  const context = new OperationContext(packageTransport(), model);
+  try {
+    const { value } = await readHeldKnob(context, "knob.assignment", knobTargetOf(y));
+    return { fn: value.function.value, p1: value.parameter1.value, p2: value.parameter2.value };
+  } catch (error) {
+    const component = (operationFailureOf(error)?.progress as { failedComponent?: string | null } | null)
+      ?.failedComponent;
+    const failed = KNOB_COMPONENTS.find((c) => c.name === component) ?? KNOB_COMPONENTS[0];
+    throw writeErrorOf(error, `${failed.paramId}:0:${y}`);
+  } finally {
+    context.finish();
+  }
 }
 
 /** Reads a string setting from the unit through the control package, as the text the router

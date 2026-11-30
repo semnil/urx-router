@@ -1,21 +1,26 @@
 // The one funnel every parameter write goes through (`sendCommands`, Live sync's flush): a command
 // the control package owns (`VdCommand.setting` under K35: the input stage, a channel's basic
 // controls and its processing, the sends and the bus controls, the Insert FX and the FX returns, the
-// outputs and the oscillator) is
+// outputs, the oscillator, the device controls) is
 // written with the package's `writeSetting` over the shell's transport (`package-transport.ts`);
-// every other goes out as `vdSet`. A package write passes the page's holds first, as `vdSet` does, and its failure reaches
+// every other goes out as `vdSet`. A User Defined Knob's three strings go out together, as the
+// package's one knob assignment (`deviceWriteKnob`). A package write passes the page's holds first, as `vdSet` does, and its failure reaches
 // the caller worded and marked as `vdSet`'s would be, so a refusal, an unsent write and the unit's
 // own rejection read the same whichever way the write went.
 
+import type { KnobAssignment, KnobTarget } from "@urx/device-control/catalog";
 import { OperationContext, operationFailureOf, writeSetting } from "@urx/device-control/operations";
+import type { Transport } from "@urx/device-control/operations";
 import {
   isGeqSetting,
+  readsUnitFirst,
   valueOfRaw,
   valueOfText,
   type PackageSetting,
   type PackageSettingId,
   type PackageValue,
 } from "./package-setting";
+import { PARAMS } from "./params";
 import { packageTransport } from "../package-transport";
 import { deviceWritesHeld, pageWriteRefusal, vdSet, vdSetStr, WRITES_HELD } from "../platform";
 
@@ -30,15 +35,52 @@ const writeHeldSetting = writeSetting as unknown as (
 /** Where a write goes, as the shell names an address in its failures. */
 const at = (paramId: number, x: number, y: number): string => `${paramId}:${x}:${y}`;
 
-/** A package write's failure, worded and marked as the shell words and marks `vdSet`'s (vd.rs `request_text`). `id`
- *  is the setting the write was for, where its refusal is worded by the setting (a Flex12GEQ write's). */
-export function writeErrorOf(error: unknown, where: string, id?: PackageSettingId): Error {
+/** The value a device setting's write read before it wrote, where the package's check stopped it: Follow USB, or the
+ *  microSD recorder's state, at the address it was read at. */
+export interface PrerequisiteRead {
+  readonly paramId: number;
+  readonly x: number;
+  readonly y: number;
+  /** Whether the read itself failed, and the response code the unit answered a refused one with. */
+  failed?: boolean;
+  responseCode?: string;
+}
+
+/** A package write's failure, worded and marked as the shell words and marks `vdSet`'s (vd.rs `request_text`).
+ *  `id` is the setting the write was for, where its refusal is worded by the setting (a Flex12GEQ write's);
+ *  `prerequisite` is the last value the write read before it wrote, for a write that reads the unit first. */
+export function writeErrorOf(
+  error: unknown,
+  where: string,
+  id?: PackageSettingId,
+  prerequisite?: PrerequisiteRead,
+): Error {
   const failure = operationFailureOf(error);
   if (!failure) return error instanceof Error ? error : new Error(String(error));
   const progress = (failure.progress ?? {}) as { outcome?: unknown; responseCode?: unknown };
   // A prerequisite check stops before any request of the write, and carries no progress (an effect parameter's
   // selector reads): nothing of it was sent.
   const unsent = progress.outcome === "not_sent" || failure.progress === null;
+  // The read ahead of a device setting's write, which stopped it: Follow USB on, the recorder holding a file, or a
+  // value there the package does not read. Worded by what was read, at the address the write was for.
+  let readCode: string | undefined;
+  if (prerequisite && failure.progress === null) {
+    const read = at(prerequisite.paramId, prerequisite.x, prerequisite.y);
+    // The read itself failed: the failure is that read's, at its own address, with the unit's own code.
+    if (prerequisite.failed) {
+      where = read;
+      readCode = prerequisite.responseCode;
+    }
+    if (failure.code === "precondition_failed" && failure.phase === "preparation")
+      return Object.assign(
+        new Error(
+          prerequisite.paramId === PARAMS.FOLLOW_USB.id ? `follow-usb-on: ${where}` : `recorder-busy: ${where}`,
+        ),
+        { notSent: true },
+      );
+    if (failure.code === "invalid_response")
+      return Object.assign(new Error(`broker-bad-response: ${read}`), { notSent: true });
+  }
   let text: string;
   switch (failure.code) {
     case "response_timeout":
@@ -48,7 +90,9 @@ export function writeErrorOf(error: unknown, where: string, id?: PackageSettingI
       text =
         typeof progress.responseCode === "string"
           ? `broker-rejected: ${where} response_code ${progress.responseCode}`
-          : `broker-rejected: ${where}`;
+          : readCode !== undefined
+            ? `broker-rejected: ${where} response_code ${readCode}`
+            : `broker-rejected: ${where}`;
       break;
     case "invalid_response":
       text = `broker-bad-response: ${where}`;
@@ -89,15 +133,93 @@ export function writeErrorOf(error: unknown, where: string, id?: PackageSettingI
   return Object.assign(new Error(text), unsent ? { notSent: true } : {});
 }
 
-/** Writes `setting` with the plan value `raw` stands for, through the control package. */
+/** `transport`, noting the address of each numeric read made through it in `reads`, in order. */
+function noting(transport: Transport, reads: PrerequisiteRead[]): Transport {
+  return new Proxy(transport, {
+    get(target, key) {
+      if (key === "getNumeric")
+        return (...args: Parameters<Transport["getNumeric"]>) => {
+          const [address] = args;
+          const read: PrerequisiteRead = { paramId: address.paramId, x: Number(address.x), y: Number(address.y) };
+          reads.push(read);
+          const answered = target.getNumeric(...args);
+          // What the shell answered: a failure record carries the unit's response code in its evidence.
+          void answered.then(
+            (record) => {
+              const r = record as { kind?: unknown; evidence?: { responseCode?: unknown } } | null;
+              if (r?.kind !== "failure") return;
+              read.failed = true;
+              if (typeof r.evidence?.responseCode === "string") read.responseCode = r.evidence.responseCode;
+            },
+            () => (read.failed = true),
+          );
+          return answered;
+        };
+      const member = Reflect.get(target, key, target) as unknown;
+      return typeof member === "function" ? member.bind(target) : member;
+    },
+  });
+}
+
+/** Writes `setting` with the plan value `raw` stands for, through the control package. A write that reads the unit
+ *  first (`readsUnitFirst`) is told apart by what it read when the package's check stops it. */
 async function writePackage(setting: PackageSetting, raw: number, where: string): Promise<void> {
   const refused = pageWriteRefusal();
   if (refused) return refused;
-  const context = new OperationContext(packageTransport(), setting.model);
+  const reads: PrerequisiteRead[] = [];
+  const transport = readsUnitFirst(setting) ? noting(packageTransport(), reads) : packageTransport();
+  const context = new OperationContext(transport, setting.model);
   try {
     await writeHeldSetting(context, setting.id, setting.target, valueOfRaw(setting, raw));
   } catch (error) {
-    throw writeErrorOf(error, where, setting.id);
+    throw writeErrorOf(error, where, setting.id, reads.at(-1));
+  } finally {
+    context.finish();
+  }
+}
+
+/** `writeSetting` of a knob's assignment: its three strings, written in order. */
+const writeHeldKnob = writeSetting as unknown as (
+  context: OperationContext,
+  id: "knob.assignment",
+  target: KnobTarget,
+  value: KnobAssignment,
+) => Promise<unknown>;
+
+/** The three addresses of a knob's assignment, in the order the package writes and reads them. */
+export const KNOB_COMPONENTS = [
+  { name: "function", paramId: PARAMS.UDK_FUNCTION.id },
+  { name: "parameter1", paramId: PARAMS.UDK_PARAM1.id },
+  { name: "parameter2", paramId: PARAMS.UDK_PARAM2.id },
+] as const;
+
+/** A knob as the package names it: the bank 1…4 and the knob A…D of the flat slot `y` (bank × 4 + knob). */
+export const knobTargetOf = (y: number): KnobTarget => ({
+  bank: Math.floor(y / 4) + 1,
+  knob: (["a", "b", "c", "d"] as const)[y % 4]!,
+});
+
+/** One User Defined Knob's assignment, written through the control package at slot `y`: its Function, Parameter 1
+ *  and Parameter 2 in that order, stopping at the first that fails, as one of the package's seven assignments. A
+ *  failure names the address of the string that failed. */
+export async function deviceWriteKnob(
+  model: string,
+  y: number,
+  assignment: { readonly fn: string; readonly p1: string; readonly p2: string },
+): Promise<void> {
+  const refused = pageWriteRefusal();
+  if (refused) return refused;
+  const context = new OperationContext(packageTransport(), model);
+  try {
+    await writeHeldKnob(context, "knob.assignment", knobTargetOf(y), {
+      function: assignment.fn,
+      parameter1: assignment.p1,
+      parameter2: assignment.p2,
+    });
+  } catch (error) {
+    const steps = (operationFailureOf(error)?.progress as { steps?: readonly { outcome: string }[] } | null)?.steps;
+    const failed = Math.max(0, steps?.findIndex((step) => step.outcome !== "accepted") ?? 0);
+    throw writeErrorOf(error, at(KNOB_COMPONENTS[failed]?.paramId ?? PARAMS.UDK_FUNCTION.id, 0, y));
   } finally {
     context.finish();
   }

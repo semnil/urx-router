@@ -511,18 +511,71 @@ describe("the control package's transport", () => {
     });
   });
 
-  it("refuses a subscription's admission", () => {
+  // The Console Lock guard's subscription: the page's parameter subscription to its addresses, registered at
+  // activation, each notify delivered as the package's notification — a name's as text — and let go once.
+  it("admits a subscription as the page's parameter subscription, delivering each notify until it is released", async () => {
+    let answerFetch: (runs: unknown[]) => void = () => {};
+    const shell = installShell({
+      vd_connect: () => ({ model: "URX44V", label: "URX44V", firmware: "", epoch: 5 }),
+      vd_params_subscribe: () => undefined,
+      vd_params_unsubscribe: () => undefined,
+      vd_notifications: (args) =>
+        args.seq === 0 ? new Promise((resolve) => (answerFetch = resolve)) : new Promise(() => {}),
+      vd_package_cancel: () => undefined,
+      vd_package_finish: () => undefined,
+      vd_package_floors: () => true,
+    });
+    await platform.vdConnect("URX44V");
+    try {
+      const transport = packageTransport();
+      const delivered: unknown[] = [];
+      const subscription = transport.prepareSubscription([ADDRESS], transport.createOperation(), (n) =>
+        delivered.push(n),
+      );
+      expect(
+        shell.calls.some(([cmd]) => cmd === "vd_params_subscribe"),
+        "no traffic before activation",
+      ).toBe(false);
+      await subscription.activate();
+      const registered = shell.calls.find(([cmd]) => cmd === "vd_params_subscribe")?.[1];
+      expect(registered?.addrs).toEqual([[101, 2, -1]]);
+      answerFetch([
+        {
+          kind: "params",
+          handler: registered?.handler,
+          updates: [
+            { param_id: 101, x: 2, y: -1, value: 1 },
+            { param_id: 101, x: 2, y: -1, value: 0, value_str: "Vocal" },
+          ],
+        },
+      ]);
+      await vi.waitFor(() => expect(delivered).toHaveLength(2));
+      expect(delivered).toEqual([
+        { kind: "numeric", address: ADDRESS, value: "1" },
+        { kind: "text", address: ADDRESS, value: "Vocal" },
+      ]);
+      await subscription.release();
+      await subscription.release();
+      expect(shell.calls.filter(([cmd]) => cmd === "vd_params_unsubscribe")).toHaveLength(1);
+    } finally {
+      await platform.vdDisconnect(5).catch(() => {});
+    }
+  });
+
+  it("refuses a subscription for an operation it did not make, before any traffic", () => {
+    const shell = installShell({});
     const transport = packageTransport();
     let thrown: unknown;
     try {
-      transport.prepareSubscription([ADDRESS], transport.createOperation(), () => {});
+      transport.prepareSubscription([ADDRESS], packageTransport().createOperation(), () => {});
     } catch (error) {
       thrown = error;
     }
     expect(thrown).toBeInstanceOf(OperationFailureError);
     expect((thrown as OperationFailureError<null>).failure).toMatchObject({
-      code: "precondition_failed",
+      code: "internal_error",
       phase: "admission",
     });
+    expect(shell.calls.filter(([cmd]) => cmd === "vd_params_subscribe")).toEqual([]);
   });
 });

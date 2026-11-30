@@ -780,6 +780,8 @@ export const ja: Messages = {
     settingsError: (message: string): string => `設定ファイルを取り込めませんでした: ${message}`,
     settingsRateKept: (rate: string): string =>
       ` — デバイスの範囲が「シーンのみ」のため、サンプリング周波数は ${rate} のままです`,
+    settingsRateFollowUsb:
+      " — Follow USB がオンで本体はコンピューターのクロックに従うため、ファイルのサンプリング周波数は書き込みませんでした",
     dropUnsupported: (name: string): string => `${name} は開けません — 計画ファイル (.json) をドロップしてください`,
     dropUnsupportedSettings: (name: string): string =>
       `${name} は開けません — 計画ファイル (.json) か設定ファイル (.urxf) をドロップしてください`,
@@ -1157,6 +1159,8 @@ export const ja: Messages = {
     consoleLocked:
       "本体が Console Lock 中のため、書き込みませんでした。本体でロックを外してから、もう一度お試しください。",
     followUsbRead: (message: string): string => `本体の Follow USB の設定を読み込めませんでした: ${message}`,
+    announcedRefused: (detail: string): string =>
+      `本体が、その設定の値としてこのアプリが読めない値を知らせました (${detail})`,
     deviceSetupWrite: (message: string): string => `設定を適用できませんでした: ${message}`,
     noRule: "この経路は接続できません",
     duplicate: "すでに接続済みです",
@@ -1189,6 +1193,10 @@ export const ja: Messages = {
         `本体のそのバスが Flex12GEQ になっていないため、GEQ の値を送りませんでした (${detail})`,
       geqLimitRefused: (detail: string): string =>
         `本体がその側に持つ GEQ の Limit の外のゲインなので、送りませんでした (${detail})`,
+      followUsbOn: (detail: string): string =>
+        `本体の Follow USB がオンのため、サンプリング周波数を送りませんでした (${detail})`,
+      recorderBusy: (detail: string): string =>
+        `microSD レコーダーが再生中か録音中のため、値を送りませんでした (${detail})`,
       notificationsLost:
         "デバイスが知らせた変更を取得できなかったため、この接続ではこれ以上何も送りません。もう一度始めてください。",
       fileNotFound: "そのパスにファイルがありません",

@@ -31,6 +31,11 @@ import {
   PLAYBACK_SEED,
   PLAYBACK_ADDR,
   FOLLOW_USB_SEED,
+  FOLLOW_USB_TIMEOUT,
+  followUsbTimedOut,
+  RATE_SEED,
+  RETRY_ASK,
+  byMessage,
   errors,
   followUsbWrites,
   countFor,
@@ -42,6 +47,7 @@ import {
   COMPANDER_H,
   deviceWrites,
   deviceReadAt,
+  deviceWriteAt,
   deviceWriteLog,
   companderUnitRead,
 } from "./main.device.test-util";
@@ -95,13 +101,14 @@ describe("the Follow USB badge", () => {
   it("reports a failed first-press read as a read", SLOW, async () => {
     const shell = await bootDevice({
       vd_get: (a: Record<string, unknown>) => {
-        if (a.paramId === PARAMS.FOLLOW_USB.id) throw new Error("broker-timeout: value at 848:0:0");
+        if (a.paramId === PARAMS.FOLLOW_USB.id) throw new Error(FOLLOW_USB_TIMEOUT);
         return unwrittenRead(a);
       },
     });
     badge().click();
     await vi.waitFor(() => expect(errors(shell).length).toBe(1), { timeout: 10_000 });
-    expect(errors(shell)[0]).toBe(t().error.followUsbRead(t().error.shell.brokerTimeout("value at 848:0:0")));
+    // Read through the control package, which words the timed-out read as the shell does, at its address.
+    expect(errors(shell)[0]).toBe(t().error.followUsbRead(followUsbTimedOut()));
     expect(errors(shell)[0]).not.toContain(t().status.writeError("").trim());
     expect(badge().dataset.state).toBe("unknown");
     expect(deviceWrites(shell)).toBe(0);
@@ -280,7 +287,7 @@ describe("the Follow USB badge", () => {
   const unit = { refused: false };
   const unitReads = (a: Record<string, unknown>): number => {
     if (a.paramId === PARAMS.FOLLOW_USB.id) {
-      if (unit.refused) throw new Error("read-refused");
+      if (unit.refused) throw new Error(FOLLOW_USB_TIMEOUT);
       return 1;
     }
     if (a.paramId === PARAMS.SAMPLE_RATE.id) return 48_000;
@@ -352,7 +359,7 @@ describe("the Follow USB badge", () => {
     expect($<HTMLSelectElement>("rate-picker").disabled, "the premise: the fetch took the link").toBe(true);
     expect($("rate-picker").parentElement!.title, "the field names the link").toBe(t().sim.lockRateLinked);
     await settled();
-    await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError("read-refused")]), {
+    await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError(followUsbTimedOut())]), {
       timeout: 10_000,
     });
 
@@ -392,7 +399,7 @@ describe("the Follow USB badge", () => {
     const from = shell.invokes.length;
     live().click();
     await settled();
-    await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.liveError("read-refused")]), {
+    await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.liveError(followUsbTimedOut())]), {
       timeout: 10_000,
     });
 
@@ -615,7 +622,7 @@ describe("the Follow USB badge", () => {
 
     unit.refused = true;
     $("btn-fetch").click();
-    await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError("read-refused")]), {
+    await vi.waitFor(() => expect(errors(shell)).toEqual([t().status.fetchError(followUsbTimedOut())]), {
       timeout: 10_000,
     });
     await settled();
@@ -735,8 +742,9 @@ describe("the sample rate a write happens at", () => {
 
   // Releasing turns Follow USB off so the plan's rate can stick, and the badge follows at
   // once: the operator is being told the picker is authoritative again.
+  // A unit that keeps what is written to it: the rate's package write reads Follow USB first, and finds the release.
   it("releases the clock so the plan's rate can stick", SLOW, async () => {
-    const shell = await bootDevice({ vd_get: clockReads(true, 96_000) });
+    const shell = await bootDevice({}, true, { [FOLLOW_USB_SEED]: 1, [RATE_SEED]: 96_000 });
     await askedToChoose(shell);
 
     $("rate-choice-release").click();
@@ -744,7 +752,42 @@ describe("the sample rate a write happens at", () => {
     expect($("follow-usb").dataset.state).toBe("off");
     expect($<HTMLSelectElement>("rate-picker").value).toBe("48000"); // the plan's rate, unchanged
     await invoked(shell, "vd_disconnect");
+    // Follow USB off first, then the plan's rate, which the package wrote once it read Follow USB off.
+    const log = deviceWriteLog(shell).map((w) => `${w.paramId}=${w.value}`);
+    expect(log.indexOf(`${PARAMS.FOLLOW_USB.id}=0`)).toBeLessThan(log.indexOf(`${PARAMS.SAMPLE_RATE.id}=48000`));
+    expect(log.indexOf(`${PARAMS.FOLLOW_USB.id}=0`)).toBeGreaterThanOrEqual(0);
+    expect(errors(shell)).toEqual([]);
   });
+
+  // The unit takes the release and goes on reading Follow USB on — a Follow USB the computer turned back on, say: the
+  // rate's package write reads it and refuses, with nothing sent, and the write says why.
+  it(
+    "stops the write, naming Follow USB, when the unit still reads Follow USB on at the rate's write",
+    SLOW,
+    async () => {
+      const shell = await bootDevice({
+        ...SAVES,
+        vd_get: clockReads(true, 96_000),
+        "plugin:dialog|message": byMessage((m) => !m.includes(RETRY_ASK)),
+      });
+      await askedToChoose(shell);
+
+      $("rate-choice-release").click();
+      await invoked(shell, "vd_disconnect");
+      expect(followUsbWrites(shell)).toEqual([0]);
+      expect(
+        deviceWriteLog(shell).filter((w) => w.paramId === PARAMS.SAMPLE_RATE.id),
+        "no rate went out",
+      ).toEqual([]);
+      const [sent, notSent] = (/: (\d+) sent, (\d+) not sent/.exec(statusText()) ?? []).slice(1).map(Number);
+      expect(statusText()).toBe(t().status.writeStopped(sent!, notSent!));
+      expect(sent, "the rate is the first command, and nothing went after it").toBe(0);
+      // The report says why: the package read Follow USB on, at the rate's address.
+      await vi.waitFor(() => expect(shell.count("write_text_file")).toBe(1), { timeout: 10_000 });
+      const report = String((shell.args[shell.invokes.indexOf("write_text_file")] as { contents: string }).contents);
+      expect(report).toContain(`follow-usb-on: ${PARAMS.SAMPLE_RATE.id}:0:0`);
+    },
+  );
 
   // A policy write that fails leaves the premise of the whole write unestablished, so it
   // aborts rather than writing at a rate it just failed to secure.
@@ -792,8 +835,8 @@ describe("the sample rate a write happens at", () => {
   it("writes nothing when the clock cannot be read", SLOW, async () => {
     const shell = await bootDevice({
       vd_get: (a: Record<string, unknown>) => {
-        if (a.paramId === PARAMS.FOLLOW_USB.id) throw new Error("timeout");
-        return 0;
+        if (a.paramId === PARAMS.FOLLOW_USB.id) throw new Error(FOLLOW_USB_TIMEOUT);
+        return unwrittenRead(a);
       },
     });
     $("btn-write").click();
@@ -804,7 +847,7 @@ describe("the sample rate a write happens at", () => {
     // Reported as the clock read failing, rather than as whatever the flow hit next: the
     // three-way staying down and no writes going out are equally true of a flow that fell
     // over somewhere else entirely.
-    expect(errors(shell).at(-1)).toBe(t().status.writeError(t().error.clockUnread("timeout")));
+    expect(errors(shell).at(-1)).toBe(t().status.writeError(t().error.clockUnread(followUsbTimedOut())));
   });
 });
 
@@ -813,10 +856,11 @@ describe("the sample rate a write happens at", () => {
 // back to the rate it was running, so the rate stays locked.
 
 describe("the sample rate during Live sync", () => {
+  // Whichever way a rate went: it goes through the control package.
   const rateWrites = (shell: TauriShell): number[] =>
-    shell.invokes.flatMap((cmd, i) =>
-      cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.SAMPLE_RATE.id ? [shell.args[i]!.value as number] : [],
-    );
+    deviceWriteLog(shell)
+      .filter((w) => w.paramId === PARAMS.SAMPLE_RATE.id)
+      .map((w) => w.value);
   const picker = (): HTMLSelectElement => $<HTMLSelectElement>("rate-picker");
   const goLive = async (): Promise<void> => {
     live().click();
@@ -995,6 +1039,51 @@ describe("the sample rate during Live sync", () => {
     },
   );
 
+  // A value the unit announces at one of its own settings is read with the control package's codec, and one it
+  // reads as an invalid response — a Follow USB neither on nor off, a rate off the unit's set, a Console Lock
+  // neither locked nor unlocked — stops the session with the address and value: it cannot say what the unit holds.
+  it.each([
+    [PARAMS.FOLLOW_USB.id, 2],
+    [PARAMS.SAMPLE_RATE.id, 47_999],
+    [PARAMS.CONSOLE_LOCK.id, 2],
+  ])("stops Live sync on an announced value at %i the control package does not read (%i)", SLOW, async (at, value) => {
+    const shell = await bootDevice({}, true, SEED);
+    await goLive();
+    notifyChannel(shell).onmessage([{ param_id: at, x: 0, y: 0, value }]);
+    await shell.delivered();
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 10_000 });
+    expect(errors(shell)).toEqual([t().status.liveError(t().error.announcedRefused(`${at}:0:0 = ${value}`))]);
+  });
+
+  // A string at one of these numeric addresses is not a value of the setting, whatever 0 the shell hands on beside
+  // it: after a lock or a Follow USB on, it stops the session rather than reading as unlocked or off.
+  it.each([PARAMS.CONSOLE_LOCK.id, PARAMS.FOLLOW_USB.id])(
+    "stops Live sync on a string announced at %i, after the value 1 there",
+    SLOW,
+    async (at) => {
+      const shell = await bootDevice({}, true, SEED);
+      await goLive();
+      notifyChannel(shell).onmessage([{ param_id: at, x: 0, y: 0, value: 1 }]);
+      await shell.delivered();
+      expect(live().getAttribute("aria-checked"), "the premise: the value 1 is taken").toBe("true");
+      notifyChannel(shell).onmessage([{ param_id: at, x: 0, y: 0, value: 0, value_str: "bad" }]);
+      await shell.delivered();
+      await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 10_000 });
+      expect(errors(shell)).toEqual([t().status.liveError(t().error.announcedRefused(`${at}:0:0 = "bad"`))]);
+    },
+  );
+
+  // The control: a value it reads is taken, and the session goes on.
+  it("goes on through an announced Follow USB the control package reads", SLOW, async () => {
+    const shell = await bootDevice({}, true, SEED);
+    await goLive();
+    notifyChannel(shell).onmessage([{ param_id: PARAMS.FOLLOW_USB.id, x: 0, y: 0, value: 1 }]);
+    await shell.delivered();
+    await vi.waitFor(() => expect(picker().disabled).toBe(true), { timeout: 10_000 });
+    expect(live().getAttribute("aria-checked")).toBe("true");
+    expect(errors(shell)).toEqual([]);
+  });
+
   it("asks before an undo moves the rate, and writes it back once agreed", SLOW, async () => {
     const shell = await bootDevice({}, true, SEED);
     await goLive();
@@ -1023,10 +1112,11 @@ describe("the sample rate during a write", () => {
     window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 9 }));
     await new Promise((r) => setTimeout(r, 0));
   };
+  // Whichever way a rate went: it goes through the control package.
   const rateWrites = (shell: TauriShell): number[] =>
-    shell.invokes.flatMap((cmd, i) =>
-      cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.SAMPLE_RATE.id ? [shell.args[i]!.value as number] : [],
-    );
+    deviceWriteLog(shell)
+      .filter((w) => w.paramId === PARAMS.SAMPLE_RATE.id)
+      .map((w) => w.value);
 
   it("refuses to undo a rate change while a write holds the link", SLOW, async () => {
     let release!: () => void;
@@ -1074,9 +1164,7 @@ describe("the sample rate during a write", () => {
     await vi.waitFor(() => expect($("btn-write").textContent).toBe(t().toolbar.writeDevice), { timeout: 20_000 });
     await invoked(shell, "vd_disconnect");
     expect(rateWrites(shell)).toContain(96_000);
-    const sentAt = shell.invokes.findIndex(
-      (cmd, i) => cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.SAMPLE_RATE.id,
-    );
+    const sentAt = shell.invokes.findIndex((_, i) => deviceWriteAt(shell, i)?.paramId === PARAMS.SAMPLE_RATE.id);
     const readAfter = shell.invokes.some(
       (cmd, i) =>
         i > sentAt &&

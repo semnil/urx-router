@@ -1,10 +1,13 @@
 // The destination HOME's [Sends] tab shows (param 763): UI state of the unit outside the plan,
 // read and written by the live session and shown on the SIM view's glass. The glass names the
-// destinations as urx-lcd-sim does — ST, MIX1, MIX2, FX1, FX2.
+// destinations as urx-lcd-sim does — ST, MIX1, MIX2, FX1, FX2. Read and written through the
+// control package (`panel.sends-target`): a value off its five destinations fails the read.
 
 import type { DeviceModel } from "../../models/types";
 import { nodeRateDisabled } from "../constraints";
-import { vdGet, vdSet } from "../platform";
+import { deviceReadRaw } from "./device-read";
+import { deviceSetting } from "./device-settings";
+import { deviceWrite } from "./device-write";
 import { PARAMS } from "./params";
 import { addrKey } from "./translate";
 import { writeSettle } from "./settle";
@@ -42,18 +45,20 @@ export function encodeSendsTarget(model: DeviceModel, target: string, sampleRate
   return hit.raw;
 }
 
-/** Read 763. The caller must have connected first. */
-export function readSendsTarget(): Promise<number> {
-  return vdGet(PARAMS.SENDS_TARGET.id, 0, 0);
+/** Read 763 through the control package: the value the unit answered, one of the five destinations. A
+ *  value off them rejects. The caller must have connected first. */
+export async function readSendsTarget(model: DeviceModel): Promise<number> {
+  return (await deviceReadRaw(deviceSetting(model.id, "panel.sends-target"), ...SENDS_TARGET_ADDR)).raw;
 }
 
-/** Write 763, resolving once the unit has announced that value — or once the settle window has
- *  passed, for a write that changed nothing and so is announced by nothing. A destination chosen on
- *  the unit's panel in between does not end the wait, so what is read behind the write is the unit
- *  after it. The caller must have connected first. */
-export async function writeSendsTarget(raw: number): Promise<void> {
+/** Write 763 through the control package, resolving once the unit has announced that value — or once
+ *  the settle window has passed, for a write that changed nothing and so is announced by nothing. A
+ *  destination chosen on the unit's panel in between does not end the wait, so what is read behind the
+ *  write is the unit after it. FX 2 above 96 kHz stays refused here (`encodeSendsTarget`), where the
+ *  package would write it. The caller must have connected first. */
+export async function writeSendsTarget(model: DeviceModel, raw: number): Promise<void> {
   const [id, x, y] = SENDS_TARGET_ADDR;
   const mark = writeSettle.mark();
-  await vdSet(id, x, y, raw);
+  await deviceWrite({ paramId: id, x, y, setting: deviceSetting(model.id, "panel.sends-target") }, raw);
   await writeSettle.announcement(addrKey(id, x, y), mark, raw);
 }

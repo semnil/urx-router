@@ -1,5 +1,6 @@
 // The control package's codec for the families the router takes from it (the input stage, the basic
-// channel controls, a channel's processing, the sends and the bus controls, the outputs, the oscillator;
+// channel controls, a channel's processing, the sends and the bus controls, the outputs, the oscillator, the device
+// controls;
 // the Insert FX and the FX returns are effect-setting.test.ts's), as the router
 // keeps the raw value beside a command: what a raw decodes to, what the package writes for a value,
 // and whether a raw the unit holds is one the package writes back as it is.
@@ -11,6 +12,7 @@ import {
   plannedOf,
   plannedValue,
   rawOf,
+  readsUnitFirst,
   ruleFor,
   valueOfRaw,
   textOfSetting,
@@ -18,16 +20,21 @@ import {
   writesBackAsIs,
 } from "./package-setting";
 import type { PackageSetting, PackageValue } from "./package-setting";
-import { mixerChannelOf } from "./input-targets";
+import { channelOf, mixerChannelOf } from "./input-targets";
 import { PARAMS } from "./params";
 import { MONO_CHANNELS, STEREO_CHANNELS, settingDefinitions } from "@urx/device-control/catalog";
 import { settingHandlers } from "@urx/device-control/operations";
 import {
+  DEVICE_FACTORY_RAW,
   OSCILLATOR_FACTORY_RAW,
   OUTPUT_FACTORY_RAW,
   PROCESSING_FACTORY_RAW,
   PROCESSING_FACTORY_TEXT,
 } from "./processing-factory.test-util";
+import { getModel } from "../../models";
+import { refusedAnnouncement } from "./device-settings";
+import { decodeLcdSelection, encodeStereoSide } from "./lcd-selection";
+import { stereoIndexMap } from "./translate";
 
 const gain: PackageSetting = { model: "URX44V", id: "input.gain", target: { input: 3 } };
 const source: PackageSetting = { model: "URX44V", id: "source.gain", target: { source: "aux" } };
@@ -193,6 +200,13 @@ const samples = (rule: Rule, model: string): PackageValue[] => {
       const writes = rule.writes as string[] | undefined;
       return [...tokens, (rule.none as { value: string }).value].filter((t) => !writes || writes.includes(t));
     }
+    case "flag":
+      return [true, false];
+    case "stereo-selection":
+      return STEREO_CHANNELS[model as keyof typeof STEREO_CHANNELS].flatMap((n) => [
+        `channel-${n}-left`,
+        `channel-${n}-right`,
+      ]);
     default:
       throw new Error(`no samples for a ${rule.kind} rule`);
   }
@@ -442,6 +456,184 @@ describe("the outputs", () => {
           expect(decodeSetting(setting, factory), `${model} ${id} ${JSON.stringify(target)} ${factory}`).toBeDefined();
       }
     expect([...refusing].sort((a, b) => a - b)).toEqual(Object.keys(OUTPUT_FACTORY_RAW).map(Number));
+  });
+});
+
+// The device controls, integration and panel selection (K35 "Device controls, integration and panel selection"):
+// every value of every setting the router reads or writes through the package, on every model that has it, encodes
+// to a raw the package reads back as that value; the writes the package plans only against the unit (the sample
+// rate, and Follow USB where the recorder is read first) are planned here as the exact value; and the fakes answer
+// the factory raw at each address whose raw 0 the package refuses.
+describe("the device controls", () => {
+  const MODELS = ["URX22", "URX44", "URX44V"] as const;
+  const DEVICE_WIDE = [
+    "device.brightness",
+    "device.auto-power-off",
+    "device.auto-power-off-time",
+    "device.language",
+    "device.usb-suppression",
+    "device.date-format",
+    "device.time-format",
+    "device.time-zone-index",
+    "device.hdmi-hdcp",
+    "device.hdmi-input-channels",
+    "device.sample-rate",
+    "device.follow-usb",
+    "device.console-lock",
+    "knob.bank",
+    "integration.active",
+    "panel.sends-target",
+    "panel.stereo-selection",
+  ] as const;
+  const READ_ONLY = new Set(["device.console-lock", "knob.bank", "integration.active"]);
+  const settings = (model: string): PackageSetting[] => [
+    ...DEVICE_WIDE.map((id): PackageSetting => ({ model, id, target: {} })),
+    ...(["fx-1", "fx-2"] as const).map((bus): PackageSetting => ({
+      model,
+      id: "integration.post-fader-source",
+      target: { bus },
+    })),
+  ];
+  const at = (setting: PackageSetting): number =>
+    (settingHandlers as unknown as Record<string, { locate: (m: string, t: unknown) => { at: { paramId: number } } }>)[
+      setting.id
+    ]!.locate(setting.model, setting.target).at.paramId;
+  /** Whether `model` has `setting`: the date and time on a URX44 / URX44V, HDMI on a URX44V. */
+  const has = (setting: PackageSetting): boolean => {
+    try {
+      at(setting);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it("encode every value of every setting the way the package decodes it", () => {
+    let checked = 0;
+    for (const model of MODELS)
+      for (const setting of settings(model)) {
+        if (!has(setting)) continue;
+        for (const value of samples(ruleFor(setting) as unknown as Rule, model)) {
+          const planned = READ_ONLY.has(setting.id) ? value : plannedValue(setting, value);
+          const raw = encodeSetting(setting, planned);
+          expect(decodeSetting(setting, raw), `${model} ${setting.id} ${String(planned)}`).toBe(planned);
+          checked++;
+        }
+      }
+    expect(checked).toBeGreaterThan(400);
+  });
+
+  it("are on the models that have them, and nowhere else", () => {
+    const where = (id: string) => MODELS.filter((model) => has({ model, id, target: {} } as PackageSetting));
+    for (const id of ["device.date-format", "device.time-format", "device.time-zone-index"])
+      expect(where(id), id).toEqual(["URX44", "URX44V"]);
+    for (const id of ["device.hdmi-hdcp", "device.hdmi-input-channels"]) expect(where(id), id).toEqual(["URX44V"]);
+    expect(where("device.brightness")).toEqual([...MODELS]);
+  });
+
+  // The rate's write reads Follow USB first on every model, and the recorder on a URX44 / URX44V; Follow USB's reads
+  // the recorder there. The package previews neither: the plan is the exact value, checked without traffic.
+  it("plan a write that reads the unit first as its exact value, refusing one off the setting", () => {
+    for (const model of MODELS) {
+      const rate: PackageSetting = { model, id: "device.sample-rate", target: {} };
+      const follow: PackageSetting = { model, id: "device.follow-usb", target: {} };
+      expect(readsUnitFirst(rate), model).toBe(true);
+      expect(readsUnitFirst(follow), model).toBe(model !== "URX22");
+      for (const hz of [44100, 48000, 88200, 96000, 176400, 192000]) expect(plannedValue(rate, hz)).toBe(hz);
+      for (const hz of [0, 47999, 48000.5, 32000]) expect(() => plannedValue(rate, hz), `${hz}`).toThrow();
+      expect(plannedValue(follow, true)).toBe(true);
+      expect(plannedValue(follow, false)).toBe(false);
+      expect(writesBackAsIs(rate, 96000), "a member is written back as it is").toBe(true);
+      expect(readsUnitFirst({ model, id: "device.brightness", target: {} })).toBe(false);
+    }
+  });
+
+  it("read nothing whole for a knob's assignment, whose three strings are one setting", () => {
+    expect(() => ruleFor({ model: "URX44V", id: "knob.assignment", target: { bank: 1, knob: "a" } })).toThrow(
+      "no knob.assignment rule",
+    );
+  });
+
+  // The LCD's stereo selection, as the router encodes a stereo channel's side (`encodeStereoSide`) and decodes a
+  // selection (`decodeLcdSelection`): the same raw for every stereo channel and side on every model, and the same
+  // reading of every raw — a side, or nothing where the package reads "unmapped".
+  it("agree with the router's own stereo selection, both ways", () => {
+    for (const id of MODELS) {
+      const model = getModel(id);
+      const setting: PackageSetting = { model: id, id: "panel.stereo-selection", target: {} };
+      for (const [node] of stereoIndexMap(model))
+        for (const side of ["L", "R"] as const) {
+          const token = `channel-${channelOf(node)}-${side === "L" ? "left" : "right"}`;
+          expect(encodeSetting(setting, token), `${id} ${node} ${side}`).toBe(encodeStereoSide(model, node, side));
+        }
+      for (let raw = 0; raw <= 1024; raw++) {
+        const value = decodeSetting(setting, raw);
+        const sel = decodeLcdSelection(model, raw);
+        expect(value === "unmapped" ? null : value, `${id} ${raw}`).toBe(
+          sel ? `channel-${channelOf(sel.channel)}-${sel.side === "L" ? "left" : "right"}` : null,
+        );
+      }
+      expect(decodeSetting(setting, 65536), "outside the selection's domain").toBeUndefined();
+      expect(() => encodeSetting(setting, "unmapped"), "no one raw").toThrow();
+    }
+  });
+
+  it("have a factory raw for every address whose raw 0 the package refuses", () => {
+    const refusing = new Set<number>();
+    for (const model of MODELS)
+      for (const setting of settings(model)) {
+        if (!has(setting)) continue;
+        const paramId = at(setting);
+        if (decodeSetting(setting, 0) === undefined) refusing.add(paramId);
+        const factory = DEVICE_FACTORY_RAW[paramId];
+        if (factory !== undefined) expect(decodeSetting(setting, factory), `${model} ${setting.id}`).toBeDefined();
+      }
+    expect([...refusing].sort((a, b) => a - b)).toEqual(Object.keys(DEVICE_FACTORY_RAW).map(Number));
+  });
+
+  // A value the unit announces at one of these addresses is read with the same codec: one it reads as an invalid
+  // response is named, with its address, and any other address, a string and a setting the model lacks are not.
+  it("name an announced value the package does not read, and nothing else", () => {
+    const v = getModel("URX44V");
+    const u22 = getModel("URX22");
+    const p = (paramId: number, value: number, valueStr?: string) => ({ paramId, x: 0, y: 0, value, valueStr });
+    for (const [paramId, value] of [
+      [PARAMS.FOLLOW_USB.id, 2],
+      [PARAMS.CONSOLE_LOCK.id, 2],
+      [PARAMS.SAMPLE_RATE.id, 47999],
+      [PARAMS.SENDS_TARGET.id, 1],
+      [PARAMS.LCD_SELECTION.id, 65536],
+      [PARAMS.POST_FADER_SEND_FX1.id, 0],
+      [PARAMS.POST_FADER_SEND_FX2.id, 289],
+      [PARAMS.UDK_BANK.id, 4],
+      [PARAMS.AUTO_POWER_OFF_TIME.id, 120],
+      [PARAMS.TIME_ZONE.id, 200],
+      [PARAMS.HDMI_INPUT_CHANNELS.id, 2],
+      [PARAMS.DEVICE_LANGUAGE.id, 3],
+    ] as const)
+      expect(refusedAnnouncement(v, p(paramId, value)), `${paramId} = ${value}`).toBe(`${paramId}:0:0 = ${value}`);
+    for (const [paramId, value] of [
+      [PARAMS.FOLLOW_USB.id, 1],
+      [PARAMS.CONSOLE_LOCK.id, 0],
+      [PARAMS.SAMPLE_RATE.id, 96000],
+      [PARAMS.SENDS_TARGET.id, 34],
+      [PARAMS.LCD_SELECTION.id, 1],
+      [PARAMS.DAW_INTEGRATION.id, 7],
+      [PARAMS.POST_FADER_SEND_FX2.id, 290],
+      [PARAMS.UDK_BANK.id, 3],
+      [PARAMS.TIME_ZONE.id, 153],
+    ] as const)
+      expect(refusedAnnouncement(v, p(paramId, value)), `${paramId} = ${value}`).toBeNull();
+    expect(refusedAnnouncement(v, p(PARAMS.UDK_FUNCTION.id, 0, "Warp Drive")), "a knob's string").toBeNull();
+    for (const paramId of [PARAMS.CONSOLE_LOCK.id, PARAMS.FOLLOW_USB.id, PARAMS.SAMPLE_RATE.id])
+      expect(refusedAnnouncement(v, p(paramId, 0, "bad")), `a string at ${paramId}`).toBe(`${paramId}:0:0 = "bad"`);
+    expect(
+      refusedAnnouncement(u22, p(PARAMS.TIME_ZONE.id, 0, "bad")),
+      "a string at a setting the model lacks",
+    ).toBeNull();
+    expect(refusedAnnouncement(v, p(PARAMS.CH_ON.id, 7)), "an address of the plan's").toBeNull();
+    expect(refusedAnnouncement(v, { ...p(PARAMS.FOLLOW_USB.id, 2), y: 1 }), "another instance").toBeNull();
+    expect(refusedAnnouncement(u22, p(PARAMS.TIME_ZONE.id, 200)), "a setting the model lacks").toBeNull();
   });
 });
 

@@ -1,4 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// The read and the write land on the mocked platform through the control package's path (device-io.test-util.ts).
+vi.mock("./device-write", async (importOriginal) =>
+  (await import("./device-io.test-util")).writeThroughVdSet(await importOriginal()),
+);
+vi.mock("./device-read", async (importOriginal) =>
+  (await import("./device-io.test-util")).readThroughVdGet(await importOriginal()),
+);
+vi.mock("../platform", () => ({ vdGet: vi.fn(), vdSet: vi.fn(), vdGetStr: vi.fn(), vdSetStr: vi.fn() }));
+
+import { vdGet, vdSet } from "../platform";
+import { deviceWrite } from "./device-write";
 import {
   dawIntegrationNotifyAddrs,
   decodeIntegrationSend,
@@ -6,9 +18,52 @@ import {
   integrationGlassValues,
   integrationSlotAt,
   mergeIntegrationRead,
+  readDawIntegration,
   withIntegrationNotify,
+  writeIntegrationSend,
   type DawIntegration,
 } from "./daw-integration";
+
+// Read and written through the control package: a send that names neither MIX bus fails the read, and a send goes
+// out as the package's setting of its FX bus.
+describe("SETUP > Software Integration through the control package", () => {
+  const unit = (at: Record<number, number>): void => {
+    vi.mocked(vdGet).mockImplementation(async (id) => at[id] ?? 0);
+  };
+
+  it("reads whether a DAW holds the unit and each send", async () => {
+    unit({ 816: 7, 879: 290, 880: 288 });
+    expect(await readDawIntegration("URX44V")).toEqual({ active: true, fx1Send: "MIX 2", fx2Send: "MIX 1" });
+    unit({ 816: 0, 879: 288, 880: 288 });
+    expect((await readDawIntegration("URX22")).active).toBe(false);
+  });
+
+  it.each([
+    [879, 289],
+    [880, 0],
+  ])("fails the read on a send at %i that names neither MIX bus (%i)", async (at, raw) => {
+    unit({ 816: 1, 879: 288, 880: 290, [at]: raw });
+    await expect(readDawIntegration("URX44V")).rejects.toThrow(`broker-bad-response: ${at}:0:0`);
+  });
+
+  it("writes a send as its FX bus's package setting", async () => {
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    vi.mocked(deviceWrite).mockClear();
+    await writeIntegrationSend("URX44V", "fx2Send", 288);
+    expect(vi.mocked(deviceWrite).mock.calls).toEqual([
+      [
+        {
+          paramId: 880,
+          x: 0,
+          y: 0,
+          setting: { model: "URX44V", id: "integration.post-fader-source", target: { bus: "fx-2" } },
+        },
+        288,
+      ],
+    ]);
+    expect(vi.mocked(vdSet).mock.calls).toEqual([[880, 0, 0, 288]]);
+  });
+});
 
 const OFF: DawIntegration = { active: false, fx1Send: "MIX 1", fx2Send: "MIX 1" };
 

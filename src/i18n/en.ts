@@ -1019,6 +1019,11 @@ export const en = {
     // which leaves the file's sampling frequency out of the session.
     settingsRateKept: (rate: string): string =>
       ` — the sampling frequency stays at ${rate}, outside the Scene only device scope`,
+    // Appended to an import's status while Live sync is up and the unit's Follow USB is on, which
+    // keeps the file's sampling frequency from being written.
+    settingsRateFollowUsb: tr(
+      " — the file's sampling frequency was not written: Follow USB is on, and the unit takes its clock from the computer",
+    ),
     dropUnsupported: (name: string): string => `${name} cannot be opened here — drop a plan (.json)`,
     dropUnsupportedSettings: (name: string): string =>
       `${name} cannot be opened here — drop a plan (.json) or a settings file (.urxf)`,
@@ -1488,6 +1493,9 @@ export const en = {
     deviceSetupRead: (message: string): string => `Could not read the device's settings: ${message}`,
     consoleLocked: tr("The unit is under Console Lock, so nothing was written. Unlock it on the unit, then try again."),
     followUsbRead: (message: string): string => `Could not read the device's Follow USB setting: ${message}`,
+    // A value the unit announced at one of its own settings that the control package does not read.
+    announcedRefused: (detail: string): string =>
+      `the unit announced a value this app does not read as one of that setting's (${detail})`,
     deviceSetupWrite: (message: string): string => `Could not apply the settings: ${message}`,
     noRule: tr("This route cannot be connected"),
     duplicate: tr("Already connected"),
@@ -1536,6 +1544,10 @@ export const en = {
         `the unit's bus is not on Flex12GEQ, so the GEQ value was not sent (${detail})`,
       geqLimitRefused: (detail: string): string =>
         `the gain lies outside the GEQ Limit the unit holds on that side, so it was not sent (${detail})`,
+      followUsbOn: (detail: string): string =>
+        `the unit's Follow USB is on, so the sampling frequency was not sent (${detail})`,
+      recorderBusy: (detail: string): string =>
+        `the microSD recorder is playing or recording, so the value was not sent (${detail})`,
       notificationsLost: tr(
         "the changes the device announced could not be fetched, so the app sends nothing more on this connection. Start it again.",
       ),
