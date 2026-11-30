@@ -967,14 +967,17 @@ describe("the sample rate during Live sync", () => {
     const tauri = deviceCommands({ "plugin:dialog|message": "Ok" }, SEED);
     const read = tauri.vd_get as (a: Record<string, unknown>) => unknown;
     tauri.vd_get = (a: Record<string, unknown>) => {
-      if (armed.on && `${a.paramId}:${a.x}:${a.y}` === failing) throw new Error("timeout");
+      // A timeout as the shell words it: the recorder is read through the control package.
+      if (armed.on && `${a.paramId}:${a.x}:${a.y}` === failing) throw new Error(`broker-timeout: ${failing}`);
       return read(a);
     };
     const shell = (await bootApp({ tauri }))!;
     await goLive();
     armed.on = true;
     chooseRate(44_100);
-    await vi.waitFor(() => expect(errors(shell)).toEqual([message("timeout")]), { timeout: 10_000 });
+    await vi.waitFor(() => expect(errors(shell)).toEqual([message(t().error.shell.brokerTimeout(failing))]), {
+      timeout: 10_000,
+    });
     expect(confirms(shell), "nothing asked").toEqual([]);
     expect(rateWrites(shell)).toEqual([]);
     expect(picker().value).toBe("48000");
@@ -1165,12 +1168,11 @@ describe("the sample rate during a write", () => {
     await invoked(shell, "vd_disconnect");
     expect(rateWrites(shell)).toContain(96_000);
     const sentAt = shell.invokes.findIndex((_, i) => deviceWriteAt(shell, i)?.paramId === PARAMS.SAMPLE_RATE.id);
-    const readAfter = shell.invokes.some(
-      (cmd, i) =>
-        i > sentAt &&
-        cmd === "vd_get" &&
-        `${shell.args[i]?.paramId}:${shell.args[i]?.x}:${shell.args[i]?.y}` === TRACK_COUNT_ADDR,
-    );
+    // Either way the read went: the Track Count is read through the control package.
+    const readAfter = shell.invokes.some((_, i) => {
+      const a = i > sentAt ? deviceReadAt(shell, i) : null;
+      return a !== null && `${a.paramId}:${a.x}:${a.y}` === TRACK_COUNT_ADDR;
+    });
     expect(readAfter).toBe(true);
   });
 });

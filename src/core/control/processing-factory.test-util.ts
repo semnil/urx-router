@@ -125,12 +125,22 @@ export const DEVICE_FACTORY_RAW: Readonly<Record<number, number>> = {
   880: 288,
 };
 
-/** Every unwritten raw a fake unit answers by parameter id: the processing, output, oscillator and device tables
- *  and the effect heads. */
+/**
+ * What the unit holds before anything writes it at the microSD recorder's Track Count, whose raw 0 the
+ * control package reads as an invalid response: 16 tracks (raw 8), the factory count. A model without a
+ * recorder is never asked for it.
+ */
+export const RECORDER_FACTORY_RAW: Readonly<Record<number, number>> = {
+  839: 8,
+};
+
+/** Every unwritten raw a fake unit answers by parameter id: the processing, output, oscillator, device and
+ *  recorder tables and the effect heads. */
 export const FACTORY_RAW_BY_PARAM: Readonly<Record<number, number>> = {
   ...PROCESSING_FACTORY_RAW,
   ...OUTPUT_FACTORY_RAW,
   ...OSCILLATOR_FACTORY_RAW,
+  ...RECORDER_FACTORY_RAW,
   ...EFFECT_FACTORY_RAW_BY_PARAM,
   ...DEVICE_FACTORY_RAW,
 };

@@ -30,6 +30,7 @@ import {
   OUTPUT_FACTORY_RAW,
   PROCESSING_FACTORY_RAW,
   PROCESSING_FACTORY_TEXT,
+  RECORDER_FACTORY_RAW,
 } from "./processing-factory.test-util";
 import { getModel } from "../../models";
 import { refusedAnnouncement } from "./device-settings";
@@ -757,6 +758,45 @@ describe("the oscillator", () => {
         if (factory !== undefined) expect(decodeSetting(setting, factory), `${model} ${id}`).toBeDefined();
       }
     expect([...refusing].sort((a, b) => a - b)).toEqual(Object.keys(OSCILLATOR_FACTORY_RAW).map(Number));
+  });
+});
+
+// The microSD recorder's observations the router reads through the package (K35 "Scene and recorder
+// observations"): every value of each, on each model with a recorder, encodes to a raw the package reads
+// back as that value; and the fakes answer the factory raw at each address whose raw 0 the package refuses.
+describe("the recorder", () => {
+  const ids = ["recorder.state", "recorder.track-count"] as const;
+  const at = (setting: PackageSetting): { paramId: number } =>
+    (settingHandlers as unknown as Record<string, { locate: (m: string, t: unknown) => { at: { paramId: number } } }>)[
+      setting.id
+    ]!.locate(setting.model, setting.target).at;
+
+  it("encode every value of every setting the way the package decodes it", () => {
+    let checked = 0;
+    for (const model of ["URX44", "URX44V"] as const)
+      for (const id of ids) {
+        const setting: PackageSetting = { model, id, target: {} };
+        at(setting);
+        for (const value of samples(ruleFor(setting) as unknown as Rule, model)) {
+          const raw = encodeSetting(setting, value);
+          expect(decodeSetting(setting, raw), `${model} ${id} ${String(value)}`).toBe(value);
+          checked++;
+        }
+      }
+    expect(checked).toBeGreaterThan(10);
+  });
+
+  it("have a factory raw for every address whose raw 0 the package refuses", () => {
+    const refusing = new Set<number>();
+    for (const model of ["URX44", "URX44V"] as const)
+      for (const id of ids) {
+        const setting: PackageSetting = { model, id, target: {} };
+        const paramId = at(setting).paramId;
+        if (decodeSetting(setting, 0) === undefined) refusing.add(paramId);
+        const factory = RECORDER_FACTORY_RAW[paramId];
+        if (factory !== undefined) expect(decodeSetting(setting, factory), `${model} ${id}`).toBeDefined();
+      }
+    expect([...refusing].sort((a, b) => a - b)).toEqual(Object.keys(RECORDER_FACTORY_RAW).map(Number));
   });
 });
 

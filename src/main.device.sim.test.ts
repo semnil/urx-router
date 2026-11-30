@@ -811,6 +811,25 @@ describe("the SIM view over a live session", () => {
     },
   );
 
+  // Through the control package, strictly: an announced card value that is no switch's is taken from nothing, and the
+  // read behind it refuses it, which ends the session as a failed read does.
+  it("ends the session when the unit announces a card value the package does not read", SLOW, async () => {
+    const unit = { card: 1 };
+    const shell = await bootDevice({
+      experimental_enabled: true,
+      vd_get: (a: Record<string, unknown>) => (a.paramId === PARAMS.SD_CARD.id ? unit.card : unwrittenRead(a)),
+    });
+    $("btn-live").click();
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+    unit.card = 2;
+    notifyChannel(shell).onmessage([{ param_id: PARAMS.SD_CARD.id, x: 0, y: 0, value: 2 }]);
+    await shell.delivered();
+    await invoked(shell, "vd_disconnect");
+    expect(errors(shell)).toContain(
+      t().status.liveError(t().error.shell.brokerBadResponse(`${PARAMS.SD_CARD.id}:0:0`)),
+    );
+  });
+
   // A read that fails ends the session, as every other failed read on the device link does.
   it("ends the session when its read again of the microSD card fails", SLOW, async () => {
     let reads = 0;
@@ -818,14 +837,16 @@ describe("the SIM view over a live session", () => {
       experimental_enabled: true,
       vd_get: (a: Record<string, unknown>) => {
         if (a.paramId !== PARAMS.SD_CARD.id) return unwrittenRead(a);
-        if (++reads > 1) throw new Error("card read lost");
+        if (++reads > 1) throw new Error(`broker-timeout: ${PARAMS.SD_CARD.id}:0:0`);
         return 1;
       },
     });
     $("btn-live").click();
     await invoked(shell, "vd_disconnect");
     expect(reads, "the starting read, then the read again").toBe(2);
-    expect(errors(shell).join(" "), "the failed read again is what ended it").toContain("card read lost");
+    expect(errors(shell).join(" "), "the failed read again is what ended it").toContain(
+      t().error.shell.brokerTimeout(`${PARAMS.SD_CARD.id}:0:0`),
+    );
     expect(live().getAttribute("aria-checked")).toBe("false");
   });
 

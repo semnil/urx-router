@@ -45,6 +45,7 @@ import {
   turnOscOn,
   deviceWrites,
   nameWriteLog,
+  deviceReadAt,
   deviceWriteAt,
 } from "./main.device.test-util";
 
@@ -748,9 +749,7 @@ describe("importing a settings file", () => {
     };
     /** The Track Count reads the app made from invoke `from` on. */
     const countReads = (shell: TauriShell, from: number): number =>
-      shell.invokes.filter(
-        (cmd, i) => i >= from && cmd === "vd_get" && (shell.args[i] as Record<string, number>).paramId === COUNT,
-      ).length;
+      shell.invokes.filter((_, i) => i >= from && deviceReadAt(shell, i)?.paramId === COUNT).length;
     /** Put the plan on `rate` through the picker during the session, and close the entry. */
     const pickLive = async (shell: TauriShell, rate: number): Promise<void> => {
       const from = shell.invokes.length;
@@ -896,9 +895,7 @@ describe("importing a settings file", () => {
         // The count is read on its own once the session's writes settle, not by the full
         // reconcile follow runs after the link has been quiet a while, which reads it as well.
         const reads = shell.invokes
-          .map((cmd, i) =>
-            i >= released && cmd === "vd_get" ? (shell.args[i] as Record<string, number>).paramId : null,
-          )
+          .map((cmd, i) => (i >= released ? (deviceReadAt(shell, i)?.paramId ?? null) : null))
           .filter((id) => id !== null);
         expect(reads.slice(0, reads.indexOf(COUNT)), "read before the Track Count").not.toContain(PARAMS.CH_FADER.id);
         await vi.waitFor(async () => expect(await savedRecorder(shell)).toEqual({ tracks: 16, rate: 48_000 }), {
@@ -914,9 +911,7 @@ describe("importing a settings file", () => {
           });
           // From the rate's write on: the confirm ahead of it reads the count as well, for the drop it names.
           const sentAt = shell.invokes.findIndex((_, i) => i >= at && deviceWriteAt(shell, i)?.paramId === RATE);
-          const firstRead = shell.invokes.findIndex(
-            (cmd, i) => i > sentAt && cmd === "vd_get" && (shell.args[i] as Record<string, number>).paramId === COUNT,
-          );
+          const firstRead = shell.invokes.findIndex((_, i) => i > sentAt && deviceReadAt(shell, i)?.paramId === COUNT);
           expect(firstRead, "the count is read after the unit announced the rate").toBeGreaterThanOrEqual(announcedAt);
         }
       } finally {

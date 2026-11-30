@@ -1437,10 +1437,11 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
     expect(result.unreadNodes.size).toBe(0);
   });
 
-  it("flags an input node only when it holds an input stage, and never out.sdrec", async () => {
+  it("flags an input node only when it holds an input stage, and out.sdrec when its Track Count fails", async () => {
     // Force every body group to throw (reject all reads): only attempted body nodes may
     // appear. A MIC/LINE node holds its jacks' input stage and a digital source its D.Gain,
-    // so their reads are attempted; an input with neither, and out.sdrec, are never read.
+    // so their reads are attempted; an input with neither is never read. out.sdrec holds the
+    // Track Count alone, which the read could not take, so it is a node the read could not take.
     // bus.osc is kind "input" but is the oscillator generator, which carries body params of
     // its own, so it is left out of both halves.
     vi.mocked(vdGet).mockImplementation(() => Promise.reject(new Error("read timeout")));
@@ -1454,10 +1455,11 @@ describe("applyDeviceState provenance (unreadNodes)", () => {
       if (node.kind === "input" && holds(node.id)) {
         expect(result.unreadNodes.has(node.id), node.id).toBe(true);
         held++;
-      } else if (node.kind === "input" || node.id === "out.sdrec") {
+      } else if (node.kind === "input") {
         expect(result.unreadNodes.has(node.id), node.id).toBe(false);
       }
     }
+    expect(result.unreadNodes.has("out.sdrec"), "out.sdrec").toBe(true);
     expect(held, "the premise: the model has input-stage holders").toBeGreaterThan(0);
   });
 
@@ -2908,5 +2910,37 @@ describe("applyDeviceState and the oscillator", () => {
     const { result } = await read((t) => t.set(`${PARAMS.OSC_ASSIGN_MIX.id}:0:3`, 2));
     expect(result.errors).toEqual([expect.stringContaining(`broker-bad-response: ${PARAMS.OSC_ASSIGN_MIX.id}:0:3`)]);
     expect([...result.unreadNodes]).toEqual([]);
+  });
+});
+
+// The microSD recorder's Track Count is read through the control package, strictly: a raw outside the
+// unit's counts leaves the SD Rec header, which holds nothing else, unread.
+describe("applyDeviceState and the recorder's Track Count", () => {
+  const read = async (raw: number | undefined) => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    const table = deviceTableFor(plan);
+    if (raw !== undefined) table.set(`${PARAMS.SD_REC_TRACK_COUNT.id}:0:0`, raw);
+    mockVdGetFrom(table);
+    const target = emptyPlan("URX44V");
+    ensureFixedConnections(model, target);
+    target.nodeParams["out.sdrec"] = { sdRecTrackCount: 6 };
+    return { target, result: await applyDeviceState(model, target) };
+  };
+
+  it("reads a raw the unit holds in tracks", async () => {
+    const { result, target } = await read(4);
+    expect(result.errors).toEqual([]);
+    expect(target.nodeParams["out.sdrec"]?.sdRecTrackCount).toBe(8);
+    expect([...result.unreadNodes]).toEqual([]);
+  });
+
+  it.each([0, 9])("leaves the SD Rec header unread on raw %i, holding the plan's count", async (raw) => {
+    const { result, target } = await read(raw);
+    expect(result.errors).toEqual([
+      expect.stringContaining(`broker-bad-response: ${PARAMS.SD_REC_TRACK_COUNT.id}:0:0`),
+    ]);
+    expect([...result.unreadNodes]).toEqual(["out.sdrec"]);
+    expect(target.nodeParams["out.sdrec"]?.sdRecTrackCount).toBe(6);
   });
 });

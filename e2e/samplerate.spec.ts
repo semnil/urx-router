@@ -2,6 +2,7 @@ import { test, expect, textContrast } from "./fixtures";
 import type { Page } from "./fixtures";
 import { dialogsOf, setRefusedReads, stubTauriDevice, writesOf } from "./tauri-stub";
 import { chooseOption } from "./choose-option";
+import { en } from "../src/i18n/en";
 
 // The sample rate is the one plan value the device can accept and then undo by
 // itself: with SETUP > Follow USB on it slaves its clock to the USB host, so a rate
@@ -23,8 +24,8 @@ interface StubOptions {
   /** Reject the Follow USB read, so the clock state cannot be established — with every
    *  other read the stub has no value for, so a case keeping one answerable seeds it. */
   failClockRead?: boolean;
-  /** The recorder's Track Count in stereo pairs. Unset reads 0, which is no recorder
-   *  state at all and warns about nothing. */
+  /** The recorder's Track Count in stereo pairs. Unset answers the factory count, 16 tracks
+   *  (`RECORDER_FACTORY_RAW`); 0 is none of the unit's counts, which the read refuses. */
   trackPairs?: number;
 }
 
@@ -253,7 +254,9 @@ test("an unreadable Track Count cancels the write before the choice is offered",
   await page.click("#btn-write");
   await expect
     .poll(() => dialogsOf(page))
-    .toContainEqual(expect.stringContaining("Track Count could not be read (read timeout)"));
+    .toContainEqual(
+      expect.stringContaining(en.error.trackCountUnread(en.error.shell.brokerTimeout(`${SD_REC_TRACK_COUNT}:0:0`))),
+    );
   await expect(page.locator("#rate-choice")).toBeHidden();
   expect(await writesOf(page)).toEqual([]);
 
@@ -263,6 +266,26 @@ test("an unreadable Track Count cancels the write before the choice is offered",
   await expect(page.locator("#rate-choice")).toBeVisible();
   await expect(page.locator("#rate-choice-release-note")).toContainText("16");
   await page.click("#rate-choice-cancel");
+  expect(await writesOf(page)).toEqual([]);
+});
+
+// A count that is none of the unit's — the unit holds one after the write the control link refuses
+// the range of — is a read the control package refuses, and the write stops on it as on a read
+// that failed: no choice, nothing sent.
+test("a Track Count outside the unit's counts cancels the write before the choice is offered", async ({ page }) => {
+  await stubDevice(page, { deviceRate: 48000, followUsb: true, trackPairs: 0 });
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  await chooseOption(page.locator("#rate-picker"), { value: "96000" });
+
+  await page.click("#btn-device");
+  await page.click("#btn-write");
+  await expect
+    .poll(() => dialogsOf(page))
+    .toContainEqual(
+      expect.stringContaining(en.error.trackCountUnread(en.error.shell.brokerBadResponse(`${SD_REC_TRACK_COUNT}:0:0`))),
+    );
+  await expect(page.locator("#rate-choice")).toBeHidden();
   expect(await writesOf(page)).toEqual([]);
 });
 

@@ -40,6 +40,9 @@ import {
   readClockState,
   readFollowUsb,
   readSdRecorderHold,
+  readTrackCount,
+  readCardPresent,
+  cardPresentOfNotify,
   sdRecorderHold,
   sendCommands,
   reachedAndFailed,
@@ -275,25 +278,60 @@ describe("clock state", () => {
 describe("microSD recorder hold", () => {
   beforeEach(() => vi.resetAllMocks());
 
-  // 836 as the unit reports it: stopped, playing, paused, recording, record standby, recording paused.
+  // The six states the unit reports, as the control package names them.
   it("reads a playback and a recording apart", () => {
-    expect([0, 1, 2, 3, 4, 5].map(sdRecorderHold)).toEqual([
-      null,
-      "playback",
-      "playback",
-      "recording",
-      "recording",
-      "recording",
-    ]);
-    expect(sdRecorderHold(6), "a state the unit is not known to report still holds").toBe("playback");
+    expect(
+      ["stopped", "playing", "playback-paused", "recording", "record-standby", "recording-paused"].map(sdRecorderHold),
+    ).toEqual([null, "playback", "playback", "recording", "recording", "recording"]);
   });
 
-  it("reads 836 and propagates a failed read", async () => {
+  // Through the control package: a state outside the six is an invalid answer, which the write that
+  // asked for the hold stops on, as on a failed read.
+  it("reads 836 through the package, refuses a state the unit does not report, and propagates a failed read", async () => {
+    const urx44v = { id: "URX44V" } as const;
     vi.mocked(vdGet).mockResolvedValue(4);
-    await expect(readSdRecorderHold()).resolves.toBe("recording");
+    await expect(readSdRecorderHold(urx44v)).resolves.toBe("recording");
     expect(vi.mocked(vdGet).mock.calls).toEqual([[PARAMS.SD_PLAYBACK.id, 0, 0]]);
+    vi.mocked(vdGet).mockResolvedValue(6);
+    await expect(readSdRecorderHold(urx44v)).rejects.toThrow(`broker-bad-response: ${PARAMS.SD_PLAYBACK.id}:0:0`);
     vi.mocked(vdGet).mockRejectedValue(new Error("timeout"));
-    await expect(readSdRecorderHold()).rejects.toThrow("timeout");
+    await expect(readSdRecorderHold(urx44v)).rejects.toThrow("timeout");
+  });
+});
+
+// Whether a card is in, through the control package: a switch's 0 or 1, and any other value refused, in a read and in
+// an announcement alike.
+describe("microSD card presence", () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it("reads 837 as a switch and refuses any other value", async () => {
+    const urx44v = { id: "URX44V" } as const;
+    vi.mocked(vdGet).mockResolvedValue(1);
+    await expect(readCardPresent(urx44v)).resolves.toBe(true);
+    vi.mocked(vdGet).mockResolvedValue(0);
+    await expect(readCardPresent(urx44v)).resolves.toBe(false);
+    vi.mocked(vdGet).mockResolvedValue(2);
+    await expect(readCardPresent(urx44v)).rejects.toThrow(`broker-bad-response: ${PARAMS.SD_CARD.id}:0:0`);
+    expect([0, 1, 2, -1].map((raw) => cardPresentOfNotify(urx44v, raw))).toEqual([false, true, null, null]);
+  });
+});
+
+describe("microSD Track Count", () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  // In tracks, through the control package, which refuses a raw outside 1…8 (2…16 tracks).
+  it("reads 839 in tracks and refuses a raw outside the unit's counts", async () => {
+    const urx44v = { id: "URX44V" } as const;
+    vi.mocked(vdGet).mockResolvedValue(8);
+    await expect(readTrackCount(urx44v)).resolves.toBe(16);
+    vi.mocked(vdGet).mockResolvedValue(1);
+    await expect(readTrackCount(urx44v)).resolves.toBe(2);
+    for (const raw of [0, 9]) {
+      vi.mocked(vdGet).mockResolvedValue(raw);
+      await expect(readTrackCount(urx44v), `raw ${raw}`).rejects.toThrow(
+        `broker-bad-response: ${PARAMS.SD_REC_TRACK_COUNT.id}:0:0`,
+      );
+    }
   });
 });
 

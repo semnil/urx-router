@@ -46,6 +46,7 @@ import {
   nameReads,
   deviceReads,
   nameWriteLog,
+  deviceReadAt,
   deviceWriteAt,
   deviceWriteLog,
 } from "./main.device.test-util";
@@ -122,7 +123,7 @@ describe("Write to device", () => {
     const shell = await bootDevice(
       {
         vd_get: (a: Record<string, unknown>) => {
-          if (`${a.paramId}:${a.x}:${a.y}` === TRACK_COUNT_ADDR) throw new Error("timeout");
+          if (`${a.paramId}:${a.x}:${a.y}` === TRACK_COUNT_ADDR) throw new Error(`broker-timeout: ${TRACK_COUNT_ADDR}`);
           return unwrittenRead(a);
         },
       },
@@ -132,7 +133,10 @@ describe("Write to device", () => {
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
     await vi.waitFor(
-      () => expect(errors(shell)).toEqual([t().status.writeError(t().error.trackCountUnread("timeout"))]),
+      () =>
+        expect(errors(shell)).toEqual([
+          t().status.writeError(t().error.trackCountUnread(t().error.shell.brokerTimeout(TRACK_COUNT_ADDR))),
+        ]),
       { timeout: 10_000 },
     );
 
@@ -188,7 +192,8 @@ describe("Write to device", () => {
     const shell = await bootDevice(
       {
         vd_get: (a: Record<string, unknown>) => {
-          if (`${a.paramId}:${a.x}:${a.y}` === PLAYBACK_ADDR) throw new Error("timeout");
+          if (`${a.paramId}:${a.x}:${a.y}` === PLAYBACK_ADDR) throw new Error(`broker-timeout: ${PLAYBACK_ADDR}`);
+          // A unit nothing wrote: the Track Count read ahead of it answers the factory count.
           return unwrittenRead(a);
         },
       },
@@ -198,7 +203,10 @@ describe("Write to device", () => {
     $("btn-write").click();
     await invoked(shell, "vd_disconnect");
     await vi.waitFor(
-      () => expect(errors(shell)).toEqual([t().status.writeError(t().error.playbackUnread("timeout"))]),
+      () =>
+        expect(errors(shell)).toEqual([
+          t().status.writeError(t().error.playbackUnread(t().error.shell.brokerTimeout(PLAYBACK_ADDR))),
+        ]),
       { timeout: 10_000 },
     );
     expect(confirms(shell)).toEqual([]);
@@ -290,10 +298,10 @@ describe("Write to device", () => {
   const readAfterLastWrite = (shell: TauriShell): boolean => {
     const lastSet = shell.invokes.reduce((last, _cmd, i) => (deviceWriteAt(shell, i) !== null ? i : last), -1);
     expect(lastSet).toBeGreaterThan(-1);
-    return shell.invokes.some((cmd, i) => {
-      if (i <= lastSet || cmd !== "vd_get") return false;
-      const a = shell.args[i] ?? {};
-      return `${a.paramId}:${a.x}:${a.y}` === TRACK_COUNT_ADDR;
+    // Either way the read went: the Track Count is read through the control package.
+    return shell.invokes.some((_, i) => {
+      const a = i > lastSet ? deviceReadAt(shell, i) : null;
+      return a !== null && `${a.paramId}:${a.x}:${a.y}` === TRACK_COUNT_ADDR;
     });
   };
 
