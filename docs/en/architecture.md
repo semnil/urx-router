@@ -1385,7 +1385,7 @@ Insert-FX and FX returns"):
   writes REV-X Reverb Time in the stops of the Room Size it reads there. So the emit sends every holder's selector
   first, then every engine's values, then every ON, and an FX return's type, then its Room Size, then the rest of its
   array (`translate.ts`); and the sender waits, before a parameter, for the unit to announce each selector, type or
-  Room Size it sent before it (`EffectHold` in `client.ts`, in `sendCommands` and in Live sync's flush), since a read
+  Room Size it sent before it (`PrerequisiteHold` in `client.ts`, in `sendCommands` and in Live sync's flush), since a read
   straight after a write answers the value it replaced until that announcement. A MIX's selector and ON go out once,
   at its first instance, and a STEREO-linked MONO IN pair's once, at its primary: the unit moves the other with it,
   both ways. Pitch Fix's Coarse, Fine and Formant go out at their own slots only; the unit moves the second slot it
@@ -1410,22 +1410,39 @@ Insert-FX and FX returns"):
 
 ### Outputs and monitoring: through the control package
 
-An output bus's EQ Type, EQ ON, 4-band PEQ and EQ 1-knob — STEREO's and the MIX buses' — the STREAMING delay, and a
-MONITOR's MONO, CUE interrupt and PHONES level are written and read through the control package (K35 "Outputs and
-monitoring"); a MONITOR's ON and level are the sends and buses' ("Sends and the bus controls: through the control
-package"). The Flex12GEQ bank — its link, the [GEQ] buttons, the limits and the band gains — the output routing and
-the CUE stay the router's own writes and reads (`vdSet`, `vdGet`):
+An output bus's EQ Type, EQ ON, 4-band PEQ, EQ 1-knob and Flex12GEQ bank — its Link, the [GEQ] buttons, the Limits
+and the band gains — STEREO's and the MIX buses', the STREAMING delay, and a MONITOR's MONO, CUE interrupt and PHONES
+level are written and read through the control package (K35 "Outputs and monitoring"); a MONITOR's ON and level are
+the sends and buses' ("Sends and the bus controls: through the control package"). The [CUE] flags and the [CUE Mode]
+are written and read through the package too, each at its representative (`cueSetting` in `translate.ts`,
+`writeCueFlag`, `writeCueMode`, `readCues` and `readCueMode` in `cue.ts`), behind the same settle, echo and read-back
+as before. A flag or a mode the package refuses fails the read, which ends the session as any failed read does; an
+announced value it refuses is taken from nothing, and the flags and the mode are read back instead. The output routing
+stays the router's own writes and reads (`vdSet`, `vdGet`):
 
 - **Write.** One write, at the representative: a MIX's EQ Type, EQ ON, PEQ bands and 1-knob go out once, at its first
   instance — the unit moves the second with it — and STEREO's, STREAMING's and a MONITOR's at their one address
   (`outputSettingAt` in `translate.ts`). The router bounds a value first, as it always has, and the package writes it
   on the step the unit holds it on, so none of these carries a value of the plan's that the package moves.
+- **The Flex12GEQ bank.** The Link goes out once, at the bus's first instance, and a side's [GEQ] button, Limit and
+  bands at that side's; STEREO's bands past 20 Hz are still not written. The package reads the unit before each of
+  them: the bus's EQ Type, which has to be Flex12GEQ, and before a band gain the side's Limit, whose range bounds it.
+  So the sender waits, before such a write, for the unit to announce the EQ Type, the Limit or the bus's Link it sent
+  before it — the Link copies one side's Limit to the other — for at most the settle bound (`PrerequisiteHold` in
+  `client.ts`), since a read straight after a write answers the value it replaced until that announcement. The router
+  bounds a gain inside the plan's Limit on the unit's 0.5 dB steps as it always has, and plans it without the unit,
+  since the package plans the bank only against it (`package-setting.ts`). A write the package's check stops is
+  refused before anything is sent and named for what the unit holds: a bus the unit holds on 4band PEQ
+  (`geq-type-mismatch`), a gain outside the Limit the unit holds on that side (`geq-limit-refused`). During Live sync
+  such a refusal stops the session, as any failed write does ("Aborting on failure"). A unit holding a band gain off
+  the 0.5 dB steps, or outside its side's Limit, makes the self-test decline before its first write
+  (`refusal: "geqUnwritable"`), since the restore could not put it back.
 - **Read.** Each of them is read with the package's `readSetting` and handed on as the raw the package sends for its
-  value (`outputSource` in `readback.ts`), the EQ Type ahead of the Flex12GEQ bank's own reads. A raw the package
-  reads as an invalid response fails the read: an EQ value's leaves the bus unread, a delay value's STREAMING, and a
-  MONITOR's MONO, CUE interrupt or PHONES level the whole MONITOR, its ON and level included. A follow decodes an
-  announced PHONES level with the package's codec and leaves one it cannot decode to the MONITOR's read
-  (`applyDirect`).
+  value (`outputSource` in `readback.ts`), the Flex12GEQ bank among them, every band STEREO's write leaves out
+  included. A raw the package reads as an invalid response fails the read: an EQ or GEQ value's leaves the bus unread,
+  a delay value's STREAMING, and a MONITOR's MONO, CUE interrupt or PHONES level the whole MONITOR, its ON and level
+  included. A follow decodes an announced PHONES level with the package's codec and leaves one it cannot decode to the
+  MONITOR's read (`applyDirect`).
 
 ## Localization (i18n)
 
