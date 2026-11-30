@@ -243,6 +243,7 @@ import {
   planToCommands,
   planToNameWrites,
   recallSafeRows,
+  recorderSetting,
   unnamedNodes,
   unverifiedGuessAt,
   unverifiedGuessNote,
@@ -4906,6 +4907,9 @@ function sessionImportSource(source: ParamSource, takeRate: boolean): ParamSourc
       const value = await source.get(paramId, x, y);
       if (address === PARAMS.SAMPLE_RATE.id && !takeRate) return plan.sampleRate;
       if (address === PARAMS.SD_REC_TRACK_COUNT.id) {
+        // A count the file carries wrong is handed on as it is, so the read refuses it as it does outside a session.
+        if (decodeSetting(recorderSetting(getModel(modelId), "recorder.track-count"), value) === undefined)
+          return value;
         const count = plan.nodeParams[SDREC_NODE_ID]?.sdRecTrackCount;
         if (count === undefined) throw new Error("the plan holds no Track Count to keep for the unit");
         return count / 2;

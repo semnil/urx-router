@@ -719,6 +719,22 @@ describe("importing a settings file", () => {
       expect(written(shell, COUNT, from), "nothing writes the Track Count").toEqual([]);
     });
 
+    // A count the file carries wrong is reported as it is outside a session — one failure and one node not read more
+    // than the same file carrying a count the unit has — and the plan keeps the unit's.
+    it.each([
+      ["a count the unit has", 8, 0],
+      ["0 tracks", 0, 1],
+    ])("reports a Track Count the file carries wrong, keeping the unit's: %s", SLOW, async (_, fileTracks, more) => {
+      const shell = await liveImport(file(false, 48_000, fileTracks), unit(false, 48_000, 0, 16));
+      await importNow(shell);
+      await imported();
+      await importDone(shell);
+      const [, failed, unread] = /(\d+) failed, (\d+) nodes? not read/.exec(statusText()) ?? [];
+      // What the same file carrying 8 tracks reports, read off its own run: the file's other fields.
+      expect([Number(failed) - more, Number(unread) - more]).toEqual([152, 50]);
+      expect(await savedRecorder(shell)).toEqual({ tracks: 16, rate: 48_000 });
+    });
+
     // Under the Scene only device scope the rate is the unit's as well, so a file's rate that
     // would lower the Track Count does not lower it, whatever the file says about the count.
     it.each([
