@@ -41,6 +41,9 @@ export interface PrerequisiteRead {
   readonly paramId: number;
   readonly x: number;
   readonly y: number;
+  /** Whether the read itself failed, and the response code the unit answered a refused one with. */
+  failed?: boolean;
+  responseCode?: string;
 }
 
 /** A package write's failure, worded and marked as the shell words and marks `vdSet`'s (vd.rs `request_text`).
@@ -60,8 +63,14 @@ export function writeErrorOf(
   const unsent = progress.outcome === "not_sent" || failure.progress === null;
   // The read ahead of a device setting's write, which stopped it: Follow USB on, the recorder holding a file, or a
   // value there the package does not read. Worded by what was read, at the address the write was for.
+  let readCode: string | undefined;
   if (prerequisite && failure.progress === null) {
     const read = at(prerequisite.paramId, prerequisite.x, prerequisite.y);
+    // The read itself failed: the failure is that read's, at its own address, with the unit's own code.
+    if (prerequisite.failed) {
+      where = read;
+      readCode = prerequisite.responseCode;
+    }
     if (failure.code === "precondition_failed" && failure.phase === "preparation")
       return Object.assign(
         new Error(
@@ -81,7 +90,9 @@ export function writeErrorOf(
       text =
         typeof progress.responseCode === "string"
           ? `broker-rejected: ${where} response_code ${progress.responseCode}`
-          : `broker-rejected: ${where}`;
+          : readCode !== undefined
+            ? `broker-rejected: ${where} response_code ${readCode}`
+            : `broker-rejected: ${where}`;
       break;
     case "invalid_response":
       text = `broker-bad-response: ${where}`;
@@ -129,8 +140,20 @@ function noting(transport: Transport, reads: PrerequisiteRead[]): Transport {
       if (key === "getNumeric")
         return (...args: Parameters<Transport["getNumeric"]>) => {
           const [address] = args;
-          reads.push({ paramId: address.paramId, x: Number(address.x), y: Number(address.y) });
-          return target.getNumeric(...args);
+          const read: PrerequisiteRead = { paramId: address.paramId, x: Number(address.x), y: Number(address.y) };
+          reads.push(read);
+          const answered = target.getNumeric(...args);
+          // What the shell answered: a failure record carries the unit's response code in its evidence.
+          void answered.then(
+            (record) => {
+              const r = record as { kind?: unknown; evidence?: { responseCode?: unknown } } | null;
+              if (r?.kind !== "failure") return;
+              read.failed = true;
+              if (typeof r.evidence?.responseCode === "string") read.responseCode = r.evidence.responseCode;
+            },
+            () => (read.failed = true),
+          );
+          return answered;
         };
       const member = Reflect.get(target, key, target) as unknown;
       return typeof member === "function" ? member.bind(target) : member;

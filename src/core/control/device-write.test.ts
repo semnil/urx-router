@@ -506,6 +506,60 @@ describe("a device setting whose write reads the unit first", () => {
       expect(sets(shell.calls)).toEqual([]);
     }
   });
+
+  // A read ahead of the rate that fails is that read's failure, at its own address and with the unit's own code; the
+  // rate is not sent. The rate's own failure is the control.
+  it.each([
+    ["Follow USB's read times out", 848, "timeout", "broker-timeout: 848:0:0"],
+    ["Follow USB's read is refused", 848, "400", "broker-rejected: 848:0:0 response_code 400"],
+    ["the recorder's read times out", 836, "timeout", "broker-timeout: 836:0:0"],
+    ["the recorder's read is refused", 836, "400", "broker-rejected: 836:0:0 response_code 400"],
+  ] as const)("names the read when %s, with nothing sent", async (_, at, how, message) => {
+    const failure =
+      how === "timeout"
+        ? {
+            kind: "failure",
+            failure: { kind: "cause", code: "response_timeout", phase: "response" },
+            evidence: { state: "unconfirmed" },
+          }
+        : {
+            kind: "failure",
+            failure: { kind: "cause", code: "device_rejected", phase: "response" },
+            evidence: { state: "rejected", responseCode: how },
+          };
+    const answer = unit("0", "0");
+    const shell = installShell({
+      vd_package_request: (args: Args) =>
+        args.method === "getNumeric" && args.paramId === at ? { record: failure } : answer(args),
+      ...quiet,
+    });
+    const error = (await deviceWrite({ paramId: 766, x: 0, y: 0, setting: rate("URX44V") }, 96000).catch(
+      (e: unknown) => e,
+    )) as Error;
+    expect(error.message).toBe(message);
+    expect(sets(shell.calls)).toEqual([]);
+  });
+
+  it("names the rate when the rate's own write is refused", async () => {
+    const answer = unit("0", "0");
+    installShell({
+      vd_package_request: (args: Args) =>
+        args.method === "setNumeric"
+          ? {
+              record: {
+                kind: "failure",
+                failure: { kind: "cause", code: "device_rejected", phase: "response" },
+                evidence: { state: "rejected", responseCode: "400" },
+              },
+            }
+          : answer(args),
+      ...quiet,
+    });
+    const error = (await deviceWrite({ paramId: 766, x: 0, y: 0, setting: rate("URX44V") }, 96000).catch(
+      (e: unknown) => e,
+    )) as Error;
+    expect(error.message).toBe("broker-rejected: 766:0:0 response_code 400");
+  });
 });
 
 // A User Defined Knob's assignment: its three strings as one setting of the package, written in order and read whole.
