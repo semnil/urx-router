@@ -241,6 +241,17 @@ itself in some cases and not in others, and no condition separating the two was 
 - Enabling auto-merge with a personal access token. The merge would then start `ci.yml`, `docs.yml`
   and `post-merge.yml` on `main`.
 
+## The urx-device submodule moves in an adoption pull request a session may open
+
+**Decision (2026-12-01, the operator).** The pull request that moves `vendor/urx-device` to a published release
+may be opened by a Claude session as well as by a person. Before, only a person opened it. What stays: the
+submodule moves only to a published release, in a pull request that adopts it; `.github/dependabot.yml` ignores
+the submodule, and the auto-merge workflow never enables auto-merge for it.
+
+**Why.** The operator's instruction, so that a session adopting a urx-device release moves the submodule itself.
+
+**Reopen when.** The operator asks.
+
 ## The recorded macOS platform version is declared in the repository
 
 **Decision (2026-08-16).** The `-platform_version` link argument in `src-tauri/.cargo/config.toml`

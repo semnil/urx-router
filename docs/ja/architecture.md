@@ -5029,7 +5029,7 @@ Dependabot はこれを semver-minor と付ける。除くのは cargo だけで
 パッケージの minor 更新は他と同じく自動でマージされる。`vendor/urx-lcd-sim` の submodule の更新も自動で
 マージされる。`.github/dependabot.yml` はこれを urx-lcd-sim のデフォルトブランチの最新のコミットへ、
 cooldown なしで進める。更新はコミットで、fetch-metadata は semver の種別を付けない。
-`vendor/urx-device` の submodule は例外である: 公開済みのリリースへ、人が開くプルリクエストでだけ進めるので、
+`vendor/urx-device` の submodule は例外である: 公開済みのリリースへ、人か Claude のセッションが開く採用のプルリクエストでだけ進めるので、
 `.github/dependabot.yml` はこれを無視し、ワークフローはこれに自動マージを有効にしない。
 `.github/workflows/dependabot-auto-merge.yml` が `dependabot/fetch-metadata` で更新する依存を 1 つずつ
 読み、すべてが条件に合い、かつプルリクエストのコミットが head の 1 つだけ (`dependabot[bot]` が書き、
