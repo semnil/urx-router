@@ -1,6 +1,6 @@
 // The control package's codec for the families the router takes from it (the input stage, the basic
-// channel controls, a channel's processing, the sends and the bus controls, the outputs; the Insert FX
-// and the FX returns are effect-setting.test.ts's), as the router
+// channel controls, a channel's processing, the sends and the bus controls, the outputs, the oscillator;
+// the Insert FX and the FX returns are effect-setting.test.ts's), as the router
 // keeps the raw value beside a command: what a raw decodes to, what the package writes for a value,
 // and whether a raw the unit holds is one the package writes back as it is.
 import { describe, expect, it } from "vitest";
@@ -22,7 +22,12 @@ import { mixerChannelOf } from "./input-targets";
 import { PARAMS } from "./params";
 import { MONO_CHANNELS, STEREO_CHANNELS, settingDefinitions } from "@urx/device-control/catalog";
 import { settingHandlers } from "@urx/device-control/operations";
-import { OUTPUT_FACTORY_RAW, PROCESSING_FACTORY_RAW, PROCESSING_FACTORY_TEXT } from "./processing-factory.test-util";
+import {
+  OSCILLATOR_FACTORY_RAW,
+  OUTPUT_FACTORY_RAW,
+  PROCESSING_FACTORY_RAW,
+  PROCESSING_FACTORY_TEXT,
+} from "./processing-factory.test-util";
 
 const gain: PackageSetting = { model: "URX44V", id: "input.gain", target: { input: 3 } };
 const source: PackageSetting = { model: "URX44V", id: "source.gain", target: { source: "aux" } };
@@ -503,6 +508,63 @@ describe("the Flex12GEQ bank", () => {
     expect(
       decodeSetting({ model: "URX44V", id: "bus.geq.on", target: { bus: "mix-2", side: "left" } }, 2),
     ).toBeUndefined();
+  });
+});
+
+// The oscillator (K35 "Oscillator and meters"): every value of each of its settings, and of its assign
+// switch at every bus and side the package addresses, on every model, encodes to a raw the package reads
+// back as that value; and the fakes answer the factory raw at each of its addresses whose raw 0 the
+// package refuses.
+describe("the oscillator", () => {
+  const ids = [
+    "oscillator.on",
+    "oscillator.mode",
+    "oscillator.frequency",
+    "oscillator.level",
+    "oscillator.burst-width",
+    "oscillator.burst-interval",
+  ] as const;
+  const targets = (): Pick<PackageSetting, "id" | "target">[] => [
+    ...ids.map((id) => ({ id, target: {} })),
+    ...(["stereo", "mix-1", "mix-2"] as const).flatMap((bus) =>
+      (["left", "right"] as const).map((side) => ({ id: "oscillator.assign" as const, target: { bus, side } })),
+    ),
+    ...(["fx-1", "fx-2"] as const).map((bus) => ({ id: "oscillator.assign" as const, target: { bus } })),
+  ];
+  const at = (setting: PackageSetting): { paramId: number } =>
+    (settingHandlers as unknown as Record<string, { locate: (m: string, t: unknown) => { at: { paramId: number } } }>)[
+      setting.id
+    ]!.locate(setting.model, setting.target).at;
+
+  it("encode every value of every setting the way the package decodes it", () => {
+    let checked = 0;
+    for (const model of ["URX22", "URX44", "URX44V"] as const)
+      for (const { id, target } of targets()) {
+        const setting = { model, id, target } as PackageSetting;
+        at(setting);
+        for (const value of samples(ruleFor(setting) as unknown as Rule, model)) {
+          const planned = plannedValue(setting, value);
+          expect(
+            decodeSetting(setting, encodeSetting(setting, planned)),
+            `${model} ${id} ${JSON.stringify(target)}`,
+          ).toBe(planned);
+          checked++;
+        }
+      }
+    expect(checked).toBeGreaterThan(80);
+  });
+
+  it("have a factory raw for every address whose raw 0 the package refuses", () => {
+    const refusing = new Set<number>();
+    for (const model of ["URX22", "URX44", "URX44V"] as const)
+      for (const { id, target } of targets()) {
+        const setting = { model, id, target } as PackageSetting;
+        const paramId = at(setting).paramId;
+        if (decodeSetting(setting, 0) === undefined) refusing.add(paramId);
+        const factory = OSCILLATOR_FACTORY_RAW[paramId];
+        if (factory !== undefined) expect(decodeSetting(setting, factory), `${model} ${id}`).toBeDefined();
+      }
+    expect([...refusing].sort((a, b) => a - b)).toEqual(Object.keys(OSCILLATOR_FACTORY_RAW).map(Number));
   });
 });
 

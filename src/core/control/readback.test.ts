@@ -2822,3 +2822,45 @@ describe("applyDeviceState and the outputs", () => {
     expect(target.nodeParams["bus.mix1"]?.eqOn).toBe(false);
   });
 });
+
+// The oscillator is read through the control package too, strictly: a generator value it reads as
+// an invalid response leaves the oscillator unread; an assign switch it refuses is reported and leaves
+// the plan's wire, as a failed assign read always has.
+describe("applyDeviceState and the oscillator", () => {
+  const read = async (edit: (table: Map<string, number>) => void) => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    const table = deviceTableFor(plan);
+    edit(table);
+    mockVdGetFrom(table);
+    const target = emptyPlan("URX44V");
+    ensureFixedConnections(model, target);
+    return { target, result: await applyDeviceState(model, target) };
+  };
+
+  it("reads a unit nothing wrote with the oscillator taken", async () => {
+    const { result, target } = await read(() => {});
+    expect(result.errors).toEqual([]);
+    expect([...result.unreadNodes]).toEqual([]);
+    expect(target.nodeParams["bus.osc"]?.osc).toMatchObject({ freq: 1000, width: 0.1, interval: 1 });
+  });
+
+  it.each([
+    ["its ON at a value no switch holds", PARAMS.OSC_ON.id, 2],
+    ["its level below -96 dB", PARAMS.OSC_LEVEL.id, -9700],
+    ["its mode off its menu", PARAMS.OSC_MODE.id, 3],
+    ["its frequency below 20 Hz", PARAMS.OSC_FREQ.id, 199],
+    ["its burst width of 0", PARAMS.OSC_BURST_WIDTH.id, 0],
+    ["its burst interval past 30 s", PARAMS.OSC_BURST_INTERVAL.id, 31],
+  ] as const)("fails the read on %s", async (_, paramId, raw) => {
+    const { result } = await read((t) => t.set(`${paramId}:0:0`, raw));
+    expect(result.errors).toEqual([expect.stringContaining(`broker-bad-response: ${paramId}:0:0`)]);
+    expect([...result.unreadNodes]).toEqual(["bus.osc"]);
+  });
+
+  it("reports an assign switch the package refuses and keeps the plan's wire", async () => {
+    const { result } = await read((t) => t.set(`${PARAMS.OSC_ASSIGN_MIX.id}:0:3`, 2));
+    expect(result.errors).toEqual([expect.stringContaining(`broker-bad-response: ${PARAMS.OSC_ASSIGN_MIX.id}:0:3`)]);
+    expect([...result.unreadNodes]).toEqual([]);
+  });
+});

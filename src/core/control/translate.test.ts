@@ -52,6 +52,7 @@ import {
   processingSetting,
   processingSettingAt,
   outputSettingAt,
+  oscillatorSettingAt,
   heldAsAsked,
   sendControl,
   SSMCS_INTERNAL_SETTINGS,
@@ -65,6 +66,7 @@ import { channelOf } from "./input-targets";
 import { isProcessingSetting } from "./package-setting";
 import { EQ_TYPE_GEQ, GEQ_BAND_COUNT } from "../geq";
 import { settingHandlers } from "@urx/device-control/operations";
+import { ref } from "../../models/types";
 
 // The broker REST uri a command addresses ("/vd/parameters/{id}:{x}:{y}?operation=value").
 // The transport addresses hardware by paramId/x/y, so the uri is derived here for
@@ -2907,5 +2909,72 @@ describe("channel processing through the control package", () => {
     const sent = planToCommands(model, off).find((c) => c.name === "DUCKER_THRESHOLD" && c.node === ducker.id)!;
     expect(sent.vdValue).toBe(-4100);
     expect(of("DUCKER_THRESHOLD", ducker.id)!.vdValue).toBe(-4000);
+  });
+});
+
+// The oscillator goes out through the control package (K35 "Oscillator and meters"): the generator's
+// settings and each bus's assign switch carry the package's setting, at the address the package
+// writes it, and a read names the same setting at each of those addresses (`oscillatorSettingAt`).
+describe("the oscillator through the control package", () => {
+  const OSC_NAMES = new Set([
+    "OSC_ON",
+    "OSC_LEVEL",
+    "OSC_MODE",
+    "OSC_FREQ",
+    "OSC_BURST_WIDTH",
+    "OSC_BURST_INTERVAL",
+    "OSC_ASSIGN_STEREO",
+    "OSC_ASSIGN_MIX",
+    "OSC_ASSIGN_FX",
+  ]);
+  const located = (c: VdCommand): { paramId: number; x: string; y: string } =>
+    (
+      settingHandlers as unknown as Record<
+        string,
+        { locate: (m: string, t: unknown) => { at: { paramId: number; x: string; y: string } } }
+      >
+    )[c.setting!.id]!.locate(c.setting!.model, c.setting!.target).at;
+  const withAssigns = (id: ModelId): Plan => {
+    const plan = defaultPlan(id);
+    plan.nodeParams["bus.osc"] = {
+      ...plan.nodeParams["bus.osc"],
+      osc: { on: true, level: -20, mode: 2, freq: 440, width: 0.5, interval: 3 },
+    };
+    for (const bus of ["bus.stereo", "bus.mix1", "bus.fx2"])
+      setExclusiveConnection(plan, ref("bus.osc", "out"), ref(bus, "in"), "sendSwitch");
+    return plan;
+  };
+
+  it("carries the package's setting at the address the package writes it, on every model", () => {
+    for (const id of MODEL_IDS) {
+      const commands = planToCommands(getModel(id), withAssigns(id)).filter((c) => OSC_NAMES.has(c.name));
+      // Six generator settings, and the assign switches of STEREO and both MIX buses per side and of both FX buses.
+      expect(commands.length, `${id}: the premise`).toBe(6 + 2 * 3 + 2);
+      for (const c of commands) {
+        expect(c.setting, `${id} ${c.name} ${c.paramId}:${c.y}`).toBeDefined();
+        expect(located(c), `${id} ${c.name} ${c.node}`).toEqual({ paramId: c.paramId, x: "0", y: String(c.y) });
+      }
+    }
+  });
+
+  it("names the same setting at each address a read takes, and none elsewhere", () => {
+    const model = getModel("URX44V");
+    for (const c of planToCommands(model, withAssigns("URX44V"))) {
+      if (!OSC_NAMES.has(c.name)) continue;
+      expect(oscillatorSettingAt(model, c.node!, c.paramId, c.y), `${c.name} ${c.node}`).toEqual(c.setting);
+    }
+    expect(oscillatorSettingAt(model, "bus.osc", PARAMS.OSC_ON.id, 1)).toBeUndefined();
+    expect(oscillatorSettingAt(model, "bus.fx1", PARAMS.OSC_ASSIGN_FX.id, 1)).toBeUndefined();
+    expect(oscillatorSettingAt(model, "bus.mix1", PARAMS.OSC_ASSIGN_MIX.id, 2)).toBeUndefined();
+    expect(oscillatorSettingAt(model, "bus.mon1", PARAMS.OSC_ASSIGN_MIX.id, 0)).toBeUndefined();
+  });
+
+  // The router bounds the level first, as it bounds every value it sends: the package writes
+  // nothing below the generator's lowest level.
+  it("sends a level below the generator's range at its lowest", () => {
+    const plan = withAssigns("URX44V");
+    plan.nodeParams["bus.osc"]!.osc!.level = -120;
+    const level = planToCommands(getModel("URX44V"), plan).find((c) => c.name === "OSC_LEVEL")!;
+    expect([level.planValue, level.vdValue]).toEqual([-96, -9600]);
   });
 });

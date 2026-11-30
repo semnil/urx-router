@@ -436,12 +436,12 @@ describe("the live session", () => {
       { [`${RATE}/0/0`]: 48_000, [`${PARAMS.FOLLOW_USB.id}/0/0`]: 0 },
     );
     const shell = (await bootApp({ tauri: table }))!;
+    // Either way the write went: the oscillator is written through the control package.
     const oscWrites = (from: number): number[] =>
-      shell.invokes.flatMap((cmd, i) =>
-        i >= from && cmd === "vd_set" && shell.args[i]?.paramId === PARAMS.OSC_ON.id
-          ? [shell.args[i]!.value as number]
-          : [],
-      );
+      shell.invokes.flatMap((_, i) => {
+        const w = i >= from ? deviceWriteAt(shell, i) : null;
+        return w?.paramId === PARAMS.OSC_ON.id ? [w.value] : [];
+      });
     $("btn-live").click();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
     turnOscOn();

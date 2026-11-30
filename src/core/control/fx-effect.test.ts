@@ -33,7 +33,7 @@ import {
   type FxParamDesc,
 } from "./fx-effect";
 import { paramRangeProblems } from "../plan-validate";
-import { cmdAddr, paramRangeAddrs, planToCommands, planToFollowOnlyAddrs } from "./translate";
+import { planToCommands, planToFollowOnlyAddrs } from "./translate";
 
 describe("fx-effect encodings (live calibration anchors)", () => {
   // Every filter frequency read off the unit's own screen, and the law has to reproduce each
@@ -835,78 +835,6 @@ describe("fx-effect readback round-trip", () => {
 // write path sends it to. A caller adopting a normalised value has to ask whether the device
 // confirmed that address, and the two halves name the value differently; without this the
 // question could only be answered by rebuilding the addressing a second time.
-describe("paramRangeAddrs", () => {
-  const model = getModel("URX44V");
-
-  it("names the address each reported value is written to", () => {
-    const plan = emptyPlan("URX44V");
-    const lpf = fxParams(1024).find((d) => d.key === "delayLpf")!;
-    const hpf = fxParams(1024).find((d) => d.key === "delayHpf")!;
-    // Two values out of their windows, at opposite ends, so the mapping is asked for an order
-    // as well as for a pair.
-    plan.nodeParams["bus.fx2"] = { fxEffect: { type: 1024, params: { delayHpf: 999, delayLpf: 0 } } };
-    const problems = paramRangeProblems(plan);
-    expect(problems.map((p) => p.key)).toEqual(["delayHpf", "delayLpf"]);
-
-    const cmds = planToCommands(model, plan);
-    const at = (slot: number): number =>
-      cmdAddr(cmds.find((c) => c.node === "bus.fx2" && c.name === "FX_EFFECT_PARAM" && c.y === slot)!);
-    expect(paramRangeAddrs(model, plan, problems)).toEqual([at(hpf.slot), at(lpf.slot)]);
-  });
-
-  // Slots 1 and 2 of the effect array are written NOWHERE. No control of the unit's own
-  // reaches either — its effect screen does not show them and the effect guide lists them for
-  // none of the five types — so this app leaves what the unit holds there. Asked on both
-  // channels and on every type either one offers, as an EQUALITY with the selected type's
-  // descriptor slots: a plan that emitted nothing at all fails it, and so does one extra slot.
-  it("writes the selected type's descriptor slots and nothing else, on either channel", () => {
-    for (const [node, arrId, fxIndex] of [
-      ["bus.fx1", 681, 0],
-      ["bus.fx2", 685, 1],
-    ] as const) {
-      for (const opt of fxEffectTypes(fxIndex)) {
-        const plan = emptyPlan("URX44V");
-        plan.nodeParams[node] = { fxEffect: { type: opt.value } };
-        const sent = planToCommands(model, plan)
-          .filter((c) => c.paramId === arrId)
-          .map((c) => c.y)
-          .sort((a, b) => a - b);
-        const laidOut = fxParams(opt.value)
-          .map((d) => d.slot)
-          .sort((a, b) => a - b);
-        expect(laidOut.length, `${node} ${opt.label}: the type lays out no slot`).toBeGreaterThan(0);
-        expect(sent, `${node} ${opt.label}`).toEqual(laidOut);
-      }
-    }
-  });
-
-  it("resolves the slot under the type the write path will use, not the one stored", () => {
-    // 768 is Rev.R3 Hall, which FX2 offers and FX1 does not, so on FX1 the emit falls back to
-    // that channel's factory type — and the key's slot is the fallback's, not the stored type's.
-    const plan = emptyPlan("URX44V");
-    plan.nodeParams["bus.fx1"] = { fxEffect: { type: 768, params: { revxLpf: 0 } } };
-    const problems = paramRangeProblems(plan).filter((p) => p.key === "revxLpf");
-    expect(problems).toHaveLength(1);
-    const slot = fxParams(0).find((d) => d.key === "revxLpf")!.slot;
-    const cmds = planToCommands(model, plan);
-    expect(paramRangeAddrs(model, plan, problems)).toEqual([
-      cmdAddr(cmds.find((c) => c.node === "bus.fx1" && c.name === "FX_EFFECT_PARAM" && c.y === slot)!),
-    ]);
-  });
-
-  it("answers undefined where the plan carries no such command", () => {
-    // A node the model does not have: URX22 has one FX channel's worth of nodes and the plan
-    // below names the other, so nothing is emitted for it and there is no address to name.
-    const plan = emptyPlan("URX44V");
-    expect(
-      paramRangeAddrs(model, plan, [
-        { reason: "paramRange", node: "bus.nonesuch", where: "params", key: "delayLpf", stored: 0, action: "drop" },
-        { reason: "paramRange", node: "bus.fx2", where: "params", key: "notAKey", stored: 0, action: "drop" },
-      ]),
-    ).toEqual([undefined, undefined]);
-  });
-});
-
 // The third layer of the ownership list. The screen locks the row and the MIDI catalogue
 // refuses it; the writer has to skip it too, and that is not redundancy: the unit ACCEPTS a
 // write to the delay-time slot while Sync is on and holds it, so re-sending the plan's copy

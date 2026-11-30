@@ -59,6 +59,7 @@ import {
   streamingWrites,
   streamingDrawn,
   quiet,
+  deviceReadAt,
   deviceReads,
   deviceWriteLog,
   nameWriteLog,
@@ -772,7 +773,8 @@ describe("Fetch from device", () => {
   });
 
   // The control: a unit on a source its list offers says nothing about it, and the write that
-  // follows does not name STREAMING.
+  // follows does not name STREAMING. The oscillator, turned on after the fetch, is a strip the write
+  // does move, so the note has a strip to name.
   it("says nothing about STREAMING when the unit holds a source its list offers", SLOW, async () => {
     const { fullLabel } = await import("./models/types");
     const stream = getModel("URX44V").nodes.find((n) => n.id === "bus.stream")!;
@@ -784,6 +786,7 @@ describe("Fetch from device", () => {
       timeout: 10_000,
     });
     expect(streamingDrawn()).toEqual(["bus.stereo:out"]);
+    turnOscOn();
 
     $("btn-write").click();
     await invoked(shell, "vd_disconnect", 2);
@@ -1583,8 +1586,9 @@ describe("a scoped read under the Scene only device scope", () => {
     [...$("graph-host").querySelectorAll('.wire-hit[data-from="bus.osc:out"]')]
       .map((w) => (w as SVGElement).dataset.to ?? "")
       .sort();
+  // Either way the read went: the assigns are read through the control package.
   const readsOf = (shell: TauriShell, paramId: number): number =>
-    shell.invokes.filter((cmd, i) => cmd === "vd_get" && shell.args[i]?.paramId === paramId).length;
+    shell.invokes.filter((_, i) => deviceReadAt(shell, i)?.paramId === paramId).length;
   const liveUp = (): Promise<void> =>
     vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
 

@@ -1147,7 +1147,9 @@ describe("the model the device turns out to be", () => {
     const shell = await bootDevice({
       vd_get: (a: Record<string, unknown>) => {
         if (a.paramId === PARAMS.CH_ON.id) throw new Error("read-refused");
-        return 0;
+        // A unit nothing wrote: the oscillator OFF, and the factory value where the control
+        // package refuses a 0 (its frequency and burst among them).
+        return unwrittenRead(a);
       },
       "plugin:dialog|message": byMessage((m) => m !== t().confirm.deviceErrorExport),
     });

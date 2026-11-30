@@ -229,6 +229,40 @@ test("a fetch takes a MIX whose EQ and STREAMING whose delay the package cannot 
   await expect(unread("bus.stream")).toHaveCount(0);
 });
 
+// The oscillator is read through the control package as well: one whose burst interval the unit holds past
+// the 30 s it offers is a node the read could not take. With the interval back on a value the unit offers, the
+// same fetch reads it — the half that makes the badge the refusal's doing.
+test("a fetch takes an oscillator whose burst interval the package cannot read as a node it did not read", async ({
+  page,
+}) => {
+  await stubTauriDevice(page, { confirm: "Ok", values: { [PARAMS.SAMPLE_RATE.id]: 48000 } });
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  const unread = (id: string) => page.locator(`#graph-host g.node[data-id="${id}"] text:text-is("?")`);
+  // The plan's oscillator on, so the board shows the unread badge rather than the OFF tag that outranks it:
+  // a read that could not take the oscillator leaves the plan's own values, its ON among them.
+  await page.locator('#graph-host g.node[data-id="bus.osc"]').click();
+  await page
+    .locator("#inspector .param")
+    .filter({ has: page.locator(".toggle") })
+    .filter({ hasText: "Oscillator" })
+    .getByRole("button", { name: "ON", exact: true })
+    .click();
+  await setDeviceValue(page, PARAMS.OSC_ON.id, 0, 1);
+  await setDeviceValue(page, PARAMS.OSC_BURST_INTERVAL.id, 0, 31);
+  await page.click("#btn-device"); // the device actions live in a menu
+  await page.click("#btn-fetch");
+  await expect(page.locator("#statusbar")).toContainText("1 node not read", { timeout: 20_000 });
+  await expect(unread("bus.osc")).toHaveCount(1);
+
+  await setDeviceValue(page, PARAMS.OSC_BURST_INTERVAL.id, 0, 3);
+  await page.click("#btn-device");
+  await page.click("#btn-fetch");
+  await expect(page.locator("#statusbar")).toContainText("Fetched", { timeout: 20_000 });
+  await expect(page.locator("#statusbar")).not.toContainText("not read");
+  await expect(unread("bus.osc")).toHaveCount(0);
+});
+
 // A switch to the unit's model replaces the plan only once the read into the new plan has
 // landed, so a fetch whose Follow USB read is refused after the switch was taken leaves the
 // plan and its model as they were. The same fetch with the refusal lifted does switch, which
