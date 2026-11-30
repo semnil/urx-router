@@ -2,8 +2,8 @@
 // translate.ts. For each confirmed parameter we can both read and show in the
 // UI, fetch the live value, decode it to plan units, and write it onto the plan.
 
-import type { DeviceModel } from "../../models/types";
-import { isSingleInput, ref } from "../../models/types";
+import type { ConnectionKind, DeviceModel } from "../../models/types";
+import { isSingleInput, parseRef, ref } from "../../models/types";
 import type {
   ConnParams,
   EqBand,
@@ -12,6 +12,7 @@ import type {
   GeqBand,
   GeqParams,
   GeqSide,
+  Lanes,
   NodeParams,
   Plan,
   PlanConnection,
@@ -87,7 +88,14 @@ import {
   mergeReadInsertFxParams,
   qualifyInsertFxParams,
 } from "./insert-fx-effect";
-import { alignLinkedSendPans, monoPairOf, pairPrimary, requiresSource, ruleKind, sendPansToSources } from "../routing";
+import {
+  alignLinkedSendPans,
+  collapseLanes,
+  pairPrimary,
+  requiresSource,
+  ruleKind,
+  sendPansToSources,
+} from "../routing";
 import { isSceneExternalConnection } from "../scene-scope";
 import { GEQ_BAND_COUNT } from "../geq";
 import {
@@ -127,6 +135,7 @@ import {
   fxParameterSetting,
   fxTypeSetting,
   isStereoChannel,
+  laneAtPort,
   MIX_FADER_INSTANCES,
   nodeForPort,
   OSC_ASSIGN_BUSES,
@@ -1688,17 +1697,20 @@ async function readPass(
   }
 
   // Streaming / USB-out / monitor / analog-patch selects (same ROUTING_SELECTORS
-  // table that drives emit): decode BOTH halves and reflect the wire where they name
-  // one node (NONE on both clears it), and the two wires of a mono pair into a USB
-  // output where L names its primary and R its partner. Skips selectors whose
-  // destination node is absent on this model (e.g. out.line without a line output).
+  // table that drives emit): decode BOTH halves and reflect the wires they stand for
+  // (`wiresFromHalves`): the ordinary wire where they name one source's L and R in order,
+  // the two wires of a mono pair into a USB output where L names its primary and R its
+  // partner, and wires carrying `lanes` for every other pair of halves — a swap, two
+  // sources, one half clear. NONE on both clears it. Skips selectors whose destination
+  // node is absent on this model (e.g. out.line without a line output).
   //
-  // Both halves, because a USB output's list offers a mono PAIR (`CH 1/2`) beside the
-  // single mono channels, and the unit writes that pair as two different slots — L =
-  // the first channel's, R = the second's — while a single mono channel is the same
-  // slot twice. The L half alone reads a pair as its first channel, and the next
-  // absolute write then sends that channel twice, moving the unit off the selection
-  // the operator made on it.
+  // Both halves, because the unit stores them apart and holds any combination a write
+  // over the control link gives it. Its own list offers a mono PAIR (`CH 1/2`) at a USB
+  // output beside the single mono channels, written as two different slots — L = the
+  // first channel's, R = the second's — while a single mono channel is the same slot
+  // twice. The L half alone reads a pair as its first channel, and the next absolute
+  // write then sends that channel twice, moving the unit off the selection the operator
+  // made on it.
   for (const [to, kind, pl, pr, yl, yr] of ROUTING_SELECTORS) {
     if (!model.nodes.some((n) => n.id === to)) continue;
     if (!want(to)) continue;
@@ -1717,8 +1729,12 @@ async function readPass(
     try {
       const portL = vdToPortRef(await vdGet(PARAMS[pl].id, 0, yl));
       const portR = vdToPortRef(await vdGet(PARAMS[pr].id, 0, yr));
-      const srcL = portL === null ? null : nodeForPort(model, portL);
-      const srcR = portR === null ? null : nodeForPort(model, portR);
+      const read = wiresFromHalves(model, to, kind, portL, portR);
+      // A source that receiver's list does not offer is not one to take into the plan, nor to
+      // write back: the plan's own wire stays, flagged as a value this read did not get.
+      const outside = required
+        ? read.wires?.find((w) => ruleKind(model, w.from, ref(to, "in")) === undefined)
+        : undefined;
       if (portL === null && portR === null) {
         // Taken as the unit holds it — no wire — and named in `unsourced`, since NONE on such a
         // receiver is a state its own list does not offer. The caller decides what the plan
@@ -1726,74 +1742,51 @@ async function readPass(
         clearIncoming(plan, ref(to, "in"), kind);
         if (required) unsourced.push(to);
         applied++;
-      } else if (
-        srcL !== null &&
-        srcL === srcR &&
-        required &&
-        ruleKind(model, ref(srcL, "out"), ref(to, "in")) === undefined
-      ) {
-        // A source that receiver's list does not offer is not one to take into the plan, nor
-        // to write back: the plan's own wire stays, flagged as a value this read did not get.
-        refuse(`${to}: source port ${portL} names ${srcL}, which is not in its source list`);
-      } else if (srcL !== null && srcL === srcR) {
-        setExclusiveConnection(plan, ref(srcL, "out"), ref(to, "in"), kind);
-        applied++;
-      } else if (
-        srcL !== null &&
-        srcR !== null &&
-        kind === "patch" &&
-        monoPairOf(model, ref(to, "in"), [ref(srcL, "out"), ref(srcR, "out")])?.[0] === srcL
-      ) {
-        clearIncoming(plan, ref(to, "in"), kind);
-        plan.connections.push(
-          { from: ref(srcL, "out"), to: ref(to, "in"), kind },
-          { from: ref(srcR, "out"), to: ref(to, "in"), kind },
-        );
-        applied++;
+      } else if (!read.wires) {
+        // A port no node owns, so the device's real routing stays unknown. The plan's own
+        // wire is kept rather than replaced by a guess, which makes it a value we did not
+        // read: flagged like any other failed read, so the node carries its unread badge and
+        // a converge is not built on it.
+        refuse(`${to}: unknown source port ${read.undecoded}`);
+      } else if (outside) {
+        const node = parseRef(outside.from).nodeId;
+        refuse(`${to}: source port ${read.ports.get(node)} names ${node}, which is not in its source list`);
       } else {
-        // The device named a source this build cannot express — a port neither half
-        // decodes, the two channels of a pair the wrong way round or of two pairs, or one
-        // half selected and the other cleared — so its real routing stays unknown. The
-        // unit's own list offers none of these. The plan's own wire is kept rather than
-        // replaced by a guess, which makes it a value we did not read: flagged like any
-        // other failed read, so the node carries its unread badge and a converge is not
-        // built on it. The two are separate sentences because they are separate states:
-        // a port this build does not know, and two ports it knows separately.
-        const undecoded = [portL, portR].find((p) => p !== null && nodeForPort(model, p) === null);
-        refuse(
-          undecoded !== undefined && undecoded !== null
-            ? `${to}: unknown source port ${undecoded}`
-            : `${to}: source ports ${portL ?? "NONE"} / ${portR ?? "NONE"} name neither one source nor a mono pair`,
-        );
+        clearIncoming(plan, ref(to, "in"), kind);
+        plan.connections.push(...read.wires);
+        applied++;
       }
     } catch (e) {
       refuse(`${to}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
-  // microSD Rec per-track source assign: decode each track-pair slot's L track
-  // (param 736) to its source node (channel pair / STEREO / MIX) and reflect the
-  // exclusive record wire (NONE clears it). Empty on models without a recorder.
-  // A record assign is scene-external, so the scene scope skips it for the reason
-  // the parameter's own comment gives.
+  // microSD Rec per-track source assign: decode BOTH tracks of each track-pair slot
+  // (param 736, one port per track) and reflect the record wires they stand for, as
+  // the selects above do (`wiresFromHalves`): the ordinary wire where the two tracks are
+  // one source's L and R in order, wires carrying `lanes` for any other pair of tracks.
+  // NONE on both clears it. Both tracks, because the unit stores a source per track and
+  // holds the two tracks of one pair on two different sources — a write to one track
+  // does not move the other. Empty on models without a recorder. A record assign is
+  // scene-external, so the scene scope skips it for the reason the parameter's own
+  // comment gives.
   for (const slot of recordSlots(model)) {
     signal?.throwIfAborted();
     if (!want(slot.id)) continue;
     if (skipSceneExternal) continue;
     attempted.add(slot.id);
     try {
-      const port = vdToPortRef(await vdGet(PARAMS.SD_REC_SOURCE.id, 0, slot.trackL));
-      const src = port === null ? null : nodeForPort(model, port);
-      if (src) {
-        setExclusiveConnection(plan, ref(src, "out"), ref(slot.id, "in"), "record");
-        applied++;
-      } else if (port === null) {
+      const portL = vdToPortRef(await vdGet(PARAMS.SD_REC_SOURCE.id, 0, slot.trackL));
+      const portR = vdToPortRef(await vdGet(PARAMS.SD_REC_SOURCE.id, 0, slot.trackR));
+      const read = wiresFromHalves(model, slot.id, "record", portL, portR);
+      if (read.wires) {
         clearIncoming(plan, ref(slot.id, "in"), "record");
+        plan.connections.push(...read.wires);
         applied++;
       } else {
         // Undecodable source, same as the routing loop above: the plan's wire is
         // kept but it is not what was read, so the slot counts as unread.
-        errors.push(`${slot.id}: unknown record source port ${port}`);
+        errors.push(`${slot.id}: unknown record source port ${read.undecoded}`);
         failed.add(slot.id);
       }
     } catch (e) {
@@ -2422,6 +2415,40 @@ export function applyDirect(plan: Plan, node: string, name: ParamName, raw: numb
     default:
       return false;
   }
+}
+
+/**
+ * The wires the two halves a selector holds stand for, or the port that stops the read from
+ * placing them. Each half that is not NONE decodes to a node and a part of it (`laneAtPort`): a
+ * mono channel is that channel, at a record track as anywhere. The halves become one wire per node
+ * carrying the lanes it feeds, and those collapse to ordinary wires where they spell one source's L
+ * and R in order, a mono channel on both halves of an output, or a MONO IN pair in order — two
+ * wires at a USB output, the primary's one wire at a record track pair (`collapseLanes`). `ports`
+ * names the first port each node was decoded from, for a refusal's message. Both halves NONE is no
+ * wires.
+ */
+function wiresFromHalves(
+  model: DeviceModel,
+  to: string,
+  kind: ConnectionKind,
+  portL: number | null,
+  portR: number | null,
+): { wires: PlanConnection[]; ports: Map<string, number> } | { wires?: undefined; undecoded: number } {
+  const lanes = new Map<string, Lanes>();
+  const ports = new Map<string, number>();
+  for (const [side, port] of [
+    ["L", portL],
+    ["R", portR],
+  ] as const) {
+    if (port === null) continue;
+    const lane = laneAtPort(model, port);
+    if (!lane) return { undecoded: port };
+    lanes.set(lane.node, { ...lanes.get(lane.node), [side]: lane.side });
+    if (!ports.has(lane.node)) ports.set(lane.node, port);
+  }
+  const into = ref(to, "in");
+  const laned = [...lanes].map(([node, l]): PlanConnection => ({ from: ref(node, "out"), to: into, kind, lanes: l }));
+  return { wires: collapseLanes(model, into, laned) ?? laned, ports };
 }
 
 // Read a 4-band PEQ's band values from the device (first instance; linked L/R

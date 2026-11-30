@@ -3,7 +3,7 @@
 // reuse as the input.
 
 import type { ConnectionKind, DeviceModel, ModelId, RoutingRule } from "../models/types";
-import { parseRef, ref } from "../models/types";
+import { laneOnlyKind, parseRef, ref } from "../models/types";
 import { getModel, MODELS } from "../models";
 import { DEFAULT_SAMPLE_RATE, SAMPLE_RATES, trackCountAtRate } from "./constraints";
 import { FX_CHANNEL_NODE_INDEX, migrateFxEffectParams } from "./control/fx-effect";
@@ -439,11 +439,35 @@ export interface NodeParams {
   sdRecTrackCount?: number;
 }
 
+/** One of the two halves a receiver stores apart: its L side or its R side. */
+export type LaneSide = "L" | "R";
+
+/** Which part of its source a lane carries: the source's L or R side, or `M` — a mono channel
+ *  feeding a USB output or an analog patch, which has one side only. */
+export type LaneSource = LaneSide | "M";
+
+/** The halves of a receiver one wire feeds, each with the part of the wire's source it takes.
+ *  At least one side; a side another wire feeds is absent here. */
+export type Lanes = Partial<Record<LaneSide, LaneSource>>;
+
+export const LANE_SIDES: readonly LaneSide[] = ["L", "R"];
+export const LANE_SOURCES: readonly LaneSource[] = ["L", "R", "M"];
+
 export interface PlanConnection {
   from: string; // "nodeId:portId" (out)
   to: string; // "nodeId:portId" (in)
   kind: ConnectionKind;
   params?: ConnParams;
+  /**
+   * Present only where the receiver holds something other than one source's L and R in order
+   * (or, at a USB output, a MONO IN pair primary first): the receiver's sides this wire feeds,
+   * each with the part of the source it takes. A receiver whose wires carry lanes is the
+   * receivers `takesLanes` names — an analog output, a USB output, a microSD Rec track pair,
+   * MONITOR and STREAMING — and every wire into it then carries them, no side twice
+   * (routing.ts `validatePlan`, reason `laneShape`). The emit writes each half from its lane and
+   * the readback builds them from the two halves it reads (`collapseLanes`).
+   */
+  lanes?: Lanes;
 }
 
 export interface NodePos {
@@ -545,7 +569,13 @@ export const PLAN_FORMAT = "urx-router-plan";
 //
 // Flex12GEQ (an output bus's `eqType` and `geq`) arrived under 6 as well, before any version-6
 // writer shipped: a version-5 build already refuses every document this build writes.
-export const PLAN_VERSION = 6;
+//
+// 7 is an output's L and R held apart: a wire into an analog output, a USB output, a microSD Rec
+// track pair, MONITOR or STREAMING may carry `lanes`, the halves it feeds and the part of its
+// source each takes. A version-6 build drops the unknown key, so a swap would load there as the
+// ordinary wire and its write would put the halves back in order, and two sources into one output
+// would be refused. Tagged 7 it is refused there instead, with the reason on screen.
+export const PLAN_VERSION = 7;
 
 /** The first document version whose scene-scoped form is cut along today's boundary. */
 const SCENE_BOUNDARY_SINCE_VERSION = 6;
@@ -1118,7 +1148,26 @@ function rebuildConn(c: PlanConnection): PlanConnection {
     if (c.params.oscR !== undefined) p.oscR = c.params.oscR;
     out.params = p;
   }
+  if (c.lanes) {
+    const lanes: Lanes = {};
+    for (const side of LANE_SIDES) if (c.lanes[side] !== undefined) lanes[side] = c.lanes[side];
+    out.lanes = lanes;
+  }
   return out;
+}
+
+// A wire's `lanes`, when present, is a record naming one or both of the receiver's sides, each
+// with a part of the source. Any other shape is malformed and the wire is dropped like one with
+// a mistyped param — whether the lanes fit the receiver and its source is `validatePlan`'s.
+function isValidLanes(v: unknown): boolean {
+  if (v === undefined) return true;
+  if (!isPlainRecord(v)) return false;
+  const keys = Object.keys(v);
+  return (
+    keys.length > 0 &&
+    keys.every((k) => (LANE_SIDES as readonly string[]).includes(k)) &&
+    keys.every((k) => (LANE_SOURCES as readonly unknown[]).includes(v[k]))
+  );
 }
 
 function isPlanConnection(v: unknown): v is PlanConnection {
@@ -1127,7 +1176,8 @@ function isPlanConnection(v: unknown): v is PlanConnection {
     typeof v.from === "string" &&
     typeof v.to === "string" &&
     CONNECTION_KINDS.has(v.kind as string) &&
-    isValidConnParams((v as Record<string, unknown>).params)
+    isValidConnParams((v as Record<string, unknown>).params) &&
+    isValidLanes((v as Record<string, unknown>).lanes)
   );
 }
 
@@ -1152,11 +1202,14 @@ export function hasConnection(plan: Plan, from: string, to: string): boolean {
  * with no operator intent behind it, and refusing a document over a value the app can
  * derive would lose a plan that is otherwise entirely legal. A wire with NO rule is
  * left exactly as it is — that one is `validatePlan`'s to refuse, and quietly restating
- * a kind there would hide it.
+ * a kind there would hide it — except a wire carrying lanes on a route only a lane takes
+ * (`laneOnlyKind`), whose kind is as derivable as a rule's.
  */
 function normalizeConnectionKinds(model: DeviceModel, plan: Plan): void {
   for (const c of plan.connections) {
-    const kind = model.rules.find((r) => r.from === c.from && r.to === c.to)?.kind;
+    const kind =
+      model.rules.find((r) => r.from === c.from && r.to === c.to)?.kind ??
+      (c.lanes ? laneOnlyKind(model, c.from, c.to) : undefined);
     if (kind !== undefined && c.kind !== kind) c.kind = kind;
   }
 }

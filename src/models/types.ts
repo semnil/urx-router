@@ -113,6 +113,20 @@ export function parseRef(r: string): { nodeId: string; portId: string } {
   return { nodeId: r.slice(0, i), portId: r.slice(i + 1) };
 }
 
+/**
+ * The kind of a route the rules leave out that a wire carrying `lanes` takes all the same: a MONO
+ * IN pair's second channel into a microSD Rec track pair whose list names the pair by its first
+ * channel. The unit stores a source per track, so a track can hold that channel on its own, and the
+ * plan holds such a track as a lane from the channel itself — a mono channel shows no L or R. No
+ * drag draws the route (`canConnect` asks the rules alone); a plain wire on it is still `noRule`.
+ */
+export function laneOnlyKind(model: DeviceModel, from: string, to: string): ConnectionKind | undefined {
+  const pair = model.channelPairs.find(([, partner]) => ref(partner, "out") === from);
+  if (!pair) return undefined;
+  const primary = ref(pair[0], "out");
+  return model.rules.some((r) => r.from === primary && r.to === to && r.kind === "record") ? "record" : undefined;
+}
+
 /** Receivers of these kinds accept at most one incoming wire, except a USB output, which
  *  also takes the two channels of a MONO IN pair (routing.ts monoPairOf). */
 export function isSingleInput(kind: ConnectionKind): boolean {

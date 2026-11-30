@@ -48,7 +48,12 @@ are requests that fight it — channel → channel, output → channel, or two s
 into one single-input selector. The one two-wire exception is a USB output fed a
 MONO IN pair (`ch1` + `ch2`, and on URX44 / URX44V `ch3` + `ch4`): that is the
 unit's own `CH 1/2` / `CH 3/4` selection, so sending a mono pair to a USB output as
-a stereo pair IS possible.
+a stereo pair IS possible. The unit also stores each output's L and R halves apart
+(MAIN / LINE, the USB outputs, MONITOR, STREAMING, each microSD Rec track), and a
+plan fetched from a unit holding a swap or two sources there carries `lanes` on
+those wires (`references/plan-schema.md`, "An output's halves held apart"). That is
+not a route the unit's own lists offer: do not author it to answer a request, and
+keep any `lanes` a plan the user hands you already carries.
 
 **A caveat the route table can't show — direct outs are pre-fader/pre-Ducker.**
 A channel wired straight to a USB output (`out.usbmain_*` / `out.usbsub`) or a
@@ -179,8 +184,10 @@ plan from the unit and edit that. Remember:
      wire only — except a USB output (`out.usbmain_*` / `out.usbsub`), which also
      takes the two channels of a MONO IN pair as two `patch` wires, one from each
      channel. The app writes that L = the pair's first (odd) channel, R = its
-     second, whatever order the wires are listed in; no other pair of wires is
-     legal there (not two channels of different pairs, not a channel beside a bus).
+     second, whatever order the wires are listed in; no other pair of plain wires
+     is legal there (not two channels of different pairs, not a channel beside a
+     bus). A receiver whose wires carry `lanes` is held to its lanes instead — leave
+     those as the document has them.
    - **STREAMING** (`bus.stream:in`) always has exactly one source — STEREO, MIX 1
      or MIX 2; the unit's own list has no None. A plan that lists none is given
      `bus.stereo:out -> bus.stream:in` on load (the validator warns that the app
@@ -237,6 +244,12 @@ Reason codes:
      source nor the two channels of one MONO IN pair. Keep one source, or exactly
      the pair's two channels.
    - `duplicate` — the same `from -> to` is listed twice. Drop the repeat.
+   - `laneShape` — the wires into that receiver carry `lanes` it cannot hold:
+     lanes on a receiver that takes none, a wire without lanes beside wires with
+     them, one half named twice, a part the source does not have (`M` for a mono
+     channel, `L` / `R` for a bus or a stereo channel), or lanes spelling an ordinary
+     shape (one source in order, a MONO IN pair in order) — write those as plain
+     wires. `references/plan-schema.md` has the rules.
    - `insertFxPair` — a STEREO-linked MONO IN pair whose two members disagree
      about its insert effect; the row names the pair and the keys
      (`[insertFxPair] ch1 / ch2: <keys>`). Give both members the same `insertFx`,
@@ -361,7 +374,7 @@ app and tooling parse, not prose:
   names each name it would shorten),
 - the `?plan=` deep link,
 - the validator's reason codes (`noRule`, `singleInput`, `monoPairOnly`,
-  `duplicate`, `insertFxPair`, `insertFxLayout`, and the document-level ones in step 5).
+  `duplicate`, `laneShape`, `insertFxPair`, `insertFxLayout`, and the document-level ones in step 5).
 
 The desktop app's menu labels follow whatever UI language the user has selected,
 so name a menu in the user's language and you may add the English label in
@@ -377,7 +390,7 @@ it, send it to the main mix at -3 dB, and also feed FX1 for reverb."
 ```json
 {
   "format": "urx-router-plan",
-  "version": 6,
+  "version": 7,
   "modelId": "URX44V",
   "connections": [
     { "from": "in.micline_1_2:out", "to": "ch1:in", "kind": "source" },
@@ -405,7 +418,7 @@ and give my streaming app the ducked mix on USB MAIN A."
 ```json
 {
   "format": "urx-router-plan",
-  "version": 6,
+  "version": 7,
   "modelId": "URX44V",
   "connections": [
     { "from": "in.micline_1_2:out", "to": "ch1:in", "kind": "source" },

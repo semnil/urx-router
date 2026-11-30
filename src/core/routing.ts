@@ -1,12 +1,13 @@
 // Connection constraint engine. A wire is legal only when the DeviceModel
 // declares a matching rule, and single-input receivers (selectors / patches)
 // reject a second wire — except a USB output, which takes the two channels of a
-// mono pair as two wires.
+// mono pair as two wires, and a receiver holding its L and R halves apart, whose
+// wires carry `lanes` (takesLanes).
 
-import { isSingleInput, parseRef, ref } from "../models/types";
+import { isSingleInput, laneOnlyKind, parseRef, ref } from "../models/types";
 import type { DeviceModel, NodeKind, RoutingRule } from "../models/types";
-import type { NodeParams, Plan, PlanConnection } from "./plan";
-import { hasConnection } from "./plan";
+import type { LaneSide, LaneSource, NodeParams, Plan, PlanConnection } from "./plan";
+import { hasConnection, LANE_SIDES } from "./plan";
 import { connParamContestKey, nodeParamContestKey } from "./plan-history";
 import {
   BUS_TYPE_FIXED,
@@ -64,7 +65,7 @@ export function wireShapeBroken(model: DeviceModel, before: Plan, after: Plan): 
   const overfilled = (p: Plan): Set<string> =>
     new Set(
       validatePlan(model, p)
-        .filter((x) => x.reason === "singleInput" || x.reason === "monoPairOnly")
+        .filter((x) => x.reason === "singleInput" || x.reason === "monoPairOnly" || x.reason === "laneShape")
         .map((x) => x.to),
     );
   const was = overfilled(before);
@@ -225,8 +226,10 @@ export function sendTapWritable(model: DeviceModel, from: string, to: string): b
 // Rec is `record` — so callers read the concept here rather than re-deriving it
 // from node-id spelling. (A bus → USB is `patch` too, hence the source-kind test;
 // the DAW Rec 1:1 taps share this trait but are fixed, so they are not editable.)
+// A MONO IN pair's second channel into a microSD Rec track pair, a route only a lane takes
+// (`laneOnlyKind`), is one too: it leaves that channel's own tap.
 export function directOutTarget(model: DeviceModel, from: string, to: string): "usb" | "sdRec" | null {
-  const kind = ruleKind(model, from, to);
+  const kind = laneWireKind(model, from, to);
   if (kind !== "patch" && kind !== "record") return null;
   if (model.nodes.find((n) => n.id === parseRef(from).nodeId)?.kind !== "channel") return null;
   return kind === "patch" ? "usb" : "sdRec";
@@ -259,7 +262,11 @@ export function tapAheadOfDucker(model: DeviceModel, plan: Plan, conn: PlanConne
 export function canConnect(model: DeviceModel, plan: Plan, from: string, to: string): ConnectResult {
   const rule = findRule(model, from, to);
   if (!rule) return { ok: false, reason: "noRule" };
-  if (hasConnection(plan, from, to)) return { ok: false, reason: "duplicate" };
+  // A receiver holding its halves apart takes an ordinary wire only in their place, from the
+  // source a lane already comes from as well: such a drop replaces the lanes, as a drop onto
+  // any input that takes one source replaces the wire there.
+  const laned = (): boolean => plan.connections.some((c) => c.to === to && c.lanes !== undefined);
+  if (hasConnection(plan, from, to) && !laned()) return { ok: false, reason: "duplicate" };
   // A single-input receiver rejects a second incoming wire, counting any existing
   // wire into the port regardless of its stored kind (a malformed/garbled plan
   // could carry a wrong-kind wire into the slot). Summing receivers have a
@@ -270,18 +277,123 @@ export function canConnect(model: DeviceModel, plan: Plan, from: string, to: str
     const held = plan.connections.filter((c) => c.to === to);
     if (held.length > 0) {
       if (rule.kind !== "patch" || monoPairsInto(model, to).length === 0) return { ok: false, reason: "singleInput" };
-      if (held.length === 1 && monoPairOf(model, to, [held[0].from, from])) return { ok: true };
+      if (held.length === 1 && !held[0].lanes && monoPairOf(model, to, [held[0].from, from])) return { ok: true };
       return { ok: false, reason: "monoPairOnly" };
     }
   }
   return { ok: true };
 }
 
+/** Why validatePlan refuses a wire: a ConnectError, or `laneShape` — the wires into a receiver
+ *  carry `lanes` the receiver or its sources do not take (below). */
+export type PlanProblemReason = ConnectError | "laneShape";
+
 // One illegal wire found by validatePlan: its endpoints and why it is rejected.
 export interface PlanProblem {
   from: string;
   to: string;
-  reason: ConnectError;
+  reason: PlanProblemReason;
+}
+
+/** The kind of the routes into `to`, which every rule into one input shares. */
+function receiverKind(model: DeviceModel, to: string): RoutingRule["kind"] | undefined {
+  return model.rules.find((rule) => rule.to === to)?.kind;
+}
+
+/**
+ * Whether the input `to` stores an L half and an R half the unit keeps apart, so that its wires
+ * may carry `lanes`: an analog output's and a USB output's patch, a microSD Rec track pair, and
+ * the MONITOR and STREAMING sources. A channel's input source does not — its halves are the
+ * jack or source a channel reads — and neither does a ducker key or a send.
+ */
+export function takesLanes(model: DeviceModel, to: string): boolean {
+  const kind = receiverKind(model, to);
+  if (kind === "patch" || kind === "record") return true;
+  if (kind !== "source") return false;
+  return model.nodes.find((n) => n.id === parseRef(to).nodeId)?.kind !== "channel";
+}
+
+/**
+ * The parts of `from`'s node a lane may take. A mono channel has one, `M`, wherever it feeds —
+ * a USB output, an analog output, a microSD Rec track pair — so a mono channel never shows an L
+ * or an R. Every other source has an L and an R side: a bus and a stereo channel.
+ */
+export function laneSourcesOf(model: DeviceModel, from: string): LaneSource[] {
+  const node = model.nodes.find((n) => n.id === parseRef(from).nodeId);
+  return node?.kind === "channel" && node.sideLabels === undefined ? ["M"] : ["L", "R"];
+}
+
+/** The kind a wire from `from` into `to` takes: its rule's, or — for a wire carrying lanes —
+ *  the kind of a route only a lane takes (`laneOnlyKind`: a MONO IN pair's second channel into a
+ *  microSD Rec track pair). Undefined where neither names one. */
+export function laneWireKind(model: DeviceModel, from: string, to: string): RoutingRule["kind"] | undefined {
+  return ruleKind(model, from, to) ?? laneOnlyKind(model, from, to);
+}
+
+/**
+ * The ordinary wires the laned wires `wires` into `to` stand for, when their lanes spell what a
+ * plan holds without lanes — one source's L on L and its R on R; a mono channel on both halves of
+ * a USB or an analog output; a MONO IN pair's primary on L and its partner on R, which at a USB
+ * output is the pair's two wires and at a microSD Rec track pair the one wire from the primary
+ * that the record list names the pair by — and null for every other set. At a record pair a mono
+ * channel on both tracks does not collapse: the primary's plain wire there is the pair. The
+ * readback builds lanes from the two halves it reads and keeps them only where this answers null;
+ * `validatePlan` refuses lanes it does not.
+ */
+export function collapseLanes(
+  model: DeviceModel,
+  to: string,
+  wires: readonly PlanConnection[],
+): PlanConnection[] | null {
+  const plain = (c: PlanConnection): PlanConnection => ({
+    from: c.from,
+    to: c.to,
+    kind: c.kind,
+    ...(c.params ? { params: c.params } : {}),
+  });
+  const record = receiverKind(model, to) === "record";
+  if (wires.length === 1) {
+    const l = wires[0].lanes?.L;
+    const r = wires[0].lanes?.R;
+    return (l === "L" && r === "R") || (!record && l === "M" && r === "M") ? [plain(wires[0])] : null;
+  }
+  if (wires.length !== 2) return null;
+  const left = wires.find((c) => c.lanes?.L !== undefined && c.lanes.R === undefined);
+  const right = wires.find((c) => c.lanes?.R !== undefined && c.lanes.L === undefined);
+  if (!left || !right || left.lanes!.L !== "M" || right.lanes!.R !== "M") return null;
+  if (record) {
+    const pair = model.channelPairs.some(([a, b]) => ref(a, "out") === left.from && ref(b, "out") === right.from);
+    return pair && ruleKind(model, left.from, to) === "record" ? [plain(left)] : null;
+  }
+  return monoPairOf(model, to, [left.from, right.from])?.[0] === parseRef(left.from).nodeId
+    ? [plain(left), plain(right)]
+    : null;
+}
+
+/** The receivers whose wires carry lanes they cannot hold, one problem per wire into each: lanes
+ *  on a receiver `takesLanes` does not name, a wire beside them carrying none, a side fed twice,
+ *  a part its source does not have (`laneSourcesOf`), or lanes that spell an ordinary shape
+ *  (`collapseLanes`), which a plan holds as ordinary wires. The part is asked only of a source
+ *  with a route into the receiver (`laneWireKind`): a wire with none is `noRule` already. */
+function laneProblems(model: DeviceModel, plan: Plan, laned: ReadonlySet<string>): PlanProblem[] {
+  const problems: PlanProblem[] = [];
+  for (const to of laned) {
+    const wires = plan.connections.filter((c) => c.to === to);
+    const fed = new Set<LaneSide>();
+    let fits = takesLanes(model, to) && collapseLanes(model, to, wires) === null;
+    for (const c of wires) {
+      if (!c.lanes) fits = false;
+      const ruled = laneWireKind(model, c.from, to) !== undefined;
+      for (const side of LANE_SIDES) {
+        const part = c.lanes?.[side];
+        if (part === undefined) continue;
+        if (fed.has(side) || (ruled && !laneSourcesOf(model, c.from).includes(part))) fits = false;
+        fed.add(side);
+      }
+    }
+    if (!fits) for (const c of wires) problems.push({ from: c.from, to: c.to, reason: "laneShape" });
+  }
+  return problems;
 }
 
 // Validate a complete plan's connections against the model's routing rules,
@@ -291,19 +403,24 @@ export interface PlanProblem {
 // incoming wire (singleInput — reported for each wire into that port so every
 // offender is listed; monoPairOnly for a USB output, whose two wires are legal
 // only as the two channels of one mono pair), or the same from->to pair appears
-// twice (duplicate). deserialize already drops structurally malformed elements,
-// so only routing-legality issues remain to report here.
+// twice (duplicate). A receiver whose wires carry lanes is held to laneProblems
+// instead of the single-input count: two laned wires are two sources on two halves.
+// deserialize already drops structurally malformed elements, so only
+// routing-legality issues remain to report here.
 export function validatePlan(model: DeviceModel, plan: Plan): PlanProblem[] {
   const incoming = new Map<string, string[]>();
   for (const c of plan.connections) incoming.set(c.to, [...(incoming.get(c.to) ?? []), c.from]);
+  const laned = new Set(plan.connections.filter((c) => c.lanes !== undefined).map((c) => c.to));
   const problems: PlanProblem[] = [];
   const seen = new Set<string>();
   for (const c of plan.connections) {
-    const kind = ruleKind(model, c.from, c.to);
+    // A wire carrying lanes may take a route only a lane takes (`laneOnlyKind`); a plain wire
+    // needs a rule.
+    const kind = c.lanes ? laneWireKind(model, c.from, c.to) : ruleKind(model, c.from, c.to);
     const froms = incoming.get(c.to) ?? [];
     if (kind === undefined) {
       problems.push({ from: c.from, to: c.to, reason: "noRule" });
-    } else if (isSingleInput(kind) && froms.length > 1) {
+    } else if (isSingleInput(kind) && froms.length > 1 && !laned.has(c.to)) {
       const pairs = kind === "patch" ? monoPairsInto(model, c.to) : [];
       if (pairs.length === 0) problems.push({ from: c.from, to: c.to, reason: "singleInput" });
       else if (!monoPairOf(model, c.to, froms)) problems.push({ from: c.from, to: c.to, reason: "monoPairOnly" });
@@ -312,6 +429,7 @@ export function validatePlan(model: DeviceModel, plan: Plan): PlanProblem[] {
     if (seen.has(key)) problems.push({ from: c.from, to: c.to, reason: "duplicate" });
     seen.add(key);
   }
+  problems.push(...laneProblems(model, plan, laned));
   return problems;
 }
 

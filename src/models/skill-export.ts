@@ -7,7 +7,7 @@
 // files so the guard stays a pure equality check.
 
 import { MODEL_IDS, getModel } from "./index";
-import { fullLabel } from "./types";
+import { fullLabel, laneOnlyKind, ref } from "./types";
 import type { ConnectionKind, DeviceModel, NodeKind } from "./types";
 import {
   COLOR_OFF,
@@ -31,10 +31,11 @@ import {
   SDREC_NODE_ID,
   SEND_LEVEL_UNNAMED_DB,
   type ConnParams,
+  type LaneSource,
   type NodeParams,
 } from "../core/plan";
 import { factoryNodeColors, factoryNodeNames, factoryNodeParams } from "./initial-state";
-import { INSERT_FX_PAIR_KEYS, monoPairsInto, PAIR_OWN_NODE_KEYS } from "../core/routing";
+import { INSERT_FX_PAIR_KEYS, laneSourcesOf, monoPairsInto, PAIR_OWN_NODE_KEYS, takesLanes } from "../core/routing";
 import { isRackSend } from "../core/plan-validate";
 import {
   channelControl,
@@ -90,6 +91,14 @@ export interface SkillModel {
    *  the app's load gives a document that names none. Carried so the validator reports that
    *  completion from the model rather than spelling STREAMING out itself. */
   requiredSources: Record<string, string>;
+  /** The receivers that hold their L and R halves apart (`takesLanes`), keyed by input ref, and
+   *  per source a lane may come from, the parts of it a lane may take (`laneSourcesOf`): `M` for a
+   *  mono channel, `L` and `R` for a bus or a stereo channel. The sources are the rules' and, at a
+   *  record track pair, each MONO IN pair's second channel — a route only a lane takes
+   *  (`laneOnlyKind`), so a plain wire there is still `noRule`. A wire carrying `lanes` into any
+   *  other receiver, or naming a part its source is not listed with, is refused on load
+   *  (`validatePlan`, reason `laneShape`). */
+  laneSources: Record<string, Record<string, LaneSource[]>>;
   /** The fixed sends the write sends a level for — the CONSOLE's send rack, into the MIX and FX
    *  buses — as `<from> -> <to>`. The load gives one a document lists without a level the level the
    *  write sends (`sendLevelProblems`); a main path into STEREO is not one of them. */
@@ -247,6 +256,18 @@ function skillModel(model: DeviceModel): SkillModel {
     rules: model.rules.map((r) => [r.from, r.to, r.kind, Boolean(r.fixed)]),
     channelPairs: model.channelPairs.map(([a, b]) => [a, b]),
     requiredSources: { ...model.requiredSources },
+    laneSources: Object.fromEntries(
+      [...new Set(model.rules.map((r) => r.to))]
+        .filter((to) => takesLanes(model, to))
+        .map((to) => {
+          const froms = model.rules.filter((r) => r.to === to).map((r) => r.from);
+          // The routes only a lane takes: a MONO IN pair's second channel into a record track pair.
+          const laneOnly = model.channelPairs
+            .map(([, partner]) => ref(partner, "out"))
+            .filter((from) => laneOnlyKind(model, from, to) !== undefined);
+          return [to, Object.fromEntries([...froms, ...laneOnly].map((from) => [from, laneSourcesOf(model, from)]))];
+        }),
+    ),
     rackSends: model.rules.filter((r) => isRackSend(model, r.from, r.to)).map((r) => `${r.from} -> ${r.to}`),
     insertFxParamSpace: insertFxParamSpaceBySelector(),
     insertFxHolders: Object.fromEntries(
@@ -592,7 +613,18 @@ export function renderModelMarkdown(model: DeviceModel): string {
       const requiredNote = required
         ? ` — always exactly one wire (the unit's list offers no None); a plan naming none gets \`${required}\` on load`
         : "";
-      lines.push(`- **-> \`${to}\`**${fixed ? " *(fixed)*" : ""}: ${sources}${pairNote}${requiredNote}`);
+      // A receiver that holds its L and R halves apart says so: its wires may carry `lanes`.
+      // …and names the sources only a lane takes there (a MONO IN pair's second channel at a record
+      // track pair), which no plain wire may name.
+      const laneOnly = model.channelPairs
+        .map(([, partner]) => ref(partner, "out"))
+        .filter((from) => laneOnlyKind(model, from, to) !== undefined);
+      const laneNote = takesLanes(model, to)
+        ? ` — L and R halves may be held apart (\`lanes\`, plan-schema.md)${
+            laneOnly.length ? `; ${laneOnly.map((f) => `\`${f}\``).join(", ")} only as a lane` : ""
+          }`
+        : "";
+      lines.push(`- **-> \`${to}\`**${fixed ? " *(fixed)*" : ""}: ${sources}${pairNote}${requiredNote}${laneNote}`);
     }
     lines.push("");
   }

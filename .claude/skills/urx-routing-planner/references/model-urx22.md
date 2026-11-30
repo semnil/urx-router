@@ -75,9 +75,9 @@ every source in that row; after a source, that source alone.
 ### kind: `source`
 _input source select (single-input: at most one wire into the destination)_
 
-- **-> `bus.mon1:in`**: `bus.stereo:out`, `bus.mix1:out`, `bus.mix2:out`
-- **-> `bus.mon2:in`**: `bus.stereo:out`, `bus.mix1:out`, `bus.mix2:out`
-- **-> `bus.stream:in`**: `bus.stereo:out`, `bus.mix1:out`, `bus.mix2:out` — always exactly one wire (the unit's list offers no None); a plan naming none gets `bus.stereo:out` on load
+- **-> `bus.mon1:in`**: `bus.stereo:out`, `bus.mix1:out`, `bus.mix2:out` — L and R halves may be held apart (`lanes`, plan-schema.md)
+- **-> `bus.mon2:in`**: `bus.stereo:out`, `bus.mix1:out`, `bus.mix2:out` — L and R halves may be held apart (`lanes`, plan-schema.md)
+- **-> `bus.stream:in`**: `bus.stereo:out`, `bus.mix1:out`, `bus.mix2:out` — always exactly one wire (the unit's list offers no None); a plan naming none gets `bus.stereo:out` on load — L and R halves may be held apart (`lanes`, plan-schema.md)
 - **-> `ch1:in`**: `in.micline_1_2:out`, `in.aux:out`, `in.usbmain_a:out`, `in.usbmain_b:out`, `in.usbmain_c:out`, `in.usbdaw_1_2:out`, `in.usbdaw_3_4:out`, `in.usbdaw_5_6:out`, `in.usbdaw_7_8:out`, `in.usbdaw_9_10:out`, `in.usbsub:out`
 - **-> `ch2:in`**: `in.micline_1_2:out`, `in.aux:out`, `in.usbmain_a:out`, `in.usbmain_b:out`, `in.usbmain_c:out`, `in.usbdaw_1_2:out`, `in.usbdaw_3_4:out`, `in.usbdaw_5_6:out`, `in.usbdaw_7_8:out`, `in.usbdaw_9_10:out`, `in.usbsub:out`
 - **-> `ch_3_4:in`**: `in.micline_1_2:out`, `in.aux:out`, `in.usbmain_a:out`, `in.usbmain_b:out`, `in.usbmain_c:out`, `in.usbdaw_1_2:out`, `in.usbdaw_3_4:out`, `in.usbdaw_5_6:out`, `in.usbdaw_7_8:out`, `in.usbdaw_9_10:out`, `in.usbsub:out`
@@ -88,11 +88,11 @@ _input source select (single-input: at most one wire into the destination)_
 ### kind: `patch`
 _output patch select (single-input; a USB output also takes a MONO IN pair as two wires)_
 
-- **-> `out.main:in`**: `bus.stereo:out`, `bus.mix1:out`, `bus.mix2:out`, `bus.stream:out`, `bus.mon1:out`, `bus.mon2:out`
-- **-> `out.usbmain_a:in`**: `bus.stereo:out`, `bus.stream:out`, `bus.mix1:out`, `bus.mix2:out`, `ch1:out`, `ch2:out`, `ch_3_4:out`, `ch_5_6:out`, `ch_7_8:out`, `ch_9_10:out` — or two wires, one from each channel of a MONO IN pair (`ch1:out` + `ch2:out`), written L = the first channel, R = the second
-- **-> `out.usbmain_b:in`**: `bus.stereo:out`, `bus.stream:out`, `bus.mix1:out`, `bus.mix2:out`, `ch1:out`, `ch2:out`, `ch_3_4:out`, `ch_5_6:out`, `ch_7_8:out`, `ch_9_10:out` — or two wires, one from each channel of a MONO IN pair (`ch1:out` + `ch2:out`), written L = the first channel, R = the second
-- **-> `out.usbmain_c:in`**: `bus.stereo:out`, `bus.stream:out`, `bus.mix1:out`, `bus.mix2:out`, `ch1:out`, `ch2:out`, `ch_3_4:out`, `ch_5_6:out`, `ch_7_8:out`, `ch_9_10:out` — or two wires, one from each channel of a MONO IN pair (`ch1:out` + `ch2:out`), written L = the first channel, R = the second
-- **-> `out.usbsub:in`**: `bus.stereo:out`, `bus.stream:out`, `bus.mix1:out`, `bus.mix2:out`, `ch1:out`, `ch2:out`, `ch_3_4:out`, `ch_5_6:out`, `ch_7_8:out`, `ch_9_10:out` — or two wires, one from each channel of a MONO IN pair (`ch1:out` + `ch2:out`), written L = the first channel, R = the second
+- **-> `out.main:in`**: `bus.stereo:out`, `bus.mix1:out`, `bus.mix2:out`, `bus.stream:out`, `bus.mon1:out`, `bus.mon2:out` — L and R halves may be held apart (`lanes`, plan-schema.md)
+- **-> `out.usbmain_a:in`**: `bus.stereo:out`, `bus.stream:out`, `bus.mix1:out`, `bus.mix2:out`, `ch1:out`, `ch2:out`, `ch_3_4:out`, `ch_5_6:out`, `ch_7_8:out`, `ch_9_10:out` — or two wires, one from each channel of a MONO IN pair (`ch1:out` + `ch2:out`), written L = the first channel, R = the second — L and R halves may be held apart (`lanes`, plan-schema.md)
+- **-> `out.usbmain_b:in`**: `bus.stereo:out`, `bus.stream:out`, `bus.mix1:out`, `bus.mix2:out`, `ch1:out`, `ch2:out`, `ch_3_4:out`, `ch_5_6:out`, `ch_7_8:out`, `ch_9_10:out` — or two wires, one from each channel of a MONO IN pair (`ch1:out` + `ch2:out`), written L = the first channel, R = the second — L and R halves may be held apart (`lanes`, plan-schema.md)
+- **-> `out.usbmain_c:in`**: `bus.stereo:out`, `bus.stream:out`, `bus.mix1:out`, `bus.mix2:out`, `ch1:out`, `ch2:out`, `ch_3_4:out`, `ch_5_6:out`, `ch_7_8:out`, `ch_9_10:out` — or two wires, one from each channel of a MONO IN pair (`ch1:out` + `ch2:out`), written L = the first channel, R = the second — L and R halves may be held apart (`lanes`, plan-schema.md)
+- **-> `out.usbsub:in`**: `bus.stereo:out`, `bus.stream:out`, `bus.mix1:out`, `bus.mix2:out`, `ch1:out`, `ch2:out`, `ch_3_4:out`, `ch_5_6:out`, `ch_7_8:out`, `ch_9_10:out` — or two wires, one from each channel of a MONO IN pair (`ch1:out` + `ch2:out`), written L = the first channel, R = the second — L and R halves may be held apart (`lanes`, plan-schema.md)
 
 ### kind: `key`
 _ducker side-chain key select (single-input)_

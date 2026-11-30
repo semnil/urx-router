@@ -56,7 +56,12 @@ The desktop app reflects a plan to a connected URX. Steps for the user:
    To apply a plan and keep editing it live: **Write to device first, then turn on
    Live sync**.
 4. **Fetch from device** goes the other way — it reads the device's current state
-   back into a plan, useful as a starting point to edit.
+   back into a plan, useful as a starting point to edit. Where the unit holds an
+   output's two halves apart — a swap, two sources, one half empty on MAIN / LINE,
+   a USB output, MONITOR, STREAMING or a microSD Rec track pair — the fetched plan
+   carries `lanes` on those wires and the board draws one line per half, lettered
+   L / R; a write sends each half back as it was read. Drawing any source onto such
+   an output in the app replaces its halves with that one source in order.
 5. **Scope** (Preferences → *Device read / write* → *Scope*) governs Fetch, Write
    and Live sync alike. The default *All supported* covers the whole plan;
    *Scene only* leaves the URX's device-wide settings untouched — monitor, phones,

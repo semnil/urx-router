@@ -349,9 +349,10 @@ function diffWires(before: PlanConnection[], after: PlanConnection[], out: PlanP
     const bh = b.get(key);
     const ah = a.get(key);
     // A presence change, or a kind change (kind is a function of (from, to) in the
-    // routing rules, so only a hand-authored plan gets here) replaces the wire
-    // whole, which covers a params change in the same entry.
-    if (!bh || !ah || bh.conn.kind !== ah.conn.kind) {
+    // routing rules, so only a hand-authored plan gets here), or a change of the halves the
+    // wire feeds (`lanes`, which belong to the wire's shape rather than to its params)
+    // replaces the wire whole, which covers a params change in the same entry.
+    if (!bh || !ah || bh.conn.kind !== ah.conn.kind || !deepEqual(bh.conn.lanes, ah.conn.lanes)) {
       out.push({ field: "connections", key, before: wireSlot(bh), after: wireSlot(ah) });
       continue;
     }
