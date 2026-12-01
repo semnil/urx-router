@@ -63,9 +63,9 @@ The desktop app reflects a plan to a connected URX. Steps for the user:
    L / R. No write sends such an output — neither half — so the unit keeps the halves
    it holds there, and Write to device names it as not written. Drawing any source onto
    such an output in the app replaces its halves with that one source in order, which
-   the next write sends. During Live sync, deleting one of its two connections, or an
-   undo that would hold its halves apart differently, is held back, so the plan and the
-   unit stay together — draw one source onto it instead.
+   the next write sends. From the moment Live sync starts, deleting one of its two
+   connections, or an undo that would hold its halves apart differently, is held back, so
+   the plan and the unit stay together — draw one source onto it instead.
 5. **Scope** (Preferences → *Device read / write* → *Scope*) governs Fetch, Write
    and Live sync alike. The default *All supported* covers the whole plan;
    *Scene only* leaves the URX's device-wide settings untouched — monitor, phones,

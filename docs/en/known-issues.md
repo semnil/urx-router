@@ -182,7 +182,7 @@ URX Router reads such an output and draws one line per half, but never writes on
   line when nothing else is written.
 - **During Live sync** the app follows the unit's halves there and writes nothing to them, and an edit
   that would leave such an output's halves apart in another way is held back: deleting one of its two
-  connections on the board is not done, and an undo or redo that would hold its halves apart differently
+  connections on the board is not done, from the moment the session starts, and an undo or redo that would hold its halves apart differently
   is held until the session ends. Drawing a source onto the output puts that one source on both halves,
   and that is written; so is a choice on the SIM view, None included. A settings file (`.urxf`) imported
   during the session is taken, and the status line names such outputs as not written.

@@ -52,6 +52,7 @@ import {
   deviceReads,
   lastDeviceRead,
   deviceWrites,
+  deviceWriteLog,
   readFromDevice,
   nameWriteLog,
   deviceWriteAt,
@@ -169,6 +170,49 @@ describe("the live session", () => {
     await vi.waitFor(() => expect(calls).toBeGreaterThan(1), { timeout: 25_000 });
     await vi.waitFor(() => expect(errors(shell).length).toBeGreaterThan(0), { timeout: 25_000 });
     expect(live().getAttribute("aria-checked")).not.toBe("true");
+  });
+
+  // A deletion made while the session is still STARTING — its read done, its registration not — is
+  // asked the session's question already: one that would leave an output's L and R held apart
+  // differently is not made, since the session will write no such output, and the unit and the
+  // board would come up apart.
+  it("refuses, while the session starts, a deletion that would leave an output's halves apart", SLOW, async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    const usbA = PARAMS.USB_OUT_SRC_A.id;
+    const shell = await bootDevice(
+      {
+        vd_params_subscribe: async () => {
+          if (++calls === 1) await held;
+          return null;
+        },
+      },
+      true,
+      // CH 1 on USB MAIN OUT A's L, MIX 1's R side on its R: the starting read draws a line per half.
+      { [`${usbA}/0/0`]: 0, [`${usbA}/0/1`]: 289 },
+    );
+    $("btn-live").click();
+    await vi.waitFor(() => expect(calls).toBe(1), { timeout: 25_000 });
+    expect(live().getAttribute("aria-checked"), "the premise: still starting").not.toBe("true");
+    const lane = (from: string): Element | null =>
+      $("graph-host").querySelector(`.wire-hit[data-from="${from}"][data-to="out.usbmain_a:in"]`);
+    expect(lane("ch1:out"), "the premise: the read drew the halves apart").not.toBeNull();
+    expect(lane("bus.mix1:out")).not.toBeNull();
+
+    lane("ch1:out")!.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true }));
+    lane("ch1:out")!.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+    const { fullLabel } = await import("./models/types");
+    const label = fullLabel(getModel("URX44V").nodes.find((n) => n.id === "out.usbmain_a")!);
+    expect(statusText()).toBe(t().status.splitEditRefused(label));
+    expect(lane("ch1:out"), "nothing was deleted").not.toBeNull();
+    expect(lane("bus.mix1:out")).not.toBeNull();
+
+    release();
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+    expect(lane("ch1:out"), "the session comes up on the board the unit holds").not.toBeNull();
+    expect(deviceWriteLog(shell).filter((w) => w.paramId === usbA)).toEqual([]);
   });
 
   // A confirm that REJECTS rather than answering, on the way into a session that has already

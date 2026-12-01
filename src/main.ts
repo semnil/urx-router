@@ -2018,10 +2018,11 @@ const graph = new Graph(graphHost, getModel(modelId), plan, {
   },
   onHiddenChange: (hidden) => rememberHidden(modelId, hidden),
   mayEdit: () => planTakesEdits(),
-  // During Live sync a deletion that leaves an output's L and R held apart differently is not
+  // While a session holds the device link — from its start, through the read, the registrations and
+  // the session itself — a deletion that leaves an output's L and R held apart differently is not
   // taken: the session writes no such output, so the plan and the unit would part.
   rewireRefusal: (after) => {
-    if (!liveSessionUp) return null;
+    if (deviceLinkHolder !== "live") return null;
     const apart = splitReceiversMoved(getModel(modelId), plan, after, getSettings().deviceScope);
     return apart.length ? t().status.splitEditRefused(apart.map((id) => graph.labelOf(id)).join(", ")) : null;
   },
