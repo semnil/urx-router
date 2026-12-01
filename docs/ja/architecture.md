@@ -1485,12 +1485,13 @@ OS が出す言語で届く: `file-io:` の後ろの詳細は、macOS では英�
 | 発生源                             | コード                                                                                                                                                                            |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src-tauri/src/lib.rs` (ファイル IO) | `file-not-found`, `file-denied`, `file-io`, `file-bad-extension`, `file-no-temp`                                                                                                  |
-| `src-tauri/src/vd.rs` (broker)     | `broker-unreachable`, `no-device`, `multiple-devices`, `control-worker-gone`, `not-connected`, `device-lost`, `broker-closed`, `broker-timeout`, `broker-unresponsive`, `broker-rejected`, `broker-bad-response`, `broker-io`, `notifications-lost` |
+| `src-tauri/src/vd.rs` (broker)     | `broker-unreachable`, `no-device`, `multiple-devices`, `control-worker-gone`, `not-connected`, `device-lost`, `broker-closed`, `broker-timeout`, `broker-unresponsive`, `broker-rejected`, `broker-rejected-read`, `broker-bad-response`, `broker-io`, `notifications-lost` |
 | `src-tauri/src/midi.rs`            | `midi-port-not-found`, `midi-output-not-open`, `midi-init-failed`, `midi-open-failed`, `midi-send-failed`                                                                         |
 | `src-tauri/src/keepawake.rs`       | `keep-awake-failed`, `keep-awake-unsupported`                                                                                                                                     |
 | `core/storage.ts` (画像出力)       | `png-encode`, `canvas-unavailable`, `svg-rasterize`                                                                                                                               |
 | `core/control/live.ts` (converge)  | `converge-failed`                                                                                                                                                                 |
 | `core/control/device-write.ts` (control パッケージの検査) | `effect-mismatch`, `follow-usb-on`, `recorder-busy` |
+| `core/control/device-read.ts` (control パッケージの読み取り) | `broker-rejected-read` |
 | `core/platform.ts` (通知の取得) | `notifications-lost` |
 
 `errorText` (`i18n/index.ts`) がコードを `error.shell` で解決し、詳細を受け取るエントリにはそれを渡す。未知の
@@ -2497,7 +2498,8 @@ UI 層の外で発生した失敗はすべて、生の英語文字列ではな�
 取るべき対処が同一 (実機を接続する) のため単一コードに集約。機器の一覧が答えないときは `broker-timeout`)、`multiple-devices` (URX が複数 online で、選択中の
 Model では 1 台に決まらない)、`control-worker-gone` (Rust ワーカースレッドが
 異常終了・無応答・パニック — ハンドシェイク・コマンド送信・応答待ち・タスク join の各失敗を 1 コードに集約)、
-`not-connected`、`device-lost`、`broker-closed`、`broker-timeout`、`broker-rejected`、`broker-bad-response`、
+`not-connected`、`device-lost`、`broker-closed`、`broker-timeout`、`broker-rejected` (本体が断った書き込み)、
+`broker-rejected-read` (本体が断った読み取り)、`broker-bad-response`、
 `broker-io`。
 
 このうち先頭 4 つはユーザーが直接対処できる状態を指すため、`connectFailureStatus` は「<操作>に失敗しました: …」

@@ -1841,12 +1841,13 @@ Japanese there is the expected reading and not a defect. Both sides of the shell
 | Source                          | Codes                                                                                                                                                                                  |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src-tauri/src/lib.rs` (file IO) | `file-not-found`, `file-denied`, `file-io`, `file-bad-extension`, `file-no-temp`                                                                                                       |
-| `src-tauri/src/vd.rs` (broker)  | `broker-unreachable`, `no-device`, `multiple-devices`, `control-worker-gone`, `not-connected`, `device-lost`, `broker-closed`, `broker-timeout`, `broker-unresponsive`, `broker-rejected`, `broker-bad-response`, `broker-io`, `notifications-lost` |
+| `src-tauri/src/vd.rs` (broker)  | `broker-unreachable`, `no-device`, `multiple-devices`, `control-worker-gone`, `not-connected`, `device-lost`, `broker-closed`, `broker-timeout`, `broker-unresponsive`, `broker-rejected`, `broker-rejected-read`, `broker-bad-response`, `broker-io`, `notifications-lost` |
 | `src-tauri/src/midi.rs`         | `midi-port-not-found`, `midi-output-not-open`, `midi-init-failed`, `midi-open-failed`, `midi-send-failed`                                                                              |
 | `src-tauri/src/keepawake.rs`    | `keep-awake-failed`, `keep-awake-unsupported`                                                                                                                                          |
 | `core/storage.ts` (export)      | `png-encode`, `canvas-unavailable`, `svg-rasterize`                                                                                                                                    |
 | `core/control/live.ts` (converge) | `converge-failed`                                                                                                                                                                    |
 | `core/control/device-write.ts` (the control package's checks) | `effect-mismatch`, `follow-usb-on`, `recorder-busy` |
+| `core/control/device-read.ts` (the control package's reads) | `broker-rejected-read` |
 | `core/platform.ts` (notification fetch) | `notifications-lost`                                                                                                                                                           |
 
 `errorText` (`i18n/index.ts`) resolves a code against `error.shell` and hands the detail to the
@@ -3021,7 +3022,8 @@ list that does not answer is `broker-timeout`),
 `multiple-devices` (more than one URX online and the selected model does not pick one of them),
 `control-worker-gone` (the Rust worker thread died, stopped responding, or panicked — handshake, command send,
 reply-wait, and task-join failures all collapse to this code), `not-connected`, `device-lost`, `broker-closed`,
-`broker-timeout`, `broker-rejected`, `broker-bad-response`, and `broker-io`.
+`broker-timeout`, `broker-rejected` (a write the unit refused), `broker-rejected-read` (a read it refused),
+`broker-bad-response`, and `broker-io`.
 
 The first four name a state the user can act on directly, so `connectFailureStatus` lets them **replace** the
 "<action> failed: …" frame instead of filling it; every other code fills the frame, localized like any other
