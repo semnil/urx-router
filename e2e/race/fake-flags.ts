@@ -2,9 +2,11 @@
  * Launch flags the race fake never claims, in one place because two sides read it.
  *
  * `fake-device.ts` answers every one of these `false`, and a unit guard
- * (`src/main.device.shell.test.ts`) asserts that the fake answers from this list — a
- * start with experimental mode off asks for both headless launch actions, and a flag
- * missing here would reach the fake's unhandled-command path on every page load.
+ * (`src/main.device.shell.test.ts`) asserts that the fake answers from this list. Every
+ * start asks for both headless launch actions — with experimental mode off to report that
+ * it did not run them, with it on to run them — so a flag missing here would reach the
+ * fake's unhandled-command path on every page load, and the one race case that starts with
+ * the mode on would run a self-test against the fake if a flag were answered true.
  *
  * A separate module rather than an export from `fake-device.ts` so the guard can import
  * it: the fake pulls in Playwright's own types, and the src build's tsconfig would then
