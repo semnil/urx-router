@@ -83,7 +83,7 @@ describe("what a command may wait on", () => {
 
 describe("what a launch is answered with", () => {
   it("answers a background tauri dev launch with the process check", () => {
-    expect(launchReminder("pnpm tauri dev -- -- --experimental > work/dev.log 2>&1", true)).toMatch(/--pid <tree>/);
+    expect(launchReminder("pnpm tauri dev -- -- --self-test > work/dev.log 2>&1", true)).toMatch(/--pid <tree>/);
   });
   it("says nothing about a foreground launch or another background command", () => {
     expect(launchReminder("pnpm tauri dev", false)).toBeNull();

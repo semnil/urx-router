@@ -78,8 +78,6 @@ export interface PrefsHooks {
   setPreventSleep: (on: boolean) => Promise<string | null>;
   /** Experimental mode, as this page started with it: the scope note also names the diagnostics' coverage. */
   isExperimental: () => boolean;
-  /** This launch was started with --experimental, which turns experimental mode on whatever the setting holds. */
-  isExperimentalByFlag: () => boolean;
   /** Current theme mode, read on every render. */
   themeMode: () => ThemeMode;
   /** A theme mode was picked; the shell resolves, applies and persists it. */
@@ -316,9 +314,8 @@ export class PrefsPanel {
       const toggle = this.onOff(s.experimental, (on) => this.apply({ experimental: on }));
       toggle.id = "prefs-experimental";
       sec.append(this.row(m.experimental, toggle, !desktop), this.note(m.experimentalNote));
-      if (desktop && this.hooks.isExperimentalByFlag()) sec.append(this.note(m.experimentalByFlag));
-      else if (desktop && s.experimental !== this.hooks.isExperimental()) {
-        const restart = this.note(m.experimentalRestart);
+      if (desktop && s.experimental !== this.hooks.isExperimental()) {
+        const restart = this.note(s.experimental ? m.experimentalRestartOn : m.experimentalRestartOff);
         restart.id = "prefs-experimental-restart";
         restart.classList.add("warn");
         sec.append(restart);

@@ -14,7 +14,7 @@ for (const [name, stub] of STUBS) {
     await stub(page);
     await page.goto("/");
     await expect(page.locator("#model-picker")).toHaveValue("URX44V");
-    const cmds = ["experimental_enabled", "stub_unknown_command", "reset_storage_requested"];
+    const cmds = ["self_test_requested", "stub_unknown_command", "reset_storage_requested"];
     expect(await answerTimingOf(page, cmds)).toEqual({ inSendingTask: [], order: cmds });
   });
 }

@@ -22,7 +22,6 @@ fn main() {
             "read_binary_file",
             "write_text_file",
             "write_binary_file",
-            "experimental_enabled",
             "self_test_requested",
             "prepare_modified_requested",
             "reset_storage_requested",

@@ -7,8 +7,8 @@ import type { Field } from "../src/core/control/urxf.test-util";
 import { en } from "../src/i18n/en";
 
 // A settings file imported during Live sync is an edit: the session writes what it carries, and an
-// undo and a redo take it back off the unit and put it back as one step. The import is armed by an
-// experimental launch, which the stub reports.
+// undo and a redo take it back off the unit and put it back as one step. The import is armed at a
+// start with experimental mode on, which the stub seeds.
 
 /** The file moves CH 1's input source off the jack the unit holds, and carries `more` besides. */
 const settingsFile = (more: Field[] = []): number[] => [
@@ -28,9 +28,9 @@ const liveWith = async (page: Page, file: number[], followUsb: 0 | 1): Promise<v
   await stubTauriDevice(page, {
     confirm: "Ok",
     values: { [PARAMS.SAMPLE_RATE.id]: 48_000, [PARAMS.FOLLOW_USB.id]: followUsb },
+    experimental: true,
     commands: {
       ...LIVE_COMMANDS,
-      experimental_enabled: true,
       "plugin:dialog|open": "/urx/backup.urxf",
       read_binary_file: file,
       "plugin:dialog|save": null,

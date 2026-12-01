@@ -144,12 +144,11 @@ describe("plain-browser fallbacks", () => {
     await expect(platform.invoke("desktop_only")).rejects.toThrow("not running under Tauri");
     await expect(
       Promise.all([
-        platform.experimentalEnabled(),
         platform.selfTestRequested(),
         platform.prepareModifiedRequested(),
         platform.resetStorageRequested(),
       ]),
-    ).resolves.toEqual([false, false, false, false]);
+    ).resolves.toEqual([false, false, false]);
 
     await expect(platform.confirmDialog("continue?")).resolves.toBe(true);
     await platform.errorDialog("failed");
@@ -788,7 +787,6 @@ describe("command wrappers", () => {
       vd_connect: { model: "URX44V", label: "URX44V", firmware: "1.5.0", epoch: 9 },
     });
     const cases: Array<{ run: () => Promise<unknown>; cmd: string; args: InvokeArgs }> = [
-      { run: platform.experimentalEnabled, cmd: "experimental_enabled", args: {} },
       { run: platform.selfTestRequested, cmd: "self_test_requested", args: {} },
       { run: platform.prepareModifiedRequested, cmd: "prepare_modified_requested", args: {} },
       { run: platform.resetStorageRequested, cmd: "reset_storage_requested", args: {} },

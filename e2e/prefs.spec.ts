@@ -325,7 +325,7 @@ test("the keep-awake recorder answers on a later task, in the order asked (stubb
   await recordKeepAwake(page, true);
   await page.goto("/");
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
-  const cmds = ["set_keep_awake", "experimental_enabled"];
+  const cmds = ["set_keep_awake", "self_test_requested"];
   expect(await answerTimingOf(page, cmds)).toEqual({ inSendingTask: [], order: cmds });
 });
 
@@ -351,7 +351,7 @@ test("the toggle stores the preference off-line without asking the OS (stubbed T
   await page.reload();
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
   // Asked once the boot's launch-flag answer has reached the app.
-  await untilAnswered(page, "experimental_enabled");
+  await untilAnswered(page, "self_test_requested");
   expect(await keepAwakeCalls(page)).toEqual([]);
 });
 
@@ -363,7 +363,7 @@ test("Live sync takes the hold and ending it releases (stubbed device)", async (
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
   // Nothing held while the board is off-line, however the preference reads — asked once the
   // boot's launch-flag answer has reached the app.
-  await untilAnswered(page, "experimental_enabled");
+  await untilAnswered(page, "self_test_requested");
   expect(await keepAwakeCalls(page)).toEqual([]);
   await page.click("#btn-device");
   await page.click("#btn-live");
@@ -415,15 +415,14 @@ test("the experimental row takes effect at the next start (stubbed Tauri)", asyn
   await stubTauriBoot(page);
   await page.goto("/");
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
-  await untilAnswered(page, "experimental_enabled");
+  // A start with the mode off answers the headless launch flags once its gate has decided.
+  await untilAnswered(page, "self_test_requested");
   await expect(page.locator("#btn-view-sim")).toBeHidden();
   await page.click("#btn-prefs");
   await expect(page.locator("#prefs-experimental-restart")).toHaveCount(0);
   await page.click('#prefs-experimental button:has-text("ON")');
   expect((await storedSettings(page)).experimental).toBe(true);
-  await expect(page.locator("#prefs-experimental-restart")).toHaveText(
-    "Restart URX Router for the change to take effect.",
-  );
+  await expect(page.locator("#prefs-experimental-restart")).toHaveText("Restart URX Router to enable them.");
   // This page keeps the mode it started with.
   await expect(page.locator("#btn-view-sim")).toBeHidden();
 
@@ -434,23 +433,10 @@ test("the experimental row takes effect at the next start (stubbed Tauri)", asyn
   await expect(page.locator("#prefs-experimental button.on")).toHaveText("ON");
   await expect(page.locator("#prefs-experimental-restart")).toHaveCount(0);
   await page.click('#prefs-experimental button:has-text("OFF")');
-  await expect(page.locator("#prefs-experimental-restart")).toBeVisible();
+  await expect(page.locator("#prefs-experimental-restart")).toHaveText("Restart URX Router to disable them.");
 
   await page.reload();
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
-  await untilAnswered(page, "experimental_enabled");
+  await untilAnswered(page, "self_test_requested");
   await expect(page.locator("#btn-view-sim")).toBeHidden();
-});
-
-test("the experimental row says the launch flag holds the mode on (stubbed Tauri)", async ({ page }) => {
-  await stubTauriBoot(page, { experimental_enabled: true });
-  await page.goto("/");
-  await expect(page.locator("#btn-view-sim")).toBeVisible();
-  await page.click("#btn-prefs");
-  await expect(page.locator("#prefs-experimental button.on")).toHaveText("OFF");
-  const section = page.locator("#prefs-experimental").locator("../..");
-  await expect(section).toContainText(
-    "This launch was started with --experimental, which turns them on whatever this row is set to.",
-  );
-  await expect(page.locator("#prefs-experimental-restart")).toHaveCount(0);
 });

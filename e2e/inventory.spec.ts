@@ -159,7 +159,7 @@ const SURFACES: Record<SurfaceName, Surface> = {
     // The gear button carries the modal's own title as its tooltip; the heading
     // inside prints it as text, so this only says which channel is enough.
     viaAttribute: ["prefs.title"],
-    // Under --experimental the scope note gains a sentence about the diagnostics,
+    // Under experimental mode the scope note gains a sentence about the diagnostics,
     // printed as one paragraph with the note it extends.
     composed: [{ key: "prefs.diagNote", sep: [" "] }],
     neverShown: {
@@ -398,7 +398,7 @@ test("the load report shows all three framings and both Copy faces", async ({ pa
   await inv.take(page, "#load-report");
 
   // The read-only device comparison borrows the same modal under its own framing.
-  await stubTauriDevice(page, { commands: { experimental_enabled: true } });
+  await stubTauriDevice(page, { experimental: true });
   await page.goto("/");
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
   await page.click("#btn-device");
@@ -952,12 +952,12 @@ test("the Preferences modal shows every section in both the browser and the desk
   await inv.take(page, "#prefs-modal");
   await inv.take(page, "#btn-prefs");
 
-  // Desktop, under --experimental (one note in the device section names the
+  // Desktop, under experimental mode (one note in the device section names the
   // diagnostics' coverage and appears nowhere else). The manual update check has
   // three answers, all three of which the row prints, and the sleep hold can be
   // refused by the OS — a state only a Live sync session can reach, since with no
   // session the toggle stores the preference and never asks.
-  await stubTauriDevice(page, { commands: { experimental_enabled: true, ...LIVE_COMMANDS } });
+  await stubTauriDevice(page, { experimental: true, commands: LIVE_COMMANDS });
   await page.addInitScript(() => {
     const internals = (
       window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, ...args: unknown[]) => Promise<unknown> } }
@@ -989,7 +989,7 @@ test("the Preferences modal shows every section in both the browser and the desk
   });
   await page.goto("/");
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
-  const ownAnswers = ["plugin:dialog|confirm", "set_keep_awake", "experimental_enabled"];
+  const ownAnswers = ["plugin:dialog|confirm", "set_keep_awake", "self_test_requested"];
   expect(await answerTimingOf(page, ownAnswers)).toEqual({ inSendingTask: [], order: ownAnswers });
   await page.click("#btn-prefs");
   await expect(page.locator("#prefs-modal")).toBeVisible();
@@ -1023,7 +1023,12 @@ test("the Preferences modal shows every section in both the browser and the desk
   await expect(page.locator("#prefs-sleep-error")).not.toHaveText("");
   await inv.take(page, "#prefs-modal");
 
-  // Desktop without --experimental: the experimental row's restart note, which a launch under the flag never prints.
+  // The experimental row turned off on a page that started with it on: the restart note for turning it off.
+  await page.click('#prefs-experimental button:has-text("OFF")');
+  await expect(page.locator("#prefs-experimental-restart")).toBeVisible();
+  await inv.take(page, "#prefs-modal");
+
+  // Desktop with experimental mode off: the experimental row's restart note for turning it on.
   const plain = await page.context().newPage();
   await stubTauriBoot(plain);
   await plain.goto("/");
@@ -1053,9 +1058,10 @@ test("the toolbar and its three menus show every entry, in each of their states"
     }
   };
 
-  // A desktop shell with --experimental: every menu entry is present at once.
+  // A desktop shell with experimental mode on: every menu entry is present at once.
   await stubTauriDevice(page, {
-    commands: { experimental_enabled: true, ...LIVE_COMMANDS },
+    experimental: true,
+    commands: LIVE_COMMANDS,
     values: { 766: 48000, 848: 1 },
     confirm: "Ok",
   });
@@ -1089,7 +1095,7 @@ test("the toolbar and its three menus show every entry, in each of their states"
   await inv.take(page, "#toolbar");
 
   await stubTauriDevice(page, {
-    commands: { experimental_enabled: true },
+    experimental: true,
     values: { 766: 48000, 848: 0 },
     // The self-test below confirms before it starts; the other three do not.
     confirm: "Ok",
@@ -1261,8 +1267,8 @@ test("the MIDI window shows its whole shell, both vocabularies and every control
       Channel,
       invoke: (cmd: string, args: Record<string, unknown>): Promise<unknown> => {
         switch (cmd) {
-          case "experimental_enabled":
           case "self_test_requested":
+          case "prepare_modified_requested":
           case "reset_storage_requested":
             return Promise.resolve(false);
           case "plugin:updater|check":

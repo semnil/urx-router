@@ -16,7 +16,6 @@
     "allow-append-midi-log",
     "allow-append-watch-log",
     "allow-close-midi-window",
-    "allow-experimental-enabled",
     "allow-focus-midi-window",
     "allow-midi-close-input",
     "allow-midi-close-output",

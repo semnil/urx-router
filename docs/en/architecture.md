@@ -870,10 +870,9 @@ carries a one-line map of the same directories and points here.
   reading taken during an ~800 command sweep reports now instead of reporting the sweep's start;
   `append_link_log` appends one JSONL line to the app log directory and `append_midi_log` a batch of them
   to the MIDI trace beside it and `append_watch_log` to the parameter watch's file (dev binaries only — both
-  refuse outright otherwise); `--experimental` gate:
-  `experimental_enabled` answers for the launch flag that, as the Preferences row also does, opens the self-test, Compare
-  with device, the `.urxf` import, the SIM view and the link statistics readout, and `self_test_requested` for the
-  self-test's auto-run alone, which the flag alone allows) + the control package's requests (`vd/package.rs`, `PackageLink`: `vd_package_request` submits one request
+  refuse outright otherwise); headless launch actions: `self_test_requested` and `prepare_modified_requested` answer
+  for `--self-test` and `--prepare-modified`, each taken once per process, and the page runs either only at a start
+  with experimental mode on — the Preferences row, the one way into the mode, which the shell does not read) + the control package's requests (`vd/package.rs`, `PackageLink`: `vd_package_request` submits one request
   of the page's operation owner on the session's connection beside the worker's, through the same Console Lock
   gate for a write, and answers its K34 record; its result keeps the connection's single wire slot until
   `vd_package_adopt`, so the worker's own requests wait behind it; an open ticket's request and reply are one record,
@@ -5476,13 +5475,14 @@ what the desktop app offers.
   within the same task, so the screen never shows it), and the recent-plans length / clear.
 - **Experimental features** — whether the app starts in experimental mode: the device self-test,
   Compare with device, the `.urxf` settings-file import, the SIM view and the Device Center link
-  readout (off by default; desktop only). Experimental mode is on for a launch with `--experimental`
-  or for a start at which this row is on. The page reads the row once, as it starts
-  (`experimentalAtStart` in `main.ts`), so a change takes effect at the next start; while the row and
-  the running page differ, a note under it asks for a restart, and under the flag a note says the
-  flag holds the mode on whatever the row holds. The headless launch actions (`--self-test`,
-  `--prepare-modified`) take the flag itself: the row turns on what the UI offers, and a destructive
-  sweep with nothing on screen runs only on the command line that asks for both.
+  readout (off by default; desktop only). This row is the one way into experimental mode: no launch
+  flag turns it on. The page reads the row once, as it starts (`experimentalAtStart` in `main.ts`),
+  so a change takes effect at the next start; while the row and the running page differ, a note
+  under it asks for a restart — to enable the features, or to disable them. The headless launch
+  actions (`--self-test`, `--prepare-modified`) run only at a start with the row on; at a start with
+  it off, a launch that asks for one writes nothing and logs
+  `[self-test] not started: experimental mode is off. …` (or `[prepare-modified] …`), the log a
+  headless run is read from.
 
 ## Persistence format
 

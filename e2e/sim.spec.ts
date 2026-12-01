@@ -7,6 +7,7 @@ import {
   deviceValueOf,
   notifyParam,
   savedFilesOf,
+  seedExperimental,
   setDeviceValue,
   setWriteEffect,
   strWritesOf,
@@ -26,7 +27,7 @@ import { insertFxSection, openInsertFxSection } from "./insert-fx-section";
 import { en } from "../src/i18n/en";
 
 // The SIM view: the unit's LCD (urx-lcd-sim) as a third surface over the same plan,
-// offered by an experimental launch only. Its edits go through the plan's funnels, so the
+// offered at a start with experimental mode on only. Its edits go through the plan's funnels, so the
 // graph, the undo history and the LCD agree whichever surface made the change.
 
 const sim = (page: Page) => page.locator("#sim-host .urx-lcd-sim");
@@ -37,14 +38,15 @@ const ch1On = (page: Page) => sim(page).locator(".btn-on").first();
 const ch1Muted = (page: Page) => page.locator('#graph-host g.node[data-id="ch1"] text:text-is("MUTE")');
 
 async function openSim(page: Page): Promise<void> {
-  await stubTauriBoot(page, { experimental_enabled: true });
+  await stubTauriBoot(page);
+  await seedExperimental(page);
   await page.goto("/");
   await expect(page.locator("#btn-view-sim")).toBeVisible();
   await page.click("#btn-view-sim");
   await expect(sim(page).locator(".lcd")).toBeVisible();
 }
 
-test("offers no SIM tab and no SIM Scale without an experimental launch", async ({ page }) => {
+test("offers no SIM tab and no SIM Scale with experimental mode off", async ({ page }) => {
   await stubTauriBoot(page);
   await page.goto("/");
   await expect(page.locator("#btn-view-console")).toBeVisible();
@@ -154,7 +156,7 @@ test("SIM Scale draws the LCD at the scale chosen, and the choice is kept", asyn
   await expect(glass(page)).toHaveAttribute("style", /--zoom:\s*1\.5/);
 });
 
-test("comes back on the SIM tab after a reload, once the experimental launch is known", async ({ page }) => {
+test("comes back on the SIM tab after a reload, once experimental mode is known", async ({ page }) => {
   await openSim(page);
   await page.reload();
   await expect(page.locator("#btn-view-sim")).toHaveAttribute("aria-pressed", "true");
@@ -201,7 +203,7 @@ test("holds Software Integration shut on the LCD with no session, with the reaso
 // does. Once the session ends, what it told the glass goes with it, and the entry is held shut with
 // the reason again.
 test("holds Software Integration shut again once Live sync ends, with the reason as its tooltip", async ({ page }) => {
-  await stubTauriDevice(page, { commands: { experimental_enabled: true, ...LIVE_COMMANDS } });
+  await stubTauriDevice(page, { experimental: true, commands: LIVE_COMMANDS });
   await page.goto("/");
   await page.click("#btn-view-sim");
   await expect(lcd(page)).toBeVisible();
@@ -227,7 +229,7 @@ test("holds Software Integration shut again once Live sync ends, with the reason
 test("a CUE Mode pressed on the LCD during Live sync is written to the unit and shown on the status bar", async ({
   page,
 }) => {
-  await stubTauriDevice(page, { commands: { experimental_enabled: true, ...LIVE_COMMANDS } });
+  await stubTauriDevice(page, { experimental: true, commands: LIVE_COMMANDS });
   await page.goto("/");
   await page.click("#btn-device");
   await page.click("#btn-live");
@@ -250,7 +252,7 @@ test("a CUE Mode pressed on the LCD during Live sync is written to the unit and 
 // What the session told the glass goes when it ends, and what the glass keeps for its own showing
 // stays: the channel selected on it, the bank it shows and its knob mode.
 test("keeps the LCD's selected channel when Live sync ends", async ({ page }) => {
-  await stubTauriDevice(page, { commands: { experimental_enabled: true, ...LIVE_COMMANDS } });
+  await stubTauriDevice(page, { experimental: true, commands: LIVE_COMMANDS });
   await page.goto("/");
   await page.click("#btn-view-sim");
   const selected = glass(page).locator(".strip.is-selected .strip-id");
@@ -271,7 +273,7 @@ test("keeps the LCD's selected channel when Live sync ends", async ({ page }) =>
 });
 
 test("keeps the LCD's bank and knob mode when Live sync ends", async ({ page }) => {
-  await stubTauriDevice(page, { commands: { experimental_enabled: true, ...LIVE_COMMANDS } });
+  await stubTauriDevice(page, { experimental: true, commands: LIVE_COMMANDS });
   await page.goto("/");
   await page.click("#btn-view-sim");
   await page.click("#btn-device");
@@ -292,7 +294,7 @@ test("keeps the LCD's bank and knob mode when Live sync ends", async ({ page }) 
 test("takes Follow USB on the LCD's Sampling Frequency screen as the toolbar's FOLLOW USB", async ({ page }) => {
   await stubTauriDevice(page, {
     values: { [PARAMS.FOLLOW_USB.id]: 1 },
-    commands: { experimental_enabled: true },
+    experimental: true,
   });
   await page.goto("/");
   await page.click("#btn-view-sim");
@@ -323,7 +325,8 @@ test("leaves the Sampling Frequency screen to the unit during Live sync while Fo
   const RATE: number = PARAMS.SAMPLE_RATE.id;
   await stubTauriDevice(page, {
     values: { [PARAMS.FOLLOW_USB.id]: 1, [RATE]: 48000 },
-    commands: { experimental_enabled: true, ...LIVE_COMMANDS },
+    experimental: true,
+    commands: LIVE_COMMANDS,
   });
   await page.goto("/");
   await page.click("#btn-view-sim");
@@ -361,7 +364,8 @@ test("holds the Sampling Frequency screen shut while connected during Live sync,
   await page.addInitScript(() => localStorage.setItem("urx-settings", JSON.stringify({ deviceScope: "scene" })));
   await stubTauriDevice(page, {
     values: { [PARAMS.FOLLOW_USB.id]: 0, [PARAMS.SAMPLE_RATE.id]: 48000 },
-    commands: { experimental_enabled: true, ...LIVE_COMMANDS },
+    experimental: true,
+    commands: LIVE_COMMANDS,
   });
   await page.goto("/");
   await page.click("#btn-view-sim");
@@ -399,7 +403,8 @@ test("holds SETUP > GENERAL shut on the LCD with no session, and writes an edit 
   const BRIGHTNESS: number = PARAMS.BRIGHTNESS.id;
   await stubTauriDevice(page, {
     values: { [BRIGHTNESS]: 5 },
-    commands: { experimental_enabled: true, ...LIVE_COMMANDS },
+    experimental: true,
+    commands: LIVE_COMMANDS,
   });
   await page.goto("/");
   await page.click("#btn-view-sim");
@@ -472,7 +477,7 @@ for (const { name, params, values, open } of [
   test(`holds ${name}'s [OK] shut once Live sync ends with it open, and writes it once Live sync is up again`, async ({
     page,
   }) => {
-    await stubTauriDevice(page, { values, commands: { experimental_enabled: true, ...LIVE_COMMANDS } });
+    await stubTauriDevice(page, { values, experimental: true, commands: LIVE_COMMANDS });
     await page.goto("/");
     await page.click("#btn-view-sim");
     await expect(lcd(page)).toBeVisible();
@@ -532,7 +537,7 @@ interface SavedPlan {
 
 /** Open the SIM view on a shell that answers a save, on `path` (a `?plan=` link, say). */
 async function openSimSaving(page: Page, opts: { model?: ModelId; path?: string } = {}): Promise<void> {
-  await stubTauriDevice(page, { model: opts.model, commands: { experimental_enabled: true, ...SAVE } });
+  await stubTauriDevice(page, { model: opts.model, experimental: true, commands: SAVE });
   await page.goto(opts.path ?? "/");
   await page.click("#btn-view-sim");
   await expect(lcd(page)).toBeVisible();
@@ -690,7 +695,7 @@ for (const surface of ["inspector", "console", "lcd"] as const) {
     const HPF = fxParams(0).find((d) => d.key === "revxHpf")!;
     const roomHpf = fxParams(1).find((d) => d.key === "revxHpf")!.def;
     const tuned = roomHpf === 10 ? 20 : 10;
-    await stubTauriDevice(page, { commands: { experimental_enabled: true, ...LIVE_COMMANDS } });
+    await stubTauriDevice(page, { experimental: true, commands: LIVE_COMMANDS });
     await page.goto("/");
     await page.click("#btn-device");
     await page.click("#btn-live");
@@ -1144,7 +1149,7 @@ test("the LCD's [Sends] destination is the unit's while Live sync is up, and the
   page,
 }) => {
   const SENDS: number = PARAMS.SENDS_TARGET.id;
-  await stubTauriDevice(page, { values: { [SENDS]: 32 }, commands: { experimental_enabled: true, ...LIVE_COMMANDS } });
+  await stubTauriDevice(page, { values: { [SENDS]: 32 }, experimental: true, commands: LIVE_COMMANDS });
   await page.goto("/");
   await page.click("#btn-view-sim");
   await expect(lcd(page)).toBeVisible();
@@ -1202,7 +1207,7 @@ test("draws Software Integration on the LCD during Live sync as the unit does, a
 }) => {
   const DAW: number = PARAMS.DAW_INTEGRATION.id;
   const FX2: number = PARAMS.POST_FADER_SEND_FX2.id;
-  await stubTauriDevice(page, { values: { [FX2]: 290 }, commands: { experimental_enabled: true, ...LIVE_COMMANDS } });
+  await stubTauriDevice(page, { values: { [FX2]: 290 }, experimental: true, commands: LIVE_COMMANDS });
   await page.goto("/");
   await page.click("#btn-view-sim");
   await expect(lcd(page)).toBeVisible();
@@ -1250,7 +1255,8 @@ test("the LCD shows the unit's current scene and SCENE LIST's cursor while Live 
   const CURSOR: number = PARAMS.SCENE_CURSOR.id;
   await stubTauriDevice(page, {
     values: { [CURRENT]: 8, [CURSOR]: 9 },
-    commands: { experimental_enabled: true, ...LIVE_COMMANDS },
+    experimental: true,
+    commands: LIVE_COMMANDS,
   });
   await page.goto("/");
   await page.click("#btn-view-sim");
@@ -1296,7 +1302,7 @@ test("the LCD shows the unit's current scene and SCENE LIST's cursor while Live 
 // glass's own card again.
 test("the LCD's microSD screen follows the unit's card while Live sync is up", async ({ page }) => {
   const CARD: number = PARAMS.SD_CARD.id;
-  await stubTauriDevice(page, { values: { [CARD]: 0 }, commands: { experimental_enabled: true, ...LIVE_COMMANDS } });
+  await stubTauriDevice(page, { values: { [CARD]: 0 }, experimental: true, commands: LIVE_COMMANDS });
   await page.goto("/");
   await page.click("#btn-view-sim");
   await expect(lcd(page)).toBeVisible();
@@ -1337,7 +1343,8 @@ test("the LCD's RECALL SAFE is the unit's while Live sync is up, its [Safe] held
   const SELECT: number = PARAMS.RECALL_SAFE_MONO_SELECT.id;
   await stubTauriDevice(page, {
     values: { [SAFE]: 0, [SELECT]: 0 },
-    commands: { experimental_enabled: true, ...LIVE_COMMANDS },
+    experimental: true,
+    commands: LIVE_COMMANDS,
   });
   await page.goto("/");
   await page.click("#btn-view-sim");
@@ -1404,7 +1411,8 @@ test("the LCD's RECALL SAFE puts a pair's first row on its second when the unit'
   const LINK: number = PARAMS.SIGNAL_TYPE.id;
   await stubTauriDevice(page, {
     values: { [SAFE]: 0, [SELECT]: 0 },
-    commands: { experimental_enabled: true, ...LIVE_COMMANDS },
+    experimental: true,
+    commands: LIVE_COMMANDS,
   });
   await page.goto("/");
   await page.click("#btn-view-sim");
@@ -1445,7 +1453,7 @@ test("the LCD's RECALL SAFE puts a pair's first row on its second when the unit'
 // CONSOLE chip does; with no session a press reaches nothing.
 test("the LCD's CUE switches the unit's flag while Live sync is up, and reaches nothing without", async ({ page }) => {
   const CUE_MONO: number = PARAMS.CUE_MONO.id;
-  await stubTauriDevice(page, { commands: { experimental_enabled: true, ...LIVE_COMMANDS } });
+  await stubTauriDevice(page, { experimental: true, commands: LIVE_COMMANDS });
   await page.goto("/");
   // CH 2 is cued on the unit.
   await setDeviceValue(page, CUE_MONO, 1, 1);
@@ -1511,7 +1519,7 @@ test.describe("an output cue the unit holds behind CH 1 on the LCD", () => {
   };
 
   test.beforeEach(async ({ page }) => {
-    await stubTauriDevice(page, { commands: { experimental_enabled: true, ...LIVE_COMMANDS } });
+    await stubTauriDevice(page, { experimental: true, commands: LIVE_COMMANDS });
     await page.goto("/");
     await setDeviceValue(page, CUE_STEREO, 0, 1);
     await setDeviceValue(page, CUE_MIX, 0, 1);

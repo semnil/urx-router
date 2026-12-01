@@ -166,8 +166,8 @@ git worktree add --detach <dir> <sha>
 
 ## 確かめるためにデスクトップアプリを起動する
 
-コマンドは、README の dev の行 (`pnpm tauri dev`。experimental の機能を出すときは、後ろに
-`-- -- --experimental` を付けるか、環境設定 → 実験的な機能 をオンにする)。
+コマンドは、README の dev の行 (`pnpm tauri dev`。experimental の機能を出すときは、環境設定 →
+実験的な機能 → 有効にする をオンにして、起動し直す)。
 
 - **ログインのプロファイルを読んでいないサブシェルの `PATH` には、Node も Cargo も無い。** Node の版を
   切り替える道具の shims、Cargo のバイナリ、パッケージマネージャーのディレクトリを、前に足す。
@@ -227,8 +227,15 @@ dev アプリの localStorage (テーマ・機種・メーターポイント・�
 
 ## 実機に向けた起動フラグ: 端末に届くもの
 
-フラグそのもの — `--experimental --self-test`・`--experimental --prepare-modified`・`--reset-storage` — と、
+フラグそのもの — `--self-test`・`--prepare-modified`・`--reset-storage` — と、
 実行が本体に書いている間の編集の決まりは、`AGENTS.md`「Development」にある。
+
+- **`--self-test` と `--prepare-modified` は、実験モードが有効な起動でだけ走る。** 実験モードは、その起動が
+  使うプロファイルに保存された環境設定の行 (環境設定 → 実験的な機能 → 有効にする) である。オフの起動では、
+  それを求めた起動はどこにも接続せず、何も書かず、
+  `[self-test] not started: experimental mode is off. Turn on Preferences → Experimental features, then start URX Router again.`
+  をログに書く (もう一方のフラグは `[prepare-modified] …`)。`--reset-storage` は保存された状態と一緒にこの行も
+  消すので、リセットしてから実行を求める起動では、実験モードはオフになっている。
 
 - **`--self-test` と `--prepare-modified` は、最初の起動の同意ゲートを待つ**:
   ゲートを受け入れていないプロファイル (新しく入れたもの、`--reset-storage` の後のもの) はゲートを出し、

@@ -6,7 +6,7 @@
 // which also states what the device table does and does not model.
 
 import { describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { FAKE_LAUNCH_FLAGS_OFF } from "../e2e/race/fake-flags";
 import { $, APP_BODY, bootApp, deviceCommands, statusText, unwrittenRead } from "./main.test-util";
@@ -16,6 +16,7 @@ import { t } from "./i18n";
 import {
   SLOW,
   bootDevice,
+  bootExperimental,
   invoked,
   live,
   captureWarnings,
@@ -129,7 +130,7 @@ describe("the desktop-only surfaces", () => {
     await vi.waitFor(() => expect(shell.count("open_midi_window")).toBe(1), { timeout: 10_000 });
   });
 
-  // The experimental actions are in the DOM but hidden until the launch flag says so
+  // The experimental actions are in the DOM but hidden until experimental mode is on
   // — they drive destructive round trips against a real unit.
   it("keeps the experimental actions hidden on an ordinary launch", SLOW, async () => {
     await bootDevice();
@@ -137,18 +138,21 @@ describe("the desktop-only surfaces", () => {
     expect($("btn-compare").hidden).toBe(true);
   });
 
-  it("reveals them when the launch flag is set", SLOW, async () => {
-    await bootDevice({ experimental_enabled: true });
+  it("reveals them at a start with experimental mode on", SLOW, async () => {
+    await bootExperimental();
     await vi.waitFor(() => expect($("btn-selftest").hidden).toBe(false), { timeout: 10_000 });
     expect($("btn-compare").hidden).toBe(false);
   });
 
   // The settings-file import is one of them, and `e2e/race/t3b-undo.spec.ts` skips a
   // case on it being unreachable from that harness — which rests on two facts with
-  // nothing between them: the app hides the entry without the flag, and the race fake
-  // never answers the flag true.
+  // nothing between them: the app hides the entry unless experimental mode is on, and
+  // the race harness never turns it on. The mode is the Preferences row, stored under
+  // the `experimental` key, so the second fact is that no code under `e2e/race/` names
+  // that key: a harness that seeded the row on would have to.
   //
-  // The second half is two statements, and BOTH are needed. The list the fake answers
+  // The harness also answers every headless launch flag false, so a start there runs no
+  // self-test and no audit writer. That is two statements, and BOTH are needed. The list the fake answers
   // from is imported (`fake-flags.ts` has no imports of its own, so this side can take it
   // without pulling Playwright's types into the src build) — but importing a list only
   // says what the list holds. That the FAKE reads it is the other half, and nothing in
@@ -176,17 +180,29 @@ describe("the desktop-only surfaces", () => {
   // comments are stripped before it — writing the identifier in a comment inside the
   // callback is not closing over it, and failing on that would be the third repeat of
   // "a docs edit broke the pin", with a message that is false besides.
-  it("keeps the settings import behind the flag, and the race fake never sets it", SLOW, async () => {
+  it("keeps the settings import behind experimental mode, and the race harness never turns it on", SLOW, async () => {
     await bootDevice();
     expect($("btn-open-settings").hidden).toBe(true);
-    expect(FAKE_LAUNCH_FLAGS_OFF).toContain("experimental_enabled");
+
+    const stripComments = (text: string): string =>
+      text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+    const raceDir = resolve(process.cwd(), "e2e/race");
+    const raceFiles = readdirSync(raceDir).filter((f) => f.endsWith(".ts"));
+    expect(raceFiles).toContain("fake-device.ts");
+    for (const file of raceFiles) {
+      const raceCode = stripComments(readFileSync(resolve(raceDir, file), "utf8"));
+      expect(raceCode, `e2e/race/${file} names the experimental setting`).not.toMatch(/experimental/i);
+    }
+    expect(FAKE_LAUNCH_FLAGS_OFF).toEqual(
+      expect.arrayContaining(["self_test_requested", "prepare_modified_requested"]),
+    );
 
     const fake = readFileSync(resolve(process.cwd(), "e2e/race/fake-device.ts"), "utf8");
     // Stripped ONCE, before any index is taken, so every read below is of code. Doing it
     // per-assertion is how the two halves came apart: the absence half read stripped text
     // while the presence half read the raw file, and a literal list with `// from
     // FAKE_LAUNCH_FLAGS_OFF` beside it satisfied the pin while the list stopped crossing.
-    const code = fake.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+    const code = stripComments(fake);
     expect(code, "the race fake no longer answers from FAKE_LAUNCH_FLAGS_OFF").toContain("FAKE_LAUNCH_FLAGS_OFF");
 
     // The callback handed to addInitScript is serialised and evaluated in the PAGE, where
@@ -227,10 +243,11 @@ describe("the first-run consent gate", () => {
   // `consent: false` is the whole premise. A first version of this cleared the key
   // between two boots — and the second boot's own pre-accept simply wrote it back, so
   // the closing assertion was reading the fixture rather than the gate.
-  const bootUngated = (over: Record<string, unknown> = {}): Promise<TauriShell> =>
+  const bootUngated = (over: Record<string, unknown> = {}, experimental = false): Promise<TauriShell> =>
     bootApp({
       tauri: deviceCommands({ "plugin:dialog|message": "Ok", ...over }),
       consent: false,
+      experimental,
     }) as Promise<TauriShell>;
 
   // The headless launch actions reach the device layer with nothing on screen to press, so
@@ -242,7 +259,7 @@ describe("the first-run consent gate", () => {
     it(`holds the --${tag} launch until the gate is accepted`, SLOW, async () => {
       const log = captureWarnings();
       try {
-        const shell = await bootUngated({ experimental_enabled: true, [flag]: true });
+        const shell = await bootUngated({ [flag]: true }, true);
         await vi.waitFor(() => expect(log.lines).toContain(`[${tag}] waiting for first-run consent`), {
           timeout: 10_000,
         });

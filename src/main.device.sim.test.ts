@@ -18,6 +18,7 @@ import {
   SLOW,
   drainShell,
   bootDevice,
+  bootExperimental,
   invoked,
   live,
   notifyChannel,
@@ -353,7 +354,7 @@ describe("the SIM view over a live session", () => {
   const meterCalls = (shell: TauriShell): string[] => shell.invokes.filter((c) => c.startsWith("vd_meters"));
 
   it("takes the session's one meter subscription while it is shown, and the CONSOLE takes it back", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     await openSim();
     await goLive();
     await vi.waitFor(() => expect(meterCalls(shell)).toEqual(["vd_meters_subscribe"]));
@@ -366,8 +367,7 @@ describe("the SIM view over a live session", () => {
   });
 
   it("ends the session when its meter subscription is refused", SLOW, async () => {
-    const shell = await bootDevice({
-      experimental_enabled: true,
+    const shell = await bootExperimental({
       vd_meters_subscribe: () => {
         throw new Error("meters refused");
       },
@@ -380,7 +380,7 @@ describe("the SIM view over a live session", () => {
   });
 
   it("draws the glass again for the model a switch lands on", SLOW, async () => {
-    await bootDevice({ experimental_enabled: true });
+    await bootExperimental();
     await openSim();
     const before = glass()?.querySelector(".lcd");
     expect(before?.getAttribute("aria-label")).toBe("URX44V LCD");
@@ -404,7 +404,7 @@ describe("the SIM view over a live session", () => {
   };
 
   it("writes a delay time turned by hand under tempo Sync to the unit, which keeps Sync on", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, {
+    const shell = await bootExperimental({}, true, {
       [`${PARAMS.FX_EFFECT_TYPE.id}/0/0`]: 1024,
       [`681/0/4`]: 1,
       [`681/0/6`]: 5000,
@@ -436,7 +436,7 @@ describe("the SIM view over a live session", () => {
     "writes a %s delay time turned under tempo Sync back to the unit on undo and redo",
     SLOW,
     async (fx, typeParam, param) => {
-      const shell = await bootDevice({ experimental_enabled: true }, true, {
+      const shell = await bootExperimental({}, true, {
         [`${typeParam}/0/0`]: 1024,
         [`${param}/0/4`]: 1,
         [`${param}/0/6`]: 5000,
@@ -488,7 +488,7 @@ describe("the SIM view over a live session", () => {
   );
 
   it("writes a SETUP setting changed on the glass to the unit while Live sync is up", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, { [`${PARAMS.BRIGHTNESS.id}/0/0`]: 6 });
+    const shell = await bootExperimental({}, true, { [`${PARAMS.BRIGHTNESS.id}/0/0`]: 6 });
     await openSim();
     await goLive();
     expect((await transport().snapshot()).get("setup.brightness"), "the session shows the unit's").toBe(6);
@@ -504,7 +504,7 @@ describe("the SIM view over a live session", () => {
   // the first deletion would leave the halves apart another way and be held back.
   it("clears an output held apart when None is chosen on the glass during Live sync", SLOW, async () => {
     const usbA = PARAMS.USB_OUT_SRC_A.id;
-    const shell = await bootDevice({ experimental_enabled: true }, true, { [`${usbA}/0/0`]: 0, [`${usbA}/0/1`]: 289 });
+    const shell = await bootExperimental({}, true, { [`${usbA}/0/0`]: 0, [`${usbA}/0/1`]: 289 });
     await openSim();
     await goLive();
     expect(
@@ -530,7 +530,7 @@ describe("the SIM view over a live session", () => {
   // The unit's SETUP > GENERAL settings are written over the Live sync session alone: with no session
   // an edit on the glass is refused and no connection is opened for it.
   it("refuses a SETUP setting changed on the glass with no session, and opens no connection", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     await openSim();
     await expect(transport().write("setup.brightness", 3)).rejects.toThrow("refused");
     await expect(transport().write("setup.udk.1.A", "Monitor 2 Level")).rejects.toThrow("refused");
@@ -541,7 +541,7 @@ describe("the SIM view over a live session", () => {
 
   // Two knobs assigned on the glass during Live sync go out each on its own knob.
   it("writes every knob assigned on the glass during Live sync", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true);
+    const shell = await bootExperimental({}, true);
     await openSim();
     await goLive();
     await transport().write("setup.udk.1.A", "Monitor 2 Level");
@@ -567,7 +567,7 @@ describe("the SIM view over a live session", () => {
     [PARAMS.SCENE_CURSOR.id, "scene.selected"],
   ])("takes a scene pointer (%i) the unit moved before the session registered for it", SLOW, async (id, path) => {
     const cmds = deviceCommands(
-      { "plugin:dialog|message": "Ok", experimental_enabled: true },
+      { "plugin:dialog|message": "Ok" },
       { [`${PARAMS.CURRENT_SCENE.id}/0/0`]: 8, [`${PARAMS.SCENE_CURSOR.id}/0/0`]: 8 },
     );
     const set = cmds.vd_set as (a: Record<string, unknown>) => unknown;
@@ -580,7 +580,7 @@ describe("the SIM view over a live session", () => {
       }
       return subscribe(a);
     };
-    const shell = (await bootApp({ tauri: cmds }))!;
+    const shell = (await bootApp({ experimental: true, tauri: cmds }))!;
     await openSim();
     await goLive();
     expect(moved).toBe(true);
@@ -599,7 +599,7 @@ describe("the SIM view over a live session", () => {
     [PARAMS.CURRENT_SCENE.id, PARAMS.SCENE_CURSOR.id, "scene.current"],
     [PARAMS.SCENE_CURSOR.id, PARAMS.CURRENT_SCENE.id, "scene.selected"],
   ])("keeps a scene pointer (%i) the unit announced while the session read it again", SLOW, async (id, other, path) => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     let reads = 0;
     const held: ((v: number) => void)[] = [];
     shell.answer("vd_get", (a: Record<string, unknown>) => {
@@ -622,7 +622,7 @@ describe("the SIM view over a live session", () => {
   // disconnects, and what the read answers is then no session's to show; the next session reads
   // its own.
   it("leaves the scene pointers a session read again after it ended to no session", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     let session = 1;
     let reads = 0;
     const held: ((v: number) => void)[] = [];
@@ -657,7 +657,7 @@ describe("the SIM view over a live session", () => {
     "keeps the tab its cursor stood on (%i) when the unit's cursor moves onto a user scene",
     SLOW,
     async (from, tab) => {
-      const shell = await bootDevice({ experimental_enabled: true }, true, {
+      const shell = await bootExperimental({}, true, {
         [`${PARAMS.CURRENT_SCENE.id}/0/0`]: 8,
         [`${PARAMS.SCENE_CURSOR.id}/0/0`]: from,
       });
@@ -678,7 +678,7 @@ describe("the SIM view over a live session", () => {
     "shows the unit's current scene and SCENE LIST's cursor, the unit's cursor taking the glass's off its row",
     SLOW,
     async () => {
-      const shell = await bootDevice({ experimental_enabled: true }, true, {
+      const shell = await bootExperimental({}, true, {
         [`${PARAMS.CURRENT_SCENE.id}/0/0`]: 8,
         [`${PARAMS.SCENE_CURSOR.id}/0/0`]: 9,
       });
@@ -721,7 +721,7 @@ describe("the SIM view over a live session", () => {
     "shows the unit's microSD card on the glass while Live sync is up, and the glass's own once it ends",
     SLOW,
     async () => {
-      const shell = await bootDevice({ experimental_enabled: true }, true, { [`${PARAMS.SD_CARD.id}/0/0`]: 0 });
+      const shell = await bootExperimental({}, true, { [`${PARAMS.SD_CARD.id}/0/0`]: 0 });
       await openSim();
       const card = async (): Promise<unknown> => (await transport().snapshot()).get("sd.mounted");
       expect(await card(), "the glass's own with no session").toBe(true);
@@ -749,10 +749,7 @@ describe("the SIM view over a live session", () => {
   // The card is read before the session registers for the unit's announcements, so a card taken out
   // in between announces itself to nobody: the session reads it again once it is up.
   it("takes a card taken out of the unit before the session registered for it", SLOW, async () => {
-    const cmds = deviceCommands(
-      { "plugin:dialog|message": "Ok", experimental_enabled: true },
-      { [`${PARAMS.SD_CARD.id}/0/0`]: 1 },
-    );
+    const cmds = deviceCommands({ "plugin:dialog|message": "Ok" }, { [`${PARAMS.SD_CARD.id}/0/0`]: 1 });
     const set = cmds.vd_set as (a: Record<string, unknown>) => unknown;
     const subscribe = cmds.vd_params_subscribe as (a: Record<string, unknown>) => unknown;
     let moved = false;
@@ -763,7 +760,7 @@ describe("the SIM view over a live session", () => {
       }
       return subscribe(a);
     };
-    await bootApp({ tauri: cmds });
+    await bootApp({ experimental: true, tauri: cmds });
     await openSim();
     await goLive();
     expect(moved).toBe(true);
@@ -775,7 +772,7 @@ describe("the SIM view over a live session", () => {
   // An announcement that lands while the session's own read again runs is newer than that read.
   // Every read of the card after the session's first is held, and released only after it.
   it("keeps a card the unit announced while the session read it again", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     let reads = 0;
     const held: ((v: number) => void)[] = [];
     shell.answer("vd_get", (a: Record<string, unknown>) => {
@@ -795,7 +792,7 @@ describe("the SIM view over a live session", () => {
 
   // The URX22 has no microSD slot, so a session on one neither reads the card nor registers for it.
   it("neither reads nor registers the microSD card on a unit with no slot", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true, ...connectAs("URX22") });
+    const shell = await bootExperimental({ ...connectAs("URX22") });
     await openSim();
     await goLive();
     expect($<HTMLSelectElement>("model-picker").value, "the session runs on a URX22").toBe("URX22");
@@ -822,7 +819,7 @@ describe("the SIM view over a live session", () => {
     "leaves the glass its own card, scene and operation mode when the session's %s is refused",
     SLOW,
     async (refused) => {
-      const shell = await bootDevice({ experimental_enabled: true }, true, {
+      const shell = await bootExperimental({}, true, {
         [`${PARAMS.SD_CARD.id}/0/0`]: 0,
         [`${PARAMS.CURRENT_SCENE.id}/0/0`]: 8,
         [`${PARAMS.OPERATION_MODE.id}/0/0`]: 1,
@@ -861,8 +858,7 @@ describe("the SIM view over a live session", () => {
   // read behind it refuses it, which ends the session as a failed read does.
   it("ends the session when the unit announces a card value the package does not read", SLOW, async () => {
     const unit = { card: 1 };
-    const shell = await bootDevice({
-      experimental_enabled: true,
+    const shell = await bootExperimental({
       vd_get: (a: Record<string, unknown>) => (a.paramId === PARAMS.SD_CARD.id ? unit.card : unwrittenRead(a)),
     });
     $("btn-live").click();
@@ -879,8 +875,7 @@ describe("the SIM view over a live session", () => {
   // A read that fails ends the session, as every other failed read on the device link does.
   it("ends the session when its read again of the microSD card fails", SLOW, async () => {
     let reads = 0;
-    const shell = await bootDevice({
-      experimental_enabled: true,
+    const shell = await bootExperimental({
       vd_get: (a: Record<string, unknown>) => {
         if (a.paramId !== PARAMS.SD_CARD.id) return unwrittenRead(a);
         if (++reads > 1) throw new Error(`broker-timeout: ${PARAMS.SD_CARD.id}:0:0`);
@@ -897,7 +892,7 @@ describe("the SIM view over a live session", () => {
   });
 
   it("shows the unit's operation mode, and an engaged Clip Safe while the unit announces one", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, { [`${PARAMS.OPERATION_MODE.id}/0/0`]: 1 });
+    const shell = await bootExperimental({}, true, { [`${PARAMS.OPERATION_MODE.id}/0/0`]: 1 });
     await openSim();
     await goLive();
     expect((await transport().snapshot()).get("setup.operationMode")).toBe("Simple");
@@ -917,7 +912,7 @@ describe("the SIM view over a live session", () => {
     "shows Software Integration's sends and writes one chosen on the glass while a DAW holds the unit",
     SLOW,
     async () => {
-      const shell = await bootDevice({ experimental_enabled: true }, true, {
+      const shell = await bootExperimental({}, true, {
         [`${PARAMS.DAW_INTEGRATION.id}/0/0`]: 2,
         [`${PARAMS.POST_FADER_SEND_FX1.id}/0/0`]: 290,
         [`${PARAMS.POST_FADER_SEND_FX2.id}/0/0`]: 288,
@@ -940,7 +935,7 @@ describe("the SIM view over a live session", () => {
   );
 
   it("refuses a Software Integration send until the unit announces a DAW holding it", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     await openSim();
     await goLive();
     await expect(transport().write("setup.integration.fx1Send", "MIX 2")).rejects.toThrow("refused");
@@ -963,7 +958,7 @@ describe("the SIM view over a live session", () => {
   });
 
   it("tells the glass whether a DAW holds the unit while Live sync is up, and nothing once it ends", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     await openSim();
     const daw = async (): Promise<unknown> => (await transport().snapshot()).get("setup.integration.daw");
     // The simulator's own copy, which decides how it draws Software Integration.
@@ -991,7 +986,7 @@ describe("the SIM view over a live session", () => {
     "reads SETUP again when the unit announces a setting changed on its panel, and follows its operation mode",
     SLOW,
     async () => {
-      const shell = await bootDevice({ experimental_enabled: true });
+      const shell = await bootExperimental();
       await openSim();
       await goLive();
       const before = readsOf(shell, PARAMS.BRIGHTNESS.id);
@@ -1008,7 +1003,7 @@ describe("the SIM view over a live session", () => {
   );
 
   it("ends the session when the re-read after an announced SETUP change fails", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     await openSim();
     await goLive();
     // Read through the control package, which words the timed-out read as the shell does, at its address.
@@ -1022,7 +1017,7 @@ describe("the SIM view over a live session", () => {
   });
 
   it("ends the session when a SETUP setting written from the glass during Live sync is refused", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     await openSim();
     await goLive();
     // Refused by the unit, through the control package: worded as the shell words a refusal.
@@ -1042,10 +1037,7 @@ describe("the SIM view over a live session", () => {
   ])("takes 816 moving from %i to %i before the session registers its notifies", SLOW, async (from, to, active) => {
     const DAW = PARAMS.DAW_INTEGRATION.id;
     const FX2 = PARAMS.POST_FADER_SEND_FX2.id;
-    const cmds = deviceCommands(
-      { "plugin:dialog|message": "Ok", experimental_enabled: true },
-      { [`${DAW}/0/0`]: from },
-    );
+    const cmds = deviceCommands({ "plugin:dialog|message": "Ok" }, { [`${DAW}/0/0`]: from });
     const set = cmds.vd_set as (a: Record<string, unknown>) => unknown;
     const subscribe = cmds.vd_params_subscribe as (a: Record<string, unknown>) => unknown;
     let moved = false;
@@ -1057,7 +1049,7 @@ describe("the SIM view over a live session", () => {
       }
       return subscribe(a);
     };
-    await bootApp({ tauri: cmds });
+    await bootApp({ experimental: true, tauri: cmds });
     await openSim();
     await goLive();
     expect(moved, "the premise: the table moved at the registration").toBe(true);
@@ -1074,7 +1066,7 @@ describe("the SIM view over a live session", () => {
   // DAW that takes the unit while that read is out announces itself, and the announcement stands.
   it("keeps a DAW announced while the session's second read of Software Integration is out", SLOW, async () => {
     const DAW = PARAMS.DAW_INTEGRATION.id;
-    const cmds = deviceCommands({ "plugin:dialog|message": "Ok", experimental_enabled: true });
+    const cmds = deviceCommands({ "plugin:dialog|message": "Ok" });
     const get = cmds.vd_get as (a: Record<string, unknown>) => unknown;
     let reads = 0;
     let release!: () => void;
@@ -1085,7 +1077,7 @@ describe("the SIM view over a live session", () => {
       const answer = get(a);
       return reads === 2 ? held.then(() => answer) : answer;
     };
-    const shell = (await bootApp({ tauri: cmds }))!;
+    const shell = (await bootApp({ experimental: true, tauri: cmds }))!;
     await openSim();
     await goLive();
     await vi.waitFor(() => expect(reads, "the premise: the second read is out").toBe(2), { timeout: 10_000 });
@@ -1102,7 +1094,7 @@ describe("the SIM view over a live session", () => {
   // the read was out: a change to one does not throw away what the read found for the others.
   const bootHeldReread = async (seed: Record<string, number>, atRegistration: Record<string, number>) => {
     const DAW = PARAMS.DAW_INTEGRATION.id;
-    const cmds = deviceCommands({ "plugin:dialog|message": "Ok", experimental_enabled: true }, seed);
+    const cmds = deviceCommands({ "plugin:dialog|message": "Ok" }, seed);
     const set = cmds.vd_set as (a: Record<string, unknown>) => unknown;
     const get = cmds.vd_get as (a: Record<string, unknown>) => unknown;
     const subscribe = cmds.vd_params_subscribe as (a: Record<string, unknown>) => unknown;
@@ -1126,7 +1118,7 @@ describe("the SIM view over a live session", () => {
       const answer = get(a);
       return reads === 2 ? held.then(() => answer) : answer;
     };
-    const shell = (await bootApp({ tauri: cmds }))!;
+    const shell = (await bootApp({ experimental: true, tauri: cmds }))!;
     await openSim();
     await goLive();
     await vi.waitFor(() => expect(reads, "the premise: the second read is out").toBe(2), { timeout: 10_000 });
@@ -1186,15 +1178,12 @@ describe("the SIM view over a live session", () => {
   it("drops a Software Integration send queued before the DAW lets go of the unit", SLOW, async () => {
     const FX1 = PARAMS.POST_FADER_SEND_FX1.id;
     const FX2 = PARAMS.POST_FADER_SEND_FX2.id;
-    const cmds = deviceCommands(
-      { "plugin:dialog|message": "Ok", experimental_enabled: true },
-      { [`${PARAMS.DAW_INTEGRATION.id}/0/0`]: 2 },
-    );
+    const cmds = deviceCommands({ "plugin:dialog|message": "Ok" }, { [`${PARAMS.DAW_INTEGRATION.id}/0/0`]: 2 });
     const set = cmds.vd_set as (a: Record<string, unknown>) => unknown;
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
     cmds.vd_set = (a: Record<string, unknown>) => (a.paramId === FX1 ? held.then(() => set(a)) : set(a));
-    const shell = (await bootApp({ tauri: cmds }))!;
+    const shell = (await bootApp({ experimental: true, tauri: cmds }))!;
     await openSim();
     await goLive();
     await expect(transport().write("setup.integration.fx1Send", "MIX 2")).resolves.toBe("MIX 2");
@@ -1212,7 +1201,7 @@ describe("the SIM view over a live session", () => {
   });
 
   it("ends the session when a Software Integration send written from the glass is refused", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, { [`${PARAMS.DAW_INTEGRATION.id}/0/0`]: 2 });
+    const shell = await bootExperimental({}, true, { [`${PARAMS.DAW_INTEGRATION.id}/0/0`]: 2 });
     await openSim();
     await goLive();
     // Refused by the unit, through the control package: worded as the shell words a refusal.
@@ -1233,7 +1222,7 @@ describe("the SIM view over a live session", () => {
   const MIX2 = 34;
   const sendsUnit = () => {
     const cmds = deviceCommands(
-      { "plugin:dialog|message": "Ok", experimental_enabled: true },
+      { "plugin:dialog|message": "Ok" },
       {
         [`${SENDS}/0/0`]: MIX1,
       },
@@ -1248,7 +1237,7 @@ describe("the SIM view over a live session", () => {
       await shell!.delivered();
     };
     const boot = async (): Promise<TauriShell> => {
-      shell = (await bootApp({ tauri: cmds }))!;
+      shell = (await bootApp({ experimental: true, tauri: cmds }))!;
       await openSim();
       await goLive();
       return shell;
@@ -1445,7 +1434,7 @@ describe("the SIM view over a live session", () => {
   };
 
   it("shows the unit's RECALL SAFE during Live sync, and writes each row a press changes once", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, {
+    const shell = await bootExperimental({}, true, {
       [`${SAFE}/0/2`]: 1,
       // CH 3's Name, and a bit no column names.
       [`${SELECT}/0/2`]: 0x40100000,
@@ -1476,7 +1465,7 @@ describe("the SIM view over a live session", () => {
     "follows RECALL SAFE pressed on the unit, and takes its answers to this app's writes as no change",
     SLOW,
     async () => {
-      const shell = await bootDevice({ experimental_enabled: true });
+      const shell = await bootExperimental();
       await openSim();
       await goLive();
       notifyChannel(shell).onmessage([{ param_id: SAFE, x: 0, y: 0, value: 1 }]);
@@ -1522,7 +1511,7 @@ describe("the SIM view over a live session", () => {
   );
 
   it("takes the answer to a RECALL SAFE write that lands after a selection the unit made itself", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     await openSim();
     await goLive();
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -1553,7 +1542,7 @@ describe("the SIM view over a live session", () => {
   });
 
   it("makes the next write to a RECALL SAFE row from what the unit holds after the one before", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     await openSim();
     await goLive();
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -1847,7 +1836,7 @@ describe("the SIM view over a live session", () => {
     "holds each row's [Safe] shut during Live sync, and leaves RECALL SAFE to the glass once it ends",
     SLOW,
     async () => {
-      const shell = await bootDevice({ experimental_enabled: true }, true, { [`${SAFE}/0/2`]: 1 });
+      const shell = await bootExperimental({}, true, { [`${SAFE}/0/2`]: 1 });
       await openSim();
       const sim = simMounted.glasses.at(-1)!;
       const locks = vi.spyOn(sim, "setLocks");
@@ -1871,7 +1860,7 @@ describe("the SIM view over a live session", () => {
   );
 
   it("refuses a RECALL SAFE selection while the unit is in Console Lock", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     await openSim();
     await goLive();
     notifyChannel(shell).onmessage([{ param_id: PARAMS.CONSOLE_LOCK.id, x: 0, y: 0, value: 1 }]);
@@ -1884,7 +1873,7 @@ describe("the SIM view over a live session", () => {
 
   it("keeps a RECALL SAFE row announced while the session's second read of it is out", SLOW, async () => {
     const cmds = deviceCommands(
-      { "plugin:dialog|message": "Ok", experimental_enabled: true },
+      { "plugin:dialog|message": "Ok" },
       {
         [`${SELECT}/0/1`]: 0x2,
       },
@@ -1899,7 +1888,7 @@ describe("the SIM view over a live session", () => {
       const answer = get(a);
       return reads === 2 ? held.then(() => answer) : answer;
     };
-    const shell = (await bootApp({ tauri: cmds }))!;
+    const shell = (await bootApp({ experimental: true, tauri: cmds }))!;
     await openSim();
     await goLive();
     await vi.waitFor(() => expect(reads, "the premise: the second read is out").toBe(2), { timeout: 10_000 });
@@ -1926,7 +1915,7 @@ describe("the SIM view over a live session", () => {
     SLOW,
     async () => {
       // CH 1's and CH 3's rows: [Safe] and Name. CH 2's and CH 4's: nothing.
-      const shell = await bootDevice({ experimental_enabled: true }, true, {
+      const shell = await bootExperimental({}, true, {
         [`${SAFE}/0/0`]: 1,
         [`${SELECT}/0/0`]: 0x100000,
         [`${SAFE}/0/2`]: 1,
@@ -1988,9 +1977,9 @@ describe("the SIM view over a live session", () => {
     };
   };
   const bootLinkUnit = async (seed: Record<string, number>) => {
-    const cmds = deviceCommands({ "plugin:dialog|message": "Ok", experimental_enabled: true }, seed);
+    const cmds = deviceCommands({ "plugin:dialog|message": "Ok" }, seed);
     const reads = heldLinkReads(cmds);
-    const shell = (await bootApp({ tauri: cmds }))!;
+    const shell = (await bootApp({ experimental: true, tauri: cmds }))!;
     await openSim();
     await goLive();
     return { shell, reads };
@@ -2193,7 +2182,7 @@ describe("the SIM view over a live session", () => {
     "takes a recall the unit announces while Live sync is starting, and writes from the glass after it",
     SLOW,
     async () => {
-      const cmds = deviceCommands({ "plugin:dialog|message": "Ok", experimental_enabled: true }, {});
+      const cmds = deviceCommands({ "plugin:dialog|message": "Ok" }, {});
       const watch = cmds.vd_watch_link as (a: Record<string, unknown>) => unknown;
       let release!: () => void;
       const held = new Promise<void>((r) => (release = r));
@@ -2203,7 +2192,7 @@ describe("the SIM view over a live session", () => {
         return held.then(() => watch(a));
       };
       onTestFinished(() => release());
-      const shell = (await bootApp({ tauri: cmds }))!;
+      const shell = (await bootApp({ experimental: true, tauri: cmds }))!;
       await openSim();
       // A recall on the unit while the session is starting: its bulk notify arrives once the follow is in.
       $("btn-live").click();
@@ -2281,7 +2270,7 @@ describe("the SIM view over a live session", () => {
     "puts a selection this app wrote to a row of a linked pair on the other row once the unit takes it",
     SLOW,
     async () => {
-      const shell = await bootDevice({ experimental_enabled: true }, true, { [`${LINK}/0/0`]: 1, [`${LINK}/0/1`]: 1 });
+      const shell = await bootExperimental({}, true, { [`${LINK}/0/0`]: 1, [`${LINK}/0/1`]: 1 });
       await openSim();
       await goLive();
       await vi.waitFor(async () => expect(await shownLink("ch1")).toBe("STEREO"));
@@ -2300,7 +2289,7 @@ describe("the SIM view over a live session", () => {
   );
 
   it("takes a row pressed on the unit right after its panel links the pair under that link", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, { [`${SELECT}/0/0`]: 0x1 });
+    const shell = await bootExperimental({}, true, { [`${SELECT}/0/0`]: 0x1 });
     await openSim();
     await goLive();
     await vi.waitFor(async () => expect(await shownSafe("safe.ch1.chLevel")).toEqual([true]));
@@ -2322,7 +2311,7 @@ describe("the SIM view over a live session", () => {
   });
 
   it("takes a row pressed on the unit right after its panel unlinks the pair as that row alone", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, { [`${LINK}/0/0`]: 1, [`${LINK}/0/1`]: 1 });
+    const shell = await bootExperimental({}, true, { [`${LINK}/0/0`]: 1, [`${LINK}/0/1`]: 1 });
     await openSim();
     await goLive();
     await vi.waitFor(async () => expect(await shownLink("ch1")).toBe("STEREO"));
@@ -2343,10 +2332,7 @@ describe("the SIM view over a live session", () => {
     "puts a pair's first row on its second, and a row pressed on the unit on the other, as this app's link is answered",
     SLOW,
     async () => {
-      const cmds = deviceCommands(
-        { "plugin:dialog|message": "Ok", experimental_enabled: true },
-        { [`${SAFE}/0/0`]: 1, [`${SELECT}/0/0`]: 0x1 },
-      );
+      const cmds = deviceCommands({ "plugin:dialog|message": "Ok" }, { [`${SAFE}/0/0`]: 1, [`${SELECT}/0/0`]: 0x1 });
       const set = cmds.vd_set as (a: Record<string, unknown>) => unknown;
       let release!: () => void;
       const held = new Promise<void>((r) => (release = r));
@@ -2359,7 +2345,7 @@ describe("the SIM view over a live session", () => {
         return held;
       };
       onTestFinished(() => release());
-      const shell = (await bootApp({ tauri: cmds }))!;
+      const shell = (await bootApp({ experimental: true, tauri: cmds }))!;
       await openSim();
       await goLive();
       await transport().write("ch.ch1.signalType", "STEREO");
@@ -2390,7 +2376,7 @@ describe("the SIM view over a live session", () => {
     "puts the unit's answer to this app's write on the other row before a press the unit announces after it",
     SLOW,
     async () => {
-      const shell = await bootDevice({ experimental_enabled: true }, true, { [`${LINK}/0/0`]: 1, [`${LINK}/0/1`]: 1 });
+      const shell = await bootExperimental({}, true, { [`${LINK}/0/0`]: 1, [`${LINK}/0/1`]: 1 });
       await openSim();
       await goLive();
       await vi.waitFor(async () => expect(await shownLink("ch1")).toBe("STEREO"));
@@ -2421,7 +2407,7 @@ describe("the SIM view over a live session", () => {
     SLOW,
     async () => {
       const cmds = deviceCommands(
-        { "plugin:dialog|message": "Ok", experimental_enabled: true },
+        { "plugin:dialog|message": "Ok" },
         { [`${SELECT}/0/0`]: 0x1, [`${SELECT}/0/1`]: 0x2 },
       );
       const set = cmds.vd_set as (a: Record<string, unknown>) => unknown;
@@ -2435,7 +2421,7 @@ describe("the SIM view over a live session", () => {
         return held.then(() => undefined);
       };
       onTestFinished(() => release());
-      const shell = (await bootApp({ tauri: cmds }))!;
+      const shell = (await bootApp({ experimental: true, tauri: cmds }))!;
       await openSim();
       await goLive();
       await vi.waitFor(async () => expect(await shownSafe("safe.ch2.chOn")).toEqual([true]));
@@ -2505,7 +2491,7 @@ describe("the SIM view over a live session", () => {
     SLOW,
     async () => {
       const cmds = deviceCommands(
-        { "plugin:dialog|message": "Ok", experimental_enabled: true },
+        { "plugin:dialog|message": "Ok" },
         { [`${SAFE}/0/0`]: 1, [`${SELECT}/0/0`]: 0x100000 },
       );
       const set = cmds.vd_set as (a: Record<string, unknown>) => unknown;
@@ -2523,7 +2509,7 @@ describe("the SIM view over a live session", () => {
         });
       };
       onTestFinished(() => release());
-      const shell = (await bootApp({ tauri: cmds }))!;
+      const shell = (await bootApp({ experimental: true, tauri: cmds }))!;
       await openSim();
       await goLive();
       const link = async (on: number): Promise<void> => {
@@ -2559,7 +2545,7 @@ describe("the SIM view over a live session", () => {
     "copies a first row the unit changed while this app's write to it was out, and keeps it when the lock refuses the write",
     SLOW,
     async () => {
-      const cmds = deviceCommands({ "plugin:dialog|message": "Ok", experimental_enabled: true }, {});
+      const cmds = deviceCommands({ "plugin:dialog|message": "Ok" }, {});
       const set = cmds.vd_set as (a: Record<string, unknown>) => unknown;
       let release!: () => void;
       const held = new Promise<void>((r) => (release = r));
@@ -2575,7 +2561,7 @@ describe("the SIM view over a live session", () => {
         });
       };
       onTestFinished(() => release());
-      const shell = (await bootApp({ tauri: cmds }))!;
+      const shell = (await bootApp({ experimental: true, tauri: cmds }))!;
       await openSim();
       await goLive();
       await transport().write("safe.ch1.name", true);
@@ -2605,10 +2591,7 @@ describe("the SIM view over a live session", () => {
     "takes the unit's answer to this app's write after a press the unit announced on the other row while the write was out",
     SLOW,
     async () => {
-      const cmds = deviceCommands(
-        { "plugin:dialog|message": "Ok", experimental_enabled: true },
-        { [`${LINK}/0/0`]: 1, [`${LINK}/0/1`]: 1 },
-      );
+      const cmds = deviceCommands({ "plugin:dialog|message": "Ok" }, { [`${LINK}/0/0`]: 1, [`${LINK}/0/1`]: 1 });
       const set = cmds.vd_set as (a: Record<string, unknown>) => unknown;
       let release!: () => void;
       const held = new Promise<void>((r) => (release = r));
@@ -2619,7 +2602,7 @@ describe("the SIM view over a live session", () => {
         return held.then(() => set(a));
       };
       onTestFinished(() => release());
-      const shell = (await bootApp({ tauri: cmds }))!;
+      const shell = (await bootApp({ experimental: true, tauri: cmds }))!;
       await openSim();
       await goLive();
       await vi.waitFor(async () => expect(await shownLink("ch1")).toBe("STEREO"));
@@ -2644,7 +2627,7 @@ describe("the SIM view over a live session", () => {
   );
 
   it("keeps the row a link copied when Console Lock refuses a press written to it", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, {
+    const shell = await bootExperimental({}, true, {
       [`${SAFE}/0/0`]: 1,
       [`${SELECT}/0/0`]: 0x100000,
     });
@@ -2674,7 +2657,7 @@ describe("the SIM view over a live session", () => {
     "keeps the row a link put on a pair's second row over a read of RECALL SAFE, which answers the row as it was",
     SLOW,
     async () => {
-      const shell = await bootDevice({ experimental_enabled: true }, true, {
+      const shell = await bootExperimental({}, true, {
         [`${SAFE}/0/0`]: 1,
         [`${SELECT}/0/0`]: 0x100000,
       });
@@ -2704,7 +2687,7 @@ describe("the SIM view over a live session", () => {
   );
 
   it("puts a pair's first RECALL SAFE row on its second when this app links the pair", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, {
+    const shell = await bootExperimental({}, true, {
       [`${SAFE}/0/0`]: 1,
       [`${SELECT}/0/0`]: 0x100000,
     });
@@ -2733,7 +2716,7 @@ describe("the SIM view over a live session", () => {
     "puts a RECALL SAFE row pressed on the unit on the other row of a linked pair, which the unit leaves unannounced",
     SLOW,
     async () => {
-      const shell = await bootDevice({ experimental_enabled: true }, true, { [`${LINK}/0/0`]: 1, [`${LINK}/0/1`]: 1 });
+      const shell = await bootExperimental({}, true, { [`${LINK}/0/0`]: 1, [`${LINK}/0/1`]: 1 });
       await openSim();
       await goLive();
       await vi.waitFor(async () => expect(await shownLink("ch1")).toBe("STEREO"));
@@ -2761,7 +2744,7 @@ describe("the SIM view over a live session", () => {
   // A unit whose RECALL SAFE a case moves as the unit's panel does: the value set and, unless told
   // otherwise, announced.
   const panelUnit = () => {
-    const cmds = deviceCommands({ "plugin:dialog|message": "Ok", experimental_enabled: true });
+    const cmds = deviceCommands({ "plugin:dialog|message": "Ok" });
     const set = cmds.vd_set as (a: Record<string, unknown>) => unknown;
     const get = cmds.vd_get as (a: Record<string, unknown>) => unknown;
     let shell: TauriShell | null = null;
@@ -2773,7 +2756,7 @@ describe("the SIM view over a live session", () => {
       await shell.delivered();
     };
     const boot = async (): Promise<TauriShell> => {
-      shell = (await bootApp({ tauri: cmds }))!;
+      shell = (await bootApp({ experimental: true, tauri: cmds }))!;
       await openSim();
       await goLive();
       return shell;
@@ -2877,7 +2860,7 @@ describe("the SIM view over a live session", () => {
     "keeps the session when %s is held for a lock the unit lifts before the refusal",
     SLOW,
     async (path, value, paramId) => {
-      const shell = await bootDevice({ experimental_enabled: true });
+      const shell = await bootExperimental();
       await openSim();
       await goLive();
       let armed = true;
@@ -2908,7 +2891,7 @@ describe("the SIM view over a live session", () => {
     "ends the session on a RECALL SAFE selection announced outside the package's range, writing nothing from it",
     SLOW,
     async () => {
-      const shell = await bootDevice({ experimental_enabled: true });
+      const shell = await bootExperimental();
       await openSim();
       await goLive();
       const at = PARAMS.RECALL_SAFE_MONO_SELECT.id;
@@ -2922,7 +2905,7 @@ describe("the SIM view over a live session", () => {
   );
 
   it("ends the session when a RECALL SAFE selection written from the glass is refused", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     await openSim();
     await goLive();
     // Refused by the unit, through the control package: worded as the shell words a refusal.
@@ -2935,12 +2918,13 @@ describe("the SIM view over a live session", () => {
 
   it("ends the session when a delay time turned under tempo Sync is refused", SLOW, async () => {
     const table = deviceCommands(
-      { "plugin:dialog|message": "Ok", experimental_enabled: true },
+      { "plugin:dialog|message": "Ok" },
       { [`${PARAMS.FX_EFFECT_TYPE.id}/0/0`]: 1024, [`681/0/4`]: 1, [`681/0/6`]: 5000 },
     );
     const set = table.vd_set as (a: Record<string, unknown>) => unknown;
     let refuse = false;
     const shell = (await bootApp({
+      experimental: true,
       tauri: {
         ...table,
         // Refused as the unit refuses one: the delay time goes through the control package,
@@ -2962,7 +2946,7 @@ describe("the SIM view over a live session", () => {
   });
 
   it("takes a Follow USB press on the glass as a press of the toolbar's FOLLOW USB", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, { [`${PARAMS.FOLLOW_USB.id}/0/0`]: 1 });
+    const shell = await bootExperimental({}, true, { [`${PARAMS.FOLLOW_USB.id}/0/0`]: 1 });
     await openSim();
     const badge = $("follow-usb");
     expect(badge.dataset.state).toBe("unknown");
@@ -2978,7 +2962,7 @@ describe("the SIM view over a live session", () => {
 
   // The glass keeps the plan's rate until the operator answers, so the write itself is refused.
   it("asks before a rate chosen on the glass during Live sync, and writes it once agreed", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, {
+    const shell = await bootExperimental({}, true, {
       [`${PARAMS.SAMPLE_RATE.id}/0/0`]: 48_000,
       [FOLLOW_USB_SEED]: 0,
       [TRACK_COUNT_SEED]: 8,
@@ -2992,7 +2976,7 @@ describe("the SIM view over a live session", () => {
   });
 
   it("names a unit operation the glass refuses on the status line", SLOW, async () => {
-    await bootDevice({ experimental_enabled: true });
+    await bootExperimental();
     simRefused.hook = null;
     await openSim();
     expect(simRefused.hook, "the premise: the mount handed the simulator a refused-action hook").not.toBeNull();
@@ -3001,7 +2985,7 @@ describe("the SIM view over a live session", () => {
   });
 
   it("ends the session when the unit refuses a [Sends] destination chosen on the LCD", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, { [`${PARAMS.SENDS_TARGET.id}/0/0`]: 0 });
+    const shell = await bootExperimental({}, true, { [`${PARAMS.SENDS_TARGET.id}/0/0`]: 0 });
     await openSim();
     await goLive();
     await drainShell(shell, () => false);
@@ -3034,8 +3018,8 @@ describe("HOME's [Sends] destination", () => {
   const rateNotify = (shell: TauriShell, hz: number): void =>
     notifyChannel(shell).onmessage([{ param_id: PARAMS.SAMPLE_RATE.id, x: 0, y: 0, value: hz }]);
 
-  // The SIM view shows it, so an experimental launch reads it and no other launch does.
-  it("is neither read nor registered without an experimental launch", SLOW, async () => {
+  // The SIM view shows it, so a start with experimental mode on reads it and no other start does.
+  it("is neither read nor registered with experimental mode off", SLOW, async () => {
     const shell = await bootDevice({}, true, { [SENDS]: 17 });
     await goLive();
     const { addrs } = shell.args[shell.invokes.indexOf("vd_params_subscribe")] as { addrs: number[][] };
@@ -3048,8 +3032,8 @@ describe("HOME's [Sends] destination", () => {
     await invoked(shell, "vd_disconnect");
   });
 
-  it("is read at live start and registered for its notify on an experimental launch", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, { [SENDS]: 17 });
+  it("is read at live start and registered for its notify with experimental mode on", SLOW, async () => {
+    const shell = await bootExperimental({}, true, { [SENDS]: 17 });
     await goLive();
     const { addrs } = shell.args[shell.invokes.indexOf("vd_params_subscribe")] as { addrs: number[][] };
     expect(addrs, "the session registers the destination").toContainEqual([PARAMS.SENDS_TARGET.id, 0, 0]);
@@ -3061,7 +3045,7 @@ describe("HOME's [Sends] destination", () => {
   // The unit moves FX 2 to FX 1 above 96 kHz and announces nothing, so an announced rate above
   // 96 kHz is followed by a read of the destination; one at or below it is not.
   it("is read again after the unit announces a rate above 96 kHz, and not after one at 96 kHz", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true }, true, { [SENDS]: 17 });
+    const shell = await bootExperimental({}, true, { [SENDS]: 17 });
     await goLive();
     await drainShell(shell, () => false);
     // Advance the app's timers while keeping the positive control and the relative observation window.
@@ -3110,8 +3094,7 @@ describe("HOME's [Sends] destination", () => {
   it("ends the session when the read after a rate above 96 kHz fails", SLOW, async () => {
     // Every other address answers what the unit holds, so the read of 763 is the one that fails.
     let refuse = false;
-    const shell = await bootDevice({
-      experimental_enabled: true,
+    const shell = await bootExperimental({
       vd_get: (a: Record<string, unknown>) => {
         if (a.paramId !== PARAMS.SENDS_TARGET.id) return unwrittenRead(a);
         if (refuse) throw new Error(`broker-timeout: ${PARAMS.SENDS_TARGET.id}:0:0`);

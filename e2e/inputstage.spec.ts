@@ -158,7 +158,8 @@ test("a live A.GAIN edit the unit refuses stops Live sync and says why", async (
 // could not put that gain back as it was, so it does not start, and the unit is not written.
 test("a self-test on a unit holding an input gain between whole dB does not start", async ({ page }) => {
   await stubTauriDevice(page, {
-    commands: { ...LIVE_COMMANDS, experimental_enabled: true },
+    experimental: true,
+    commands: LIVE_COMMANDS,
     values: { 766: 48000, 848: 0 },
     confirm: "Ok",
   });

@@ -1161,19 +1161,19 @@ describe("Console Lock and a write outside a session", () => {
   });
 });
 
-// A self-test (an --experimental launch) the lock stops once it has written keeps what its restore
+// A self-test (a start with experimental mode on) the lock stops once it has written keeps what its restore
 // needs, and Restore after self-test in the Device menu puts the unit back.
 describe("Console Lock and the self-test", () => {
   it("keeps a run the lock stopped for Restore after self-test until a restore puts the unit back", SLOW, async () => {
     const table = deviceCommands({
       "plugin:dialog|message": "Ok",
       "plugin:dialog|save": null,
-      experimental_enabled: true,
     });
     const set = table.vd_set as (a: Record<string, unknown>) => unknown;
     const connect = table.vd_connect as (a: Record<string, unknown>) => unknown;
     const box = { shell: null as TauriShell | null, sent: 0, lockAt: 5, refuse: false, unreachable: false };
     const shell = (await bootApp({
+      experimental: true,
       tauri: {
         ...table,
         vd_set: (a: Record<string, unknown>) => {

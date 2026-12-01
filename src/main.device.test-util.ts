@@ -164,19 +164,27 @@ export async function drainShell(shell: TauriShell, handedOver: () => boolean): 
   }
 }
 
+const deviceBoot =
+  (experimental: boolean) =>
+  async (
+    over: Record<string, unknown> = {},
+    agree = true,
+    /** Addresses the unit already holds a value for. Needed for anything the app only READS:
+     *  the table answers an unwritten address 0, and 0 is a legal value there. */
+    seed: Record<string, number> = {},
+    /** Addresses the unit accepts a write to and does not keep (main.test-util.ts). */
+    ignoreWrite?: (a: Record<string, unknown>) => boolean,
+  ): Promise<TauriShell> =>
+    (await bootApp({
+      tauri: deviceCommands({ ...(agree ? { "plugin:dialog|message": "Ok" } : {}), ...over }, seed, ignoreWrite),
+      experimental,
+    }))!;
+
 /** Boot with a connected unit. `agree` answers every confirm with Ok. */
-export const bootDevice = async (
-  over: Record<string, unknown> = {},
-  agree = true,
-  /** Addresses the unit already holds a value for. Needed for anything the app only READS:
-   *  the table answers an unwritten address 0, and 0 is a legal value there. */
-  seed: Record<string, number> = {},
-  /** Addresses the unit accepts a write to and does not keep (main.test-util.ts). */
-  ignoreWrite?: (a: Record<string, unknown>) => boolean,
-): Promise<TauriShell> =>
-  (await bootApp({
-    tauri: deviceCommands({ ...(agree ? { "plugin:dialog|message": "Ok" } : {}), ...over }, seed, ignoreWrite),
-  }))!;
+export const bootDevice = deviceBoot(false);
+
+/** `bootDevice`, at a start with experimental mode on (the Preferences row stored on). */
+export const bootExperimental = deviceBoot(true);
 
 /**
  * Wait until `cmd` has been invoked `n` times. The device flows here write the status

@@ -165,7 +165,6 @@ import {
   isTauri,
   prepareForExit,
   restartApp,
-  experimentalEnabled,
   selfTestRequested,
   prepareModifiedRequested,
   resetStorageRequested,
@@ -549,13 +548,10 @@ let writeAbort: AbortController | null = null;
 // The experimental read-only compare (device vs plan): same cancel-on-second-click
 // pattern as fetch, so its serial diff sweep can be stopped when the link stalls.
 let compareAbort: AbortController | null = null;
-// Whether experimental mode resolved on (set in the !DEMO block below): a launch with --experimental, or the
-// Preferences row as this page found it at its start. The Preferences device-scope note names the diagnostics'
-// coverage only when the diagnostics themselves are reachable.
+// Whether experimental mode resolved on (set in the !DEMO block below): the Preferences row as this page found it at
+// its start. The Preferences device-scope note names the diagnostics' coverage only when the diagnostics themselves
+// are reachable.
 let experimentalOn = false;
-// Whether this launch was started with --experimental. The headless launch actions take the flag alone, and the
-// Preferences row says that the flag holds the mode on.
-let experimentalByFlag = false;
 // A remembered SIM view still waiting for the experimental gate; any view chosen before
 // the gate resolves takes its place.
 let simViewPending = false;
@@ -5186,7 +5182,6 @@ const prefs = new PrefsPanel({
   // refusal reaches the row that asked for it.
   setPreventSleep: (on) => (liveSessionUp ? syncSleepHold(on) : Promise.resolve(null)),
   isExperimental: () => experimentalOn,
-  isExperimentalByFlag: () => experimentalByFlag,
   themeMode: () => themeMode,
   onThemeMode: (mode) => setThemeMode(mode),
 });
@@ -7030,10 +7025,27 @@ if (!DEMO) {
   }
 
   // The Preferences row takes effect at the next start: read once, here, so the mode holds still for this page.
+  // Resolved on a later microtask, after the rest of the startup has run: the view restore below has to have
+  // recorded a remembered SIM view before the gate opens.
   const experimentalAtStart = isTauri() && getSettings().experimental;
-  experimentalEnabled().then((byFlag) => {
-    experimentalByFlag = byFlag;
-    if (!byFlag && !experimentalAtStart) return;
+  void Promise.resolve(experimentalAtStart).then((on) => {
+    if (!on) {
+      // The headless launch actions run only where experimental mode is on. With it off, a launch that asked for one
+      // writes nothing and says so in the log the runs report to, rather than ending as a launch that asked for nothing.
+      void resetGate
+        .then(() => Promise.all([selfTestRequested(), prepareModifiedRequested()]))
+        .then(([selfTest, prepareModified]) => {
+          for (const [asked, tag] of [
+            [selfTest, "self-test"],
+            [prepareModified, "prepare-modified"],
+          ] as const)
+            if (asked)
+              console.warn(
+                `[${tag}] not started: experimental mode is off. Turn on Preferences → Experimental features, then start URX Router again.`,
+              );
+        });
+      return;
+    }
     experimentalOn = true;
     prefs.refresh();
     for (const el of document.querySelectorAll<HTMLElement>("[data-experimental-only]")) el.hidden = false;
@@ -7320,10 +7332,9 @@ if (!DEMO) {
     // (no dialog), so it can be driven from the command line without the UI. Behind the
     // first-run consent like every device write, and its one-shot flag is read once the
     // reset gate has passed, so a --reset-storage reload cannot take the flag with it.
-    // Both headless triggers take the --experimental flag itself: the Preferences row turns on what the UI offers,
-    // and a launch that runs a destructive sweep with nothing on screen stays the one the command line asks for.
+    // Both headless triggers are read here, inside experimental mode: a start with it off answers them above.
     void resetGate
-      .then(() => byFlag && selfTestRequested())
+      .then(() => selfTestRequested())
       .then(async (auto) => {
         if (!auto) return;
         if (!consentSettled) console.warn("[self-test] waiting for first-run consent");
@@ -7334,7 +7345,7 @@ if (!DEMO) {
     // state to the device and leaves it (no restore), so a scene SAVE/RECALL audit
     // can save and diff it. Reports go to the dev-server log like the self-test.
     void resetGate
-      .then(() => byFlag && prepareModifiedRequested())
+      .then(() => prepareModifiedRequested())
       .then(async (auto) => {
         if (!auto) return;
         if (!consentSettled) console.warn("[prepare-modified] waiting for first-run consent");

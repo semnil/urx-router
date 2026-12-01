@@ -40,8 +40,8 @@ export interface AppSettings {
   /** Recent-plans list length (desktop only). */
   recentMax: number;
   /** Experimental mode from the app's next start (desktop only): the device self-test, Compare with device, the
-   *  settings-file import, the SIM view and the link readout. A launch with --experimental turns it on whatever this
-   *  holds; the page reads it once, at its start. */
+   *  settings-file import, the SIM view and the link readout. The only way into the mode; the page reads it once, at
+   *  its start, and the headless --self-test / --prepare-modified launches run only when it is on. */
   experimental: boolean;
 }
 

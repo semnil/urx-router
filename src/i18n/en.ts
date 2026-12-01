@@ -1477,14 +1477,12 @@ export const en = {
     recent: tr("Recent plans"),
     clearRecent: tr("Clear list"),
     experimentalSection: tr("Experimental features"),
-    experimental: tr("Enable at launch"),
+    experimental: tr("Enable"),
     experimentalNote: tr(
-      "Adds Self-test, Compare with device, Import settings file, the SIM view and the Device Center link readout. A change takes effect the next time URX Router starts.",
+      "Adds Self-test, Compare with device, Import settings file, the SIM view and the Device Center link readout. Turned on, they are enabled from the next start of URX Router; turned off, they are disabled from the next start.",
     ),
-    experimentalRestart: tr("Restart URX Router for the change to take effect."),
-    experimentalByFlag: tr(
-      "This launch was started with --experimental, which turns them on whatever this row is set to.",
-    ),
+    experimentalRestartOn: tr("Restart URX Router to enable them."),
+    experimentalRestartOff: tr("Restart URX Router to disable them."),
   },
   dropzone: {
     plan: tr("Drop a plan (.json) to open it"),

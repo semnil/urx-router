@@ -208,13 +208,8 @@ test.beforeEach(async ({ page }) => {
         // The control package's calls, answered as every stub answers them (`installPackageCalls`).
         if (cmd.startsWith("vd_package_")) return window.__urxPackageCall(cmd, args);
         switch (cmd) {
-          // MIDI control ships without the flag (only the self-test is gated), so this
-          // is off unless a test asks for it — through localStorage, which is the same
-          // stand-in for launch/shell state `urx-test-midiwin` uses below, and the only
-          // one that survives the reload the flag has to be read at boot on.
-          case "experimental_enabled":
-            return Promise.resolve(!!localStorage.getItem("urx-test-experimental"));
           case "self_test_requested":
+          case "prepare_modified_requested":
           case "reset_storage_requested":
             return Promise.resolve(false);
           case "plugin:updater|check":
@@ -361,16 +356,16 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator("#console-host")).toBeVisible();
 });
 
-test("MIDI control is available without --experimental; only the self-test is gated", async ({ page }) => {
-  // The beforeEach stub already reports experimental_enabled = false, so opening
+test("MIDI control is available with experimental mode off; only the self-test is gated", async ({ page }) => {
+  // The beforeEach stub starts the page with experimental mode off, so opening
   // the Device menu surfaces MIDI as a first-class entry while the self-test
-  // (still behind the flag) stays hidden.
+  // (still behind the mode) stays hidden.
   await page.click("#btn-device");
   await expect(page.locator("#btn-fetch")).toBeVisible(); // the menu itself is open
   await expect(page.locator("#btn-midi")).toBeVisible();
-  // The flag's answer has reached the app, which is where a launch that sets it reveals
-  // the self-test.
-  await untilAnswered(page, "experimental_enabled");
+  // A start with the mode off answers the headless launch flags once its gate has decided,
+  // which is where a start with it on reveals the self-test.
+  await untilAnswered(page, "self_test_requested");
   await expect(page.locator("#btn-selftest")).toBeHidden();
 });
 
@@ -561,7 +556,8 @@ test("a running self-test freezes incoming MIDI, and releases it when the run en
   // holds what was written, so a controller move landing inside that window is
   // reported as a write the device refused. It owns its own connection, which is why
   // nothing about the app's own session state can stand in for this latch.
-  await page.evaluate(() => localStorage.setItem("urx-test-experimental", "1"));
+  // Experimental mode is read at the page's start, so the row is stored on and the page started again.
+  await page.evaluate(() => localStorage.setItem("urx-settings", JSON.stringify({ experimental: true })));
   await page.reload();
   await expect(page.locator("#console-host")).toBeVisible();
 
@@ -613,7 +609,7 @@ test("an action already holding the link locks the self-test, not the other way 
   // completed, disabled both its own cancel and the toggle that would have stopped
   // the session.
   await page.evaluate(() => {
-    localStorage.setItem("urx-test-experimental", "1");
+    localStorage.setItem("urx-settings", JSON.stringify({ experimental: true }));
     localStorage.setItem("urx-test-vd-hold", "1");
   });
   await page.reload();
