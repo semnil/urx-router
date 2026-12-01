@@ -10,7 +10,8 @@ vi.mock("./device-read", async (importOriginal) =>
 vi.mock("../platform", () => ({ vdGet: vi.fn(), vdSet: vi.fn() }));
 vi.mock("./settle", () => ({ writeSettle: { mark: () => 0, announcement: () => Promise.resolve() } }));
 
-import { vdSet } from "../platform";
+import { vdGet, vdSet } from "../platform";
+import { deviceWrite } from "./device-write";
 import { getModel, MODEL_IDS } from "../../models";
 import type { ModelId } from "../../models/types";
 import type { AppContext } from "../../../node_modules/urx-lcd-sim/src/app/context";
@@ -31,6 +32,7 @@ import {
   recallSafeGlassPaths,
   recallSafeGlassValues,
   recallSafeNotifyAddrs,
+  refusedSafeAnnouncement,
   safeColumnBits,
   safePartKey,
   withPending,
@@ -241,12 +243,51 @@ describe("reading and following the unit", () => {
       ["745:0:2", 0x100000],
       ["757:0:0", 0x20000000],
     ]);
-    const get = vi.fn((id: number, x: number, y: number) => Promise.resolve(table.get(`${id}:${x}:${y}`) ?? 0));
-    const read = await readRecallSafe(urx44v, get);
+    vi.mocked(vdGet)
+      .mockReset()
+      .mockImplementation((id: number, x: number, y: number) => Promise.resolve(table.get(`${id}:${x}:${y}`) ?? 0));
+    const read = await readRecallSafe(urx44v);
     expect(read.size).toBe(14);
     expect(read.get("ch3")).toEqual({ safe: true, select: 0x100000 });
     expect(read.get("bus.stream")).toEqual({ safe: false, select: 0x20000000 });
-    expect(get).toHaveBeenCalledTimes(28);
+    expect(vdGet).toHaveBeenCalledTimes(28);
+  });
+
+  // Through the control package, whose codec reads a [Safe] as on wherever it is not 0 and takes a
+  // selection within an unsigned 32-bit integer: any other selection fails the read rather than
+  // standing for a row.
+  it("reads a [Safe] by the package's rule, and fails a selection its codec refuses", async () => {
+    vi.mocked(vdGet)
+      .mockReset()
+      .mockImplementation((id: number) => Promise.resolve(id === 744 ? 2 : 0));
+    expect((await readRecallSafe(urx44v)).get("ch1")).toEqual({ safe: true, select: 0 });
+    vi.mocked(vdGet)
+      .mockReset()
+      .mockImplementation((id: number) => Promise.resolve(id === 745 ? -1 : 0));
+    await expect(readRecallSafe(urx44v)).rejects.toThrow();
+  });
+
+  // The same codec the read goes through: a selection outside an unsigned 32-bit integer, or a string, is refused
+  // before it reaches the row; any other address is not this check's.
+  it("refuses an announced selection the package's codec refuses, and nothing else", () => {
+    const at = (value: number, valueStr?: string) =>
+      refusedSafeAnnouncement(urx44v, {
+        paramId: 745,
+        x: 0,
+        y: 0,
+        value,
+        ...(valueStr === undefined ? {} : { valueStr }),
+      });
+    expect(at(-1)).toBe("745:0:0 = -1");
+    expect(at(4294967296)).toBe("745:0:0 = 4294967296");
+    expect(at(0, "x")).toBe('745:0:0 = "x"');
+    expect(at(0x80000000)).toBeNull();
+    expect(at(0)).toBeNull();
+    expect(
+      refusedSafeAnnouncement(urx44v, { paramId: 744, x: 0, y: 0, value: 2 }),
+      "a [Safe] is on wherever not 0",
+    ).toBeNull();
+    expect(refusedSafeAnnouncement(urx44v, { paramId: 139, x: 0, y: 0, value: -1 }), "not a row's").toBeNull();
   });
 
   it("registers both addresses of every row and places each notify on its row", () => {
@@ -307,9 +348,19 @@ describe("reading and following the unit", () => {
     expect(mergeRecallSafeRead(null, read, new Set([safePartKey("ch2", "safe")]))).toEqual(read);
   });
 
-  it("writes a row's selection at the row's own address", async () => {
-    const row = recallSafeRows(urx44v).find((r) => r.node === "bus.mix2")!;
-    await writeRecallSafeSelect(row, 0x2);
-    expect(vi.mocked(vdSet).mock.calls).toEqual([[755, 0, 2, 0x2]]);
+  it("writes a row's selection at the row's own address, as the package's setting for the row", async () => {
+    vi.mocked(deviceWrite).mockClear();
+    const mix2 = recallSafeRows(urx44v).find((r) => r.node === "bus.mix2")!;
+    await writeRecallSafeSelect(urx44v, mix2, 0x2);
+    const ch5 = recallSafeRows(urx44v).find((r) => r.node === "ch_5_6")!;
+    await writeRecallSafeSelect(urx44v, ch5, 0x100000);
+    expect(vi.mocked(vdSet).mock.calls).toEqual([
+      [755, 0, 2, 0x2],
+      [747, 0, 0, 0x100000],
+    ]);
+    expect(vi.mocked(deviceWrite).mock.calls.map(([c]) => c.setting)).toEqual([
+      { model: "URX44V", id: "recall-safe.selection", target: { bus: "mix-2" } },
+      { model: "URX44V", id: "recall-safe.selection", target: { channel: 5 } },
+    ]);
   });
 });

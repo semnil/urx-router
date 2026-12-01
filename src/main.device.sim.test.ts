@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { $, bootApp, deviceCommands, statusText, unwrittenRead } from "./main.test-util";
 import type { TauriShell } from "./main.test-util";
 import { PARAMS } from "./core/control/params";
-import { consoleLockAbort } from "./core/control/console-lock";
 import { EDIT_MENU_EVENT, EDIT_REDO_ID, EDIT_UNDO_ID } from "./core/platform";
 import { t } from "./i18n";
 import { spoken } from "./ui/glyph";
@@ -31,6 +30,24 @@ import {
   deviceWriteAt,
   deviceReadAt,
 } from "./main.device.test-util";
+
+/** How the shell refuses a write it holds once the unit has announced Console Lock: a RECALL SAFE selection goes
+ *  through the control package, which meets the refusal as a write not sent. */
+const HELD = "writes-held: the unit announced Console Lock";
+
+/** The unit goes into Console Lock as the next RECALL SAFE selection write reaches it: it announces the lock, and the
+ *  shell holds the write, which the control package meets as a write the lock refused. */
+const lockAtNextSelection = (shell: TauriShell): void => {
+  let armed = true;
+  shell.answer("vd_set", (a: Record<string, unknown>) => {
+    if (!armed || a.paramId !== PARAMS.RECALL_SAFE_MONO_SELECT.id) return undefined;
+    armed = false;
+    notifyChannel(shell).onmessage([{ param_id: PARAMS.CONSOLE_LOCK.id, x: 0, y: 0, value: 1 }]);
+    return shell.delivered().then(() => {
+      throw new Error(HELD);
+    });
+  });
+};
 
 // The side a stereo channel shows is linked to the unit's LCD selection while live: the
 // unit's selection of a stereo channel shows that channel's side, a switch made in the app
@@ -1646,7 +1663,7 @@ describe("the SIM view over a live session", () => {
         timeout: 10_000,
       });
       const rowReads = (): number =>
-        shell.invokes.filter((c, i) => c === "vd_get" && shell.args[i]?.paramId === SELECT && shell.args[i]?.y === 1)
+        shell.invokes.filter((_, i) => deviceReadAt(shell, i)?.paramId === SELECT && deviceReadAt(shell, i)?.y === 1)
           .length;
       const before = rowReads();
       await transport().write("safe.ch2.chOn", true);
@@ -1664,16 +1681,20 @@ describe("the SIM view over a live session", () => {
   );
 
   it("ends the session when the read of a RECALL SAFE row the unit announced nothing for fails", SLOW, async () => {
+    const at = `${PARAMS.RECALL_SAFE_MONO_SELECT.id}:0:0 response_code 400`;
     const unit = silentSelectUnit({ take: false });
     let failRead = false;
     const get = unit.cmds.vd_get as (a: Record<string, unknown>) => unknown;
     unit.cmds.vd_get = (a: Record<string, unknown>) =>
-      failRead && a.paramId === SELECT ? Promise.reject(new Error("selection read failed")) : get(a);
+      failRead && a.paramId === SELECT ? Promise.reject(new Error(`broker-rejected: ${at}`)) : get(a);
     const shell = await unit.boot();
     failRead = true;
     await transport().write("safe.ch1.name", true);
     await invoked(shell, "vd_disconnect");
-    expect(errors(shell).join(" "), "the failed read is what ended it").toContain("selection read failed");
+    // Read through the control package, whose refused read the app words at the address alone.
+    expect(errors(shell).join(" "), "the failed read is what ended it").toContain(
+      t().error.shell.brokerRejected(`${PARAMS.RECALL_SAFE_MONO_SELECT.id}:0:0`),
+    );
     expect(setsOf(shell, SELECT)).toEqual([[0, 0x100000]]);
   });
 
@@ -2397,7 +2418,7 @@ describe("the SIM view over a live session", () => {
       await shell.delivered();
       await vi.waitFor(async () => expect(await shownSafe("safe.ch2.chLevel")).toEqual([true]), { timeout: 10_000 });
       const rowReads = (): number =>
-        shell.invokes.filter((c, i) => c === "vd_get" && shell.args[i]?.paramId === SELECT && shell.args[i]?.y === 1)
+        shell.invokes.filter((_, i) => deviceReadAt(shell, i)?.paramId === SELECT && deviceReadAt(shell, i)?.y === 1)
           .length;
       const before = rowReads();
       release();
@@ -2465,8 +2486,11 @@ describe("the SIM view over a live session", () => {
       cmds.vd_set = (a: Record<string, unknown>) => {
         if (a.paramId !== SELECT || a.y !== 1) return set(a);
         holding = true;
-        return held.then(() => {
-          throw consoleLockAbort();
+        // The unit announces the lock, and the shell holds the write.
+        return held.then(async () => {
+          notifyChannel(shell).onmessage([{ param_id: PARAMS.CONSOLE_LOCK.id, x: 0, y: 0, value: 1 }]);
+          await shell.delivered();
+          throw new Error(HELD);
         });
       };
       onTestFinished(() => release());
@@ -2514,8 +2538,11 @@ describe("the SIM view over a live session", () => {
       cmds.vd_set = (a: Record<string, unknown>) => {
         if (a.paramId !== SELECT || a.y !== 0) return set(a);
         holding = true;
-        return held.then(() => {
-          throw consoleLockAbort();
+        // The unit announces the lock, and the shell holds the write.
+        return held.then(async () => {
+          notifyChannel(shell).onmessage([{ param_id: PARAMS.CONSOLE_LOCK.id, x: 0, y: 0, value: 1 }]);
+          await shell.delivered();
+          throw new Error(HELD);
         });
       };
       onTestFinished(() => release());
@@ -2602,10 +2629,10 @@ describe("the SIM view over a live session", () => {
       timeout: 10_000,
     });
     const rowReads = (): number =>
-      shell.invokes.filter((c, i) => c === "vd_get" && shell.args[i]?.paramId === SELECT && shell.args[i]?.y === 1)
+      shell.invokes.filter((_, i) => deviceReadAt(shell, i)?.paramId === SELECT && deviceReadAt(shell, i)?.y === 1)
         .length;
     const before = rowReads();
-    shell.failOnce("vd_set", consoleLockAbort());
+    lockAtNextSelection(shell);
     await transport().write("safe.ch2.chOn", true);
     await vi.waitFor(() => expect(statusText()).toBe(t().status.consoleLockedNotSent), { timeout: 10_000 });
     await vi.waitFor(() => expect(rowReads(), "the premise: RECALL SAFE read again").toBeGreaterThan(before), {
@@ -2634,10 +2661,10 @@ describe("the SIM view over a live session", () => {
       // A selection Console Lock stops sends RECALL SAFE to be read again, and the unit's read of CH 2's
       // row still answers what the row held before the link.
       const rowReads = (): number =>
-        shell.invokes.filter((c, i) => c === "vd_get" && shell.args[i]?.paramId === SAFE && shell.args[i]?.y === 1)
+        shell.invokes.filter((_, i) => deviceReadAt(shell, i)?.paramId === SAFE && deviceReadAt(shell, i)?.y === 1)
           .length;
       const before = rowReads();
-      shell.failOnce("vd_set", consoleLockAbort());
+      lockAtNextSelection(shell);
       await transport().write("safe.ch3.chOn", true);
       await vi.waitFor(() => expect(rowReads(), "the premise: RECALL SAFE read again").toBeGreaterThan(before), {
         timeout: 10_000,
@@ -2689,10 +2716,10 @@ describe("the SIM view over a live session", () => {
       await vi.waitFor(async () => expect(await shownSafe("safe.ch1.name", "safe.ch2.name")).toEqual([true, true]));
       // A selection Console Lock stops sends RECALL SAFE to be read again, and CH 1's row is kept.
       const rowReads = (): number =>
-        shell.invokes.filter((c, i) => c === "vd_get" && shell.args[i]?.paramId === SELECT && shell.args[i]?.y === 0)
+        shell.invokes.filter((_, i) => deviceReadAt(shell, i)?.paramId === SELECT && deviceReadAt(shell, i)?.y === 0)
           .length;
       const before = rowReads();
-      shell.failOnce("vd_set", consoleLockAbort());
+      lockAtNextSelection(shell);
       await transport().write("safe.ch3.chOn", true);
       await vi.waitFor(() => expect(rowReads(), "the premise: RECALL SAFE read again").toBeGreaterThan(before), {
         timeout: 10_000,
@@ -2811,14 +2838,70 @@ describe("the SIM view over a live session", () => {
     expect(await shownSafe("safe.ch1.on", "safe.ch1.chOn"), "[Safe] as announced, CH ON as read").toEqual([true, true]);
   });
 
+  // The unit locks as a write reaches it and unlocks before the shell's refusal comes back: the refusal is still the
+  // lock's, recorded when the shell held the write, so the session goes on — for a RECALL SAFE selection and for a
+  // SETUP setting, both written through the control package.
+  it.each([
+    ["safe.ch1.name", true, PARAMS.RECALL_SAFE_MONO_SELECT.id],
+    ["setup.brightness", 3, PARAMS.BRIGHTNESS.id],
+  ] as const)(
+    "keeps the session when %s is held for a lock the unit lifts before the refusal",
+    SLOW,
+    async (path, value, paramId) => {
+      const shell = await bootDevice({ experimental_enabled: true });
+      await openSim();
+      await goLive();
+      let armed = true;
+      shell.answer("vd_set", (a: Record<string, unknown>) => {
+        if (!armed || a.paramId !== paramId) return undefined;
+        armed = false;
+        return (async () => {
+          notifyChannel(shell).onmessage([{ param_id: PARAMS.CONSOLE_LOCK.id, x: 0, y: 0, value: 1 }]);
+          await shell.delivered();
+          notifyChannel(shell).onmessage([{ param_id: PARAMS.CONSOLE_LOCK.id, x: 0, y: 0, value: 0 }]);
+          await shell.delivered();
+          throw new Error(HELD);
+        })();
+      });
+      await transport().write(path, value);
+      await vi.waitFor(() => expect(armed, "the premise: the write reached the shell").toBe(false), {
+        timeout: 10_000,
+      });
+      // The refusal is said as the lock's, and the session goes on.
+      await vi.waitFor(() => expect(statusText()).toBe(t().status.consoleLockedNotSent), { timeout: 10_000 });
+      expect(shell.count("vd_disconnect"), "the session goes on").toBe(0);
+    },
+  );
+
+  // A selection announced outside what the package reads is refused before it reaches the row: the session stops on
+  // it, and no write is ever built from it.
+  it(
+    "ends the session on a RECALL SAFE selection announced outside the package's range, writing nothing from it",
+    SLOW,
+    async () => {
+      const shell = await bootDevice({ experimental_enabled: true });
+      await openSim();
+      await goLive();
+      const at = PARAMS.RECALL_SAFE_MONO_SELECT.id;
+      notifyChannel(shell).onmessage([{ param_id: at, x: 0, y: 0, value: -1 }]);
+      await shell.delivered();
+      await invoked(shell, "vd_disconnect");
+      expect(errors(shell).join(" ")).toContain(t().error.announcedRefused(`${at}:0:0 = -1`));
+      await transport().write("safe.ch1.chOn", false);
+      expect(setsOf(shell, at), "nothing written from the refused value").toEqual([]);
+    },
+  );
+
   it("ends the session when a RECALL SAFE selection written from the glass is refused", SLOW, async () => {
     const shell = await bootDevice({ experimental_enabled: true });
     await openSim();
     await goLive();
-    shell.failOnce("vd_set", new Error("selection write refused"));
+    // Refused by the unit, through the control package: worded as the shell words a refusal.
+    const at = `${PARAMS.RECALL_SAFE_MONO_SELECT.id}:0:0 response_code 400`;
+    shell.failOnce("vd_set", new Error(`broker-rejected: ${at}`));
     await transport().write("safe.ch1.name", true);
     await invoked(shell, "vd_disconnect");
-    expect(errors(shell).join(" "), "the refused write is what ended it").toContain("selection write refused");
+    expect(errors(shell).join(" "), "the refused write is what ended it").toContain(t().error.shell.brokerRejected(at));
   });
 
   it("ends the session when a delay time turned under tempo Sync is refused", SLOW, async () => {

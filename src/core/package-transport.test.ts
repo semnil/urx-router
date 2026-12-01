@@ -117,6 +117,30 @@ describe("the control package's transport", () => {
     );
   });
 
+  // The package orders a Recall Safe row's writes per connection (`Transport.connection`), and the page makes a
+  // transport per operation: every transport of one connection gives the same object, a new connection a new one.
+  it("gives every transport of one connection the same connection object", async () => {
+    let epoch = 3;
+    installShell({
+      vd_connect: () => ({ model: "URX44V", label: "URX44V", firmware: "", epoch: epoch++ }),
+      vd_params_subscribe: () => undefined,
+      vd_notifications: () => new Promise(() => {}),
+      vd_disconnect: () => undefined,
+    });
+    vi.resetModules();
+    const fresh = await import("./platform");
+    const { packageTransport: transportOf } = await import("./package-transport");
+    await fresh.vdConnect("URX44V");
+    const a = transportOf().connection;
+    const b = transportOf().connection;
+    expect(a).toBeDefined();
+    expect(b).toBe(a);
+    await fresh.vdConnect("URX44V");
+    const c = transportOf().connection;
+    expect(c).not.toBe(a);
+    expect(transportOf().connection).toBe(c);
+  });
+
   it("sends a write's value as I64Text, and a text write's as the string", async () => {
     const shell = installShell({ vd_package_request: () => ({ record: accepted }), vd_package_adopt: () => true });
     const context = new OperationContext(packageTransport(), "URX44V");
@@ -364,7 +388,8 @@ describe("the control package's transport", () => {
   it("refuses a write the page holds before it reaches the shell, and holds no slot for it", async () => {
     const shell = installShell({});
     platform.holdDeviceWrites(true);
-    const context = new OperationContext(packageTransport(), "URX44V");
+    const transport = packageTransport();
+    const context = new OperationContext(transport, "URX44V");
     const record = await context.setNumeric(ADDRESS, "1");
     expect(record).toEqual({
       kind: "failure",
@@ -372,6 +397,30 @@ describe("the control package's transport", () => {
       evidence: { state: "not_sent" },
     });
     expect(shell.calls, "nothing reached the shell, not even an adoption").toEqual([]);
+    // Recorded when the write is stopped: an unlock afterwards leaves it the lock's refusal.
+    platform.holdDeviceWrites(false);
+    expect(transport.refusedForLock).toBe(true);
+  });
+
+  it("records a write the shell held for Console Lock, and none it answered otherwise", async () => {
+    let held = true;
+    installShell({
+      vd_package_request: () => ({
+        record: {
+          kind: "failure",
+          failure: { kind: "cause", code: "precondition_failed", phase: "admission" },
+          evidence: { state: "not_sent" },
+        },
+        ...(held ? { held: { fetch: null } } : {}),
+      }),
+    });
+    const lockHeld = packageTransport();
+    await new OperationContext(lockHeld, "URX44V").setNumeric(ADDRESS, "1");
+    expect(lockHeld.refusedForLock).toBe(true);
+    held = false;
+    const other = packageTransport();
+    await new OperationContext(other, "URX44V").setNumeric(ADDRESS, "1");
+    expect(other.refusedForLock).toBe(false);
   });
 
   it("refuses a write on a connection that lost its notifications before it reaches the shell", async () => {

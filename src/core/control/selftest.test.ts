@@ -2227,6 +2227,10 @@ describe("runSelfTest and the ON slot of an insert-FX engine no channel holds", 
   it("names slot 1 only on the models it is written on, and only with every insert-FX channel read", () => {
     const plan = populatedPlan();
     expect(idleEngineOnCommands(model, plan, new Set()).map((c) => `${c.paramId}:${c.x}:${c.y}`)).toEqual([GUITAR_ON]);
+    // Written through the package's own setting for the engine's On while no input holds it.
+    expect(idleEngineOnCommands(model, plan, new Set()).map((c) => c.setting)).toEqual([
+      { model: model.id, id: "insert-fx.guitar-engine.on", target: {} },
+    ]);
     for (const id of ["URX22", "URX44"] as const) {
       const other = getModel(id);
       expect(idleEngineOnCommands(other, emptyPlan(id), new Set()), id).toEqual([]);

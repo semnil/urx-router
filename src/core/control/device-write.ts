@@ -48,12 +48,14 @@ export interface PrerequisiteRead {
 
 /** A package write's failure, worded and marked as the shell words and marks `vdSet`'s (vd.rs `request_text`).
  *  `id` is the setting the write was for, where its refusal is worded by the setting (a Flex12GEQ write's);
- *  `prerequisite` is the last value the write read before it wrote, for a write that reads the unit first. */
+ *  `prerequisite` is the last value the write read before it wrote, for a write that reads the unit first;
+ *  `refusedForLock` is whether Console Lock stopped the write, as its transport recorded it when it stopped. */
 export function writeErrorOf(
   error: unknown,
   where: string,
   id?: PackageSettingId,
   prerequisite?: PrerequisiteRead,
+  refusedForLock?: boolean,
 ): Error {
   const failure = operationFailureOf(error);
   if (!failure) return error instanceof Error ? error : new Error(String(error));
@@ -111,11 +113,13 @@ export function writeErrorOf(
         text = id !== undefined && isGeqSetting(id) ? `geq-type-mismatch: ${where}` : `effect-mismatch: ${where}`;
         break;
       }
-      // A write the shell held for the unit's Console Lock: the page has handed the announcement
-      // on by now (package-transport.ts), so its own hold is set, and the refusal is that hold's.
-      text = deviceWritesHeld()
-        ? `${WRITES_HELD}: the unit is under Console Lock, so the app sends it nothing`
-        : `broker-io: ${where} refused locally`;
+      // A write Console Lock stopped — the page's own hold, or the shell holding it — as its transport recorded
+      // it then: an unlock that arrives before the refusal is worded leaves it the lock's (package-transport.ts).
+      // Without that record, the page's hold as it stands.
+      text =
+        (refusedForLock ?? deviceWritesHeld())
+          ? `${WRITES_HELD}: the unit is under Console Lock, so the app sends it nothing`
+          : `broker-io: ${where} refused locally`;
       break;
     case "invalid_input":
       // A band gain outside the GEQ Limit the unit holds on that side, which the package reads before the write.
@@ -167,12 +171,13 @@ async function writePackage(setting: PackageSetting, raw: number, where: string)
   const refused = pageWriteRefusal();
   if (refused) return refused;
   const reads: PrerequisiteRead[] = [];
-  const transport = readsUnitFirst(setting) ? noting(packageTransport(), reads) : packageTransport();
+  const shell = packageTransport();
+  const transport = readsUnitFirst(setting) ? noting(shell, reads) : shell;
   const context = new OperationContext(transport, setting.model);
   try {
     await writeHeldSetting(context, setting.id, setting.target, valueOfRaw(setting, raw));
   } catch (error) {
-    throw writeErrorOf(error, where, setting.id, reads.at(-1));
+    throw writeErrorOf(error, where, setting.id, reads.at(-1), shell.refusedForLock);
   } finally {
     context.finish();
   }
@@ -209,7 +214,8 @@ export async function deviceWriteKnob(
 ): Promise<void> {
   const refused = pageWriteRefusal();
   if (refused) return refused;
-  const context = new OperationContext(packageTransport(), model);
+  const shell = packageTransport();
+  const context = new OperationContext(shell, model);
   try {
     await writeHeldKnob(context, "knob.assignment", knobTargetOf(y), {
       function: assignment.fn,
@@ -219,7 +225,13 @@ export async function deviceWriteKnob(
   } catch (error) {
     const steps = (operationFailureOf(error)?.progress as { steps?: readonly { outcome: string }[] } | null)?.steps;
     const failed = Math.max(0, steps?.findIndex((step) => step.outcome !== "accepted") ?? 0);
-    throw writeErrorOf(error, at(KNOB_COMPONENTS[failed]?.paramId ?? PARAMS.UDK_FUNCTION.id, 0, y));
+    throw writeErrorOf(
+      error,
+      at(KNOB_COMPONENTS[failed]?.paramId ?? PARAMS.UDK_FUNCTION.id, 0, y),
+      undefined,
+      undefined,
+      shell.refusedForLock,
+    );
   } finally {
     context.finish();
   }
@@ -231,12 +243,13 @@ export async function deviceWriteKnob(
 async function writePackageName(setting: PackageSetting, text: string, where: string): Promise<void> {
   const refused = pageWriteRefusal();
   if (refused) return refused;
-  const context = new OperationContext(packageTransport(), setting.model);
+  const shell = packageTransport();
+  const context = new OperationContext(shell, setting.model);
   try {
     const value = setting.id === "channel.name" || setting.id === "bus.name" ? text : valueOfText(setting, text);
     await writeHeldSetting(context, setting.id, setting.target, value);
   } catch (error) {
-    throw writeErrorOf(error, where);
+    throw writeErrorOf(error, where, undefined, undefined, shell.refusedForLock);
   } finally {
     context.finish();
   }

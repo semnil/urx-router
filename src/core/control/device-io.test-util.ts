@@ -168,12 +168,15 @@ export async function transportOverPlatform(
   actual: typeof import("../package-transport"),
 ): Promise<typeof import("../package-transport")> {
   const platform = await import("../platform");
-  type Transport = import("@urx/device-control/operations").Transport;
+  type Transport = import("../package-transport").PackageTransport;
   let tickets = 0;
+  // A write the mocked shell held for Console Lock, as the shell's `held` reply marks one.
+  let refusedForLock = false;
   const answer = async (call: () => Promise<unknown>, value: (v: unknown) => unknown, state: string) => {
     try {
       return { kind: "success", value: value(await call()), evidence: { state } };
     } catch (error) {
+      if (error instanceof Error && error.message.startsWith("writes-held:")) refusedForLock = true;
       return packageFailureOf(error);
     }
   };
@@ -183,7 +186,14 @@ export async function transportOverPlatform(
     Number(a.y),
   ];
   const transport: Transport = {
-    createOperation: () => ({ cancel: () => {}, finish: () => {} }),
+    get refusedForLock() {
+      return refusedForLock;
+    },
+    // One transport stands for every write here, so a new operation starts with no hold recorded.
+    createOperation: () => {
+      refusedForLock = false;
+      return { cancel: () => {}, finish: () => {} };
+    },
     newRequestTicket: () => `request-${++tickets}`,
     getNumeric: (a) => answer(() => platform.vdGet(...at(a)), String, "read"),
     getText: (a) => answer(() => platform.vdGetStr(...at(a)), String, "read"),

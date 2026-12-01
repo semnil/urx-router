@@ -189,7 +189,9 @@ flowchart TD
   シェルが作った K34 の記録で解決する。urx-device の操作のコンテキストがそれを検査してから受け取る
   (`vd_package_adopt`)。受け取れない結果は接続を終える (`vd_package_fail_delivery`・`vd_package_terminate`)。
   書き込みは `vdSet` と同じく、まずページ自身の止めを通る。シェルが Console Lock で止めた書き込みは、その知らせを
-  運ぶ取得をページが渡し終えてから解決する。購読はページのパラメータの購読 (`vdParamsSubscribe`) で、セッションの
+  運ぶ取得をページが渡し終えてから解決する。通信路は、ロックが書き込みを止めたこと (ページ自身の止め、またはシェルの
+  止め) を止めた時点で記録し、断りの文はその記録から作る (`refusedForLock`)。そのため、文を作る前に解除が届いても、
+  ロックの断りのままで、セッションは続く。購読はページのパラメータの購読 (`vdParamsSubscribe`) で、セッションの
   外の書き込みのために、パッケージの Console Lock のガードが登録する (「Console Lock」を参照)。ページは接続ごとに
   1 つしか持たないので、ライブのセッション自身の購読がこれで置き換わることはない。`package-records.fixture.json` はシェルが作る記録の形の全部で、シェル自身のテストが
   生成し (`UPDATE_PACKAGE_RECORDS=1 cargo test`)、`package-transport.test.ts` が urx-device の検査器で確かめる /
@@ -453,7 +455,7 @@ flowchart TD
       実験モードのときだけ、`main.ts` がライブ同期の開始時に 3 つとも読み、その通知を follow の
       `intercept` で受け、DAW がつながっている間に SIM ビューの LCD が選んだ Post Fader Send for FX を書く
     - `recall-safe.ts` SCENE > [Recall Safe] (System 1.5)。行ごとの [Safe] (読むだけ。本体は接続から受け付けない) と
-      項目の選択 (行の種類ごとに並びの決まった、列ごとのビットの組) と、その読み書きと LCD のパス。行ごとの番号は
+      項目の選択 (行の種類ごとに並びの決まった、列ごとのビットの組) と、control パッケージを通したその読み書きと LCD のパス。行ごとの番号は
       `translate.ts` の `recallSafeRows` で、URX44 の推測もそこに登録してある。実験モードのときだけ、`main.ts` が
       ライブ同期の開始時に全行を読み、その通知を follow の `intercept` で受け (自分の書込への答えは `CueEchoes` で
       見分ける)、SIM ビューの LCD がした選択を、1 回の押下で変わった行ごとに 1 回ずつ書く
@@ -1261,7 +1263,8 @@ panel selection」)。対象は SETUP > GENERAL (Brightness・Auto Power Off と
 日付と時刻の表示形式・タイムゾーン・HDMI の HDCP と Input Audio Channels)、User Defined Knobs と本体が開いている
 バンク、サンプリング周波数、Follow USB、Console Lock、Software Integration (DAW が本体をつかんでいるか、FX バスごとの
 Post Fader Send)、HOME の [Sends] の送り先、LCD が選んでいるステレオのチャンネルの側。どのアドレスがどの設定かは
-`device-settings.ts` が名付ける。Console Lock・ノブのバンク・DAW がつかんでいるかは読むだけ。ルーター自身の待ち・
+`device-settings.ts` が名付ける。SCENE > [Recall Safe] の行と、URX44V で入力がどれもエンジンを持たない間の入力の Guitar
+エンジンの ON も、パッケージを通す (下)。Console Lock・ノブのバンク・DAW がつかんでいるかは読むだけ。ルーター自身の待ち・
 エコーの判別・ゲート・停止は、これまでどおりその周りに置く:
 
 - **書き込み。** どの値もパッケージの `writeSetting` で送る (設定を持たせた `deviceWrite`): 本体設定画面の差分
@@ -1281,6 +1284,15 @@ Post Fader Send)、HOME の [Sends] の送り先、LCD が選んでいるステ�
   Follow USB を書いた時から数えて確定待ちの上限まで (`client.ts` の `FollowUsbHold`。`sendCommands` と Live sync
   の書き出しで使う)。Follow USB そのものは、どの機種でもパッケージを通す (`setFollowUsb`)。その書き込みは先に何も読まないので、
   再生中か録音中のレコーダーがあっても止まらない。本体もそれでは止まらない。
+- **SCENE > [Recall Safe]。** 行の選択は、パッケージの行全体の選択 (`recall-safe.selection`、1 つの整数) として書き、
+  [Safe] と選択はパッケージで読む (`recall-safe.safe` は値が 0 でなければオン)。パッケージの符号が受け付けない選択は、
+  読み取りの失敗になり、本体がそうした選択を知らせたときは、行・エコー・リンクした相方に届く前にセッションを止める
+  (`refusedSafeAnnouncement`)。ルーターは、行の状態・まだ送っていない押下・リンクしたペアの写し・エコーの判別を、これまで
+  どおりその周りに持つ (「SIM ビュー (本体の LCD)」の「SCENE > [Recall Safe]」)。パッケージは 1 つの行の書き込みを
+  接続ごとに順に並べ、ページは操作ごとに通信路を作るので、1 つの接続の通信路はどれも同じ接続のオブジェクトを
+  パッケージに渡す (`package-transport.ts`)。
+- **Guitar エンジンの ON。** 入力がどれもエンジンを持たない間のエンジンの ON をセルフテストが書き戻す
+  (「入力段: ジャックとソースに置く」の診断) ときは、パッケージの `insert-fx.guitar-engine.on` として送る。
 - **Follow USB がオンのときの設定ファイルのレート。** Live sync 中に、本体の Follow USB がオン (ファイルのものか、
   取り込みがオンにしたものか、取り込みの確認の間に本体でオンにしたもの) の状態で取り込むと、レートは書かない: 本体はクロックをコンピューターに合わせ、その間に
   書いたレートはパッケージが断る。ファイルの残りは取り込み、ステータス行がレートを書かなかったことを言う

@@ -177,7 +177,8 @@ export type OscillatorSettingId =
 /** The device controls, integration and panel selection the package reads and writes (K35 "Device
  *  controls, integration and panel selection"): SETUP > GENERAL, the clock, Console Lock, the User
  *  Defined Knobs and their bank, Software Integration, HOME's [Sends] destination and the LCD's
- *  stereo selection. Console Lock, the knob bank and whether a DAW holds the unit are read only. */
+ *  stereo selection, and the input Guitar engine's On while no input holds the engine (URX44 / URX44V).
+ *  Console Lock, the knob bank and whether a DAW holds the unit are read only. */
 export type DeviceControlSettingId =
   | "device.brightness"
   | "device.auto-power-off"
@@ -192,6 +193,7 @@ export type DeviceControlSettingId =
   | "device.sample-rate"
   | "device.follow-usb"
   | "device.console-lock"
+  | "insert-fx.guitar-engine.on"
   | "knob.assignment"
   | "knob.bank"
   | "integration.active"
@@ -202,6 +204,10 @@ export type DeviceControlSettingId =
 /** The microSD recorder's observations the package reads (K35 "Scene and recorder observations"): what
  *  the recorder is doing, its Track Count, and whether a card is in. Device-wide, so their target has no keys. */
 export type RecorderSettingId = "recorder.state" | "recorder.track-count" | "recorder.card-present";
+
+/** SCENE > Recall Safe (K35 "Recall Safe"): a row's whole selection of parameters, read and written as
+ *  one integer, and its [Safe], read only. A row is a channel (`{ channel }`) or a bus (`{ bus }`). */
+export type RecallSafeSettingId = "recall-safe.selection" | "recall-safe.safe";
 
 export type PackageSettingId =
   | InputSettingId
@@ -215,6 +221,7 @@ export type PackageSettingId =
   | CueSettingId
   | OscillatorSettingId
   | RecorderSettingId
+  | RecallSafeSettingId
   | EffectSettingId
   | DeviceControlSettingId;
 

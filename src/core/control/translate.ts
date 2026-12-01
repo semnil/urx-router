@@ -56,6 +56,7 @@ import {
   type BusSideBandTarget,
   type BusTarget,
   type ChannelBandTarget,
+  type ChannelTarget,
   type OutputTarget,
 } from "@urx/device-control/catalog";
 import { channelOf, mixerChannelOf, sourceTokenOf } from "./input-targets";
@@ -75,6 +76,7 @@ import {
   type BusSettingId,
   type GeqSettingId,
   type OscillatorSettingId,
+  type RecallSafeSettingId,
   type RecorderSettingId,
   type SendSettingId,
 } from "./package-setting";
@@ -4269,6 +4271,8 @@ export type RecallSafeKind = "mono" | "stereoCh" | "fx" | "mix" | "stereo" | "st
 export interface RecallSafeRow {
   node: string;
   kind: RecallSafeKind;
+  /** The row as the control package addresses it: a channel by its number, or a bus. */
+  target: ChannelTarget | BusTarget;
   /** The row's [Safe], which the unit takes from its own panel alone. */
   safe: number;
   /** The row's selection of parameters. */
@@ -4279,6 +4283,7 @@ export interface RecallSafeRow {
 const safeRow = (node: string, kind: RecallSafeKind, safe: ParamName, select: ParamName, y: number): RecallSafeRow => ({
   node,
   kind,
+  target: node.startsWith("bus.") ? { bus: BUS_TOKEN[node]! } : { channel: mixerChannelOf(node) },
   safe: PARAMS[safe].id,
   select: PARAMS[select].id,
   y,
@@ -4316,6 +4321,15 @@ export function recallSafeRows(model: DeviceModel): readonly RecallSafeRow[] {
   list = out;
   recallSafeCache.set(model, list);
   return list;
+}
+
+/** The package setting `id` of the RECALL SAFE row `row`. */
+export function recallSafeSetting(
+  model: Pick<DeviceModel, "id">,
+  row: RecallSafeRow,
+  id: RecallSafeSettingId,
+): PackageSetting {
+  return { model: model.id, id, target: row.target };
 }
 
 // --- Unverified-mapping registry -------------------------------------------
