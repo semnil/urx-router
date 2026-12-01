@@ -242,8 +242,11 @@ dev アプリの localStorage (テーマ・機種・メーターポイント・�
   `[self-test] waiting for first-run consent` をログに書き、
   受け入れられるまで何も書かない ([architecture.md](architecture.md)「利用上の同意 (ライセンス表示と免責)」)。
 - stdout に届くのは、Rust の `eprintln!` だけである。
-  フロントエンドの `console.*` とステータスバーは webview の中にあり、dev サーバーがつながっているときは、
-  Vite のクライアントが `console.warn` を `[vite] (client) [console.warn]` として転送する。
+  フロントエンドの `console.*` とステータスバーは webview の中にある。Vite のクライアントが `console.warn` を
+  `[vite] (client) [console.warn]` として転送するのは、dev サーバーが自分の環境に AI エージェントを見つけたときだけ:
+  `vite.config.ts` は `server.forwardConsole` を設定しておらず、そのとき Vite は、その検出だけで転送を入れる。
+  ふつうのターミナルから起動するときは、`AI_AGENT` を付けて (名前は何でもよい。
+  `AI_AGENT=self-test pnpm tauri dev -- -- --self-test`)、走行の行をそこで読む。
 - **実行が本体に書いている間の HMR の読み込み直し**は、ページの読み込みであり、ページを読み込むたびに、
   走っているものの上に、もう 1 つの破壊的な掃引が始まる。`take_launch_action` のラッチは、
   1 回だけのフラグがもう一度発火するのを止めるが、実行そのものは始め直す。そして、
