@@ -2838,6 +2838,60 @@ describe("the SIM view over a live session", () => {
     expect(await shownSafe("safe.ch1.on", "safe.ch1.chOn"), "[Safe] as announced, CH ON as read").toEqual([true, true]);
   });
 
+  // The unit locks as a write reaches it and unlocks before the shell's refusal comes back: the refusal is still the
+  // lock's, recorded when the shell held the write, so the session goes on — for a RECALL SAFE selection and for a
+  // SETUP setting, both written through the control package.
+  it.each([
+    ["safe.ch1.name", true, PARAMS.RECALL_SAFE_MONO_SELECT.id],
+    ["setup.brightness", 3, PARAMS.BRIGHTNESS.id],
+  ] as const)(
+    "keeps the session when %s is held for a lock the unit lifts before the refusal",
+    SLOW,
+    async (path, value, paramId) => {
+      const shell = await bootDevice({ experimental_enabled: true });
+      await openSim();
+      await goLive();
+      let armed = true;
+      shell.answer("vd_set", (a: Record<string, unknown>) => {
+        if (!armed || a.paramId !== paramId) return undefined;
+        armed = false;
+        return (async () => {
+          notifyChannel(shell).onmessage([{ param_id: PARAMS.CONSOLE_LOCK.id, x: 0, y: 0, value: 1 }]);
+          await shell.delivered();
+          notifyChannel(shell).onmessage([{ param_id: PARAMS.CONSOLE_LOCK.id, x: 0, y: 0, value: 0 }]);
+          await shell.delivered();
+          throw new Error(HELD);
+        })();
+      });
+      await transport().write(path, value);
+      await vi.waitFor(() => expect(armed, "the premise: the write reached the shell").toBe(false), {
+        timeout: 10_000,
+      });
+      // The refusal is said as the lock's, and the session goes on.
+      await vi.waitFor(() => expect(statusText()).toBe(t().status.consoleLockedNotSent), { timeout: 10_000 });
+      expect(shell.count("vd_disconnect"), "the session goes on").toBe(0);
+    },
+  );
+
+  // A selection announced outside what the package reads is refused before it reaches the row: the session stops on
+  // it, and no write is ever built from it.
+  it(
+    "ends the session on a RECALL SAFE selection announced outside the package's range, writing nothing from it",
+    SLOW,
+    async () => {
+      const shell = await bootDevice({ experimental_enabled: true });
+      await openSim();
+      await goLive();
+      const at = PARAMS.RECALL_SAFE_MONO_SELECT.id;
+      notifyChannel(shell).onmessage([{ param_id: at, x: 0, y: 0, value: -1 }]);
+      await shell.delivered();
+      await invoked(shell, "vd_disconnect");
+      expect(errors(shell).join(" ")).toContain(t().error.announcedRefused(`${at}:0:0 = -1`));
+      await transport().write("safe.ch1.chOn", false);
+      expect(setsOf(shell, at), "nothing written from the refused value").toEqual([]);
+    },
+  );
+
   it("ends the session when a RECALL SAFE selection written from the glass is refused", SLOW, async () => {
     const shell = await bootDevice({ experimental_enabled: true });
     await openSim();

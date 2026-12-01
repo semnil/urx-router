@@ -32,6 +32,7 @@ import {
   recallSafeGlassPaths,
   recallSafeGlassValues,
   recallSafeNotifyAddrs,
+  refusedSafeAnnouncement,
   safeColumnBits,
   safePartKey,
   withPending,
@@ -264,6 +265,29 @@ describe("reading and following the unit", () => {
       .mockReset()
       .mockImplementation((id: number) => Promise.resolve(id === 745 ? -1 : 0));
     await expect(readRecallSafe(urx44v)).rejects.toThrow();
+  });
+
+  // The same codec the read goes through: a selection outside an unsigned 32-bit integer, or a string, is refused
+  // before it reaches the row; any other address is not this check's.
+  it("refuses an announced selection the package's codec refuses, and nothing else", () => {
+    const at = (value: number, valueStr?: string) =>
+      refusedSafeAnnouncement(urx44v, {
+        paramId: 745,
+        x: 0,
+        y: 0,
+        value,
+        ...(valueStr === undefined ? {} : { valueStr }),
+      });
+    expect(at(-1)).toBe("745:0:0 = -1");
+    expect(at(4294967296)).toBe("745:0:0 = 4294967296");
+    expect(at(0, "x")).toBe('745:0:0 = "x"');
+    expect(at(0x80000000)).toBeNull();
+    expect(at(0)).toBeNull();
+    expect(
+      refusedSafeAnnouncement(urx44v, { paramId: 744, x: 0, y: 0, value: 2 }),
+      "a [Safe] is on wherever not 0",
+    ).toBeNull();
+    expect(refusedSafeAnnouncement(urx44v, { paramId: 139, x: 0, y: 0, value: -1 }), "not a row's").toBeNull();
   });
 
   it("registers both addresses of every row and places each notify on its row", () => {

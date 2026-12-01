@@ -205,7 +205,9 @@ carries a one-line map of the same directories and points here.
   the shell built, which urx-device's operation context validates and then adopts (`vd_package_adopt`); a
   result it cannot adopt ends the connection (`vd_package_fail_delivery`, `vd_package_terminate`). Writes pass
   the page's own holds first, as `vdSet` does, and a write the shell held for Console Lock resolves once the
-  page has handed on the fetch that carries the announcement. A subscription is the page's parameter
+  page has handed on the fetch that carries the announcement. The transport records that the lock stopped the
+  write — its own hold, or the shell's — when it stops, and the refusal is worded from that record (`refusedForLock`),
+  so an unlock that arrives before it is worded leaves it the lock's refusal and the session goes on. A subscription is the page's parameter
   subscription (`vdParamsSubscribe`), which the package's Console Lock guard registers for a write outside a
   session (see "Console Lock"); the page holds one per connection, so a live session's own is never replaced by
   one. `package-records.fixture.json` is every record shape the shell
@@ -1601,7 +1603,8 @@ whether a DAW holds the unit are only read. The router's own waits, echoes, gate
   does not stop it, as it does not stop the unit.
 - **SCENE > [Recall Safe].** A row's selection is written as the package's whole selection of the row (`recall-safe.selection`,
   one integer), and its [Safe] and selection are read through the package (`recall-safe.safe`, on wherever the value is not
-  0); a selection its codec does not take fails the read. The router keeps its own row state, pending presses, copies
+  0); a selection its codec does not take fails the read, and one the unit announces stops the session before it
+  reaches the row, its echo or a linked partner (`refusedSafeAnnouncement`). The router keeps its own row state, pending presses, copies
   of a linked pair and echoes around them ("SCENE > [Recall Safe]" under "SIM view (the unit's LCD)"). The package
   orders one row's writes per connection, and the page makes a transport per operation, so every transport of one
   connection gives the package the same connection object (`package-transport.ts`).

@@ -313,6 +313,7 @@ import {
   safeOnGlassPaths,
   withLinkCopies,
   withRecallSafeNotify,
+  refusedSafeAnnouncement,
   writeRecallSafeSelect,
   type SafeRowState,
 } from "./core/control/recall-safe";
@@ -2706,7 +2707,8 @@ const follow =
           // A value the unit announced at one of its own settings outside the mixer — SETUP, the rate, Follow USB,
           // Console Lock, Software Integration, HOME's [Sends] destination, the LCD selection — that the control
           // package reads as an invalid response: the session cannot say what the unit holds there, so it stops.
-          const refused = refusedAnnouncement(getModel(modelId), p);
+          // A RECALL SAFE row's [Safe] or selection the package refuses likewise, before it reaches the row.
+          const refused = refusedAnnouncement(getModel(modelId), p) ?? refusedSafeAnnouncement(getModel(modelId), p);
           if (refused !== null) {
             stopLiveOnError(t().error.announcedRefused(refused));
             return true;

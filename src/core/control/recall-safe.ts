@@ -13,6 +13,7 @@ import type { DeviceModel } from "../../models/types";
 import { simStripId } from "../sim-map-base";
 import { deviceRead } from "./device-read";
 import { deviceWrite } from "./device-write";
+import { decodeSetting } from "./package-setting";
 import { addrKey, recallSafeRows, recallSafeSetting, type RecallSafeKind, type RecallSafeRow } from "./translate";
 import { writeSettle } from "./settle";
 
@@ -111,6 +112,28 @@ export function recallSafeAt(
     if (row.select === paramId) return { row, part: "select" };
   }
   return undefined;
+}
+
+/** The reason a value the unit announced at a row's [Safe] or selection cannot be taken: the address and the value,
+ *  where the control package's codec refuses it as it refuses the same value read (a selection outside an unsigned
+ *  32-bit integer, or a string). Null for a value it takes, and for any other address. Asked before the notify reaches
+ *  the row, its echo or a linked partner. */
+export function refusedSafeAnnouncement(
+  model: DeviceModel,
+  p: {
+    readonly paramId: number;
+    readonly x: number;
+    readonly y: number;
+    readonly value: number;
+    readonly valueStr?: string;
+  },
+): string | null {
+  const at = recallSafeAt(model, p.paramId, p.x, p.y);
+  if (!at) return null;
+  const where = `${p.paramId}:${p.x}:${p.y}`;
+  if (p.valueStr !== undefined) return `${where} = ${JSON.stringify(p.valueStr)}`;
+  const id = at.part === "safe" ? "recall-safe.safe" : "recall-safe.selection";
+  return decodeSetting(recallSafeSetting(model, at.row, id), p.value) === undefined ? `${where} = ${p.value}` : null;
 }
 
 /** `state` with one notify of a row taken in. A row the session has not read is left out: the read
