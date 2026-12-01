@@ -712,6 +712,29 @@ describe("a knob's assignment", () => {
     expect(shell.calls.filter(([cmd]) => cmd === "vd_package_request").map(([, a]) => a.paramId)).toEqual([770, 771]);
   });
 
+  // The unit refusing one of the three strings: named by its address, with the code the unit refused it with, as a
+  // write that went out.
+  it.each([770, 771, 772])("names the string the unit refused (%s), with the unit's code", async (refused) => {
+    installShell({
+      vd_package_request: (a) =>
+        a.paramId === refused
+          ? {
+              record: {
+                kind: "failure",
+                failure: { kind: "cause", code: "device_rejected", phase: "response" },
+                evidence: { state: "rejected", responseCode: "500" },
+              },
+            }
+          : { record: accepted },
+      ...quiet,
+    });
+    const error = (await deviceWriteKnob("URX44V", 9, { fn: "Monitor", p1: "Monitor 2", p2: "Level" }).catch(
+      (e: unknown) => e,
+    )) as Error;
+    expect(error.message).toBe(`broker-rejected: ${refused}:0:9 response_code 500`);
+    expect(platform.refusedBeforeSending(error)).toBe(false);
+  });
+
   it("is read as its three strings, padding included, and fails whole on any of them", async () => {
     const strings: Record<number, string> = { 770: "Phones  ", 771: "Phones 1", 772: "Level" };
     let fail: number | null = null;

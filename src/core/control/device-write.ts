@@ -93,6 +93,11 @@ export function refusalNoted(transport: Transport): {
   return { transport: noted, refused: () => refused };
 }
 
+/** A write the unit refused, worded as the shell words one (`broker-rejected`, vd.rs `request_text`): at `where`, with
+ *  the unit's code where the shell gave one. */
+const refusedWriteText = (where: string, responseCode?: string): string =>
+  responseCode === undefined ? `broker-rejected: ${where}` : `broker-rejected: ${where} response_code ${responseCode}`;
+
 /** A read the unit refused, worded as the shell words one (`broker-rejected-read`, vd.rs): at `where`, with the unit's
  *  code where the shell gave one. */
 export const refusedReadText = (where: string, responseCode?: string): string =>
@@ -146,10 +151,7 @@ export function writeErrorOf(
       text = `broker-timeout: ${where}`;
       break;
     case "device_rejected":
-      text =
-        typeof progress.responseCode === "string"
-          ? `broker-rejected: ${where} response_code ${progress.responseCode}`
-          : `broker-rejected: ${where}`;
+      text = refusedWriteText(where, typeof progress.responseCode === "string" ? progress.responseCode : undefined);
       break;
     case "invalid_response":
       text = `broker-bad-response: ${where}`;
@@ -279,15 +281,16 @@ export async function deviceWriteKnob(
       parameter2: assignment.p2,
     });
   } catch (error) {
-    const steps = (operationFailureOf(error)?.progress as { steps?: readonly { outcome: string }[] } | null)?.steps;
+    const steps = (
+      operationFailureOf(error)?.progress as { steps?: readonly { outcome: string; responseCode?: unknown }[] } | null
+    )?.steps;
     const failed = Math.max(0, steps?.findIndex((step) => step.outcome !== "accepted") ?? 0);
-    throw writeErrorOf(
-      error,
-      at(KNOB_COMPONENTS[failed]?.paramId ?? PARAMS.UDK_FUNCTION.id, 0, y),
-      undefined,
-      undefined,
-      shell.refusedForLock,
-    );
+    const where = at(KNOB_COMPONENTS[failed]?.paramId ?? PARAMS.UDK_FUNCTION.id, 0, y);
+    // The unit refusing one of the strings: the package keeps its code on that string's step, not on the whole.
+    const code = steps?.[failed]?.responseCode;
+    if (operationFailureOf(error)?.code === "device_rejected" && typeof code === "string")
+      throw new Error(refusedWriteText(where, code));
+    throw writeErrorOf(error, where, undefined, undefined, shell.refusedForLock);
   } finally {
     context.finish();
   }
