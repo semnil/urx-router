@@ -535,9 +535,9 @@ describe("a device setting whose write reads the unit first", () => {
   // rate is not sent. The rate's own failure is the control.
   it.each([
     ["Follow USB's read times out", 848, "timeout", "broker-timeout: 848:0:0"],
-    ["Follow USB's read is refused", 848, "400", "broker-rejected: 848:0:0 response_code 400"],
+    ["Follow USB's read is refused", 848, "400", "broker-rejected-read: 848:0:0 response_code 400"],
     ["the recorder's read times out", 836, "timeout", "broker-timeout: 836:0:0"],
-    ["the recorder's read is refused", 836, "400", "broker-rejected: 836:0:0 response_code 400"],
+    ["the recorder's read is refused", 836, "400", "broker-rejected-read: 836:0:0 response_code 400"],
   ] as const)("names the read when %s, with nothing sent", async (_, at, how, message) => {
     const failure =
       how === "timeout"
@@ -561,6 +561,7 @@ describe("a device setting whose write reads the unit first", () => {
       (e: unknown) => e,
     )) as Error;
     expect(error.message).toBe(message);
+    expect(platform.refusedBeforeSending(error)).toBe(true);
     expect(sets(shell.calls)).toEqual([]);
   });
 
@@ -583,6 +584,89 @@ describe("a device setting whose write reads the unit first", () => {
       (e: unknown) => e,
     )) as Error;
     expect(error.message).toBe("broker-rejected: 766:0:0 response_code 400");
+    expect(platform.refusedBeforeSending(error)).toBe(false);
+  });
+});
+
+// An operation that makes more than one request — REV-X Reverb Time reads the unit's FX type and Room Size before its
+// value — and the unit refusing one of them: the failure is that request's, at its own address with the unit's code,
+// worded as a read or a write by what was refused. A write stopped by a refused read sent nothing.
+describe("a request of the operation the unit refuses", () => {
+  const time: PackageSetting = {
+    model: "URX44V",
+    id: "bus.fx.parameter",
+    target: { bus: "fx-1", effect: "rev-x-hall", parameter: "reverb-time" },
+    roomSize: 31,
+  };
+  const answers: Record<string, string> = { "679:0": "0", "681:12": "31", "681:7": "24" };
+  const refusal = {
+    kind: "failure",
+    failure: { kind: "cause", code: "device_rejected", phase: "response" },
+    evidence: { state: "rejected", responseCode: "404" },
+  };
+  const requests = (calls: Array<[string, Args]>) =>
+    calls
+      .filter(([cmd]) => cmd === "vd_package_request")
+      .map(([, a]) => ({ method: String(a.method), where: `${String(a.paramId)}:${String(a.x)}:${String(a.y)}` }));
+  /** The shell answering as the unit, refusing the `refuse`-th request (0-based) it is asked. */
+  const refusing = (refuse: number) => {
+    let n = 0;
+    return installShell({
+      vd_package_request: (a) =>
+        n++ === refuse
+          ? { record: refusal }
+          : a.method === "getNumeric"
+            ? {
+                record: {
+                  kind: "success",
+                  value: answers[`${String(a.paramId)}:${String(a.y)}`] ?? "0",
+                  evidence: { state: "read" },
+                },
+              }
+            : { record: accepted },
+      ...quiet,
+    });
+  };
+
+  it("names the read it refused, of each the read makes", async () => {
+    const all = refusing(-1);
+    await deviceReadRaw(time, 681, 0, 7);
+    const reads = requests(all.calls);
+    expect(
+      reads.map((r) => r.where),
+      "the FX type and the Room Size before the value",
+    ).toEqual(["679:0:0", "681:0:12", "681:0:7"]);
+    for (const [i, read] of reads.entries()) {
+      refusing(i);
+      const error = (await deviceReadRaw(time, 681, 0, 7).catch((e: unknown) => e)) as Error;
+      expect(error.message, read.where).toBe(`broker-rejected-read: ${read.where} response_code 404`);
+    }
+  });
+
+  it("names the request it refused, of each the write makes, and sends nothing past a refused read", async () => {
+    const all = refusing(-1);
+    await deviceWrite({ paramId: 681, x: 0, y: 7, setting: time }, 23);
+    const made = requests(all.calls);
+    expect(
+      made.map((r) => `${r.method} ${r.where}`),
+      "the reads before the write",
+    ).toEqual(["getNumeric 679:0:0", "getNumeric 681:0:12", "setNumeric 681:0:7"]);
+    for (const [i, request] of made.entries()) {
+      const shell = refusing(i);
+      const error = (await deviceWrite({ paramId: 681, x: 0, y: 7, setting: time }, 23).catch(
+        (e: unknown) => e,
+      )) as Error;
+      const read = request.method !== "setNumeric";
+      expect(error.message, request.where).toBe(
+        `${read ? "broker-rejected-read" : "broker-rejected"}: ${request.where} response_code 404`,
+      );
+      expect(platform.refusedBeforeSending(error), request.where).toBe(read);
+      if (read)
+        expect(
+          requests(shell.calls).some((r) => r.method === "setNumeric"),
+          request.where,
+        ).toBe(false);
+    }
   });
 });
 

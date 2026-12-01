@@ -1490,8 +1490,8 @@ OS が出す言語で届く: `file-io:` の後ろの詳細は、macOS では英�
 | `src-tauri/src/keepawake.rs`       | `keep-awake-failed`, `keep-awake-unsupported`                                                                                                                                     |
 | `core/storage.ts` (画像出力)       | `png-encode`, `canvas-unavailable`, `svg-rasterize`                                                                                                                               |
 | `core/control/live.ts` (converge)  | `converge-failed`                                                                                                                                                                 |
-| `core/control/device-write.ts` (control パッケージの検査) | `effect-mismatch`, `follow-usb-on`, `recorder-busy` |
-| `core/control/device-read.ts` (control パッケージの読み取り) | `broker-rejected-read` |
+| `core/control/device-write.ts` (control パッケージの検査) | `effect-mismatch`, `follow-usb-on`, `recorder-busy`, `broker-rejected-read` (書き込みの前に読む値を本体が断った。その読み取りのアドレスで、何も送っていない) |
+| `core/control/device-read.ts` (control パッケージの読み取り)、`core/control/console-lock.ts` (監視を始めるときのロックの読み取り) | `broker-rejected-read`。本体が断った読み取りのアドレスで |
 | `core/platform.ts` (通知の取得) | `notifications-lost` |
 
 `errorText` (`i18n/index.ts`) がコードを `error.shell` で解決し、詳細を受け取るエントリにはそれを渡す。未知の

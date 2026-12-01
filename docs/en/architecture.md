@@ -1846,8 +1846,8 @@ Japanese there is the expected reading and not a defect. Both sides of the shell
 | `src-tauri/src/keepawake.rs`    | `keep-awake-failed`, `keep-awake-unsupported`                                                                                                                                          |
 | `core/storage.ts` (export)      | `png-encode`, `canvas-unavailable`, `svg-rasterize`                                                                                                                                    |
 | `core/control/live.ts` (converge) | `converge-failed`                                                                                                                                                                    |
-| `core/control/device-write.ts` (the control package's checks) | `effect-mismatch`, `follow-usb-on`, `recorder-busy` |
-| `core/control/device-read.ts` (the control package's reads) | `broker-rejected-read` |
+| `core/control/device-write.ts` (the control package's checks) | `effect-mismatch`, `follow-usb-on`, `recorder-busy`, `broker-rejected-read` (a read a write makes first, refused: at that read's address, nothing sent) |
+| `core/control/device-read.ts` (the control package's reads), `core/control/console-lock.ts` (the lock's read as a watch starts) | `broker-rejected-read`, at the address of the read the unit refused |
 | `core/platform.ts` (notification fetch) | `notifications-lost`                                                                                                                                                           |
 
 `errorText` (`i18n/index.ts`) resolves a code against `error.shell` and hands the detail to the
