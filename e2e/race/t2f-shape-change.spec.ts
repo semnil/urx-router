@@ -183,8 +183,8 @@ test.describe("T2f shape-change", () => {
     expect(reg.slice(-HOST_TAIL.length)).toEqual(HOST_TAIL);
     expect(reg.filter((a) => a[0] === 848)).toHaveLength(1);
     expect(reg.filter((a) => a[0] === 762)).toHaveLength(1);
-    // HOME's [Sends] destination is registered at a start with experimental mode on alone, which this harness never
-    // turns on.
+    // HOME's [Sends] destination is registered at a start with experimental mode on alone, and this case starts with
+    // it off.
     expect(reg.filter((a) => a[0] === 763)).toHaveLength(0);
 
     // The device's rate reached the plan — the picker read 48000 a moment ago and the

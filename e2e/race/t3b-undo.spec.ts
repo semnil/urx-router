@@ -17,10 +17,12 @@ import {
   depthOf,
   hasProbe,
   statusAfter,
+  setOpenFile,
 } from "./fake-device";
 import { analyze, report, timeline, markTime, spans, setsOf } from "./analyze";
 import { CH1_FADER, faderOf, faderReadout, graphNode, insertFxSelect, strip } from "./ui";
 import { chooseOption } from "../choose-option";
+import { sampleUrxf } from "../../src/core/control/urxf.test-util";
 
 // T3b undo — the eleven T3 cells t3-undo.spec.ts did not reach
 // (docs/{en,ja}/live-race-harness.md). Where t3-undo goes at the device-facing half
@@ -97,6 +99,20 @@ function wheelBurst(target: Locator, n: number, gap: number): Promise<number[]> 
     },
     [n, gap] as [number, number],
   );
+}
+
+/** Three committed entries and one of them undone, whatever the current document is, so a
+ *  reset path has both stacks to empty. */
+async function threeEdits(page: Page): Promise<void> {
+  await page.click("#btn-view-console");
+  await expect(faderReadout(page, "CH 1")).toBeVisible();
+  await faderOf(page, "CH 1").focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
+  await settleHistory(page);
+  expect((await depthOf(page)).undo).toBe(3);
+  await undoOnce(page);
+  await settleHistory(page);
+  expect(await depthOf(page)).toEqual({ undo: 2, redo: 1 });
 }
 
 /** Press and drag a console fader from one fraction of its track to another. */
@@ -1307,23 +1323,10 @@ test.describe("T3b undo", () => {
   test("File > New and a model switch empty both stacks; a cancelled Fetch leaves them", async ({ page }) => {
     await setDialogAnswer(page, "Ok"); // agree to discard, or no path reaches its reset
 
-    /** Three committed entries, whatever the current document is. */
-    const threeEdits = async (): Promise<void> => {
-      await page.click("#btn-view-console");
-      await expect(faderReadout(page, "CH 1")).toBeVisible();
-      await faderOf(page, "CH 1").focus();
-      for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
-      await settleHistory(page);
-      expect((await depthOf(page)).undo).toBe(3);
-      await undoOnce(page); // one on the redo side too, so a reset has both to empty
-      await settleHistory(page);
-      expect(await depthOf(page)).toEqual({ undo: 2, redo: 1 });
-    };
-
     const verdicts: string[] = [];
 
     // (d) File > New.
-    await threeEdits();
+    await threeEdits(page);
     await mark(page, "file-new");
     await page.click("#btn-file");
     await page.click("#btn-new");
@@ -1333,7 +1336,7 @@ test.describe("T3b undo", () => {
     verdicts.push(await undoOnce(page));
 
     // (e) A model switch.
-    await threeEdits();
+    await threeEdits(page);
     await mark(page, "model-switch");
     await chooseOption(page.locator("#model-picker"), "URX22");
     await expect(page.locator("#model-picker")).toHaveValue("URX22");
@@ -1349,7 +1352,7 @@ test.describe("T3b undo", () => {
     // even the one the entries were recorded on. The read now works on a private copy
     // (readback.readIntoPlan), so a cancel touches nothing — and a history that
     // describes an unchanged plan has no reason to be thrown away.
-    await threeEdits();
+    await threeEdits(page);
     await blockAt(page, "vd_get", 2);
     await mark(page, "fetch-cancel");
     await page.click("#btn-device");
@@ -1440,9 +1443,48 @@ test.describe("T3b undo", () => {
   // The ledger names the unit test of the refusal itself: an entry carrying the rate and
   // more is refused whole while the rate is held, and the same press works once it is not.
   test.skip("a sampleRate-touching entry is refused while live", () => {});
+});
 
-  // Reset path (g), a .urxf settings import made with no session up, is behind experimental
-  // mode, which this harness never turns on: nothing it seeds into storage sets the
-  // Preferences row, so the import is unreachable here.
-  test.skip("a .urxf settings import with no session up empties both stacks", () => {});
+// Reset path (g), a .urxf settings import made with no session up. The import is armed only at a
+// start with experimental mode on, which is the Preferences row stored on, so this describe seeds
+// the row and every other case in the harness starts with the mode off.
+test.describe("T3b undo, experimental mode", () => {
+  test.beforeEach(async ({ page }) => {
+    await installFake(page, { storage: { "urx-settings": JSON.stringify({ experimental: true }) } });
+    await page.goto("/");
+    await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+    expect(await hasProbe(page)).toBe(true);
+  });
+
+  test("a .urxf settings import with no session up empties both stacks", async ({ page }) => {
+    await setDialogAnswer(page, "Ok"); // agree to discard and to the import, or it never reaches its reset
+    await setOpenFile(page, "/urx/backup.urxf", sampleUrxf());
+
+    await threeEdits(page);
+    await mark(page, "settings-import");
+    await page.click("#btn-file");
+    // The entry is there because the mode is on; with it off the click below would wait on a
+    // hidden button rather than fail on the stacks.
+    await expect(page.locator("#btn-open-settings")).toBeVisible();
+    await page.click("#btn-open-settings");
+    await expect(page.locator("#statusbar")).toContainText(/Imported \d+/);
+    await settleHistory(page);
+    const afterImport = await depthOf(page);
+    const verdict = await undoOnce(page);
+
+    const trace = await traceOf(page);
+    const from = trace.findIndex((e) => e.kind === "mark" && e.detail === "settings-import");
+    const sent = trace.slice(from).filter((e) => e.kind === "ipc-start" && e.cmd?.startsWith("vd_"));
+    console.log(timeline(trace, { limit: 40 }));
+    console.log(`settings import: ${JSON.stringify(afterImport)} "${verdict}"`);
+
+    // The import read the file, and nothing else: with no session up the file is the source and
+    // the unit is not touched.
+    expect(trace.slice(from).some((e) => e.kind === "ipc-start" && e.cmd === "read_binary_file")).toBe(true);
+    expect(sent.map((e) => e.cmd)).toEqual([]);
+    // It settles the plan the way a read does, so the entries recorded against the old contents
+    // go, on both sides.
+    expect(afterImport).toEqual({ undo: 0, redo: 0 });
+    expect(verdict).toBe(NOTHING_TO_UNDO);
+  });
 });

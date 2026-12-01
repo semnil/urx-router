@@ -142,17 +142,19 @@ describe("the desktop-only surfaces", () => {
     await bootExperimental();
     await vi.waitFor(() => expect($("btn-selftest").hidden).toBe(false), { timeout: 10_000 });
     expect($("btn-compare").hidden).toBe(false);
+    expect($("btn-open-settings").hidden).toBe(false);
   });
 
-  // The settings-file import is one of them, and `e2e/race/t3b-undo.spec.ts` skips a
-  // case on it being unreachable from that harness — which rests on two facts with
-  // nothing between them: the app hides the entry unless experimental mode is on, and
-  // the race harness never turns it on. The mode is the Preferences row, stored under
-  // the `experimental` key, so the second fact is that no code under `e2e/race/` names
-  // that key: a harness that seeded the row on would have to.
+  // The settings-file import is one of them: the app hides the entry unless experimental
+  // mode is on. The mode is the Preferences row, stored under the `experimental` key, and
+  // the race harness turns it on for one case alone — `e2e/race/t3b-undo.spec.ts` seeds
+  // the row through `installFake`'s storage for its settings-import case — so every other
+  // race case starts with the mode off. A shared harness module that seeded the row would
+  // turn it on for all of them, and would have to name the key to do it: none does.
   //
-  // The harness also answers every headless launch flag false, so a start there runs no
-  // self-test and no audit writer. That is two statements, and BOTH are needed. The list the fake answers
+  // A start with the mode on is a start where the headless launch actions run, so the
+  // harness answers every headless launch flag false, and a race start runs no self-test
+  // and no audit writer. That is two statements, and BOTH are needed. The list the fake answers
   // from is imported (`fake-flags.ts` has no imports of its own, so this side can take it
   // without pulling Playwright's types into the src build) — but importing a list only
   // says what the list holds. That the FAKE reads it is the other half, and nothing in
@@ -180,16 +182,17 @@ describe("the desktop-only surfaces", () => {
   // comments are stripped before it — writing the identifier in a comment inside the
   // callback is not closing over it, and failing on that would be the third repeat of
   // "a docs edit broke the pin", with a message that is false besides.
-  it("keeps the settings import behind experimental mode, and the race harness never turns it on", SLOW, async () => {
+  it("keeps the settings import behind experimental mode, and no race start runs a self-test", SLOW, async () => {
     await bootDevice();
     expect($("btn-open-settings").hidden).toBe(true);
 
     const stripComments = (text: string): string =>
       text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
     const raceDir = resolve(process.cwd(), "e2e/race");
-    const raceFiles = readdirSync(raceDir).filter((f) => f.endsWith(".ts"));
-    expect(raceFiles).toContain("fake-device.ts");
-    for (const file of raceFiles) {
+    // The shared modules, not the specs: a spec seeds the row for its own cases.
+    const sharedFiles = readdirSync(raceDir).filter((f) => f.endsWith(".ts") && !f.endsWith(".spec.ts"));
+    expect(sharedFiles).toContain("fake-device.ts");
+    for (const file of sharedFiles) {
       const raceCode = stripComments(readFileSync(resolve(raceDir, file), "utf8"));
       expect(raceCode, `e2e/race/${file} names the experimental setting`).not.toMatch(/experimental/i);
     }

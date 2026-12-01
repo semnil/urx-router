@@ -249,6 +249,9 @@ export interface FakeHandle {
    *  failed to refuse — agreeing would mask what is under test. */
   dialogs: string[];
   dialogAnswer: string;
+  /** The file the native open dialog picks, and the bytes `read_binary_file` answers for
+   *  that path (`setOpenFile`). Null, the default, is a dismissed dialog. */
+  openFile: { path: string; bytes: number[] } | null;
   /** The second operator. `sent` is the outgoing feedback byte log. */
   midi: {
     inputs: string[];
@@ -463,6 +466,7 @@ export async function installFake(page: Page, opts: InstallOptions = {}): Promis
         deviceLost: false,
         dialogs: [],
         dialogAnswer: "Cancel",
+        openFile: null,
         midi: {
           inputs: ["Fake In"],
           outputs: ["Fake Out"],
@@ -1083,9 +1087,20 @@ export async function installFake(page: Page, opts: InstallOptions = {}): Promis
             done(String(args.message ?? ""));
             return fake.dialogAnswer;
           case "plugin:dialog|open":
+            done(fake.openFile?.path);
+            return fake.openFile?.path ?? null;
           case "plugin:dialog|save":
             done();
             return null;
+          // The shell answers the raw IPC body, an ArrayBuffer, rather than a JSON number array
+          // (core/platform.ts nativeReadBinary), and only for a path the open dialog picked.
+          case "read_binary_file":
+            if (fake.openFile === null || args.path !== fake.openFile.path) {
+              done("no file");
+              throw new Error(`fake: no file at ${String(args.path)}`);
+            }
+            done(fake.openFile.path);
+            return new Uint8Array(fake.openFile.bytes).buffer;
           case "midi_list_inputs":
             done();
             return fake.midi.inputs;
@@ -1618,6 +1633,16 @@ export const setDialogAnswer = (page: Page, answer: string): Promise<void> =>
   }, answer);
 
 export const dialogsOf = (page: Page): Promise<string[]> => page.evaluate(() => window.__urxFake.dialogs);
+
+/** What the native open dialog picks: it answers `path`, and `read_binary_file` answers
+ *  `bytes` for that path. Until this is called the dialog answers as dismissed. */
+export const setOpenFile = (page: Page, path: string, bytes: Uint8Array): Promise<void> =>
+  page.evaluate(
+    ([p, b]) => {
+      window.__urxFake.openFile = { path: p, bytes: b };
+    },
+    [path, [...bytes]] as [string, number[]],
+  );
 
 export const countersOf = (page: Page): Promise<FakeHandle["counters"]> =>
   page.evaluate(() => window.__urxFake.counters);

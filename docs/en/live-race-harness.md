@@ -590,8 +590,8 @@ former cost.
 **Every case in the tier tables above is present in a spec**, matched by id — `grep -rF <id> e2e/race`
 answers it for one, and the ids are the census. What is not *driven* is a handful of permanently
 skipped sub-arms, each carrying its reason beside it: a fixed connection the UI cannot delete; no
-observable that separates the two branches; a settings import behind experimental mode, which the harness
-never turns on; and so on. **Their census is `pnpm check:skips`, not a grep** —
+observable that separates the two branches; a refusal another spec already drives (the rate's, during a
+session); and so on. **Their census is `pnpm check:skips`, not a grep** —
 it reads what Playwright collects, so a `test.fixme` counts as one and a case in a file a pattern misses
 cannot hide, and it fails unless every one is registered in `e2e/race/skip-ledger.json` against the test
 that keeps its reason true or an explicit statement that nothing does.
