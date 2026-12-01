@@ -9,7 +9,15 @@ import type { KnobTarget } from "@urx/device-control/catalog";
 import { OperationContext, operationFailureOf, readSetting, validateNumericRead } from "@urx/device-control/operations";
 import type { Transport } from "@urx/device-control/operations";
 import { packageTransport } from "../package-transport";
-import { KNOB_COMPONENTS, knobTargetOf, writeErrorOf } from "./device-write";
+import {
+  KNOB_COMPONENTS,
+  knobTargetOf,
+  refusalNoted,
+  refusedReadOf,
+  refusedReadText,
+  writeErrorOf,
+  type RefusedRequest,
+} from "./device-write";
 import {
   decodeSetting,
   textOfSetting,
@@ -94,6 +102,14 @@ export async function deviceReadRaw(
   return { value, raw };
 }
 
+/** A package read's failure, worded as the shell words a read's (`broker-rejected-read`, vd.rs): a refusal by the unit
+ *  as a refused read at the address of the read it refused (`refused`), with the unit's code where the shell gave one,
+ *  else at `where`; any other failure as a write's is. */
+export function readErrorOf(error: unknown, where: string, refused?: RefusedRequest): Error {
+  if (operationFailureOf(error)?.code !== "device_rejected") return writeErrorOf(error, where);
+  return refusedReadOf(error, refused) ?? new Error(refusedReadText(where));
+}
+
 async function readThrough(
   transport: Transport,
   setting: PackageSetting,
@@ -101,11 +117,12 @@ async function readThrough(
   x: number,
   y: number,
 ): Promise<PackageValue> {
-  const context = new OperationContext(transport, setting.model);
+  const noted = refusalNoted(transport);
+  const context = new OperationContext(noted.transport, setting.model);
   try {
     return (await readHeldSetting(context, setting.id, setting.target)).value;
   } catch (error) {
-    const failure = writeErrorOf(error, `${paramId}:${x}:${y}`);
+    const failure = readErrorOf(error, `${paramId}:${x}:${y}`, noted.refused());
     const code = operationFailureOf(error);
     // The unit's answer, which the setting does not have: a refusal of that reading, not a failed read.
     if (code?.code === "invalid_response") throw new RefusedReadingError(undefined, failure.message);
@@ -149,12 +166,13 @@ export const sameHeldName = (a: HeldNameValue, b: HeldNameValue): boolean =>
 /** Reads a channel's or a bus's name from the unit through the control package as the unit holds it:
  *  its text, or the preset it names the node with; `param`/`y` name it in a failure. */
 export async function deviceReadHeldName(setting: PackageSetting, param: number, y: number): Promise<HeldNameValue> {
-  const context = new OperationContext(packageTransport(), setting.model);
+  const noted = refusalNoted(packageTransport());
+  const context = new OperationContext(noted.transport, setting.model);
   try {
     const { value } = await readHeldName(context, setting.id, setting.target);
     return value.kind === "text" ? value.text : { preset: value.presetIndex };
   } catch (error) {
-    throw writeErrorOf(error, `${param}:0:${y}`);
+    throw readErrorOf(error, `${param}:0:${y}`, noted.refused());
   } finally {
     context.finish();
   }
@@ -178,7 +196,8 @@ const readHeldKnob = readSetting as unknown as (
  *  and Parameter 2, each exactly as the unit holds it, padding included. A read of any of the three that fails fails
  *  the knob's, named by the address of the string that failed. */
 export async function deviceReadKnob(model: string, y: number): Promise<{ fn: string; p1: string; p2: string }> {
-  const context = new OperationContext(packageTransport(), model);
+  const noted = refusalNoted(packageTransport());
+  const context = new OperationContext(noted.transport, model);
   try {
     const { value } = await readHeldKnob(context, "knob.assignment", knobTargetOf(y));
     return { fn: value.function.value, p1: value.parameter1.value, p2: value.parameter2.value };
@@ -186,7 +205,7 @@ export async function deviceReadKnob(model: string, y: number): Promise<{ fn: st
     const component = (operationFailureOf(error)?.progress as { failedComponent?: string | null } | null)
       ?.failedComponent;
     const failed = KNOB_COMPONENTS.find((c) => c.name === component) ?? KNOB_COMPONENTS[0];
-    throw writeErrorOf(error, `${failed.paramId}:0:${y}`);
+    throw readErrorOf(error, `${failed.paramId}:0:${y}`, noted.refused());
   } finally {
     context.finish();
   }

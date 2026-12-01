@@ -1540,6 +1540,7 @@ export const en = {
         "Device Center stopped answering, so the operation was stopped. Restart Device Center, then try again.",
       ),
       brokerRejected: (detail: string): string => `the device refused the write (${detail})`,
+      brokerRejectedRead: (detail: string): string => `the device refused the read (${detail})`,
       brokerBadResponse: (detail: string): string => `Device Center sent an unexpected response (${detail})`,
       brokerIo: (detail: string): string => `the connection to Device Center failed (${detail})`,
       effectMismatch: (detail: string): string =>

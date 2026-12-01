@@ -1691,9 +1691,9 @@ describe("the SIM view over a live session", () => {
     failRead = true;
     await transport().write("safe.ch1.name", true);
     await invoked(shell, "vd_disconnect");
-    // Read through the control package, whose refused read the app words at the address alone.
+    // Read through the control package: worded as a refused read, with the unit's code.
     expect(errors(shell).join(" "), "the failed read is what ended it").toContain(
-      t().error.shell.brokerRejected(`${PARAMS.RECALL_SAFE_MONO_SELECT.id}:0:0`),
+      t().error.shell.brokerRejectedRead(at),
     );
     expect(setsOf(shell, SELECT)).toEqual([[0, 0x100000]]);
   });

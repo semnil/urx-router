@@ -408,10 +408,12 @@ export async function diffPlan(model: DeviceModel, plan: Plan, opts: DiffOptions
  */
 export type SendResult = "accepted" | "refused" | "unknown" | "skipped";
 
-/** The one code the shell raises for an answer that DECLINED the write. Everything else it can
- *  raise — and anything it raises tomorrow — leaves the write's fate unknown, so the test is a
- *  single opt-out rather than a list of the failures that are not this one. */
-const REFUSED_PREFIX = "broker-rejected:";
+/** The codes the shell raises for an answer that DECLINED the write: the unit refusing the write,
+ *  or refusing a read the write made first (`broker-rejected-read`), which stops it before it goes
+ *  out. Everything else it can raise — and anything it raises tomorrow — leaves the write's fate
+ *  unknown, so the test is a single opt-out rather than a list of the failures that are not these. */
+const REFUSED_PREFIXES = ["broker-rejected:", "broker-rejected-read:"] as const;
+const refusedByUnit = (error: string): boolean => REFUSED_PREFIXES.some((prefix) => error.startsWith(prefix));
 
 export interface SendOutcome {
   command: VdCommand;
@@ -600,7 +602,7 @@ export async function sendCommands(
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
       const unsent = refusedBeforeSending(e);
-      outcome = outcomeOf(command, error.startsWith(REFUSED_PREFIX) ? "refused" : "unknown", error, unsent);
+      outcome = outcomeOf(command, refusedByUnit(error) ? "refused" : "unknown", error, unsent);
       // A stop — a Console Lock, a loss of the connection's notifications, which abort the signal
       // before the refusal reaches here — ends the loop rather than failing the send. A send that
       // never left — the page or the shell refused it, or the transport did not send it — is not

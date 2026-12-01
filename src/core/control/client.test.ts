@@ -2494,6 +2494,8 @@ describe("the raws a converge found the unit holding", () => {
     const cmd = planToCommands(model, dirty())[0]!;
     const codes: Array<[string, string]> = [
       [`broker-rejected: ${cmd.paramId}:${cmd.x}:${cmd.y} (response_code 400)`, "refused"],
+      // A read the write made first, refused: the write was declined before it went out.
+      [`broker-rejected-read: ${cmd.paramId}:${cmd.x}:${cmd.y} response_code 400`, "refused"],
       [`broker-timeout: write at ${cmd.paramId}:${cmd.x}:${cmd.y}`, "unknown"],
       ["device-lost: sync_status offline", "unknown"],
       ["broker-closed", "unknown"],

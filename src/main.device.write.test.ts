@@ -733,10 +733,10 @@ describe("Write to device", () => {
 
     // …and the reason is offered as a file, since a packaged build has no console to read
     // the per-command failures in. The first read is a channel's ON, read through the control
-    // package, so the reason is its failure as the package's record words it.
+    // package, so the reason is its failure worded as a refused read.
     await vi.waitFor(() => expect(shell.count("write_text_file")).toBe(1), { timeout: 10_000 });
     const saved = shell.args[shell.invokes.indexOf("write_text_file")];
-    expect(String(saved?.contents ?? "")).toContain(`CH_ON: broker-rejected: ${PARAMS.CH_ON.id}:0:0`);
+    expect(String(saved?.contents ?? "")).toContain(`CH_ON: broker-rejected-read: ${PARAMS.CH_ON.id}:0:0`);
 
     // The only thing it asked. Two regressions hide here otherwise: a read stop that
     // still asked for the change count, and — the one nothing else covers — a read stop

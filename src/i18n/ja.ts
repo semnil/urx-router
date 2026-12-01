@@ -1186,6 +1186,7 @@ export const ja: Messages = {
       brokerUnresponsive:
         "Device Center が応答しなくなったため、処理を中止しました。Device Center を起動し直してから再度お試しください。",
       brokerRejected: (detail: string): string => `デバイスが書き込みを拒否しました (${detail})`,
+      brokerRejectedRead: (detail: string): string => `デバイスが読み取りを拒否しました (${detail})`,
       brokerBadResponse: (detail: string): string => `Device Center から想定外の応答が返りました (${detail})`,
       brokerIo: (detail: string): string => `Device Center との通信に失敗しました (${detail})`,
       effectMismatch: (detail: string): string =>

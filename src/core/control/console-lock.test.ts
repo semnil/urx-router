@@ -265,6 +265,20 @@ describe("watchConsoleLock and a loss of the notifications", () => {
     await expect(watchConsoleLock(MODEL, vi.fn(), u.io, vi.fn())).rejects.toThrow("refused");
     expect(u.log).toEqual(["listen for a loss", "subscribe 895:0:0", "unsubscribe", "stop listening for a loss"]);
   });
+  // The registration took, and the unit refused the lock's read: that read's refusal, with the unit's code, as a read
+  // through the package is worded; nothing is held, and the registration is let go.
+  it.each([
+    ["watchConsoleLock", (io: LockWatchIo) => watchConsoleLock(MODEL, vi.fn(), io, vi.fn())],
+    ["watchRun", (io: LockWatchIo) => watchRun(MODEL, undefined, io)],
+  ] as const)("words the unit refusing the lock's read as a refused read (%s)", async (_, start) => {
+    const u = unit(0);
+    u.hooks.during = (phase) => {
+      if (phase === "read") throw new Error("broker-rejected: 895:0:0 response_code 404");
+    };
+    await expect(start(u.io)).rejects.toThrow(/^broker-rejected-read: 895:0:0 response_code 404$/);
+    expect(u.log).toContain("unsubscribe");
+    expect(deviceWritesHeld()).toBe(false);
+  });
 });
 
 describe("watchRun", () => {

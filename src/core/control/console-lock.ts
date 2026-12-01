@@ -28,7 +28,7 @@ import {
 } from "../platform";
 import { deviceRead } from "./device-read";
 import { deviceSetting } from "./device-settings";
-import { writeErrorOf } from "./device-write";
+import { refusalNoted, refusedReadOf, writeErrorOf } from "./device-write";
 import { decodeSetting, type PackageSetting } from "./package-setting";
 import { PARAMS } from "./params";
 import { cmdAddr, planToCommands, planToNameWrites, type WriteScope } from "./translate";
@@ -203,7 +203,8 @@ export async function watchConsoleLock(
     else if (stop !== undefined) trip(consoleLockUnreadAbort());
   };
   const registration: { error?: unknown } = {};
-  const transport = watched(io.transport(), heard, registration);
+  const noted = refusalNoted(watched(io.transport(), heard, registration));
+  const transport = noted.transport;
   // The run's one write operation under the guard: its start is the guard's fresh read of the lock.
   const run = new OperationContext(transport, model);
   let detach: (() => void) | null = null;
@@ -229,7 +230,10 @@ export async function watchConsoleLock(
       else throw err;
     }
   } catch (err) {
-    failure = { err: registration.error ?? writeErrorOf(err, CONSOLE_LOCK_ADDR.join(":")) };
+    // The registration's failure; else the unit refusing the lock's read, as that read's refusal with the unit's code.
+    failure = {
+      err: registration.error ?? refusedReadOf(err, noted.refused()) ?? writeErrorOf(err, CONSOLE_LOCK_ADDR.join(":")),
+    };
   }
   const unregister = (): void => {
     detach?.();

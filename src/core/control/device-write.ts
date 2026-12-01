@@ -41,9 +41,75 @@ export interface PrerequisiteRead {
   readonly paramId: number;
   readonly x: number;
   readonly y: number;
-  /** Whether the read itself failed, and the response code the unit answered a refused one with. */
+  /** Whether the read itself failed. */
   failed?: boolean;
-  responseCode?: string;
+}
+
+/** A request of one operation the unit answered with a refusal, as the shell's record of it says (vd.rs): its address,
+ *  the unit's response code where the shell gave one, and whether it was a read. */
+export interface RefusedRequest {
+  readonly where: string;
+  readonly responseCode?: string;
+  readonly read: boolean;
+}
+
+const READS = new Set<PropertyKey>(["getNumeric", "getText", "getName"]);
+const WRITES = new Set<PropertyKey>(["setNumeric", "setText"]);
+
+/** `transport`, keeping the last request the unit answered with a refusal (`refused`). The package's failure names
+ *  the setting the operation was for and keeps no code for a failed read; the shell's record of the refused request
+ *  carries both, whichever of the operation's requests it was: an effect's type ahead of its value, a selection ahead
+ *  of an Insert FX parameter, the lock ahead of a run's writes. */
+export function refusalNoted(transport: Transport): {
+  transport: Transport;
+  refused: () => RefusedRequest | undefined;
+} {
+  let refused: RefusedRequest | undefined;
+  const noted = new Proxy(transport, {
+    get(target, key) {
+      if (READS.has(key) || WRITES.has(key))
+        return async (...args: unknown[]) => {
+          const read = READS.has(key);
+          const record = await (target[key as keyof Transport] as (...a: unknown[]) => Promise<unknown>).apply(
+            target,
+            args,
+          );
+          const r = record as { kind?: unknown; evidence?: { state?: unknown; responseCode?: unknown } } | null;
+          if (r?.kind === "failure" && r.evidence?.state === "rejected") {
+            const address = args[0] as { paramId: number; x: unknown; y: unknown };
+            const code = r.evidence.responseCode;
+            refused = {
+              where: at(address.paramId, Number(address.x), Number(address.y)),
+              ...(typeof code === "string" ? { responseCode: code } : {}),
+              read,
+            };
+          }
+          return record;
+        };
+      const member = Reflect.get(target, key, target) as unknown;
+      return typeof member === "function" ? member.bind(target) : member;
+    },
+  });
+  return { transport: noted, refused: () => refused };
+}
+
+/** A write the unit refused, worded as the shell words one (`broker-rejected`, vd.rs `request_text`): at `where`, with
+ *  the unit's code where the shell gave one. */
+const refusedWriteText = (where: string, responseCode?: string): string =>
+  responseCode === undefined ? `broker-rejected: ${where}` : `broker-rejected: ${where} response_code ${responseCode}`;
+
+/** A read the unit refused, worded as the shell words one (`broker-rejected-read`, vd.rs): at `where`, with the unit's
+ *  code where the shell gave one. */
+export const refusedReadText = (where: string, responseCode?: string): string =>
+  responseCode === undefined
+    ? `broker-rejected-read: ${where}`
+    : `broker-rejected-read: ${where} response_code ${responseCode}`;
+
+/** `error` as the refusal of the read `refused`, where the unit refusing that read is what failed the operation: at the
+ *  read's own address, with the unit's own code. Undefined for any other failure, and for the refusal of a write. */
+export function refusedReadOf(error: unknown, refused: RefusedRequest | undefined): Error | undefined {
+  if (operationFailureOf(error)?.code !== "device_rejected" || !refused?.read) return undefined;
+  return new Error(refusedReadText(refused.where, refused.responseCode));
 }
 
 /** A package write's failure, worded and marked as the shell words and marks `vdSet`'s (vd.rs `request_text`).
@@ -65,14 +131,10 @@ export function writeErrorOf(
   const unsent = progress.outcome === "not_sent" || failure.progress === null;
   // The read ahead of a device setting's write, which stopped it: Follow USB on, the recorder holding a file, or a
   // value there the package does not read. Worded by what was read, at the address the write was for.
-  let readCode: string | undefined;
   if (prerequisite && failure.progress === null) {
     const read = at(prerequisite.paramId, prerequisite.x, prerequisite.y);
-    // The read itself failed: the failure is that read's, at its own address, with the unit's own code.
-    if (prerequisite.failed) {
-      where = read;
-      readCode = prerequisite.responseCode;
-    }
+    // The read itself failed: the failure is that read's, at its own address.
+    if (prerequisite.failed) where = read;
     if (failure.code === "precondition_failed" && failure.phase === "preparation")
       return Object.assign(
         new Error(
@@ -89,12 +151,7 @@ export function writeErrorOf(
       text = `broker-timeout: ${where}`;
       break;
     case "device_rejected":
-      text =
-        typeof progress.responseCode === "string"
-          ? `broker-rejected: ${where} response_code ${progress.responseCode}`
-          : readCode !== undefined
-            ? `broker-rejected: ${where} response_code ${readCode}`
-            : `broker-rejected: ${where}`;
+      text = refusedWriteText(where, typeof progress.responseCode === "string" ? progress.responseCode : undefined);
       break;
     case "invalid_response":
       text = `broker-bad-response: ${where}`;
@@ -147,13 +204,9 @@ function noting(transport: Transport, reads: PrerequisiteRead[]): Transport {
           const read: PrerequisiteRead = { paramId: address.paramId, x: Number(address.x), y: Number(address.y) };
           reads.push(read);
           const answered = target.getNumeric(...args);
-          // What the shell answered: a failure record carries the unit's response code in its evidence.
           void answered.then(
             (record) => {
-              const r = record as { kind?: unknown; evidence?: { responseCode?: unknown } } | null;
-              if (r?.kind !== "failure") return;
-              read.failed = true;
-              if (typeof r.evidence?.responseCode === "string") read.responseCode = r.evidence.responseCode;
+              if ((record as { kind?: unknown } | null)?.kind === "failure") read.failed = true;
             },
             () => (read.failed = true),
           );
@@ -172,11 +225,16 @@ async function writePackage(setting: PackageSetting, raw: number, where: string)
   if (refused) return refused;
   const reads: PrerequisiteRead[] = [];
   const shell = packageTransport();
-  const transport = readsUnitFirst(setting) ? noting(shell, reads) : shell;
+  const noted = refusalNoted(shell);
+  const transport = readsUnitFirst(setting) ? noting(noted.transport, reads) : noted.transport;
   const context = new OperationContext(transport, setting.model);
   try {
     await writeHeldSetting(context, setting.id, setting.target, valueOfRaw(setting, raw));
   } catch (error) {
+    // A read the write made first, refused by the unit: that read's refusal, at its address with the unit's code. The
+    // package sends a write's request after every read it makes for it, so nothing of the write was sent.
+    const read = refusedReadOf(error, noted.refused());
+    if (read) throw Object.assign(read, { notSent: true });
     throw writeErrorOf(error, where, setting.id, reads.at(-1), shell.refusedForLock);
   } finally {
     context.finish();
@@ -223,15 +281,16 @@ export async function deviceWriteKnob(
       parameter2: assignment.p2,
     });
   } catch (error) {
-    const steps = (operationFailureOf(error)?.progress as { steps?: readonly { outcome: string }[] } | null)?.steps;
+    const steps = (
+      operationFailureOf(error)?.progress as { steps?: readonly { outcome: string; responseCode?: unknown }[] } | null
+    )?.steps;
     const failed = Math.max(0, steps?.findIndex((step) => step.outcome !== "accepted") ?? 0);
-    throw writeErrorOf(
-      error,
-      at(KNOB_COMPONENTS[failed]?.paramId ?? PARAMS.UDK_FUNCTION.id, 0, y),
-      undefined,
-      undefined,
-      shell.refusedForLock,
-    );
+    const where = at(KNOB_COMPONENTS[failed]?.paramId ?? PARAMS.UDK_FUNCTION.id, 0, y);
+    // The unit refusing one of the strings: the package keeps its code on that string's step, not on the whole.
+    const code = steps?.[failed]?.responseCode;
+    if (operationFailureOf(error)?.code === "device_rejected" && typeof code === "string")
+      throw new Error(refusedWriteText(where, code));
+    throw writeErrorOf(error, where, undefined, undefined, shell.refusedForLock);
   } finally {
     context.finish();
   }
