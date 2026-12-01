@@ -15,6 +15,7 @@ import { getModel } from "./models";
 import { defaultPlan } from "./models/initial-state";
 import { setExclusiveConnection } from "./core/plan";
 import { t } from "./i18n";
+import { EDIT_MENU_EVENT, EDIT_UNDO_ID } from "./core/platform";
 import {
   SLOW,
   bootExperimental,
@@ -461,6 +462,8 @@ describe("experimental mode from Preferences", () => {
   const stored = (experimental: boolean): Record<string, string> => ({
     "urx-settings": JSON.stringify({ experimental }),
   });
+  // The note leads the line; what the start had already said, or says after it, follows behind.
+  const leadsWith = (note: string): void => expect(statusText().startsWith(note), statusText()).toBe(true);
   const boot = async (experimental: boolean, over: Record<string, unknown> = {}): Promise<TauriShell> =>
     (await bootApp({ seed: stored(experimental), tauri: deviceCommands({ "plugin:dialog|message": "Ok", ...over }) }))!;
 
@@ -525,7 +528,7 @@ describe("experimental mode from Preferences", () => {
         refused("prepare-modified"),
       ]);
       // A packaged app forwards no console line: the status line is where its operator reads why nothing ran.
-      expect(statusText()).toBe(t().status.headlessNotStarted("--self-test, --prepare-modified"));
+      leadsWith(t().status.headlessNotStarted("--self-test, --prepare-modified"));
     } finally {
       log.restore();
     }
@@ -540,11 +543,59 @@ describe("experimental mode from Preferences", () => {
       SLOW,
       async () => {
         const shell = await boot(false, { [flag]: true });
-        await vi.waitFor(() => expect(statusText()).toBe(t().status.headlessNotStarted(name)), { timeout: 10_000 });
+        await vi.waitFor(() => leadsWith(t().status.headlessNotStarted(name)), { timeout: 10_000 });
         await new Promise((done) => setTimeout(done, 200));
-        expect(statusText(), "nothing later in the start replaces it").toBe(t().status.headlessNotStarted(name));
+        leadsWith(t().status.headlessNotStarted(name)); // nothing later in the start takes it off the line
         expect(shell.count("vd_connect")).toBe(0);
       },
     );
   }
+
+  // The start runs other tasks that report on the same line, and they finish in no set order: a saved MIDI port that is
+  // unplugged reports its failed restore there. Whichever lands first, the line ends up saying both.
+  for (const order of ["the note first", "the MIDI failure first"] as const) {
+    it(`keeps the not-started note beside a failed MIDI port restore, ${order}`, SLOW, async () => {
+      const gate = (): { done: Promise<void>; open: () => void } => {
+        let open!: () => void;
+        const done = new Promise<void>((resolve) => (open = resolve));
+        return { done, open };
+      };
+      const midi = gate();
+      const flag = gate();
+      await bootApp({
+        seed: { ...stored(false), "urx-midi": JSON.stringify({ input: "Unplugged In" }) },
+        tauri: deviceCommands({
+          "plugin:dialog|message": "Ok",
+          midi_open_input: () =>
+            midi.done.then(() => {
+              throw "midi-port-not-found";
+            }),
+          self_test_requested: () => flag.done.then(() => true),
+        }),
+      });
+      const note = t().status.headlessNotStarted("--self-test");
+      const lost = t().error.shell.midiPortNotFound;
+      const [first, firstSays, second, secondSays] =
+        order === "the note first" ? [flag, note, midi, lost] : [midi, lost, flag, note];
+      first.open();
+      await vi.waitFor(() => expect(statusText()).toContain(firstSays), { timeout: 10_000 });
+      second.open();
+      await vi.waitFor(() => expect(statusText()).toContain(secondSays), { timeout: 10_000 });
+      leadsWith(note);
+      expect(statusText()).toContain(lost);
+    });
+  }
+
+  // The note leads the line only until the operator first acts on the page: what they do next reports on its own.
+  it("lets the line go once the operator acts on the page", SLOW, async () => {
+    const shell = await boot(false, { self_test_requested: true });
+    const note = t().status.headlessNotStarted("--self-test");
+    await vi.waitFor(() => leadsWith(note), { timeout: 10_000 });
+    // Before any act of theirs, a later report still leads with it.
+    expect(shell.emit(EDIT_MENU_EVENT, EDIT_UNDO_ID)).toBe(1);
+    expect(statusText()).toBe(`${note} — ${t().status.nothingToUndo}`);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift" }));
+    expect(shell.emit(EDIT_MENU_EVENT, EDIT_UNDO_ID)).toBe(1);
+    expect(statusText()).toBe(t().status.nothingToUndo);
+  });
 });

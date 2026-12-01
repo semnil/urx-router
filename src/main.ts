@@ -3771,7 +3771,27 @@ if (!isTauri()) {
 // (ui/glyph.ts, spoken). `captioned`: the message names controls by their captions, whose
 // symbols are read as words. The message leads the session's sync and follow statuses until
 // anything else takes the line (ledBy).
+// A note from the app's start that the operator has not yet had a chance to read: a headless launch flag that did not
+// start. Every status written until the operator first acts on the page, after the first-run consent, leads with it, so
+// a start-up task that reports a moment later (a saved MIDI port that did not open) does not take it off the line.
+let startNote = "";
+function holdStartNote(note: string): void {
+  // What the line already says stays behind it: a start-up task that reported first is not taken off the line either.
+  const shown = statusbar.textContent ?? "";
+  startNote = note;
+  setStatus(shown);
+  void consented.then(() => {
+    const release = (): void => {
+      startNote = "";
+      window.removeEventListener("pointerdown", release, true);
+      window.removeEventListener("keydown", release, true);
+    };
+    window.addEventListener("pointerdown", release, true);
+    window.addEventListener("keydown", release, true);
+  });
+}
 function setStatus(msg: string, captioned = false): void {
+  if (startNote && !msg.startsWith(startNote)) msg = msg ? `${startNote} — ${msg}` : startNote;
   printStatus(msg, "");
   setSaid(statusbarSaid, spoken(msg, captioned));
   ledLine = msg ? { line: msg, kept: msg, sticky: [msg], notes: [] } : null;
@@ -7047,7 +7067,7 @@ if (!DEMO) {
                 `[${tag}] not started: experimental mode is off. Turn on Preferences → Experimental features, then start URX Router again.`,
               );
             }
-          if (asked.length) setStatus(t().status.headlessNotStarted(asked.join(", ")));
+          if (asked.length) holdStartNote(t().status.headlessNotStarted(asked.join(", ")));
         });
       return;
     }

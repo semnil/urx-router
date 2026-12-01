@@ -5483,7 +5483,8 @@ what the desktop app offers.
   it off, a launch that asks for one writes nothing and logs
   `[self-test] not started: experimental mode is off. …` (or `[prepare-modified] …`), the log a
   headless run is read from. The status line says the same, naming the flags it did not start, since a
-  packaged app forwards no console line.
+  packaged app forwards no console line; it leads the line, ahead of whatever else the start reports
+  (a saved MIDI port that did not open), until the operator first acts on the page after the first-run consent.
 
 ## Persistence format
 
