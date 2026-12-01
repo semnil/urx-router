@@ -28,6 +28,7 @@ import {
 import {
   SLOW,
   bootDevice,
+  bootExperimental,
   chooseRate,
   invoked,
   live,
@@ -63,8 +64,7 @@ import {
 describe("a settings file dropped while a device action holds the link", () => {
   const PATH = "C:/urx/backup.urxf";
   const boot = (over: Record<string, unknown> = {}): Promise<TauriShell> =>
-    bootDevice({
-      experimental_enabled: true,
+    bootExperimental({
       read_binary_file: () => sampleUrxf().buffer,
       "plugin:dialog|save": null,
       ...over,
@@ -138,9 +138,8 @@ describe("importing a settings file", () => {
 
   /** Boot with the import armed and `read_binary_file` answering `bytes`. */
   const bootImport = async (bytes: Uint8Array, agree = true): Promise<TauriShell> => {
-    const shell = await bootDevice(
+    const shell = await bootExperimental(
       {
-        experimental_enabled: true,
         "plugin:dialog|open": PATH,
         // The bytes come back as the raw IPC response body, which platform.ts wraps in a
         // Uint8Array — so what this hands over is the buffer, not a number array.
@@ -461,7 +460,6 @@ describe("importing a settings file", () => {
     ): Promise<TauriShell> => {
       const commands = deviceCommands(
         {
-          experimental_enabled: true,
           "plugin:dialog|open": PATH,
           read_binary_file: () => bytes.buffer,
           "plugin:dialog|save": null,
@@ -476,6 +474,7 @@ describe("importing a settings file", () => {
       if (holdWrite) commands.vd_set = (a: Record<string, unknown>) => holdWrite(a)?.then(() => set(a)) ?? set(a);
       const shell = (await bootApp({
         ...(scene ? { seed: { "urx-settings": JSON.stringify({ deviceScope: "scene" }) } } : {}),
+        experimental: true,
         tauri: commands,
       }))!;
       await vi.waitFor(() => expect($("btn-open-settings").hidden).toBe(false), { timeout: 10_000 });
@@ -1162,7 +1161,6 @@ describe("importing a settings file", () => {
       ]);
       const table = deviceCommands(
         {
-          experimental_enabled: true,
           "plugin:dialog|open": PATH,
           read_binary_file: () => bytes.buffer,
           "plugin:dialog|save": null,
@@ -1170,7 +1168,7 @@ describe("importing a settings file", () => {
         },
         unit(false),
       );
-      const shell = (await bootApp({ tauri: table }))!;
+      const shell = (await bootApp({ experimental: true, tauri: table }))!;
       await vi.waitFor(() => expect($("btn-open-settings").hidden).toBe(false), { timeout: 10_000 });
       $("btn-live").click();
       await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
@@ -1382,7 +1380,7 @@ describe("importing a settings file", () => {
 // a real path.
 //
 // The `.urxf` half of that wiring cannot be reached from a browser at all: it is registered
-// behind `experimentalEnabled()`, which resolves false off Tauri, so a caption naming a
+// behind experimental mode, which is never on off Tauri, so a caption naming a
 // settings file and a refusal naming one are unreachable there — which is why
 // `e2e/inventory.spec.ts` records `dropzone.planOrSettings` under `neverShown`. The
 // live-session refusal above pins that a dropped `.urxf` reaches the import flow at all; what
@@ -1442,28 +1440,18 @@ describe("dropping a file onto the window", () => {
     // below describing an app that was never asked to do anything.
     expect(shell.emit("tauri://drag-enter")).toBe(1);
     expect(advert().hidden).toBe(false);
+    expect(caption(), "a start with experimental mode off offers the plan alone").toBe(t().dropzone.plan);
 
     expect(shell.emit("tauri://drag-leave")).toBe(1);
     expect(advert().hidden).toBe(true);
   });
 
-  // The caption is re-read on every drag rather than composed once, which is what lets a
-  // gate that settles after startup change it — so the gate is held open here and released
-  // mid-case. Two boots could not say this: a build that composed the caption at its first
-  // drag would print the right string in each of them, and be wrong only where the answer
-  // changes under a page that is already up. `e2e/inventory.spec.ts` records
-  // `dropzone.planOrSettings` as never shown on the DOM drag path, so this is also the one
-  // place it is displayed.
-  it("re-reads the caption, so arming the settings import changes what it offers", SLOW, async () => {
-    let arm = (): void => {};
-    const gate = new Promise<boolean>((resolve) => void (arm = () => resolve(true)));
-    const shell = await bootDevice({ experimental_enabled: () => gate });
-
-    expect(shell.emit("tauri://drag-enter")).toBe(1);
-    expect(caption()).toBe(t().dropzone.plan);
-    expect(shell.emit("tauri://drag-leave")).toBe(1);
-
-    arm();
+  // The caption is read at the drag, after the experimental gate has settled, rather than
+  // composed with the board before it: a start with experimental mode on offers the settings
+  // file. `e2e/inventory.spec.ts` records `dropzone.planOrSettings` as never shown on the DOM
+  // drag path, so this is also the one place it is displayed.
+  it("offers the settings file in the caption at a start with the import armed", SLOW, async () => {
+    const shell = await bootExperimental();
     await armed();
     expect(shell.emit("tauri://drag-enter")).toBe(1);
     expect(caption()).toBe(t().dropzone.planOrSettings);
@@ -1495,7 +1483,7 @@ describe("dropping a file onto the window", () => {
   // the message that does not is a build lying about what it accepts. It also says the
   // match is by extension rather than a fallback — `.txt` is refused with a handler present.
   it("names the settings file in that refusal too, once the import is armed", SLOW, async () => {
-    const shell = await bootDevice({ experimental_enabled: true });
+    const shell = await bootExperimental();
     await armed();
 
     expect(shell.emit("tauri://drag-drop", { paths: ["C:/urx/notes.txt"] })).toBe(1);
@@ -1595,7 +1583,7 @@ describe("dropping a file onto the window", () => {
   // menu entry composes it from the dialog's path instead.
   it("reads a dropped settings file, and names it where the operator vouches for the model", SLOW, async () => {
     const bytes = sampleUrxf();
-    const shell = await bootDevice({ experimental_enabled: true, read_binary_file: () => bytes.buffer }, false);
+    const shell = await bootExperimental({ read_binary_file: () => bytes.buffer }, false);
     await armed();
 
     expect(shell.emit("tauri://drag-drop", { paths: ["C:/urx/backup.urxf"] })).toBe(1);

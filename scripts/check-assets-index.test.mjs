@@ -36,7 +36,7 @@ describe("classifyToken", () => {
     expect(classifyToken("node scripts/race-shard-weights.mjs")).toBe("node");
     expect(classifyToken("python3 .claude/skills/urx-routing-planner/scripts/plan_tool.py validate")).toBe("python");
     expect(classifyToken("window.__urxConsole")).toBe("handle");
-    expect(classifyToken("--experimental")).toBe("flag");
+    expect(classifyToken("--self-test")).toBe("flag");
     expect(classifyToken("VITE_TRACE=1")).toBe("envAssign");
     expect(classifyToken("e2e/race/fake-device.ts")).toBe("path");
     expect(classifyToken("PWTEST_SHARD_WEIGHTS")).toBe("env");

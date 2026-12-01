@@ -1441,9 +1441,8 @@ test.describe("T3b undo", () => {
   // more is refused whole while the rate is held, and the same press works once it is not.
   test.skip("a sampleRate-touching entry is refused while live", () => {});
 
-  // Reset path (g), a .urxf settings import made with no session up, is behind the
-  // --experimental launch flag, which the fake answers `false` for (experimental_enabled).
-  // Driving it would mean making the fake claim a launch mode the shipped app does not
-  // have, so the case would measure the harness rather than the app.
+  // Reset path (g), a .urxf settings import made with no session up, is behind experimental
+  // mode, which this harness never turns on: nothing it seeds into storage sets the
+  // Preferences row, so the import is unreachable here.
   test.skip("a .urxf settings import with no session up empties both stacks", () => {});
 });

@@ -47,8 +47,8 @@ const ROWS: Record<LinkLedgerKey, RegExp> = {
 
 async function liveWithLedger(page: import("@playwright/test").Page): Promise<void> {
   await stubTauriDevice(page, {
+    experimental: true,
     commands: {
-      experimental_enabled: true,
       ...LIVE_COMMANDS,
       vd_link_stats: STATS,
       append_link_log: LOG_PATH,
@@ -225,7 +225,7 @@ test("the readout belongs to the session: gone when sync goes off", async ({ pag
   await expect(page.locator("#link-stats")).toBeHidden();
 });
 
-test("without --experimental the bar carries the message alone", async ({ page }) => {
+test("with experimental mode off the bar carries the message alone", async ({ page }) => {
   await stubTauriDevice(page, {
     commands: { ...LIVE_COMMANDS, vd_link_stats: STATS, append_link_log: LOG_PATH },
   });

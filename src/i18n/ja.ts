@@ -875,6 +875,8 @@ export const ja: Messages = {
     selfTestUnverified: (confirmed: number, roundTripped: number, refuted: number, untestable: number): string =>
       `セルフテストの推測: 確認 ${confirmed} 件・往復のみ ${roundTripped} 件・否定 ${refuted} 件・検証不能 ${untestable} 件`,
     selfTestError: (message: string): string => `セルフテストのエラー: ${message}`,
+    headlessNotStarted: (flags: string): string =>
+      `${flags} は始めていません — 実験的な機能がオフです。環境設定 → 実験的な機能 → 有効にする をオンにして、URX Router を起動し直してください`,
     liveConnecting: "ライブ同期のため接続中…",
     liveOn: (model: string, n: number): string => `ライブ同期 オン · ${model} · ${n} 件読込`,
     liveOff: "ライブ同期 オフ",
@@ -1140,11 +1142,11 @@ export const ja: Messages = {
     recent: "最近使った計画",
     clearRecent: "一覧をクリア",
     experimentalSection: "実験的な機能",
-    experimental: "起動時に有効にする",
+    experimental: "有効にする",
     experimentalNote:
-      "セルフテスト、デバイスと照合、設定ファイルの取り込み、SIM ビュー、Device Center リンクの表示が加わります。変更は、URX Router を次に起動したときに効きます。",
-    experimentalRestart: "変更を効かせるには、URX Router を起動し直してください。",
-    experimentalByFlag: "この起動は --experimental 付きなので、この行の設定にかかわらず有効です。",
+      "セルフテスト、デバイスと照合、設定ファイルの取り込み、SIM ビュー、Device Center リンクの表示が加わります。オンにすると URX Router を次に起動したときから有効になり、オフにすると次に起動したときから無効になります。",
+    experimentalRestartOn: "有効にするには、URX Router を起動し直してください。",
+    experimentalRestartOff: "無効にするには、URX Router を起動し直してください。",
   },
   dropzone: {
     plan: "計画ファイル (.json) をドロップして開く",

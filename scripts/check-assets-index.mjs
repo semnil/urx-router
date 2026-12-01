@@ -34,7 +34,7 @@
 //     ("--" + name), so --tree exists only in its usage comment. Tier A (Tauri
 //     launch flags), where the real rename risk lives, parses the actual call sites.
 //     THIS FILE AND ITS TEST are excluded from that corpus (SELF_FILES): this header names
-//     --tree and --hook, the test spells --experimental, and a checker whose own files answer
+//     --tree and --hook, the test spells --self-test, and a checker whose own files answer
 //     its questions passes on itself: renaming --tree away in meter-bench-run.mjs would
 //     leave the run green.
 //   - A row is required to INTRODUCE an anchor, not merely to contain one, so a row
@@ -72,7 +72,7 @@ const SELF = relative(process.cwd(), fileURLToPath(import.meta.url))
   .join("/");
 // This file AND its own test. The header's rule is that a checker whose comments answer its own
 // questions passes on itself; the test is the same problem one file over, and worse, because it
-// spells `--experimental`, `VITE_TRACE`, `UPDATE_SKILL` and `PWTEST_SHARD_WEIGHTS` as literals
+// spells `--self-test`, `VITE_TRACE`, `UPDATE_SKILL` and `PWTEST_SHARD_WEIGHTS` as literals
 // while living under scripts/. Derived from SELF so a rename carries both.
 export const SELF_FILES = new Set([SELF, SELF.replace(/\.mjs$/, ".test.mjs")]);
 

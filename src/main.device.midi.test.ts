@@ -311,6 +311,7 @@ describe("MIDI feedback and the live session", () => {
             },
           }),
         },
+        experimental: file !== null,
         tauri: deviceCommands(
           {
             "plugin:dialog|message": "Ok",
@@ -318,7 +319,6 @@ describe("MIDI feedback and the live session", () => {
             ...connectAs("URX44V"),
             ...(file
               ? {
-                  experimental_enabled: true,
                   "plugin:dialog|open": "C:/urx/backup.urxf",
                   read_binary_file: () => file!.buffer,
                   "plugin:dialog|save": null,

@@ -522,17 +522,6 @@ async fn append_watch_log(app: tauri::AppHandle, lines: Vec<String>) -> Result<S
     append_log(&app, &PARAM_WATCH, lines).await
 }
 
-// True when the app was launched with the --experimental flag. Device writes and
-// Live sync are always on (covered by the first-launch consent gate); the flag is
-// one way into the page's experimental mode (its Preferences row is the other),
-// which gates the round-trip diagnostics (self-test), the .urxf settings-file
-// import, and the read-only "Compare with device". Read straight from the process
-// args so no CLI plugin is needed.
-#[tauri::command]
-fn experimental_enabled() -> bool {
-    std::env::args().any(|a| a == "--experimental")
-}
-
 // A launch flag that names a one-shot ACTION rather than a capability, consumed by
 // the first caller. The frontend asks on every page load, and a webview reload is a
 // page load — in `tauri dev` an HMR edit is one — so reading argv each time re-armed
@@ -540,14 +529,15 @@ fn experimental_enabled() -> bool {
 // on the connected unit, each abandoning the previous run's Rust callbacks mid-flight,
 // and a run still sweeping when the process was killed never reached its restore, so
 // it left the unit holding a perturbed (silent) state in place of the operator's
-// settings. `experimental_enabled` is deliberately NOT one of these: it gates what the
-// UI offers, which every page load has to ask about again.
+// settings.
 fn take_launch_action(taken: &std::sync::atomic::AtomicBool, arg: &str) -> bool {
     std::env::args().any(|a| a == arg) && !taken.swap(true, std::sync::atomic::Ordering::SeqCst)
 }
 
 // True when launched with --self-test: the frontend runs the device self-test
-// once on startup, headless, so it can be driven without the UI.
+// once on startup, headless, so it can be driven without the UI. The frontend runs
+// it only on a start with experimental mode on (its Preferences row), and otherwise
+// logs that it did not start.
 #[tauri::command]
 fn self_test_requested() -> bool {
     static TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -556,7 +546,8 @@ fn self_test_requested() -> bool {
 
 // True when launched with --prepare-modified: the frontend writes a distinctive,
 // silent, modified state to the device once on startup and leaves it (no restore),
-// so a scene SAVE/RECALL audit can save and diff it. Experimental / headless only.
+// so a scene SAVE/RECALL audit can save and diff it. Headless only, and like
+// --self-test only on a start with experimental mode on.
 #[tauri::command]
 fn prepare_modified_requested() -> bool {
     static TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1423,7 +1414,6 @@ pub fn run() {
             read_binary_file,
             write_text_file,
             write_binary_file,
-            experimental_enabled,
             self_test_requested,
             prepare_modified_requested,
             reset_storage_requested,

@@ -19,8 +19,8 @@ async function stubFailingWrites(page: Page): Promise<void> {
     localStorage.setItem("urx-model", "URX44V");
     localStorage.setItem("urx-disclaimer-accepted", "1"); // skip the consent gate
     const constants: Record<string, unknown> = {
-      experimental_enabled: false,
       self_test_requested: false,
+      prepare_modified_requested: false,
       reset_storage_requested: false,
       "plugin:updater|check": null,
       "plugin:dialog|save": "/tmp/urx-e2e-out",
@@ -61,7 +61,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("this spec's stub answers each command on a later task, in the order asked", async ({ page }) => {
-  const cmds = ["experimental_enabled", "write_text_file", "stub_unknown_command"];
+  const cmds = ["self_test_requested", "write_text_file", "stub_unknown_command"];
   expect(await answerTimingOf(page, cmds)).toEqual({ inSendingTask: [], order: cmds });
 });
 

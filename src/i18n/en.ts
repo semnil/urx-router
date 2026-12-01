@@ -1148,6 +1148,9 @@ export const en = {
     selfTestUnverified: (confirmed: number, roundTripped: number, refuted: number, untestable: number): string =>
       `Self-test guesses: ${confirmed} confirmed, ${roundTripped} round-tripped only, ${refuted} refuted, ${untestable} untestable`,
     selfTestError: (message: string): string => `Self-test error: ${message}`,
+    // A headless launch flag asked for a run at a start with experimental mode off; `flags` is the flag names.
+    headlessNotStarted: (flags: string): string =>
+      `${flags} did not start — the experimental features are off. Turn on Preferences → Experimental features → Enable, then start URX Router again`,
     liveConnecting: tr("Connecting for live sync…"),
     liveOn: (model: string, n: number): string => `Live sync on · ${model} · ${n} setting${n === 1 ? "" : "s"} read`,
     liveOff: tr("Live sync off"),
@@ -1477,14 +1480,12 @@ export const en = {
     recent: tr("Recent plans"),
     clearRecent: tr("Clear list"),
     experimentalSection: tr("Experimental features"),
-    experimental: tr("Enable at launch"),
+    experimental: tr("Enable"),
     experimentalNote: tr(
-      "Adds Self-test, Compare with device, Import settings file, the SIM view and the Device Center link readout. A change takes effect the next time URX Router starts.",
+      "Adds Self-test, Compare with device, Import settings file, the SIM view and the Device Center link readout. Turned on, they are enabled from the next start of URX Router; turned off, they are disabled from the next start.",
     ),
-    experimentalRestart: tr("Restart URX Router for the change to take effect."),
-    experimentalByFlag: tr(
-      "This launch was started with --experimental, which turns them on whatever this row is set to.",
-    ),
+    experimentalRestartOn: tr("Restart URX Router to enable them."),
+    experimentalRestartOff: tr("Restart URX Router to disable them."),
   },
   dropzone: {
     plan: tr("Drop a plan (.json) to open it"),

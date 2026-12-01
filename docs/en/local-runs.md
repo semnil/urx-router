@@ -174,8 +174,8 @@ built bundles.
 
 ## Starting the desktop app for a check
 
-The command is the dev line in the README (`pnpm tauri dev`, with `-- -- --experimental` after it — or
-Preferences → Experimental features on — for the experimental features).
+The command is the dev line in the README (`pnpm tauri dev`; for the experimental features, turn on
+Preferences → Experimental features → Enable and start it again).
 
 - **A subshell that has not read the login profile has neither Node nor Cargo on its `PATH`.** Put
   the directories of the Node version manager's shims, of Cargo's binaries and of the package
@@ -240,16 +240,30 @@ reloads; `reset_storage_requested` command). Both entry points funnel into the r
 
 ## Launch flags against the unit: what reaches the terminal
 
-The flags themselves — `--experimental --self-test`, `--experimental --prepare-modified`, `--reset-storage` — and
-the rule for editing while a run writes to the unit are in `AGENTS.md` "Development".
+The flags themselves — `--self-test`, `--prepare-modified`, `--reset-storage` — and the rule for editing while a
+run writes to the unit are in `AGENTS.md` "Development".
 
-- **`--self-test` and `--prepare-modified` wait for the first-run consent gate**: a profile that has
-  not accepted it (a fresh install, a profile after `--reset-storage`) shows the gate, logs
+- **`--self-test` and `--prepare-modified` run only at a start with experimental mode on**, which is the
+  Preferences row (Preferences → Experimental features → Enable) stored in the profile the launch starts with. At a
+  start with it off, a launch that asks for one connects to nothing, writes nothing and logs
+  `[self-test] not started: experimental mode is off. Turn on Preferences → Experimental features, then start URX Router again.`
+  (`[prepare-modified] …` for the other flag), and the status line names the flags it did not start, which is
+  where a packaged app's operator reads it. `--reset-storage` clears that row with the rest of the stored
+  state, so a launch that resets and then asks for a run finds the mode off.
+
+- **`--self-test` and `--prepare-modified` then wait for the first-run consent gate**: at a start with
+  experimental mode on, a profile that has not accepted the gate shows it, logs
   `[self-test] waiting for first-run consent`, and writes nothing until it is accepted
-  ([architecture.md](architecture.md) "Use consent (license display and disclaimer)").
+  ([architecture.md](architecture.md) "Use consent (license display and disclaimer)"). A fresh install
+  and a profile after `--reset-storage` hold neither the consent nor the row, so a launch there shows the
+  gate and logs `not started`; accepting the gate does not start the run. Accept it, turn the row on, and
+  start again with the same flag.
 - Only Rust's `eprintln!` reaches stdout; the frontend's `console.*` and the status bar live inside
-  the webview, and Vite's client forwards `console.warn` as `[vite] (client) [console.warn]` when
-  the dev server is attached.
+  the webview. Vite's client forwards `console.warn` as `[vite] (client) [console.warn]` only when
+  the dev server finds an AI agent in its environment: `vite.config.ts` leaves `server.forwardConsole`
+  unset, and Vite then turns forwarding on from that detection alone. A launch from an ordinary
+  terminal sets `AI_AGENT` (any name, `AI_AGENT=self-test pnpm tauri dev -- -- --self-test`) to read
+  the run's lines there.
 - **An HMR reload while a run is writing to the unit** is a page load, and each page load starts
   another destructive sweep over the one already running. The `take_launch_action` latch stops a
   one-shot flag from re-firing, but the run itself still restarts, and a sweep killed before it

@@ -118,12 +118,12 @@ both app languages. That is enforced by the compiler rather than by review: ever
 Experimental mode enables what is hidden by default — the **SIM** view, the on-device
 self-test, `.urxf` settings-file import, read-only **Compare with device**, and the
 **Device Center link** readout on the status bar. Turn on **Preferences → Experimental features →
-Enable at launch** and start the app again, or pass `--experimental`:
+Enable**, then start the app again — the setting is read once, as the app starts:
 
 ```sh
-pnpm tauri dev -- -- --experimental          # dev
-open -a 'URX Router' --args --experimental    # built app (macOS)
-urx-router.exe --experimental                 # built app (Windows)
+pnpm tauri dev          # dev
+open -a 'URX Router'    # built app (macOS)
+urx-router.exe          # built app (Windows)
 ```
 
 To clear the app's persisted UI state (theme, model, meter points, the consent gate,

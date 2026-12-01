@@ -78,17 +78,9 @@ function launchFlag(cmd: string): Promise<boolean> {
 }
 
 /**
- * Whether the desktop app was launched with --experimental, which turns experimental mode on (as does the
- * Preferences row, read in main.ts). Always false in a plain browser / the demo, where the gated
- * features (live device write) cannot run anyway.
- */
-export function experimentalEnabled(): Promise<boolean> {
-  return launchFlag("experimental_enabled");
-}
-
-/**
  * Whether the app was launched with --self-test: run the device self-test once
- * on startup, headless (no UI interaction). Always false in a plain browser.
+ * on startup, headless (no UI interaction), on a start with experimental mode on.
+ * Always false in a plain browser.
  */
 export function selfTestRequested(): Promise<boolean> {
   return launchFlag("self_test_requested");

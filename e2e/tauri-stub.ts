@@ -115,6 +115,18 @@ export function installPackageCalls(): void {
 }
 
 /**
+ * Start the page with experimental mode on: the Preferences row stored on, which is the one way into the mode. Merged
+ * into whatever `urx-settings` holds when the script runs, at every load of the page, so a setting an init script
+ * registered earlier survives it and one registered later replaces the record whole.
+ */
+export async function seedExperimental(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const stored = JSON.parse(localStorage.getItem("urx-settings") ?? "{}") as Record<string, unknown>;
+    localStorage.setItem("urx-settings", JSON.stringify({ ...stored, experimental: true }));
+  });
+}
+
+/**
  * Boot-time Tauri IPC stub for desktop-only UI: seeds the language / model /
  * consent gate and answers the constant boot-time queries. `commands` extends
  * or overrides the responses per spec — values must be serializable constants.
@@ -135,8 +147,8 @@ export async function stubTauriBoot(page: Page, commands: Record<string, unknown
     localStorage.setItem("urx-model", "URX44V");
     localStorage.setItem("urx-disclaimer-accepted", "1"); // skip the consent gate
     const responses: Record<string, unknown> = {
-      experimental_enabled: false,
       self_test_requested: false,
+      prepare_modified_requested: false,
       reset_storage_requested: false,
       "plugin:updater|check": null,
       ...extra,
@@ -220,6 +232,8 @@ export interface DeviceStubOptions {
   confirm?: "Ok" | "Cancel";
   /** Extra constant command responses, as stubTauriBoot's `commands`. */
   commands?: Record<string, unknown>;
+  /** Start with experimental mode on (`seedExperimental`). */
+  experimental?: boolean;
 }
 
 /**
@@ -237,6 +251,7 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
   // tracks the firmware gate (SUPPORTED_SYSTEM_FIRMWARE) automatically on a bump,
   // instead of hardcoding a version that drifts and trips the mismatch dialog.
   const firmware = opts.firmware === undefined ? SUPPORTED_SYSTEM_FIRMWARE : opts.firmware;
+  if (opts.experimental) await seedExperimental(page);
   await page.addInitScript(installAnswerQueue);
   await page.addInitScript(installPackageCalls);
   await page.addInitScript(
@@ -254,8 +269,8 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
       localStorage.setItem("urx-rate", "48000");
       localStorage.setItem("urx-disclaimer-accepted", "1"); // skip the consent gate
       const constants: Record<string, unknown> = {
-        experimental_enabled: false,
         self_test_requested: false,
+        prepare_modified_requested: false,
         reset_storage_requested: false,
         "plugin:updater|check": null,
         vd_disconnect: null,

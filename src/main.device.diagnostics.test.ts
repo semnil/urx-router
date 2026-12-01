@@ -15,9 +15,10 @@ import { getModel } from "./models";
 import { defaultPlan } from "./models/initial-state";
 import { setExclusiveConnection } from "./core/plan";
 import { t } from "./i18n";
+import { EDIT_MENU_EVENT, EDIT_UNDO_ID } from "./core/platform";
 import {
   SLOW,
-  bootDevice,
+  bootExperimental,
   invoked,
   row,
   selectNode,
@@ -32,9 +33,6 @@ import {
 } from "./main.device.test-util";
 
 describe("Compare with device", () => {
-  const bootExperimental = (over: Record<string, unknown> = {}): Promise<TauriShell> =>
-    bootDevice({ experimental_enabled: true, ...over });
-
   const compare = async (): Promise<HTMLButtonElement> => {
     const btn = $<HTMLButtonElement>("btn-compare");
     await vi.waitFor(() => expect(btn.hidden).toBe(false), { timeout: 10_000 });
@@ -65,10 +63,8 @@ describe("Compare with device", () => {
     const url = `/?plan=${encodeURIComponent(Buffer.from(serialize(doc), "utf8").toString("base64url"))}`;
     const shell = (await bootApp({
       url,
-      tauri: deviceCommands(
-        { "plugin:dialog|message": "Ok", experimental_enabled: true },
-        { [`${PARAMS.HA_GAIN.id}/0/2`]: gainToVd(10) },
-      ),
+      experimental: true,
+      tauri: deviceCommands({ "plugin:dialog|message": "Ok" }, { [`${PARAMS.HA_GAIN.id}/0/2`]: gainToVd(10) }),
     }))!;
     (await compare()).click();
     await invoked(shell, "vd_disconnect");
@@ -152,10 +148,7 @@ describe("Compare with device", () => {
 });
 
 describe("the device self-test", () => {
-  const bootExperimental = (over: Record<string, unknown> = {}, agree = true): Promise<TauriShell> =>
-    bootDevice({ experimental_enabled: true, ...over }, agree);
-
-  /** The menu entry, once the launch flag has revealed it (the gate resolves async). */
+  /** The menu entry, once experimental mode has revealed it (the gate resolves async). */
   const selfTestBtn = async (): Promise<HTMLButtonElement> => {
     const btn = $<HTMLButtonElement>("btn-selftest");
     await vi.waitFor(() => expect(btn.hidden).toBe(false), { timeout: 10_000 });
@@ -280,7 +273,7 @@ describe("the device self-test", () => {
   // after the restore would move what nothing then checks: the run does not start, and the
   // status says which refusal it was rather than the one about an address it could not read.
   it("says a run whose capture missed a setting that moves others did not start", SLOW, async () => {
-    const table = deviceCommands({ "plugin:dialog|message": "Ok", experimental_enabled: true });
+    const table = deviceCommands({ "plugin:dialog|message": "Ok" });
     const read = table.vd_get as (a: Record<string, unknown>) => number;
     const faderY = channelControl(getModel("URX44V"), "ch1")!.y;
     let failed = false;
@@ -291,7 +284,7 @@ describe("the device self-test", () => {
       }
       return read(a);
     };
-    const shell = (await bootApp({ tauri: table }))!;
+    const shell = (await bootApp({ experimental: true, tauri: table }))!;
     const btn = await selfTestBtn();
     btn.click();
     await vi.waitFor(() => expect(statusText()).toBe(t().status.selfTestRefusedHead), { timeout: 25_000 });
@@ -303,13 +296,13 @@ describe("the device self-test", () => {
   // record of what it held: the run does not start, and says it is this refusal — an output
   // patch carries no head, so it is not the one above.
   it("says a run that could not read an address it would have to put back did not start", SLOW, async () => {
-    const table = deviceCommands({ "plugin:dialog|message": "Ok", experimental_enabled: true });
+    const table = deviceCommands({ "plugin:dialog|message": "Ok" });
     const read = table.vd_get as (a: Record<string, unknown>) => number;
     table.vd_get = (a: Record<string, unknown>) => {
       if (a.paramId === PARAMS.OUT_PATCH_MAIN.id && a.y === 1) throw new Error("timeout");
       return read(a);
     };
-    const shell = (await bootApp({ tauri: table }))!;
+    const shell = (await bootApp({ experimental: true, tauri: table }))!;
     const btn = await selfTestBtn();
     btn.click();
     await vi.waitFor(() => expect(statusText()).toBe(t().status.selfTestRefused), { timeout: 25_000 });
@@ -321,10 +314,8 @@ describe("the device self-test", () => {
   // what to do on the unit.
   it("says a run on a unit holding an HPF frequency the link cannot write did not start", SLOW, async () => {
     const shell = (await bootApp({
-      tauri: deviceCommands(
-        { "plugin:dialog|message": "Ok", experimental_enabled: true },
-        { [`${PARAMS.HPF_FREQ.id}/0/1`]: 2500 },
-      ),
+      experimental: true,
+      tauri: deviceCommands({ "plugin:dialog|message": "Ok" }, { [`${PARAMS.HPF_FREQ.id}/0/1`]: 2500 }),
     }))!;
     const btn = await selfTestBtn();
     btn.click();
@@ -336,10 +327,8 @@ describe("the device self-test", () => {
   // not put it back as it was, so it does not start, and the status says what to do first.
   it("says a run on a unit holding an input gain between whole dB did not start", SLOW, async () => {
     const shell = (await bootApp({
-      tauri: deviceCommands(
-        { "plugin:dialog|message": "Ok", experimental_enabled: true },
-        { [`${PARAMS.HA_GAIN.id}/0/0`]: 1250 },
-      ),
+      experimental: true,
+      tauri: deviceCommands({ "plugin:dialog|message": "Ok" }, { [`${PARAMS.HA_GAIN.id}/0/0`]: 1250 }),
     }))!;
     const btn = await selfTestBtn();
     btn.click();
@@ -466,44 +455,147 @@ describe("the device self-test", () => {
   });
 });
 
-// Experimental mode from Preferences: the row's value as the page found it at its start turns the mode on without the
-// launch flag, and the headless launch actions stay the flag's alone — a destructive sweep with nothing on screen runs
-// only on the command line that asks for both.
+// Experimental mode is the Preferences row alone, as the page found it at its start: there is no launch flag for it, and
+// the headless launch actions run only at a start the row is on for. At a start it is off for, a launch that asked for
+// one writes nothing and says so in the log a headless run is read from.
 describe("experimental mode from Preferences", () => {
   const stored = (experimental: boolean): Record<string, string> => ({
     "urx-settings": JSON.stringify({ experimental }),
   });
+  // The note leads the line; what the start had already said, or says after it, follows behind.
+  const leadsWith = (note: string): void => expect(statusText().startsWith(note), statusText()).toBe(true);
   const boot = async (experimental: boolean, over: Record<string, unknown> = {}): Promise<TauriShell> =>
     (await bootApp({ seed: stored(experimental), tauri: deviceCommands({ "plugin:dialog|message": "Ok", ...over }) }))!;
 
-  it("offers the experimental features at a start the row is on for, without the flag", SLOW, async () => {
+  it("offers the experimental features at a start the row is on for", SLOW, async () => {
     await boot(true);
     await vi.waitFor(() => expect($<HTMLButtonElement>("btn-compare").hidden).toBe(false), { timeout: 10_000 });
     expect($<HTMLButtonElement>("btn-selftest").hidden).toBe(false);
     expect($<HTMLButtonElement>("btn-view-sim").hidden).toBe(false);
   });
 
-  it("offers none of them at a start the row is off for", SLOW, async () => {
-    const shell = await boot(false);
-    await invoked(shell, "experimental_enabled");
-    // The gate's answer is in; a reveal would follow it in the same task.
+  // The shell here still answers the launch-flag command the app used to ask, and answers it true: a page that asked it
+  // again would turn the mode on from it.
+  it("offers none of them at a start the row is off for, and asks no launch flag for the mode", SLOW, async () => {
+    const shell = await boot(false, { experimental_enabled: true });
+    // The gate decides on a microtask after the startup, and a start with the mode off answers the headless launch
+    // flags from there.
+    await invoked(shell, "self_test_requested");
     await new Promise((done) => setTimeout(done, 0));
     expect($<HTMLButtonElement>("btn-compare").hidden).toBe(true);
+    expect($<HTMLButtonElement>("btn-selftest").hidden).toBe(true);
     expect($<HTMLButtonElement>("btn-view-sim").hidden).toBe(true);
+    expect(shell.count("experimental_enabled")).toBe(0);
+    // A start that asked for no headless run has nothing to report.
+    expect(statusText()).not.toContain(t().status.headlessNotStarted("").trim());
   });
 
-  it("runs neither headless launch action on the row alone", SLOW, async () => {
+  for (const [flag, tag] of [
+    ["self_test_requested", "self-test"],
+    ["prepare_modified_requested", "prepare-modified"],
+  ] as const) {
+    it(`runs the --${tag} launch at a start the row is on for`, SLOW, async () => {
+      const log = captureWarnings();
+      try {
+        const shell = await boot(true, { [flag]: true });
+        await invoked(shell, "vd_connect");
+        await vi.waitFor(() => expect(log.lines.some((l) => new RegExp(`^\\[${tag}\\] [A-Z]`).test(l))).toBe(true), {
+          timeout: 25_000,
+        });
+      } finally {
+        log.restore();
+      }
+    });
+  }
+
+  it("runs neither headless launch action at a start the row is off for, and says so in the log", SLOW, async () => {
     const log = captureWarnings();
     try {
-      const shell = await boot(true, { self_test_requested: true, prepare_modified_requested: true });
-      await vi.waitFor(() => expect($<HTMLButtonElement>("btn-compare").hidden).toBe(false), { timeout: 10_000 });
+      const shell = await boot(false, {
+        experimental_enabled: true,
+        self_test_requested: true,
+        prepare_modified_requested: true,
+      });
+      const refused = (tag: string): string =>
+        `[${tag}] not started: experimental mode is off. Turn on Preferences → Experimental features, then start URX Router again.`;
+      await vi.waitFor(() => expect(log.lines).toContain(refused("self-test")), { timeout: 10_000 });
+      await vi.waitFor(() => expect(log.lines).toContain(refused("prepare-modified")), { timeout: 10_000 });
       await new Promise((done) => setTimeout(done, 200));
-      expect(shell.count("self_test_requested"), "the one-shot flags are not even taken").toBe(0);
-      expect(shell.count("prepare_modified_requested")).toBe(0);
+      expect(shell.count("vd_connect"), "nothing reached the unit").toBe(0);
       expect(deviceWrites(shell)).toBe(0);
-      expect(log.lines.some((l) => l.startsWith("[self-test]") || l.startsWith("[prepare-modified]"))).toBe(false);
+      expect(log.lines.filter((l) => l.startsWith("[self-test]") || l.startsWith("[prepare-modified]"))).toEqual([
+        refused("self-test"),
+        refused("prepare-modified"),
+      ]);
+      // A packaged app forwards no console line: the status line is where its operator reads why nothing ran.
+      leadsWith(t().status.headlessNotStarted("--self-test, --prepare-modified"));
     } finally {
       log.restore();
     }
+  });
+
+  for (const [flag, name] of [
+    ["self_test_requested", "--self-test"],
+    ["prepare_modified_requested", "--prepare-modified"],
+  ] as const) {
+    it(
+      `names ${name} alone on the status line when only it was asked for at a start the row is off for`,
+      SLOW,
+      async () => {
+        const shell = await boot(false, { [flag]: true });
+        await vi.waitFor(() => leadsWith(t().status.headlessNotStarted(name)), { timeout: 10_000 });
+        await new Promise((done) => setTimeout(done, 200));
+        leadsWith(t().status.headlessNotStarted(name)); // nothing later in the start takes it off the line
+        expect(shell.count("vd_connect")).toBe(0);
+      },
+    );
+  }
+
+  // The start runs other tasks that report on the same line, and they finish in no set order: a saved MIDI port that is
+  // unplugged reports its failed restore there. Whichever lands first, the line ends up saying both.
+  for (const order of ["the note first", "the MIDI failure first"] as const) {
+    it(`keeps the not-started note beside a failed MIDI port restore, ${order}`, SLOW, async () => {
+      const gate = (): { done: Promise<void>; open: () => void } => {
+        let open!: () => void;
+        const done = new Promise<void>((resolve) => (open = resolve));
+        return { done, open };
+      };
+      const midi = gate();
+      const flag = gate();
+      await bootApp({
+        seed: { ...stored(false), "urx-midi": JSON.stringify({ input: "Unplugged In" }) },
+        tauri: deviceCommands({
+          "plugin:dialog|message": "Ok",
+          midi_open_input: () =>
+            midi.done.then(() => {
+              throw "midi-port-not-found";
+            }),
+          self_test_requested: () => flag.done.then(() => true),
+        }),
+      });
+      const note = t().status.headlessNotStarted("--self-test");
+      const lost = t().error.shell.midiPortNotFound;
+      const [first, firstSays, second, secondSays] =
+        order === "the note first" ? [flag, note, midi, lost] : [midi, lost, flag, note];
+      first.open();
+      await vi.waitFor(() => expect(statusText()).toContain(firstSays), { timeout: 10_000 });
+      second.open();
+      await vi.waitFor(() => expect(statusText()).toContain(secondSays), { timeout: 10_000 });
+      leadsWith(note);
+      expect(statusText()).toContain(lost);
+    });
+  }
+
+  // The note leads the line only until the operator first acts on the page: what they do next reports on its own.
+  it("lets the line go once the operator acts on the page", SLOW, async () => {
+    const shell = await boot(false, { self_test_requested: true });
+    const note = t().status.headlessNotStarted("--self-test");
+    await vi.waitFor(() => leadsWith(note), { timeout: 10_000 });
+    // Before any act of theirs, a later report still leads with it.
+    expect(shell.emit(EDIT_MENU_EVENT, EDIT_UNDO_ID)).toBe(1);
+    expect(statusText()).toBe(`${note} — ${t().status.nothingToUndo}`);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift" }));
+    expect(shell.emit(EDIT_MENU_EVENT, EDIT_UNDO_ID)).toBe(1);
+    expect(statusText()).toBe(t().status.nothingToUndo);
   });
 });

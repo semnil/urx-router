@@ -106,12 +106,12 @@ URX は 3 つの表示言語のどれを選んでも当該画面が英語のま�
 
 既定では非表示のもの（**SIM** ビュー・実機セルフテスト・`.urxf` 設定ファイルの取り込み・読み取り専用の
 **デバイスと照合**・ステータスバーの **Device Center リンク** の表示）は、実験モードで有効になる。
-**環境設定 → 実験的な機能 → 起動時に有効にする** をオンにしてアプリを起動し直すか、`--experimental` を付けて起動する:
+**環境設定 → 実験的な機能 → 有効にする** をオンにして、アプリを起動し直す。この設定はアプリの起動時に 1 回だけ読まれる:
 
 ```sh
-pnpm tauri dev -- -- --experimental          # 開発
-open -a 'URX Router' --args --experimental    # ビルド済みアプリ (macOS)
-urx-router.exe --experimental                 # ビルド済みアプリ (Windows)
+pnpm tauri dev          # 開発
+open -a 'URX Router'    # ビルド済みアプリ (macOS)
+urx-router.exe          # ビルド済みアプリ (Windows)
 ```
 
 アプリの永続 UI 状態 (テーマ・機種・メーターポイント・同意ゲート・最近のファイル・インスペクタ開閉) を

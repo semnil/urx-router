@@ -166,8 +166,8 @@ git worktree add --detach <dir> <sha>
 
 ## 確かめるためにデスクトップアプリを起動する
 
-コマンドは、README の dev の行 (`pnpm tauri dev`。experimental の機能を出すときは、後ろに
-`-- -- --experimental` を付けるか、環境設定 → 実験的な機能 をオンにする)。
+コマンドは、README の dev の行 (`pnpm tauri dev`。experimental の機能を出すときは、環境設定 →
+実験的な機能 → 有効にする をオンにして、起動し直す)。
 
 - **ログインのプロファイルを読んでいないサブシェルの `PATH` には、Node も Cargo も無い。** Node の版を
   切り替える道具の shims、Cargo のバイナリ、パッケージマネージャーのディレクトリを、前に足す。
@@ -227,16 +227,30 @@ dev アプリの localStorage (テーマ・機種・メーターポイント・�
 
 ## 実機に向けた起動フラグ: 端末に届くもの
 
-フラグそのもの — `--experimental --self-test`・`--experimental --prepare-modified`・`--reset-storage` — と、
+フラグそのもの — `--self-test`・`--prepare-modified`・`--reset-storage` — と、
 実行が本体に書いている間の編集の決まりは、`AGENTS.md`「Development」にある。
 
-- **`--self-test` と `--prepare-modified` は、最初の起動の同意ゲートを待つ**:
-  ゲートを受け入れていないプロファイル (新しく入れたもの、`--reset-storage` の後のもの) はゲートを出し、
+- **`--self-test` と `--prepare-modified` は、実験モードが有効な起動でだけ走る。** 実験モードは、その起動が
+  使うプロファイルに保存された環境設定の行 (環境設定 → 実験的な機能 → 有効にする) である。オフの起動では、
+  それを求めた起動はどこにも接続せず、何も書かず、
+  `[self-test] not started: experimental mode is off. Turn on Preferences → Experimental features, then start URX Router again.`
+  をログに書く (もう一方のフラグは `[prepare-modified] …`)。ステータスバーも、始めなかったフラグを挙げる。
+  パッケージ版の操作者が読むのはこちらである。`--reset-storage` は保存された状態と一緒にこの行も
+  消すので、リセットしてから実行を求める起動では、実験モードはオフになっている。
+
+- **`--self-test` と `--prepare-modified` は、その上で最初の起動の同意ゲートを待つ**:
+  実験モードがオンの起動で、ゲートを受け入れていないプロファイルはゲートを出し、
   `[self-test] waiting for first-run consent` をログに書き、
   受け入れられるまで何も書かない ([architecture.md](architecture.md)「利用上の同意 (ライセンス表示と免責)」)。
+  新しく入れたものと `--reset-storage` の後のプロファイルは、同意も行も持たないので、その起動はゲートを出し、
+  `not started` をログに書く。ゲートを受け入れても、走行は始まらない。受け入れて、行をオンにし、
+  同じフラグを付けて起動し直す。
 - stdout に届くのは、Rust の `eprintln!` だけである。
-  フロントエンドの `console.*` とステータスバーは webview の中にあり、dev サーバーがつながっているときは、
-  Vite のクライアントが `console.warn` を `[vite] (client) [console.warn]` として転送する。
+  フロントエンドの `console.*` とステータスバーは webview の中にある。Vite のクライアントが `console.warn` を
+  `[vite] (client) [console.warn]` として転送するのは、dev サーバーが自分の環境に AI エージェントを見つけたときだけ:
+  `vite.config.ts` は `server.forwardConsole` を設定しておらず、そのとき Vite は、その検出だけで転送を入れる。
+  ふつうのターミナルから起動するときは、`AI_AGENT` を付けて (名前は何でもよい。
+  `AI_AGENT=self-test pnpm tauri dev -- -- --self-test`)、走行の行をそこで読む。
 - **実行が本体に書いている間の HMR の読み込み直し**は、ページの読み込みであり、ページを読み込むたびに、
   走っているものの上に、もう 1 つの破壊的な掃引が始まる。`take_launch_action` のラッチは、
   1 回だけのフラグがもう一度発火するのを止めるが、実行そのものは始め直す。そして、

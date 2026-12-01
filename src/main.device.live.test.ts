@@ -22,6 +22,7 @@ import { WATCHED } from "./ui/param-watch";
 import {
   SLOW,
   bootDevice,
+  bootExperimental,
   invoked,
   live,
   row,
@@ -1896,9 +1897,8 @@ describe("the status line during Live sync", () => {
     ]);
     let releaseSave!: (path: string) => void;
     const save = new Promise<string>((resolve) => (releaseSave = resolve));
-    const shell = await bootDevice(
+    const shell = await bootExperimental(
       {
-        experimental_enabled: true,
         read_binary_file: () => bytes.buffer,
         "plugin:dialog|save": () => save,
         write_text_file: () => {

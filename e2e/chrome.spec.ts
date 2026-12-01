@@ -1,5 +1,5 @@
 import { test, expect, colorToken, contrastRatio, type Locator, type Page } from "./fixtures";
-import { stubTauriBoot } from "./tauri-stub";
+import { seedExperimental, stubTauriBoot } from "./tauri-stub";
 import { drag, port } from "./graph-helpers";
 import { chooseOption } from "./choose-option";
 
@@ -392,7 +392,8 @@ test.describe("toolbar", () => {
   // The Device menu only shows under the Tauri shell; stub the bridge so its
   // grouping is testable in the browser.
   async function gotoWithDeviceMenu(page: Page, experimental: boolean): Promise<void> {
-    await stubTauriBoot(page, { experimental_enabled: experimental });
+    await stubTauriBoot(page);
+    if (experimental) await seedExperimental(page);
     await page.goto("/");
     await expect(page.locator("#model-picker")).toHaveValue("URX44V");
     await page.click("#btn-device");
@@ -403,7 +404,8 @@ test.describe("toolbar", () => {
   // apart, the rest 10px, and the right group — the LIVE tally and the menus — stands at the rack's right end.
   test("spaces the rack by its gaps alone, the right group at its right end", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 800 });
-    await stubTauriBoot(page, { experimental_enabled: true });
+    await stubTauriBoot(page);
+    await seedExperimental(page);
     await page.goto("/");
     await expect(page.locator("#btn-view-sim")).toBeVisible();
     await page.evaluate(() => {
@@ -440,7 +442,7 @@ test.describe("toolbar", () => {
     await expect(page.locator("#device-menu .menu-sep[data-experimental-only]")).toBeVisible();
   });
 
-  test("without --experimental MIDI stays but the self-test hides with its separator", async ({ page }) => {
+  test("with experimental mode off MIDI stays but the self-test hides with its separator", async ({ page }) => {
     await gotoWithDeviceMenu(page, false);
     await expect(page.locator("#btn-midi")).toBeVisible();
     await expect(page.locator("#btn-selftest")).toBeHidden();

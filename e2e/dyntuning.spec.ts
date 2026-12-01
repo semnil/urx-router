@@ -218,8 +218,8 @@ test.beforeEach(async ({ page }) => {
         // The control package's calls, answered as every stub answers them (`installPackageCalls`).
         if (cmd.startsWith("vd_package_")) return window.__urxPackageCall(cmd, args);
         switch (cmd) {
-          case "experimental_enabled":
           case "self_test_requested":
+          case "prepare_modified_requested":
           case "reset_storage_requested":
             return Promise.resolve(false);
           case "plugin:updater|check":
@@ -302,7 +302,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("this spec's stub answers each command on a later task, in the order asked", async ({ page }) => {
-  const cmds = ["experimental_enabled", "stub_unknown_command", "vd_get_str"];
+  const cmds = ["self_test_requested", "stub_unknown_command", "vd_get_str"];
   expect(await answerTimingOf(page, cmds)).toEqual({ inSendingTask: [], order: cmds });
 });
 

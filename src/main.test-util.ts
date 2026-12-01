@@ -99,7 +99,6 @@ export interface TauriShell {
  *  makes. Kept as one table rather than two so a suite that turns Live on does not
  *  have to know which half a command belongs to. */
 const BASE_COMMANDS: Record<string, unknown> = {
-  experimental_enabled: false,
   self_test_requested: false,
   prepare_modified_requested: false,
   reset_storage_requested: false,
@@ -646,6 +645,9 @@ export function tauriShell(commands: Record<string, unknown> = {}): TauriShell {
 export interface BootOptions {
   /** localStorage seeded before the module runs. */
   seed?: Record<string, string>;
+  /** Start with experimental mode on: the Preferences row stored on, the one way into the mode, written over
+   *  whatever `seed` puts in the same record. */
+  experimental?: boolean;
   /** Install a stubbed Tauri shell (and return it from `bootApp`). */
   tauri?: Record<string, unknown> | false;
   /** The URL the app boots at, for the `?plan=` / `?reset` entries. */
@@ -690,6 +692,10 @@ export async function bootApp(opts: BootOptions = {}): Promise<TauriShell | null
   // the gate's own cases pass `consent: false`.
   if (opts.consent !== false) localStorage.setItem("urx-disclaimer-accepted", "1");
   for (const [k, v] of Object.entries(opts.seed ?? {})) localStorage.setItem(k, v);
+  if (opts.experimental) {
+    const stored = JSON.parse(localStorage.getItem("urx-settings") ?? "{}") as Record<string, unknown>;
+    localStorage.setItem("urx-settings", JSON.stringify({ ...stored, experimental: true }));
+  }
   if (opts.url) history.replaceState(null, "", opts.url);
 
   const shell = opts.tauri === false ? null : tauriShell(opts.tauri ?? {});

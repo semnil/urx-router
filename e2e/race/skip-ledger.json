@@ -60,7 +60,7 @@
       "title": "T3b undo > a .urxf settings import with no session up empties both stacks",
       "guardedBy": {
         "file": "src/main.device.shell.test.ts",
-        "title": "the desktop-only surfaces > keeps the settings import behind the flag, and the race fake never sets it"
+        "title": "the desktop-only surfaces > keeps the settings import behind experimental mode, and the race harness never turns it on"
       }
     },
     {

@@ -40,7 +40,7 @@ function row(label: string): HTMLElement {
   return found;
 }
 
-function install(experimental: { on?: boolean; byFlag?: boolean } = {}) {
+function install(experimental: { on?: boolean } = {}) {
   const hooks: PrefsHooks = {
     onDeviceScopeChanged: vi.fn(),
     isDeviceScopeHeld: vi.fn(() => false),
@@ -50,7 +50,6 @@ function install(experimental: { on?: boolean; byFlag?: boolean } = {}) {
     checkUpdates: vi.fn(async (): Promise<UpdateCheckOutcome> => ({ kind: "upToDate" })),
     setPreventSleep: vi.fn(async () => null),
     isExperimental: () => experimental.on ?? false,
-    isExperimentalByFlag: () => experimental.byFlag ?? false,
     themeMode: () => "auto",
     onThemeMode: vi.fn(),
   };
@@ -358,11 +357,9 @@ describe("PrefsPanel", () => {
 });
 
 // Experimental mode is decided once, as the page starts: the row stores what the next start takes, and says so where
-// this page runs with the other, or where the launch flag holds it on whatever the row holds.
+// this page runs with the other.
 describe("PrefsPanel: experimental features", () => {
   const restart = (): HTMLElement | null => document.querySelector("#prefs-experimental-restart");
-  const notes = (): string[] =>
-    [...row(t().prefs.experimental).parentElement!.querySelectorAll(".prefs-note")].map((n) => n.textContent ?? "");
 
   it("stores the next start's mode and asks for a restart while it differs from this page's", () => {
     const { panel } = install({ on: false });
@@ -374,7 +371,7 @@ describe("PrefsPanel: experimental features", () => {
       row(t().prefs.experimental).querySelectorAll<HTMLButtonElement>(".prefs-toggle button")[i]!.click();
     press(0);
     expect(getSettings().experimental).toBe(true);
-    expect(restart()?.textContent).toBe(t().prefs.experimentalRestart);
+    expect(restart()?.textContent).toBe(t().prefs.experimentalRestartOn);
     press(1);
     expect(getSettings().experimental).toBe(false);
     expect(restart(), "back to what this page runs with").toBeNull();
@@ -386,15 +383,7 @@ describe("PrefsPanel: experimental features", () => {
     panel.open();
     expect(restart()).toBeNull();
     row(t().prefs.experimental).querySelectorAll<HTMLButtonElement>(".prefs-toggle button")[1]!.click();
-    expect(restart()?.textContent).toBe(t().prefs.experimentalRestart);
-  });
-
-  it("says the launch flag holds it on, whatever the row holds", () => {
-    const { panel } = install({ on: true, byFlag: true });
-    panel.open();
-    expect(getSettings().experimental).toBe(false);
-    expect(notes()).toEqual([t().prefs.experimentalNote, t().prefs.experimentalByFlag]);
-    expect(restart()).toBeNull();
+    expect(restart()?.textContent).toBe(t().prefs.experimentalRestartOff);
   });
 
   it("is a desktop app row", () => {
