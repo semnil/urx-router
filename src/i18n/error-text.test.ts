@@ -172,6 +172,8 @@ describe("errorText", () => {
       // raised bare — the detail belongs to the one command that timed out, not to the stall.
       "broker-unresponsive",
       "broker-rejected: 140:0:0 (response_code 500)",
+      // A read the unit refused, worded apart from a write's (vd.rs, device-read.ts).
+      "broker-rejected-read: 140:0:0 response_code 500",
       "broker-bad-response: no sync_status",
       "broker-io: connection reset",
       // Raised by the control package's write of an effect parameter, before anything is sent: the unit holds

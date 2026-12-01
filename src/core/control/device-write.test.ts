@@ -338,6 +338,16 @@ describe("deviceRead", () => {
     expect(await deviceRead(phantom, 0, 0, 0)).toBe(true);
   });
 
+  // The unit refusing the read itself: worded as a refused read, with the code the shell's record carries, not as a
+  // refused write.
+  it("words a read the unit refused as a refused read, with the unit's code", async () => {
+    installShell({ vd_package_request: () => ({ record: recorded("a read the unit refused") }), ...quiet });
+    const error = (await deviceRead(gain, 1, 0, 1).catch((e: unknown) => e)) as Error;
+    const code = (recorded("a read the unit refused") as { evidence: { responseCode: string } }).evidence.responseCode;
+    expect(error.message).toBe(`broker-rejected-read: 1:0:1 response_code ${code}`);
+    expect(errorText(error)).toBe(t().error.shell.brokerRejectedRead(`1:0:1 response_code ${code}`));
+  });
+
   // A refusal of that reading, as a value its setting does not have, which a caller that reads the
   // address again tells from a read that failed.
   it("fails a reading the package's codec refuses, worded as vdGet's bad response", async () => {

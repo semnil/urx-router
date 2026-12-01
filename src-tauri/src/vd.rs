@@ -28,8 +28,8 @@ use package::PackageLink;
 // localizes the code and shows the detail as-is (src/i18n error.shell) — a raw
 // message would reach a Japanese dialog in English. Codes: broker-unreachable,
 // no-device, multiple-devices, control-worker-gone, not-connected, device-lost, broker-closed,
-// broker-timeout, broker-unresponsive, broker-rejected, broker-bad-response,
-// broker-io, notifications-lost. A write refused while a Console Lock waits for the page
+// broker-timeout, broker-unresponsive, broker-rejected (a write the unit refused),
+// broker-rejected-read (a read it refused), broker-bad-response, broker-io, notifications-lost. A write refused while a Console Lock waits for the page
 // is the page's own `writes-held`, which it takes as the lock's stop and never words.
 //
 // This list is the Rust half of a two-sided inventory — src/i18n/index.ts asks to
@@ -1538,6 +1538,11 @@ mod imp {
                         self.counters.note_deadline();
                     }
                     let text = request_text(&self.connection, &self.package, failure, evidence, at);
+                    // A read the unit refused is worded as a read's, not as a write's.
+                    let text = match text.strip_prefix("broker-rejected:") {
+                        Some(rest) if !write => format!("broker-rejected-read:{rest}"),
+                        _ => text,
+                    };
                     // A write the transport never sent says so, whatever its cause.
                     Err(if write && evidence == Evidence::NotSent {
                         format!("{NOT_SENT}: {text}")
@@ -2443,6 +2448,16 @@ mod imp {
             });
             let err = set(tx, 502, 0, 0, 101).unwrap_err();
             assert!(err.starts_with("broker-rejected: 502:0:0"), "{err}");
+        }
+
+        #[test]
+        fn a_refused_read_is_worded_as_a_read() {
+            let (tx, _unit, _) = connected(|request| {
+                let uri = request["vdp"]["uri"].as_str().unwrap();
+                vec![json!({ "method": "get", "uri": uri, "data": { "response_code": 400 } })]
+            });
+            let err = get(tx, 502, 0, 0).unwrap_err();
+            assert_eq!(err, "broker-rejected-read: 502:0:0 response_code 400");
         }
 
         #[test]
