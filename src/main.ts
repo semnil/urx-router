@@ -7031,18 +7031,23 @@ if (!DEMO) {
   void Promise.resolve(experimentalAtStart).then((on) => {
     if (!on) {
       // The headless launch actions run only where experimental mode is on. With it off, a launch that asked for one
-      // writes nothing and says so in the log the runs report to, rather than ending as a launch that asked for nothing.
+      // writes nothing and says so, in the log the runs report to and on the status line, rather than ending as a launch
+      // that asked for nothing: a packaged app forwards no console line, so the status line is where its operator reads it.
       void resetGate
         .then(() => Promise.all([selfTestRequested(), prepareModifiedRequested()]))
         .then(([selfTest, prepareModified]) => {
-          for (const [asked, tag] of [
+          const asked: string[] = [];
+          for (const [flag, tag] of [
             [selfTest, "self-test"],
             [prepareModified, "prepare-modified"],
           ] as const)
-            if (asked)
+            if (flag) {
+              asked.push(`--${tag}`);
               console.warn(
                 `[${tag}] not started: experimental mode is off. Turn on Preferences → Experimental features, then start URX Router again.`,
               );
+            }
+          if (asked.length) setStatus(t().status.headlessNotStarted(asked.join(", ")));
         });
       return;
     }

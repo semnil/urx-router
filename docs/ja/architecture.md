@@ -4770,7 +4770,8 @@ localStorage レコード (`urx-settings`、`core/settings.ts`。`?reset` のク
   (または無効にするには) 起動し直すよう求める。起動時に自動で走る操作 (`--self-test`・`--prepare-modified`)
   は、この行がオンの起動でだけ走る。オフの起動では、それを求めた起動は何も書かず、
   `[self-test] not started: experimental mode is off. …` (または `[prepare-modified] …`) をログに出す。
-  画面に何も出ない走行が読まれるのは、このログである。
+  画面に何も出ない走行が読まれるのは、このログである。ステータスバーも、始めなかったフラグを挙げて同じことを
+  言う。パッケージ版は、コンソールの行をどこへも送らないためである。
 
 ## 永続化フォーマット
 

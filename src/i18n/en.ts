@@ -1148,6 +1148,9 @@ export const en = {
     selfTestUnverified: (confirmed: number, roundTripped: number, refuted: number, untestable: number): string =>
       `Self-test guesses: ${confirmed} confirmed, ${roundTripped} round-tripped only, ${refuted} refuted, ${untestable} untestable`,
     selfTestError: (message: string): string => `Self-test error: ${message}`,
+    // A headless launch flag asked for a run at a start with experimental mode off; `flags` is the flag names.
+    headlessNotStarted: (flags: string): string =>
+      `${flags} did not start — the experimental features are off. Turn on Preferences → Experimental features → Enable, then start URX Router again`,
     liveConnecting: tr("Connecting for live sync…"),
     liveOn: (model: string, n: number): string => `Live sync on · ${model} · ${n} setting${n === 1 ? "" : "s"} read`,
     liveOff: tr("Live sync off"),

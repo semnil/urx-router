@@ -875,6 +875,8 @@ export const ja: Messages = {
     selfTestUnverified: (confirmed: number, roundTripped: number, refuted: number, untestable: number): string =>
       `セルフテストの推測: 確認 ${confirmed} 件・往復のみ ${roundTripped} 件・否定 ${refuted} 件・検証不能 ${untestable} 件`,
     selfTestError: (message: string): string => `セルフテストのエラー: ${message}`,
+    headlessNotStarted: (flags: string): string =>
+      `${flags} は始めていません — 実験的な機能がオフです。環境設定 → 実験的な機能 → 有効にする をオンにして、URX Router を起動し直してください`,
     liveConnecting: "ライブ同期のため接続中…",
     liveOn: (model: string, n: number): string => `ライブ同期 オン · ${model} · ${n} 件読込`,
     liveOff: "ライブ同期 オフ",

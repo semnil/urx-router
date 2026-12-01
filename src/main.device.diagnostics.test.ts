@@ -483,6 +483,8 @@ describe("experimental mode from Preferences", () => {
     expect($<HTMLButtonElement>("btn-selftest").hidden).toBe(true);
     expect($<HTMLButtonElement>("btn-view-sim").hidden).toBe(true);
     expect(shell.count("experimental_enabled")).toBe(0);
+    // A start that asked for no headless run has nothing to report.
+    expect(statusText()).not.toContain(t().status.headlessNotStarted("").trim());
   });
 
   for (const [flag, tag] of [
@@ -522,8 +524,27 @@ describe("experimental mode from Preferences", () => {
         refused("self-test"),
         refused("prepare-modified"),
       ]);
+      // A packaged app forwards no console line: the status line is where its operator reads why nothing ran.
+      expect(statusText()).toBe(t().status.headlessNotStarted("--self-test, --prepare-modified"));
     } finally {
       log.restore();
     }
   });
+
+  for (const [flag, name] of [
+    ["self_test_requested", "--self-test"],
+    ["prepare_modified_requested", "--prepare-modified"],
+  ] as const) {
+    it(
+      `names ${name} alone on the status line when only it was asked for at a start the row is off for`,
+      SLOW,
+      async () => {
+        const shell = await boot(false, { [flag]: true });
+        await vi.waitFor(() => expect(statusText()).toBe(t().status.headlessNotStarted(name)), { timeout: 10_000 });
+        await new Promise((done) => setTimeout(done, 200));
+        expect(statusText(), "nothing later in the start replaces it").toBe(t().status.headlessNotStarted(name));
+        expect(shell.count("vd_connect")).toBe(0);
+      },
+    );
+  }
 });

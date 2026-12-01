@@ -234,7 +234,8 @@ dev アプリの localStorage (テーマ・機種・メーターポイント・�
   使うプロファイルに保存された環境設定の行 (環境設定 → 実験的な機能 → 有効にする) である。オフの起動では、
   それを求めた起動はどこにも接続せず、何も書かず、
   `[self-test] not started: experimental mode is off. Turn on Preferences → Experimental features, then start URX Router again.`
-  をログに書く (もう一方のフラグは `[prepare-modified] …`)。`--reset-storage` は保存された状態と一緒にこの行も
+  をログに書く (もう一方のフラグは `[prepare-modified] …`)。ステータスバーも、始めなかったフラグを挙げる。
+  パッケージ版の操作者が読むのはこちらである。`--reset-storage` は保存された状態と一緒にこの行も
   消すので、リセットしてから実行を求める起動では、実験モードはオフになっている。
 
 - **`--self-test` と `--prepare-modified` は、その上で最初の起動の同意ゲートを待つ**:

@@ -247,7 +247,8 @@ run writes to the unit are in `AGENTS.md` "Development".
   Preferences row (Preferences → Experimental features → Enable) stored in the profile the launch starts with. At a
   start with it off, a launch that asks for one connects to nothing, writes nothing and logs
   `[self-test] not started: experimental mode is off. Turn on Preferences → Experimental features, then start URX Router again.`
-  (`[prepare-modified] …` for the other flag). `--reset-storage` clears that row with the rest of the stored
+  (`[prepare-modified] …` for the other flag), and the status line names the flags it did not start, which is
+  where a packaged app's operator reads it. `--reset-storage` clears that row with the rest of the stored
   state, so a launch that resets and then asks for a run finds the mode off.
 
 - **`--self-test` and `--prepare-modified` then wait for the first-run consent gate**: at a start with

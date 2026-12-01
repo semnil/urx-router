@@ -5482,7 +5482,8 @@ what the desktop app offers.
   actions (`--self-test`, `--prepare-modified`) run only at a start with the row on; at a start with
   it off, a launch that asks for one writes nothing and logs
   `[self-test] not started: experimental mode is off. …` (or `[prepare-modified] …`), the log a
-  headless run is read from.
+  headless run is read from. The status line says the same, naming the flags it did not start, since a
+  packaged app forwards no console line.
 
 ## Persistence format
 
