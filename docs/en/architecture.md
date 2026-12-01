@@ -1620,8 +1620,9 @@ whether a DAW holds the unit are only read. The router's own waits, echoes, gate
   0); a selection its codec does not take fails the read, and one the unit announces stops the session before it
   reaches the row, its echo or a linked partner (`refusedSafeAnnouncement`). The router keeps its own row state, pending presses, copies
   of a linked pair and echoes around them ("SCENE > [Recall Safe]" under "SIM view (the unit's LCD)"). The package
-  orders one row's writes per connection, and the page makes a transport per operation, so every transport of one
-  connection gives the package the same connection object (`package-transport.ts`).
+  orders one row's writes per connection — and so a knob assignment's reads and writes, and those of a MIX's name or
+  color, which it writes at both of the MIX's instances — and the page makes a transport per operation, so every
+  transport of one connection gives the package the same connection object (`package-transport.ts`).
 - **The Guitar engine's ON.** The self-test's write-back of the engine's ON while no input holds it
   ("The input stage: on the jack and the source", its diagnostics) goes out as the package's
   `insert-fx.guitar-engine.on`.
