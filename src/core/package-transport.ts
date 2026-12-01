@@ -21,7 +21,14 @@ import {
   type TransportRequest,
   type TransportSubscription,
 } from "@urx/device-control/operations";
-import { connectedEpoch, deviceWritesRefused, invoke, untilHandedOn, vdParamsSubscribe } from "./platform";
+import {
+  connectedEpoch,
+  deviceWritesHeld,
+  deviceWritesRefused,
+  invoke,
+  untilHandedOn,
+  vdParamsSubscribe,
+} from "./platform";
 
 /** What the shell answers a request with (vd/package.rs `Reply`). */
 interface ShellReply {
@@ -161,8 +168,15 @@ class ShellOperation implements TransportOperation {
  * The control package's transport on the connection the page follows now (`vdConnect`). With no
  * connection, every request is refused unsent by the shell.
  */
-export function packageTransport(): Transport {
+export function packageTransport(): PackageTransport {
   return new ShellTransport(connectedEpoch() ?? 0);
+}
+
+/** The package's transport over the shell, which also tells whether Console Lock stopped one of its writes: the
+ *  page's own hold for the lock, or the shell holding it (`held`). Read when the request is stopped, not when its
+ *  refusal is worded, so an unlock that arrives in between does not turn a lock's refusal into another failure. */
+export interface PackageTransport extends Transport {
+  readonly refusedForLock: boolean;
 }
 
 /** The connection the transports of `epoch` stand for (`Transport.connection`): one object per
@@ -174,9 +188,10 @@ function connectionOf(epoch: number): object {
   return connectionNow.connection;
 }
 
-class ShellTransport implements Transport {
+class ShellTransport implements PackageTransport {
   readonly #epoch: number;
   readonly connection: object;
+  #refusedForLock = false;
   /** Tickets whose record the page made itself: they hold no slot in the shell. */
   readonly #local = new Set<RequestTicket>();
   /** The operations this transport made; no other is forwarded to the shell. */
@@ -185,6 +200,10 @@ class ShellTransport implements Transport {
   constructor(epoch: number) {
     this.#epoch = epoch;
     this.connection = connectionOf(epoch);
+  }
+
+  get refusedForLock(): boolean {
+    return this.#refusedForLock;
   }
 
   createOperation(): TransportOperation {
@@ -315,6 +334,7 @@ class ShellTransport implements Transport {
       throw new Error("the operation was not created by this transport");
     }
     if (value !== undefined && deviceWritesRefused()) {
+      if (deviceWritesHeld()) this.#refusedForLock = true;
       this.#local.add(requestTicket);
       return refusedHere();
     }
@@ -327,7 +347,10 @@ class ShellTransport implements Transport {
       y: address.y,
       value: value ?? null,
     });
-    if (reply.held) await untilHandedOn(reply.held.fetch ?? undefined, this.#epoch);
+    if (reply.held) {
+      this.#refusedForLock = true;
+      await untilHandedOn(reply.held.fetch ?? undefined, this.#epoch);
+    }
     return reply.record;
   }
 }

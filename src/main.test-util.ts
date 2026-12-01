@@ -301,12 +301,28 @@ export function deviceCommands(
   return table;
 }
 
+/** The shell's reply to a package request that failed with `error`: its K34 record, and for a write the unit's
+ *  Console Lock held (`writes-held:`), the `held` mark the shell adds (vd/package.rs `Reply`), naming the fetch that
+ *  carried the lock's announcement where the shell knows it (`lockFetch`). */
+function packageReplyOf(
+  error: unknown,
+  lockFetch: () => number | null = () => null,
+): { record: unknown; held?: { fetch: number | null } } {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.startsWith("writes-held:")
+    ? { record: packageFailureOf(error), held: { fetch: lockFetch() } }
+    : { record: packageFailureOf(error) };
+}
+
 /** Marks a `vd_package_request` built here, which a shell rebinds to its own table (`tauriShell`). */
 const PACKAGE_CALLS = Symbol("package calls");
 
 /** The control package's commands, answered from the table `of` returns: a request is that table's
  *  `vd_set` or `vd_get` at the same address, as the shell's K34 record; every other call succeeds. */
-function packageCommands(of: () => Record<string, unknown>): Record<string, unknown> {
+function packageCommands(
+  of: () => Record<string, unknown>,
+  lockFetch: () => number | null = () => null,
+): Record<string, unknown> {
   const call = (cmd: string, args: Record<string, unknown>): unknown => {
     const answer = of()[cmd];
     return typeof answer === "function" ? (answer as (a: Record<string, unknown>) => unknown)(args) : answer;
@@ -341,7 +357,7 @@ function packageCommands(of: () => Record<string, unknown>): Record<string, unkn
             };
           }
         } catch (error) {
-          return { record: packageFailureOf(error) };
+          return packageReplyOf(error, lockFetch);
         }
         throw new Error(`this stub answers no package ${String(a.method)}`);
       },
@@ -407,7 +423,12 @@ export function tauriShell(commands: Record<string, unknown> = {}): TauriShell {
   // case sets while it runs (`answer`) reaches a package read or write as it reaches a direct one.
   const request = table.vd_package_request as Record<symbol, unknown> | undefined;
   if (typeof request === "function" && request[PACKAGE_CALLS])
-    table.vd_package_request = packageCommands(() => table).vd_package_request;
+    // A held write names the last fetch the page was answered with: the one that carried the lock, as the case
+    // delivers it before the write's refusal.
+    table.vd_package_request = packageCommands(
+      () => table,
+      () => (outbox.seq > 0 ? outbox.seq - 1 : null),
+    ).vd_package_request;
   const guard = (commands as Record<symbol, unknown>)[GUARD] as ((v: unknown) => unknown) | undefined;
   const once = new Map<string, unknown>();
   const invokes: string[] = [];
@@ -565,7 +586,7 @@ export function tauriShell(commands: Record<string, unknown> = {}): TauriShell {
     if (asked !== undefined && once.has(asked)) {
       const err = once.get(asked);
       once.delete(asked);
-      return Promise.resolve({ record: packageFailureOf(err) });
+      return Promise.resolve(packageReplyOf(err, () => (outbox.seq > 0 ? outbox.seq - 1 : null)));
     }
     if (!(cmd in table)) return Promise.reject(new Error(`stub: unhandled command ${cmd}`));
     // Below the two failure checks, not above them: a registration the shell refused

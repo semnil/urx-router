@@ -164,11 +164,16 @@ describe("writeErrorOf", () => {
 
   // A write the shell held for Console Lock lands after the page has handed the announcement on,
   // so the page's own hold is set by the time the refusal is worded.
-  it("words a write the shell held for Console Lock as the page's own hold", async () => {
+  // The shell marks a write it held for the unit's Console Lock (`held`, vd/package.rs `Reply`). The refusal is the
+  // lock's whatever the lock is by the time it is worded: an unlock in between leaves it so.
+  it.each([
+    ["while the lock holds", true],
+    ["after the unit has unlocked", false],
+  ])("words a write the shell held for Console Lock as the page's own hold, %s", async (_, locked) => {
     installShell({
       vd_package_request: () => {
-        platform.holdDeviceWrites(true);
-        return { record: recorded("a write held at admission") };
+        platform.holdDeviceWrites(locked);
+        return { record: recorded("a write held at admission"), held: { fetch: null } };
       },
       ...quiet,
     });
@@ -177,6 +182,15 @@ describe("writeErrorOf", () => {
     )) as Error;
     expect(error.message).toMatch(new RegExp(`^${platform.WRITES_HELD}:`));
     expect(platform.refusedBeforeSending(error)).toBe(true);
+  });
+
+  // The same record the shell did not mark: not the lock's, so it is not worded as the lock's.
+  it("words an unmarked refusal at admission as a local refusal", async () => {
+    installShell({ vd_package_request: () => ({ record: recorded("a write held at admission") }), ...quiet });
+    const error = (await deviceWrite({ paramId: 1, x: 0, y: 1, setting: gain }, 1200).catch(
+      (e: unknown) => e,
+    )) as Error;
+    expect(error.message).toMatch(/^broker-io: .* refused locally$/);
   });
 });
 
