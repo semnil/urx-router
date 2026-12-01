@@ -315,6 +315,9 @@ export interface GraphCallbacks {
   // Asked before a gesture writes the plan. False refuses it: nothing is written, and the
   // host has said why.
   mayEdit: () => boolean;
+  // Asked of the plan a deletion would leave, before the plan takes it. A string refuses it:
+  // nothing is written, and the string is the status line. Absent, every deletion is taken.
+  rewireRefusal?: (after: Plan) => string | null;
 }
 
 interface Pt {
@@ -2386,28 +2389,50 @@ export class Graph {
   }
 
   deleteConnection(from: string, to: string): void {
+    this.deleteConnections([{ from, to }]);
+  }
+
+  /** Delete several wires as one change, judged once on the plan they leave: the SIM view's None
+   *  on an input holding two wires is one choice. A wire the board keeps is skipped with its
+   *  status, and the others go. */
+  deleteConnections(wires: ReadonlyArray<{ from: string; to: string }>): void {
     if (!this.cb.mayEdit()) return;
-    if (isFixedConnection(this.model, from, to)) {
-      this.cb.onStatus(t().status.fixedConnection);
-      return;
-    }
-    // A receiver the unit never leaves without a source keeps its last wire; another source
-    // drawn onto it replaces that wire instead (finishConnect).
-    if (isLastRequiredSource(this.model, this.plan, from, to)) {
-      this.cb.onStatus(t().status.streamingSourceRequired);
-      return;
-    }
-    const kind = ruleKind(this.model, from, to);
-    this.plan.connections = this.plan.connections.filter((c) => !(c.from === from && c.to === to));
-    // Removing a paired channel's source also clears its partner's mirrored one.
-    if (kind === "source") {
-      const partner = partnerChannel(this.model, parseRef(to).nodeId);
-      if (partner) {
-        const mirrorTo = ref(partner, parseRef(to).portId);
-        this.plan.connections = this.plan.connections.filter((c) => !(c.to === mirrorTo && isSingleInput(c.kind)));
+    let next = this.plan.connections;
+    let kept: string | null = null;
+    for (const { from, to } of wires) {
+      if (isFixedConnection(this.model, from, to)) {
+        kept = t().status.fixedConnection;
+        continue;
+      }
+      // A receiver the unit never leaves without a source keeps its last wire; another source
+      // drawn onto it replaces that wire instead (finishConnect).
+      if (isLastRequiredSource(this.model, { ...this.plan, connections: next }, from, to)) {
+        kept = t().status.streamingSourceRequired;
+        continue;
+      }
+      const kind = ruleKind(this.model, from, to);
+      next = next.filter((c) => !(c.from === from && c.to === to));
+      // Removing a paired channel's source also clears its partner's mirrored one.
+      if (kind === "source") {
+        const partner = partnerChannel(this.model, parseRef(to).nodeId);
+        if (partner) {
+          const mirrorTo = ref(partner, parseRef(to).portId);
+          next = next.filter((c) => !(c.to === mirrorTo && isSingleInput(c.kind)));
+        }
       }
     }
-    const isSel = this.selection?.type === "conn" && this.selection.from === from && this.selection.to === to;
+    if (next === this.plan.connections) {
+      if (kept) this.cb.onStatus(kept);
+      return;
+    }
+    const refusal = this.cb.rewireRefusal?.({ ...this.plan, connections: next }) ?? null;
+    if (refusal !== null) {
+      this.cb.onStatus(refusal);
+      return;
+    }
+    this.plan.connections = next;
+    const sel = this.selection;
+    const isSel = sel?.type === "conn" && !next.some((c) => c.from === sel.from && c.to === sel.to);
     // Both paths redraw the wires (select via its own redraw), which ends with
     // refreshPortStates, so the port glow is restored without a second call.
     if (isSel) this.select(null);

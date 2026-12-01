@@ -560,6 +560,52 @@ describe("Write to device", () => {
     expect(statusText()).toContain(t().status.writeNoChanges);
   });
 
+  // A receiver whose L and R the plan holds apart is written nothing, and the unit keeps the halves
+  // it holds there. The confirm says so beside the changes that do go out, and the status line says
+  // so where nothing else does — rather than reporting a match the write never compared.
+  it("leaves out an output whose L and R come from different sources, and says so", SLOW, async () => {
+    const { serialize } = await import("./core/plan");
+    const { getModel } = await import("./models");
+    const { fullLabel } = await import("./models/types");
+    const plan = defaultPlan("URX44V");
+    plan.connections = plan.connections.filter((c) => c.to !== "out.usbmain_a:in");
+    plan.connections.push(
+      { from: "ch1:out", to: "out.usbmain_a:in", kind: "patch", lanes: { L: "M" } },
+      { from: "bus.mix1:out", to: "out.usbmain_a:in", kind: "patch", lanes: { R: "R" } },
+    );
+    // The unit holds the same halves: CH 1 on L, MIX 1's R side on R.
+    const usbA = PARAMS.USB_OUT_SRC_A.id;
+    const shell = (await bootApp({
+      url: `/?plan=${encodeURIComponent(Buffer.from(serialize(plan), "utf8").toString("base64url"))}`,
+      tauri: deviceCommands({ "plugin:dialog|message": "Ok" }, { [`${usbA}/0/0`]: 0, [`${usbA}/0/1`]: 289 }),
+    }))!;
+    const label = fullLabel(getModel("URX44V").nodes.find((n) => n.id === "out.usbmain_a")!);
+    $("btn-write").click();
+    await invoked(shell, "vd_disconnect");
+    const asked = confirms(shell).filter((m) => m.includes(t().confirm.write(1).slice(-20)));
+    expect(asked, "the premise: the write asked").toHaveLength(1);
+    expect(asked[0]).toContain(t().confirm.splitNotSent(label, 1));
+    const written = (paramId: number): DeviceWrite[] => deviceWriteLog(shell).filter((w) => w.paramId === paramId);
+    expect(written(PARAMS.USB_OUT_SRC_A.id), "neither half is written").toEqual([]);
+    // The control: the output beside it, on one source in order, is written.
+    expect(written(PARAMS.USB_OUT_SRC_B.id).map((w) => w.y)).toEqual([0, 1]);
+
+    $("btn-write").click();
+    await invoked(shell, "vd_disconnect", 2);
+    expect(statusText()).toBe(`${t().status.writeNothing} — ${t().status.splitNotSent(label, 1)}`);
+    expect(written(PARAMS.USB_OUT_SRC_A.id), "nor by the second write").toEqual([]);
+
+    // Beside an empty name, the line says both.
+    selectNode("ch1");
+    const field = row(t().inspector.name).querySelector<HTMLInputElement>('input[type="text"]')!;
+    field.value = "";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    $("btn-write").click();
+    await invoked(shell, "vd_disconnect", 3);
+    const ch1 = fullLabel(getModel("URX44V").nodes.find((n) => n.id === "ch1")!);
+    expect(statusText()).toBe(`${t().status.writeNamesNotSent(ch1, 1)} — ${t().status.splitNotSent(label, 1)}`);
+  });
+
   // The unit rebuilds the SSMCS strip from a Sweet Spot preset once the preset lands, and a Signal
   // Type change in the numeric phase puts a member's own preset back when it lands. So the preset
   // goes out after the numeric phase, and the node names after the preset.

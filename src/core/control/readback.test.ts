@@ -911,8 +911,8 @@ describe("applyDeviceState round-trip", () => {
 // Every selector that stores an L half and an R half apart — the analog output patches, the
 // MONITOR and STREAMING sources, the USB outputs and each microSD Rec track — holds whatever a
 // write over the control link gives each half. A read takes both halves and holds anything other
-// than one source's L and R in order as wires carrying `lanes`, the halves each feeds; what it
-// writes back is each half from its own lane.
+// than one source's L and R in order as wires carrying `lanes`, the halves each feeds; no write
+// sends such a receiver anything back.
 describe("applyDeviceState and an output's halves held apart", () => {
   const TAGGED = (port: number): number => (0x80000000 | port) >>> 0;
   const fresh = (): Plan => {
@@ -1118,35 +1118,43 @@ describe("applyDeviceState and an output's halves held apart", () => {
     });
   });
 
-  // The write and the read are one inverse: what a plan's lanes write is what reading it back takes.
-  it("reads back the lanes a plan writes, on every kind of receiver", async () => {
-    const plan = fresh();
-    plan.connections = plan.connections.filter((c) => !["bus.stream:in"].includes(c.to));
-    plan.connections.push(
-      { from: "bus.stereo:out", to: "out.main:in", kind: "patch", lanes: { L: "R", R: "L" } },
-      { from: "bus.mon1:out", to: "out.line:in", kind: "patch", lanes: { R: "L" } },
-      { from: "ch2:out", to: "out.usbmain_a:in", kind: "patch", lanes: { L: "M" } },
-      { from: "ch3:out", to: "out.usbmain_a:in", kind: "patch", lanes: { R: "M" } },
-      { from: "ch_5_6:out", to: "out.usbmain_b:in", kind: "patch", lanes: { L: "R", R: "R" } },
-      { from: "bus.mix2:out", to: "bus.mon2:in", kind: "source", lanes: { L: "R" } },
-      { from: "bus.mix1:out", to: "bus.stream:in", kind: "source", lanes: { L: "L", R: "L" } },
-      { from: "ch4:out", to: "out.sdrec.t1:in", kind: "record", lanes: { L: "M" } },
-      { from: "bus.stereo:out", to: "out.sdrec.t1:in", kind: "record", lanes: { R: "L" } },
-    );
-    mockVdGetFrom(deviceTableFor(plan));
+  // Every kind of receiver reads its halves as the lanes they name, and the plan the read leaves
+  // writes none of those halves back: the unit keeps what it holds there.
+  it("reads the halves of every kind of receiver as lanes, which no write sends back", async () => {
+    const unit = new Map([
+      [at(PARAMS.OUT_PATCH_MAIN.id, 0), 257],
+      [at(PARAMS.OUT_PATCH_MAIN.id, 1), 256],
+      [at(PARAMS.OUT_PATCH_LINE.id, 1), 336],
+      [at(PARAMS.USB_OUT_SRC_A.id, 0), 1],
+      [at(PARAMS.USB_OUT_SRC_A.id, 1), 2],
+      [at(PARAMS.USB_OUT_SRC_B.id, 0), 5],
+      [at(PARAMS.USB_OUT_SRC_B.id, 1), 5],
+      [at(PARAMS.MONITOR_SRC_L.id, 1), 291],
+      [at(PARAMS.STREAM_SRC_L.id, 0), TAGGED(288)],
+      [at(PARAMS.STREAM_SRC_R.id, 0), TAGGED(288)],
+      [at(PARAMS.SD_REC_SOURCE.id, 0), 3],
+      [at(PARAMS.SD_REC_SOURCE.id, 1), 256],
+    ]);
+    mockVdGetFrom(unit);
     const target = fresh();
     const result = await applyDeviceState(model, target);
     expect(result.errors).toEqual([]);
-    for (const to of [
-      "out.main",
-      "out.line",
-      "out.usbmain_a",
-      "out.usbmain_b",
-      "bus.mon2",
-      "bus.stream",
-      "out.sdrec.t1",
-    ])
-      expect(into(target, to), to).toEqual(into(plan, to));
+    expect(into(target, "out.main")).toEqual([["bus.stereo:out", { L: "R", R: "L" }]]);
+    expect(into(target, "out.line")).toEqual([["bus.mon1:out", { R: "L" }]]);
+    expect(into(target, "out.usbmain_a")).toEqual([
+      ["ch2:out", { L: "M" }],
+      ["ch3:out", { R: "M" }],
+    ]);
+    expect(into(target, "out.usbmain_b")).toEqual([["ch_5_6:out", { L: "R", R: "R" }]]);
+    expect(into(target, "bus.mon2")).toEqual([["bus.mix2:out", { L: "R" }]]);
+    expect(into(target, "bus.stream")).toEqual([["bus.mix1:out", { L: "L", R: "L" }]]);
+    expect(into(target, "out.sdrec.t1")).toEqual([
+      ["ch4:out", { L: "M" }],
+      ["bus.stereo:out", { R: "L" }],
+    ]);
+    const halves = [...unit.keys(), at(PARAMS.OUT_PATCH_LINE.id, 0), at(PARAMS.MONITOR_SRC_R.id, 1)];
+    const sent = new Set(planToCommands(model, target).map((c) => `${c.paramId}:${c.x}:${c.y}`));
+    expect(halves.filter((a) => sent.has(a))).toEqual([]);
   });
 });
 

@@ -18,10 +18,8 @@ import type {
   EqOneKnobParams,
   FxEffectParams,
   GateParams,
-  LaneSide,
   LaneSource,
   Plan,
-  PlanConnection,
   SsmcsBand,
   SsmcsParams,
 } from "../plan";
@@ -2512,15 +2510,6 @@ function recordSourcePorts(model: DeviceModel, nodeId: string): { l: number; r: 
   return slots.length === 2 ? { l: slots[0], r: slots[1] } : { l: slots[0], r: slots[0] + 1 };
 }
 
-/** The port a lane is written as: the `side` part of `nodeId`'s own ports — a bus's L or R side, a
- *  stereo channel's L or R slot, a mono channel's one slot for `M`, whatever the receiver. Null
- *  when the node has no port. */
-export function lanePort(model: DeviceModel, nodeId: string, side: LaneSource): number | null {
-  const p = sourcePorts(model, nodeId);
-  if (!p) return null;
-  return side === "R" ? p.r : p.l;
-}
-
 /** One half a selector holds, decoded: the node the port belongs to and the part of it. */
 export interface LaneRead {
   node: string;
@@ -2543,23 +2532,11 @@ export function laneAtPort(model: DeviceModel, port: number): LaneRead | null {
   return side ? { node, side } : null;
 }
 
-/**
- * The ports the two halves of a receiver are written as when its wires carry lanes: each half
- * from the wire whose lanes name it, NONE for a half no wire feeds. Undefined when no wire
- * carries lanes, and null when a lane's source has no port — a wire the emit leaves untouched.
- */
-function lanedHalves(
-  model: DeviceModel,
-  wires: readonly PlanConnection[],
-): { l: number; r: number } | null | undefined {
-  if (!wires.some((c) => c.lanes !== undefined)) return undefined;
-  const half = (side: LaneSide): number | null => {
-    const wire = wires.find((c) => c.lanes?.[side] !== undefined);
-    return wire ? lanePort(model, parseRef(wire.from).nodeId, wire.lanes![side]!) : PORT_REF_NONE;
-  };
-  const l = half("L");
-  const r = half("R");
-  return l === null || r === null ? null : { l, r };
+/** Whether the plan holds the halves of a receiver apart: its wires of `kind` carry `lanes`. No
+ *  write sends such a receiver anything — neither half, neither track — and the unit keeps what
+ *  it holds there (`splitReceivers`). */
+function heldApart(plan: Plan, to: string, kind: ConnectionKind): boolean {
+  return plan.connections.some((c) => c.to === ref(to, "in") && c.kind === kind && c.lanes !== undefined);
 }
 
 // Physical input port-ref namespace (distinct from the bus/output one above):
@@ -2615,9 +2592,9 @@ export function inputNodeForPort(port: number): string | null {
 // has both an L and an R slot (some reuse one param id at two y instances).
 // `sourcePorts` maps the wire's source to its L/R port; the param's own encoding
 // applies the tag (streaming) or not. An output patch also takes the two wires of a
-// mono pair (monoPairOf), written L = the primary's slot, R = the partner's. Wires that
-// carry `lanes` write each half from its lane (`lanedHalves`, `laneAtPort` the read's
-// inverse). Drives both emit and readback so the two directions cannot drift. (Input source and
+// mono pair (monoPairOf), written L = the primary's slot, R = the partner's. A receiver
+// whose wires carry `lanes` is written nothing (`heldApart`); the read decodes each half on
+// its own (`laneAtPort`). Drives both emit and readback so the two directions cannot drift. (Input source and
 // ducker key are bespoke — different namespace / per-instance shape — and stay
 // separate below.)
 export const ROUTING_SELECTORS: [string, ConnectionKind, ParamName, ParamName, number, number][] = [
@@ -3764,18 +3741,18 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   // the NONE sentinel so a write clears the selection — except on a receiver the unit
   // never leaves without a source (STREAMING, whose list has no None), where no wire
   // emits nothing at all and the unit keeps the source it holds (leavesUnsourced;
-  // planToFollowOnlyAddrs registers the address instead). Wires that carry `lanes` write
-  // each half from its own lane, NONE where no lane feeds it (`lanedHalves`). Any other set
-  // of wires writes its first wire alone. Every source a wire writes is one the routing
+  // planToFollowOnlyAddrs registers the address instead). A receiver whose wires carry
+  // `lanes` emits nothing either — neither half — and the unit keeps the halves it holds
+  // (`heldApart`, registered there the same way). Any other set of wires writes its first
+  // wire alone. Every source a wire writes is one the routing
   // rules allow or one a device read found the unit holding. At STREAMING a read takes no
   // source outside its list (readback), and every value written there is one the unit's own
   // list offers. Skips selectors whose destination node is absent on this model. See
   // ROUTING_SELECTORS; readback consumes the same table.
   for (const [to, kind, pl, pr, yl, yr] of ROUTING_SELECTORS) {
     if (!model.nodes.some((n) => n.id === to)) continue;
-    if (leavesUnsourced(model, plan, to, kind)) continue;
+    if (leavesUnsourced(model, plan, to, kind) || heldApart(plan, to, kind)) continue;
     const wires = plan.connections.filter((c) => c.to === ref(to, "in") && c.kind === kind);
-    const laned = lanedHalves(model, wires);
     const pair =
       kind === "patch"
         ? monoPairOf(
@@ -3785,14 +3762,11 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
           )
         : null;
     const conn = wires[0];
-    const p =
-      laned !== undefined
-        ? laned
-        : pair
-          ? { l: sourcePorts(model, pair[0])!.l, r: sourcePorts(model, pair[1])!.l }
-          : conn
-            ? sourcePorts(model, parseRef(conn.from).nodeId)
-            : null;
+    const p = pair
+      ? { l: sourcePorts(model, pair[0])!.l, r: sourcePorts(model, pair[1])!.l }
+      : conn
+        ? sourcePorts(model, parseRef(conn.from).nodeId)
+        : null;
     // A wire to a source that does not resolve to a port is left untouched.
     if (conn && !p) continue;
     out.push(command(pl, yl, p ? p.l : PORT_REF_NONE));
@@ -3802,20 +3776,16 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
 
   // microSD Rec per-track source assign (param 736) — absolute over every track-pair
   // slot. A record wire picks one source (channel pair / STEREO / MIX); its L/R port
-  // refs go to the pair's two tracks. Wires that carry `lanes` write each track from its
-  // own lane, NONE where no lane feeds it. No wire writes the NONE sentinel to both,
+  // refs go to the pair's two tracks. A track pair whose wires carry `lanes` emits
+  // nothing — neither track — and the unit keeps the tracks it holds (`heldApart`,
+  // registered by planToFollowOnlyAddrs). No wire writes the NONE sentinel to both,
   // matching readback (NONE = no record wire). Track Count (839) is never emitted —
   // the broker refuses every value above two tracks (see PARAMS.SD_REC_TRACK_COUNT).
   // Absent on models without a recorder (recordSlots is then empty).
   for (const slot of recordSlots(model)) {
+    if (heldApart(plan, slot.id, "record")) continue;
     const conn = incomingConnection(plan, ref(slot.id, "in"), "record");
-    // A MONO IN pair's second channel on one track is a lane from that channel itself, on a
-    // route only a lane takes (`laneOnlyKind`), and writes that channel's own slot.
-    const laned = lanedHalves(
-      model,
-      plan.connections.filter((c) => c.to === ref(slot.id, "in") && c.kind === "record"),
-    );
-    const p = laned !== undefined ? laned : conn ? recordSourcePorts(model, parseRef(conn.from).nodeId) : null;
+    const p = conn ? recordSourcePorts(model, parseRef(conn.from).nodeId) : null;
     // A wire to a source that does not resolve to a port is left untouched.
     if (conn && !p) continue;
     out.push(command("SD_REC_SOURCE", slot.trackL, p ? p.l : PORT_REF_NONE));
@@ -3973,9 +3943,11 @@ export interface FollowOnlyAddr {
  * panel moves them (D.Gain, the insert-FX engine array, and every FX array slot but the one
  * below) are not here, because a registration would do nothing for them.
  *
- * The routing selectors here are the ones the emit leaves out (`leavesUnsourced`) — STREAMING's
- * source while the plan gives it no wire. The unit announces a source picked on its own panel
- * there, one notify per address, as it announces a write there.
+ * The routing selectors here are the ones the emit leaves out: STREAMING's source while the
+ * plan gives it no wire (`leavesUnsourced`), and both halves of every receiver — both tracks of
+ * every microSD Rec track pair — whose halves the plan holds apart (`heldApart`). The unit
+ * announces a source picked on its own panel there, one notify per address, as it announces a
+ * write there.
  *
  * This lives beside `planToCommands` on purpose: the tap half is the exact complement of
  * the `sendTapWritable` test that suppresses the write there, and the two were written as
@@ -3987,17 +3959,24 @@ export interface FollowOnlyAddr {
  * scene-external values afterwards (`main.ts` applyDeviceStateScoped → scene-scope.ts), so
  * a follow that pulled one in would be the one path in the app where *Scene only* does not
  * hold — the notify-driven read and the full read would disagree about the same value
- * under the same preference. Track Count is `sceneExternal`; STREAMING's source and the send
- * taps are not.
+ * under the same preference. Track Count, MONITOR's source and the record tracks are
+ * `sceneExternal`; STREAMING's source, the other selectors and the send taps are not.
  */
 export function planToFollowOnlyAddrs(model: DeviceModel, plan: Plan, scope: WriteScope = "all"): FollowOnlyAddr[] {
   const out: FollowOnlyAddr[] = [];
   // A receiver the unit never leaves without a source, while the plan holds no wire into
-  // it: the emit sends nothing there, and this registers the address in its place.
+  // it, and a receiver whose halves the plan holds apart: the emit sends nothing there, and
+  // this registers the address in its place.
   for (const [to, kind, pl, pr, yl, yr] of ROUTING_SELECTORS) {
-    if (!model.nodes.some((n) => n.id === to) || !leavesUnsourced(model, plan, to, kind)) continue;
+    if (!model.nodes.some((n) => n.id === to)) continue;
+    if (!leavesUnsourced(model, plan, to, kind) && !heldApart(plan, to, kind)) continue;
     out.push({ param: PARAMS[pl].id, x: 0, y: yl, name: pl, node: to });
     out.push({ param: PARAMS[pr].id, x: 0, y: yr, name: pr, node: to });
+  }
+  for (const slot of recordSlots(model)) {
+    if (!heldApart(plan, slot.id, "record")) continue;
+    out.push({ param: PARAMS.SD_REC_SOURCE.id, x: 0, y: slot.trackL, name: "SD_REC_SOURCE", node: slot.id });
+    out.push({ param: PARAMS.SD_REC_SOURCE.id, x: 0, y: slot.trackR, name: "SD_REC_SOURCE", node: slot.id });
   }
   // CH → FX send taps: the broker publishes max_value 0 on 193/197/320/324, so PRE is
   // unwritable and the emit loop above skips SEND_TAP for them. Same source filter as
@@ -4125,6 +4104,37 @@ export interface NameWrite {
  *  unit keeps whatever name it holds there. In the model's order. */
 export function unnamedNodes(model: DeviceModel, plan: Plan): string[] {
   return model.nodes.filter((n) => !plan.nodeNames[n.id] && nameControl(model, n.id) !== null).map((n) => n.id);
+}
+
+/** The receivers whose halves the plan holds apart — an output patch, a USB output, MONITOR,
+ *  STREAMING or a microSD Rec track pair whose wires carry `lanes` — which `planToCommands`
+ *  sends nothing for under `scope`: the unit keeps the halves it holds there. In the model's
+ *  order. */
+export function splitReceivers(model: DeviceModel, plan: Plan, scope: WriteScope = "all"): string[] {
+  const written = (name: ParamName): boolean => scope === "all" || (PARAMS[name] as ParamSpec).sceneExternal !== true;
+  const split = new Set<string>();
+  for (const [to, kind, pl] of ROUTING_SELECTORS) if (written(pl) && heldApart(plan, to, kind)) split.add(to);
+  if (written("SD_REC_SOURCE"))
+    for (const slot of recordSlots(model)) if (heldApart(plan, slot.id, "record")) split.add(slot.id);
+  return model.nodes.filter((n) => split.has(n.id)).map((n) => n.id);
+}
+
+/** The receivers `after` holds apart (`splitReceivers`) whose wires differ from `before`'s: a change
+ *  from `before` to `after` would leave the plan holding them, while no write sends them and the
+ *  unit keeps what it holds there. In the model's order. */
+export function splitReceiversMoved(
+  model: DeviceModel,
+  before: Plan,
+  after: Plan,
+  scope: WriteScope = "all",
+): string[] {
+  const wiresInto = (plan: Plan, id: string): string =>
+    plan.connections
+      .filter((c) => c.to === ref(id, "in"))
+      .map((c) => `${c.from} ${c.kind} ${c.lanes?.L ?? "-"}${c.lanes?.R ?? "-"}`)
+      .sort()
+      .join(",");
+  return splitReceivers(model, after, scope).filter((id) => wiresInto(before, id) !== wiresInto(after, id));
 }
 
 export function planToNameWrites(model: DeviceModel, plan: Plan): NameWrite[] {

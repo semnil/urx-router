@@ -168,6 +168,26 @@ URX Router therefore treats those thirty bands the way it treats the CH → FX s
 > Confirmed on a URX44V and a URX22 (System 1.5.0.1), and on the URX44V that a change made on
 > the unit's own GEQ screen is announced. Not confirmed on the URX44.
 
+## An output whose L and R come from different sources is not written
+
+The unit stores the source of MAIN OUT, LINE OUT, each USB output, MONITOR 1 and 2 and STREAMING as two
+halves, L and R, and the source of each microSD Rec track on its own. Its own screens set one source in
+order, but a write over the control connection can set the two halves apart — swapped, two different
+sources, one half cleared — and the unit keeps that ([device-model.md](device-model.md) §4, §5, §6, §8).
+
+URX Router reads such an output and draws one line per half, but never writes one:
+
+- **Write to device** leaves it out: neither half, nor either track of a microSD Rec track pair, is
+  written, and the unit keeps what it holds there. The confirm names the output, and so does the status
+  line when nothing else is written.
+- **During Live sync** the app follows the unit's halves there and writes nothing to them, and an edit
+  that would leave such an output's halves apart in another way is held back: deleting one of its two
+  connections on the board is not done, from the moment the session starts, and an undo or redo that would hold its halves apart differently
+  is held until the session ends. Drawing a source onto the output puts that one source on both halves,
+  and that is written; so is a choice on the SIM view, None included. A settings file (`.urxf`) imported
+  during the session is taken, and the status line names such outputs as not written.
+- The device self-test (experimental mode) neither moves such an output nor restores it.
+
 ## Nothing is written while the unit is under Console Lock
 
 System firmware V1.5 adds **[Console Lock]** to the unit's SETUP menu. The unit goes on taking

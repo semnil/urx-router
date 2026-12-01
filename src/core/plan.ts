@@ -464,8 +464,9 @@ export interface PlanConnection {
    * each with the part of the source it takes. A receiver whose wires carry lanes is the
    * receivers `takesLanes` names — an analog output, a USB output, a microSD Rec track pair,
    * MONITOR and STREAMING — and every wire into it then carries them, no side twice
-   * (routing.ts `validatePlan`, reason `laneShape`). The emit writes each half from its lane and
-   * the readback builds them from the two halves it reads (`collapseLanes`).
+   * (routing.ts `validatePlan`, reason `laneShape`). The readback builds them from the two halves
+   * it reads (`collapseLanes`), and the emit sends such a receiver nothing (translate.ts
+   * `splitReceivers`).
    */
   lanes?: Lanes;
 }

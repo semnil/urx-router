@@ -1290,6 +1290,58 @@ describe("importing a settings file", () => {
       // CH 2's is inside the window and goes out; CH 1's never does.
       await vi.waitFor(() => expect(written(shell, HPF, from)).toEqual([1000]), { timeout: 15_000 });
     });
+
+    // A file whose USB MAIN OUT A holds its halves apart — CH 1 on L, MIX 1's R side on R. The plan
+    // takes the lanes, the session writes nothing to that output, and the import's line names it.
+    it("says which output of the file it does not write, its L and R coming from different sources", SLOW, async () => {
+      const model = getModel("URX44V");
+      const numbers = new Set<number>();
+      const strings = new Set<number>();
+      const unwritten = (id: number): number => PROCESSING_FACTORY_RAW[id] ?? OUTPUT_FACTORY_RAW[id] ?? 0;
+      const unwrittenText = (id: number): string => PROCESSING_FACTORY_TEXT[id] ?? "";
+      await applySourceState(model, defaultPlan("URX44V"), {
+        get: async (id, x) => (numbers.add(id + x), unwritten(id + x)),
+        getStr: async (id, x) => (strings.add(id + x), unwrittenText(id + x)),
+      });
+      const USB_A = PARAMS.USB_OUT_SRC_A.id;
+      const fields: Field[] = [
+        ...[...numbers].map((id): Field => ({
+          id,
+          typecode: 1,
+          elemSize: 4,
+          values: Array.from({ length: 64 }, (_, y) => (id === USB_A && y < 2 ? [0, 289][y] : unwritten(id))),
+        })),
+        ...[...strings].map((id): Field => ({
+          id,
+          typecode: 4,
+          elemSize: 16,
+          values: Array(64).fill(unwrittenText(id)),
+        })),
+      ];
+      let line = "";
+      const shell = await liveImport(
+        buildUrxf([{ chunk: "CURRENT", block: "CSF_BACKUP", label: "", fields }]),
+        unit(false),
+        (message) => {
+          if (message === t().confirm.deviceErrorExport) line = statusText();
+          return "Ok";
+        },
+      );
+      const from = await importNow(shell);
+      await imported();
+      if (!line) line = statusText();
+      expect(line).toContain(t().status.splitNotSent("USB MAIN OUT A", 1));
+      // The board holds what the file held: a line per half…
+      const lanes = [...$("graph-host").querySelectorAll('.wire-hit[data-to="out.usbmain_a:in"]')].map(
+        (el) => `${el.getAttribute("data-from")} ${el.getAttribute("data-lane")}`,
+      );
+      expect(lanes.sort()).toEqual(["bus.mix1:out R", "ch1:out L"]);
+      // …and the session sends neither half, while the rest of the import goes out.
+      await vi.waitFor(() => expect(shell.invokes.slice(from).some((cmd) => cmd === "vd_set")).toBe(true), {
+        timeout: 15_000,
+      });
+      expect(written(shell, USB_A, from)).toEqual([]);
+    });
   });
 
   // The confirms ask about a session or about none, and the import goes ahead only in the state

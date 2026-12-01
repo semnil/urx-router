@@ -1045,6 +1045,11 @@ export const en = {
     writeNoChanges: tr("Device already matches the plan — nothing to write"),
     writeNamesNotSent: (strips: string, count: number): string =>
       `Nothing to write — ${count === 1 ? "the name of" : "the names of"} ${strips} ${count === 1 ? "is" : "are"} empty and not sent, so the device keeps its own`,
+    writeNothing: tr("Nothing to write"),
+    // Joined to a write's status when nothing else is written: a receiver whose L and R the plan
+    // holds apart is left out of the write.
+    splitNotSent: (outputs: string, count: number): string =>
+      `${outputs} ${count === 1 ? "takes its" : "take their"} L and R from different sources and ${count === 1 ? "is" : "are"} not written, so the device keeps its own`,
     // Appended to a write's status: an HPF frequency the plan holds on a stop the control link
     // refuses is left out of the write.
     hpfFreqNotSent: (strips: string, count: number): string =>
@@ -1211,6 +1216,14 @@ export const en = {
     // would part. The same press works once the session has ended.
     undoHpfFreq: (channels: string): string =>
       `This step would set the HPF Freq of ${channels} outside 40 to 120 Hz, which Live sync cannot send — the step is held back, not lost`,
+    // Only while Live sync is up: the session writes no output whose L and R come from different
+    // sources, so the plan and the unit would part. The same press works once the session has ended.
+    undoSplit: (outputs: string): string =>
+      `This step would leave the L and R of ${outputs} coming from different sources, which Live sync does not write — the step is held back, not lost`,
+    // A deletion on the board during Live sync, for the same reason; drawing one source onto the
+    // output is taken.
+    splitEditRefused: (outputs: string): string =>
+      `Deleting this would leave the L and R of ${outputs} coming from different sources, which Live sync does not write — nothing was deleted; draw one source onto it instead`,
     midiBusy: tr("Busy with the device or a file — incoming MIDI is ignored until it finishes"),
     themeDark: tr("Switched to dark mode"),
     themeLight: tr("Switched to light mode"),
@@ -1236,6 +1249,8 @@ export const en = {
       `The write also changes settings you did not edit — values the plan filled in for you, or values the device has moved since it was read.\nAffected: ${strips}`,
     namesNotSent: (strips: string, count: number): string =>
       `${count === 1 ? "The name of" : "The names of"} ${strips} ${count === 1 ? "is" : "are"} empty and not sent — the device keeps its own.`,
+    splitNotSent: (outputs: string, count: number): string =>
+      `${outputs} ${count === 1 ? "takes its" : "take their"} L and R from different sources and ${count === 1 ? "is" : "are"} not written — the device keeps its own.`,
     firmwareMismatch: (device: string, supported: string): string =>
       `The connected device's firmware (${device}) differs from the version this app was tested with (${supported}). It may not work correctly. Continue anyway?`,
     selfTest: tr(

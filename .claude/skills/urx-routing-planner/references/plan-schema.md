@@ -154,7 +154,8 @@ as `laneShape` on every wire into that receiver:
 A `lanes` that is not an object naming `"L"` and / or `"R"`, each `"L"`, `"R"` or
 `"M"`, makes the app drop the whole wire (`plan_tool.py` warns). Do not author lanes
 to express what the unit's own list offers; they exist so a plan fetched from a unit
-in such a state keeps it, and writes it back half by half.
+in such a state keeps it. The app writes nothing to a receiver whose wires carry
+lanes: the unit keeps the halves it holds there, and Write to device names it.
 
 **STREAMING always has one source:** `bus.stream:in` takes exactly one of
 `bus.stereo:out`, `bus.mix1:out`, `bus.mix2:out` (or, its halves held apart, lanes
