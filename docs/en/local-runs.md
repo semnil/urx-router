@@ -250,10 +250,13 @@ run writes to the unit are in `AGENTS.md` "Development".
   (`[prepare-modified] …` for the other flag). `--reset-storage` clears that row with the rest of the stored
   state, so a launch that resets and then asks for a run finds the mode off.
 
-- **`--self-test` and `--prepare-modified` wait for the first-run consent gate**: a profile that has
-  not accepted it (a fresh install, a profile after `--reset-storage`) shows the gate, logs
+- **`--self-test` and `--prepare-modified` then wait for the first-run consent gate**: at a start with
+  experimental mode on, a profile that has not accepted the gate shows it, logs
   `[self-test] waiting for first-run consent`, and writes nothing until it is accepted
-  ([architecture.md](architecture.md) "Use consent (license display and disclaimer)").
+  ([architecture.md](architecture.md) "Use consent (license display and disclaimer)"). A fresh install
+  and a profile after `--reset-storage` hold neither the consent nor the row, so a launch there shows the
+  gate and logs `not started`; accepting the gate does not start the run. Accept it, turn the row on, and
+  start again with the same flag.
 - Only Rust's `eprintln!` reaches stdout; the frontend's `console.*` and the status bar live inside
   the webview. Vite's client forwards `console.warn` as `[vite] (client) [console.warn]` only when
   the dev server finds an AI agent in its environment: `vite.config.ts` leaves `server.forwardConsole`

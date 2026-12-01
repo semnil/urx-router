@@ -237,10 +237,13 @@ dev アプリの localStorage (テーマ・機種・メーターポイント・�
   をログに書く (もう一方のフラグは `[prepare-modified] …`)。`--reset-storage` は保存された状態と一緒にこの行も
   消すので、リセットしてから実行を求める起動では、実験モードはオフになっている。
 
-- **`--self-test` と `--prepare-modified` は、最初の起動の同意ゲートを待つ**:
-  ゲートを受け入れていないプロファイル (新しく入れたもの、`--reset-storage` の後のもの) はゲートを出し、
+- **`--self-test` と `--prepare-modified` は、その上で最初の起動の同意ゲートを待つ**:
+  実験モードがオンの起動で、ゲートを受け入れていないプロファイルはゲートを出し、
   `[self-test] waiting for first-run consent` をログに書き、
   受け入れられるまで何も書かない ([architecture.md](architecture.md)「利用上の同意 (ライセンス表示と免責)」)。
+  新しく入れたものと `--reset-storage` の後のプロファイルは、同意も行も持たないので、その起動はゲートを出し、
+  `not started` をログに書く。ゲートを受け入れても、走行は始まらない。受け入れて、行をオンにし、
+  同じフラグを付けて起動し直す。
 - stdout に届くのは、Rust の `eprintln!` だけである。
   フロントエンドの `console.*` とステータスバーは webview の中にある。Vite のクライアントが `console.warn` を
   `[vite] (client) [console.warn]` として転送するのは、dev サーバーが自分の環境に AI エージェントを見つけたときだけ:
