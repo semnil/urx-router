@@ -498,6 +498,35 @@ describe("the SIM view over a live session", () => {
     await expect(transport().write("setup.language", "Klingon")).rejects.toThrow("refused");
   });
 
+  // None on the glass takes every wire out of an output in one change. On an output whose L and R
+  // come from different sources that is the one choice that empties it, judged on the plan it
+  // leaves — no source on either half, which the session writes — rather than wire by wire, where
+  // the first deletion would leave the halves apart another way and be held back.
+  it("clears an output held apart when None is chosen on the glass during Live sync", SLOW, async () => {
+    const usbA = PARAMS.USB_OUT_SRC_A.id;
+    const shell = await bootDevice({ experimental_enabled: true }, true, { [`${usbA}/0/0`]: 0, [`${usbA}/0/1`]: 289 });
+    await openSim();
+    await goLive();
+    expect(
+      await transport()
+        .snapshot()
+        .then((v) => v.get("setup.outputPatch.usbMainA")),
+      "the premise: blank",
+    ).toBe("");
+    const lines = (): number => $("graph-host").querySelectorAll('.wire-hit[data-to="out.usbmain_a:in"]').length;
+    expect(lines(), "the premise: a line per half").toBe(2);
+    await transport().write("setup.outputPatch.usbMainA", "None");
+    await vi.waitFor(
+      () =>
+        expect(setsOf(shell, usbA).sort()).toEqual([
+          [0, 0xffffffff],
+          [1, 0xffffffff],
+        ]),
+      { timeout: 10_000 },
+    );
+    expect(lines()).toBe(0);
+  });
+
   // The unit's SETUP > GENERAL settings are written over the Live sync session alone: with no session
   // an edit on the glass is refused and no connection is opened for it.
   it("refuses a SETUP setting changed on the glass with no session, and opens no connection", SLOW, async () => {

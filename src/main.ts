@@ -244,6 +244,8 @@ import {
   planToNameWrites,
   recallSafeRows,
   recorderSetting,
+  splitReceivers,
+  splitReceiversMoved,
   unnamedNodes,
   unverifiedGuessAt,
   unverifiedGuessNote,
@@ -2016,6 +2018,13 @@ const graph = new Graph(graphHost, getModel(modelId), plan, {
   },
   onHiddenChange: (hidden) => rememberHidden(modelId, hidden),
   mayEdit: () => planTakesEdits(),
+  // During Live sync a deletion that leaves an output's L and R held apart differently is not
+  // taken: the session writes no such output, so the plan and the unit would part.
+  rewireRefusal: (after) => {
+    if (!liveSessionUp) return null;
+    const apart = splitReceiversMoved(getModel(modelId), plan, after, getSettings().deviceScope);
+    return apart.length ? t().status.splitEditRefused(apart.map((id) => graph.labelOf(id)).join(", ")) : null;
+  },
 });
 
 // External MIDI control (desktop only, assigned in the !DEMO block below).
@@ -2235,6 +2244,15 @@ function hpfFreqNotSentNote(since?: Plan): string {
   );
   const strips = left.map(({ node }) => graph.labelOf(node)).join(", ");
   return left.length ? ` — ${t().status.hpfFreqNotSent(strips, left.length)}` : "";
+}
+
+/** The tail an import's status line carries during a session for the outputs it leaves with their
+ *  L and R held apart differently from `since`: the session writes no such output, so the line
+ *  names them. */
+function splitNotSentNote(since: Plan): string {
+  const apart = splitReceiversMoved(getModel(modelId), since, plan, getSettings().deviceScope);
+  const outputs = apart.map((id) => graph.labelOf(id)).join(", ");
+  return apart.length ? ` — ${t().status.splitNotSent(outputs, apart.length)}` : "";
 }
 let followFull = false;
 // How many keys the follow reads behind the pending reflect actually authored. A COUNT
@@ -4737,6 +4755,11 @@ function applySimEdit(edit: SimEdit): boolean {
       break;
     // One choice on the LCD that takes more than one gesture on the board.
     case "steps":
+      // A run of deletes is one deletion on the board, judged once on the plan it leaves.
+      if (edit.steps.every((step): step is Extract<SimEdit, { kind: "disconnect" }> => step.kind === "disconnect")) {
+        graph.deleteConnections(edit.steps.map((step) => ({ from: step.from, to: step.to })));
+        break;
+      }
       for (const step of edit.steps) if (!applySimEdit(step)) return false;
       break;
   }
@@ -5273,7 +5296,14 @@ planHistory = new PlanHistory({
     // Console Lock: an entry that would change what the session writes is held back, as an edit
     // is put back. One that writes nothing — a node moved, a note — goes ahead.
     if (consoleLockHolds() && !sameSessionWrites(plan, after)) return t().status.consoleLockedUndo;
-    return undoRefusal(getModel(modelId), plan, after, (id) => graph.labelOf(id), liveSessionUp);
+    return undoRefusal(
+      getModel(modelId),
+      plan,
+      after,
+      (id) => graph.labelOf(id),
+      liveSessionUp,
+      getSettings().deviceScope,
+    );
   },
   // The macOS application menu's Undo / Redo render this state (a no-op elsewhere).
   onDepthChange: () => editMenu.pushState(),
@@ -6035,10 +6065,17 @@ if (!DEMO) {
             // rather than counted as a match, since nothing here knows whether the two agree.
             const unnamed = unnamedNodes(getModel(modelId), plan);
             const unnamedLabels = unnamed.map((id) => graph.labelOf(id)).join(", ");
+            // A receiver whose L and R the plan holds apart is written nothing, and the unit keeps
+            // what it holds there: said the same way, and not counted as a match either.
+            const split = splitReceivers(getModel(modelId), plan, scope);
+            const splitLabels = split.map((id) => graph.labelOf(id)).join(", ");
+            const splitNote = split.length ? t().status.splitNotSent(splitLabels, split.length) : "";
             if (total === 0) {
               const nothing = unnamed.length
-                ? t().status.writeNamesNotSent(unnamedLabels, unnamed.length)
-                : t().status.writeNoChanges;
+                ? t().status.writeNamesNotSent(unnamedLabels, unnamed.length) + (splitNote && ` — ${splitNote}`)
+                : splitNote
+                  ? `${t().status.writeNothing} — ${splitNote}`
+                  : t().status.writeNoChanges;
               ended((sharedNote ? `${nothing} ${sharedNote}` : nothing) + leftOutNote());
               return null;
             }
@@ -6052,6 +6089,7 @@ if (!DEMO) {
                 sharedNote,
                 unauthoredNoteFor(new Set(diffs.map((d) => cmdAddr(d.command))), scope, renaming),
                 unnamed.length ? t().confirm.namesNotSent(unnamedLabels, unnamed.length) : "",
+                split.length ? t().confirm.splitNotSent(splitLabels, split.length) : "",
                 t().confirm.write(total),
               ]
                 .filter(Boolean)
@@ -6981,7 +7019,7 @@ if (!DEMO) {
             : t().status.settingsRateKept(formatRate(plan.sampleRate))
           : "") +
         // During a session the import is written to the unit, less what the link refuses.
-        (edit ? hpfFreqNotSentNote(beforeImport) : ""),
+        (edit ? hpfFreqNotSentNote(beforeImport) + splitNotSentNote(beforeImport) : ""),
     );
     await offerErrorReport(
       result.errors.length

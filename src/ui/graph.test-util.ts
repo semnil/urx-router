@@ -20,7 +20,7 @@ export interface GraphFixture {
   graph: Graph;
   host: HTMLElement;
   plan: Plan;
-  cb: { [K in keyof GraphCallbacks]: ReturnType<typeof vi.fn> };
+  cb: { [K in keyof GraphCallbacks]-?: ReturnType<typeof vi.fn> };
   /** The inner <svg> every pointer listener is attached to. */
   svg: SVGSVGElement;
   restore: () => void;
@@ -86,6 +86,8 @@ export function graphFixture(opts: GraphOptions = {}): GraphFixture {
     onHiddenChange: vi.fn(),
     // Every edit is taken; a case about a refused one answers false itself.
     mayEdit: vi.fn(() => true),
+    // Every deletion is taken; a case about a refused one answers the status line itself.
+    rewireRefusal: vi.fn((_after: Plan): string | null => null),
   };
   // The view registers a window-lifetime listener (its blur ender), and jsdom's window
   // outlives the file — so without this each fixture leaves one behind and a later

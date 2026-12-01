@@ -277,8 +277,8 @@ way (`DeviceModel.requiredSources`, STEREO being the factory selection): a new p
 STREAMING; a document that names no STREAMING source is given that wire at load, and the status line
 says so; drawing another source onto STREAMING replaces the wire it holds, as one undo step; and its
 last wire cannot be deleted — the Inspector offers no delete for it and says how it is replaced. The
-write never sends NONE to both halves of the STREAMING selector (one half a plan holds empty — below —
-is written as NONE, as the unit held it). A unit can still hold NONE there, since a
+write never sends NONE to both halves of the STREAMING selector, nor to one of them (halves a plan holds
+apart — below — are not written at all). A unit can still hold NONE there, since a
 software write reaches it: a Fetch or a Live-sync start that finds it gives the plan STEREO in its place
 and says so on the status line, and the next write brings the unit to STEREO (in a Live session, the flush
 the operator's next edit starts). A read that finds a source the list does not offer (a channel's slot) does not take it —
@@ -295,7 +295,7 @@ cleared — though its own source sheet offers only one source in order. A MONIT
 over the link, a source its own sheet does not offer: a channel, STREAMING, or the other MONITOR (never its own
 output, which would route it back into itself), on either half; the app's rules take these as MONITOR sources. A
 read takes both halves and holds any such shape as wires carrying lanes ([architecture.md](architecture.md), "An output's halves held apart"), and
-the write sends each half back from its own lane. At STREAMING a half naming a source the list does not offer
+no write sends either half of such a source: the unit keeps the halves it holds. At STREAMING a half naming a source the list does not offer
 (a channel's slot) is not taken, as a whole source is not.
 
 The STREAMING channel carries a **DELAY** (the DELAY screen, STREAMING channel only): an on/off, a
@@ -322,8 +322,8 @@ partner's (§6).
 
 The patch is stored as two halves, L and R, and the unit holds whatever pair of halves a write over the
 control link gives it: STEREO's R side on L and its L side on R, a channel on L and MIX 1's R side on R, one
-half cleared. A read takes both halves and holds such a shape as wires carrying lanes, and the write sends each
-half back from its own lane ([architecture.md](architecture.md), "An output's halves held apart").
+half cleared. A read takes both halves and holds such a shape as wires carrying lanes, and no write sends either
+half of such a patch: the unit keeps the halves it holds ([architecture.md](architecture.md), "An output's halves held apart").
 
 > PHONES 1 / 2 / front are a **fixed 1:1 wire** to MONITOR 1 / MONITOR 2 / MONITOR 1 with no
 > source select, so — like DAW Rec — they are **not modeled as editable nodes** (user guide:
@@ -352,7 +352,7 @@ one (a file, a `?plan=` link) is refused at load.
   primary (odd) channel's slot, R = the partner's**, whatever order the two wires sit in. A pair
   written that way over the control link shows on the unit's own screen as that pair (`CH3/4`), and a
   pair chosen on the unit's own screen (`CH 1/2`) is announced in the same layout, the primary's slot on
-  L and the partner's on R. Wires carrying lanes write each half from its own lane. Any other set of
+  L and the partner's on R. Wires carrying lanes write neither half: the unit keeps the halves it holds. Any other set of
   ordinary wires into a USB output is written as its first wire alone.
 - **What is read back.** The primary's slot on L and the partner's on R reads as the pair's two wires;
   one mono slot on both halves reads as that one channel, dropping a partner wire the plan held. Halves
@@ -401,8 +401,8 @@ one (a file, a `?plan=` link) is refused at load.
 > does not move the other. A read takes all 16 tracks one by one and holds such a pair as wires carrying
 > lanes, one per source, each naming the track it feeds. A mono channel is held per channel there, as at a USB
 > output: CH 2 on a track is a lane from CH 2 itself, though the record list names the pair by CH 1, and only CH 1
-> on track L with CH 2 on track R is the pair's one wire from CH 1. The write sends each track from its own lane
-> ([architecture.md](architecture.md), "An output's halves held apart").
+> on track L with CH 2 on track R is the pair's one wire from CH 1. No write sends either track of such a pair: the
+> unit keeps the tracks it holds ([architecture.md](architecture.md), "An output's halves held apart").
 > **Track Count is read back but never written** — over the control link it can only ever
 > be set to "two tracks", so software could not raise it again (see
 > [known-issues.md](known-issues.md)). The factory

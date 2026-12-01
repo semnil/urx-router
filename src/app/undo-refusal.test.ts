@@ -89,4 +89,57 @@ describe("why an undo or redo entry is held back", () => {
     const moved = after(plan, (p) => (p.nodeParams.ch1 = { ...p.nodeParams.ch1, hpfFreq: 300 }));
     expect(undoRefusal(model, plan, moved, label, true)).toBe(t().status.undoHpfFreq("CH1 (300 Hz)"));
   });
+
+  // A session writes no output whose L and R the plan holds apart (`lanes`), so an entry that would
+  // leave one held apart differently from now — an undo putting back lanes a drawn source replaced,
+  // or removing one of two — would part the plan and the unit. Offline the plan keeps it.
+  describe("an output whose L and R come from different sources", () => {
+    const USB_A = ref("out.usbmain_a", "in");
+    const MON2 = ref("bus.mon2", "in");
+    /** CH 1 on the output's L, MIX 1's R side on its R. */
+    const apart = (p: Plan, to: string, kind: "patch" | "source"): void => {
+      p.connections = p.connections.filter((c) => c.to !== to);
+      p.connections.push(
+        { from: ref("ch1", "out"), to, kind, lanes: { L: "M" } },
+        { from: ref("bus.mix1", "out"), to, kind, lanes: { R: "R" } },
+      );
+    };
+
+    it("holds back, during a session, an entry that would put lanes back where one source stands", () => {
+      const plan = defaultPlan("URX44V");
+      const lanes = after(plan, (p) => apart(p, USB_A, "patch"));
+      expect(undoRefusal(model, plan, lanes, label, true)).toBe(t().status.undoSplit("OUT.USBMAIN_A"));
+      expect(undoRefusal(model, plan, lanes, label, false), "offline").toBeNull();
+      expect(undoRefusal(model, plan, lanes, label), "offline is the default").toBeNull();
+    });
+
+    it("holds back an entry that would leave the output held apart another way", () => {
+      const plan = after(defaultPlan("URX44V"), (p) => apart(p, USB_A, "patch"));
+      const oneLeft = after(
+        plan,
+        (p) => (p.connections = p.connections.filter((c) => c.from !== ref("ch1", "out") || c.to !== USB_A)),
+      );
+      expect(undoRefusal(model, plan, oneLeft, label, true)).toBe(t().status.undoSplit("OUT.USBMAIN_A"));
+    });
+
+    it("lets an entry apply that leaves the lanes as they are, or puts one source in their place", () => {
+      const plan = after(defaultPlan("URX44V"), (p) => apart(p, USB_A, "patch"));
+      const other = after(plan, (p) => (p.nodeParams.ch2 = { ...p.nodeParams.ch2, hpfFreq: 100 }));
+      expect(undoRefusal(model, plan, other, label, true), "the lanes untouched").toBeNull();
+      const one = after(plan, (p) => {
+        p.connections = p.connections.filter((c) => c.to !== USB_A);
+        p.connections.push({ from: ref("bus.stereo", "out"), to: USB_A, kind: "patch" });
+      });
+      expect(undoRefusal(model, plan, one, label, true), "one source in order").toBeNull();
+    });
+
+    // MONITOR's source is outside a scene, so a session under Scene only writes none of it and an
+    // entry there parts nothing that was not already apart.
+    it("leaves an output the session's scope does not write to the entry", () => {
+      const plan = defaultPlan("URX44V");
+      const lanes = after(plan, (p) => apart(p, MON2, "source"));
+      expect(undoRefusal(model, plan, lanes, label, true, "all")).toBe(t().status.undoSplit("BUS.MON2"));
+      expect(undoRefusal(model, plan, lanes, label, true, "scene")).toBeNull();
+    });
+  });
 });

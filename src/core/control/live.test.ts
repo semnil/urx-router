@@ -4082,6 +4082,35 @@ describe("LiveSync read-only follow registrations", () => {
     expect(addrsOf(live).has("705:0:0")).toBe(true);
   });
 
+  // An output whose halves the plan holds apart — CH 1 on USB MAIN OUT A's L, MIX 1's R side on
+  // its R — is one the emit sends nothing (translate.test.ts, "wires carrying lanes"). The session
+  // keeps both halves registered so a source picked on the unit's panel is heard, routes a notify
+  // there to the output's scoped read, and sends the source drawn in place of the lanes, which the
+  // snapshot holds no value for.
+  it("follows an output whose halves the plan holds apart, and writes the source drawn onto it", async () => {
+    const usbA = PARAMS.USB_OUT_SRC_A.id;
+    const plan = basePlan();
+    plan.connections = plan.connections.filter((c) => c.to !== "out.usbmain_a:in");
+    plan.connections.push(
+      { from: "ch1:out", to: "out.usbmain_a:in", kind: "patch", lanes: { L: "M" } },
+      { from: "bus.mix1:out", to: "out.usbmain_a:in", kind: "patch", lanes: { R: "R" } },
+    );
+    const live = liveFor(plan);
+    live.begin();
+    expect(addrsOf(live).has(`${usbA}:0:0`)).toBe(true);
+    expect(addrsOf(live).has(`${usbA}:0:1`)).toBe(true);
+    expect(live.lookup(usbA, 0, 1)).toMatchObject({ node: "out.usbmain_a", direct: false });
+
+    setExclusiveConnection(plan, "bus.stereo:out", "out.usbmain_a:in", "patch");
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(120);
+    const sent = vi
+      .mocked(vdSet)
+      .mock.calls.filter(([id]) => id === usbA)
+      .map(([, , y, value]) => `${y}=${value}`);
+    expect(sent.sort()).toEqual(["0=256", "1=257"]);
+  });
+
   // A guard, not evidence: this one passes with the registrations and without them,
   // because the addresses were never written either way. It is here to fail the day
   // someone widens the registration loop into the emit path.

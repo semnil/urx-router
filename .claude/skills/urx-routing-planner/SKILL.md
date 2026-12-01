@@ -57,8 +57,9 @@ screen has no way to pick these, so they are set from the app. The unit also sto
 (MAIN / LINE, the USB outputs, MONITOR, STREAMING, each microSD Rec track), and a
 plan fetched from a unit holding a swap or two sources there carries `lanes` on
 those wires (`references/plan-schema.md`, "An output's halves held apart"). That is
-not a route the unit's own lists offer: do not author it to answer a request, and
-keep any `lanes` a plan the user hands you already carries.
+not a route the unit's own lists offer, and the app never writes it — the unit keeps
+the halves it holds there: do not author it to answer a request, and keep any `lanes`
+a plan the user hands you already carries.
 
 **A caveat the route table can't show — direct outs are pre-fader/pre-Ducker.**
 A channel wired straight to an output (`out.usbmain_*` / `out.usbsub`, `out.main` /

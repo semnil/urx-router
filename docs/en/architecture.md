@@ -629,7 +629,7 @@ carries a one-line map of the same directories and points here.
   not a discard: the refusal runs on a peeked entry before `take()`, and `deactivateLive` does not reset the
   history), and for a patch whose RESULT the host refuses (`patchBlocked` — the +48V / HI-Z exclusion,
   a wiring the unit cannot hold and, while Live sync is up, an HPF frequency the control link cannot take
-  (`app/undo-refusal.ts`), asked of the state the patch would leave rather
+  or an output's L and R held apart differently from now (`app/undo-refusal.ts`), asked of the state the patch would leave rather
   than of the keys it carries; `peekUndo` answers with the
   patch that would land, which is the entry's inverse). A text field / textarea / `contenteditable` keeps the chord (no `preventDefault`) — on
   macOS the page receives `Cmd+Z` even with a native Edit menu installed, and `preventDefault` is what
@@ -850,7 +850,8 @@ carries a one-line map of the same directories and points here.
   source") /
   `undo-refusal.ts` why an undo / redo entry is held back, judged on the plan it would leave: +48V and HI-Z
   both on for a channel, an input that takes one source left with two, STREAMING left with none, or —
-  while Live sync is up — an HPF frequency outside the 40 … 120 Hz the control link writes. The
+  while Live sync is up — an HPF frequency outside the 40 … 120 Hz the control link writes or an output's
+  L and R held apart differently from now. The
   states it refuses are ones no surface produces, so a case reaches them by handing it that plan /
   `fx-reseed.ts` which EFFECT TYPE defaults an Inspector selection put in the plan the park in front of that
   type's write leaves standing, and when that record is spent or dropped (see "What the app models, and what it
@@ -1262,11 +1263,16 @@ list does not offer is not taken, as a whole source is not ([A plan that names n
 source](#a-plan-that-names-no-streaming-source)). A follow read takes the same path: a notify at either half, or at
 either track, takes the receiver's scoped read.
 
-**The write** sends each half — each track — from the lane that names it, and NONE for a half no lane feeds
-(`lanedHalves` in `translate.ts`); ordinary wires write as they always have. Everything that goes through the
-emit follows: Device → Write, Live sync's flush and converge, Compare with device, and the self-test, whose
-restore writes the captured lanes back. These selectors are still written as raw values, outside the control
-package.
+**The write** sends a receiver whose wires carry lanes nothing — neither half, neither track — and the unit keeps
+the halves it holds there (`splitReceivers` in `translate.ts` names those receivers); ordinary wires write as they
+always have. Everything that goes through the emit follows: Device → Write, Live sync's flush and converge,
+Compare with device, which reads only what the emit carries and so does not compare them, the prepare-modified
+run, and the self-test, whose passes and restore leave them where the unit holds them. Device → Write names them —
+in its confirm beside the changes that go out, and on the status line when nothing else is written — rather than
+counting them as a match. Their halves are registered for the unit's notifies in place of the write
+(`planToFollowOnlyAddrs`), as STREAMING's are while the plan gives it no wire, so a source picked on the unit's own
+panel there still reaches the plan. Drawing a source onto such a receiver replaces its lanes with an ordinary wire,
+which the next write sends. These selectors are still written as raw values, outside the control package.
 
 **On the board** a wire carrying lanes is drawn one line per half it feeds. Each line leaves its source's port a
 little above the centre for the source's L side and below it for its R side — left and right of a Rec Point tap's
@@ -1286,7 +1292,15 @@ it answers for any input that takes one source). Deleting a lane's wire removes 
 it fed: for two sources the other half stays, and for a swap, which is one wire, both go. A click on the
 receiver's input selects the wire feeding its L half. A change of lanes
 replaces the wire whole in the undo history, and an undo or redo that would leave lanes the receiver cannot hold is
-held back like one that overfills a receiver (`wireShapeBroken`). The SIM view's source selects read such a
+held back like one that overfills a receiver (`wireShapeBroken`). **During Live sync**, since the session writes no
+such receiver, an edit that would leave one holding lanes other than the ones it holds now is held back as well, and
+the plan keeps what it had: a deletion on the board — the Delete key or the inspector's delete — is not made, and
+the status line says so (`splitEditRefused`, asked of the plan the deletion would leave
+through the board's `rewireRefusal`); an undo or redo is held back, not lost (`undoSplit`, in `undo-refusal.ts`).
+What still applies is what leaves the receiver one source or none: a source drawn onto it, a choice on the SIM view,
+deleting a swap's one wire, and the SIM view's None, whose deletions are judged together on the plan they leave
+(`deleteConnections`). A `.urxf` import during a session is taken, and its status line names such a receiver the
+import moved, as not written (`splitNotSentNote`). Offline the plan keeps any of these. The SIM view's source selects read such a
 receiver as none of their choices, since each choice is one source on both halves, and show its field blank — as
 the unit's own screen showed one — rather than the screen's factory source; a MONO IN pair at MAIN / LINE, which
 the analog list does not offer, reads the same. A choice made there is drawn in place of the lanes, and None
@@ -3466,6 +3480,7 @@ array address it wrote. So the silence is about the front panel, not about the a
 | a jack's +48V / A.Gain / Clip Safe / HI-Z | no channel reads the jack, so the write leaves it out ([the input stage](#the-input-stage-on-the-jack-and-the-source)) | the **MIC/LINE node** — its scoped read re-reads both jacks, even for A.Gain, which a read jack follows directly |
 | a channel's HPF frequency | while the plan holds a stop outside 40 … 120 Hz: the unit's knob sets 20 … 600 Hz, but a stop outside 40 … 120 Hz cannot be written over the control link, so the emit sends nothing there (`hpfFreqSent`) | the **channel** — its scoped read re-reads `hpfFreq` |
 | STREAMING source select | while the plan holds no STREAMING wire: its list on the unit has no None, so the emit sends nothing there rather than NONE (`leavesUnsourced`) | **`bus.stream`** — its scoped read takes the source back with the node's DELAY |
+| both halves of an output's source select — MAIN / LINE, a USB output, MONITOR, STREAMING — and both tracks of a microSD Rec track pair | while the plan's wires into it carry lanes: no write sends such a receiver anything, and the unit keeps the halves it holds ([An output's halves held apart](#an-outputs-halves-held-apart)) | **the receiver** — its scoped read takes both halves, or both tracks, back |
 
 The third is not a read-only ADDRESS at all, which is why the heading above says cases. Slot 6 is written like
 any other parameter while the operator owns the delay time; it moves to this list only while tempo Sync is on,
@@ -3478,6 +3493,10 @@ The fourth has the third's shape: STREAMING's source is written whenever the pla
 this list only while it holds none, so it too takes the plan as well as the model. The unit announces a source
 picked on its own panel there, as it announces a write (see "A plan that names no STREAMING source").
 
+An output's halves have it too: they are written while the plan's wires into the output are ordinary and join
+this list only while those wires carry lanes. The unit announces a source picked on its own panel there, which puts
+one source on both halves, and the read that follows takes the output back as an ordinary wire.
+
 The HPF frequency has that shape as well: it is written while the plan holds one of the twenty stops from 40 to
 118 Hz and joins this list only while it holds a stop outside them. The plan keeps that stop as the unit's knob
 set it; a write names the channels it left out on its status line (`hpfFreqLeftOut`), and during Live sync the
@@ -3489,7 +3508,8 @@ registration and the write suppression cannot drift apart; `live.ts` consumes th
 whole-device read puts the plan's scene-external values back after reading (`applyDeviceStateScoped` →
 `core/scene-scope.ts`, which names `sdRecTrackCount`), so a follow that pulled Track Count in would be the one path where
 that preference does not hold — the notify-driven read and the full read would disagree about one value under one
-setting. Track Count is `sceneExternal` and drops out under *Scene only*; STREAMING's source and the send taps are scene state and stay. **The index entry and the readback gate are one decision, not two.** Naming an owner node is
+setting. Track Count is `sceneExternal` and drops out under *Scene only*, as MONITOR's source and the record tracks do;
+STREAMING's source, the other outputs' and the send taps are scene state and stay. **The index entry and the readback gate are one decision, not two.** Naming an owner node is
 correct only while `readback` reads that address on a scoped read of that node — Track Count is gated on
 `want("out.sdrec")` for exactly this reason, and the full-read behaviour is identical either way because `want` is
 `only === undefined || only.has(id)`. Were that gate `only === undefined`, every front-panel Track
@@ -3705,6 +3725,8 @@ the rate leaves that entry too.
 | A gesture still in progress on the plan a switch replaces | the surface holding it, as the plan is replaced — the board (`Graph.setModel` handed another plan), the inspector (rebuilt past its gate, its actions answering only for the plan the panel was built for), a tuning screen (`refresh`) and the CONSOLE (`render`, which hands keyboard focus on only across a rebuild of the same plan) | the plan the gesture began on is gone, so a pointer or a key still held writes nothing into the one that replaced it |
 | A `sampleRate` patch while the rate is locked (any device action but a live session that takes the rate — the whole device in scope, Follow USB off) | refused whole, with the wording naming what holds the rate (`rateHold`: a device action, the Scene only scope, Follow USB) and chosen by whether the entry touched anything else | a partial undo would leave a state no gesture produced |
 | An undo / redo whose result would put an HPF frequency outside 40 … 120 Hz while Live sync is up | `patchBlocked` on the peeked entry, over the state the patch would create (`hpfFreqLeftOut`, for a channel whose frequency the entry moves) | the session sends what the plan holds and the control link refuses a write there, so the plan and the unit would part; offline the plan keeps such a stop |
+| An undo / redo whose result would leave an output's L and R held apart differently from now while Live sync is up | `patchBlocked` on the peeked entry, over the state the patch would create (`splitReceiversMoved`, inside the session's write scope) | the session writes no output whose wires carry lanes, so the plan and the unit would part; offline the plan keeps such lanes |
+| A deletion on the board that would leave an output's L and R held apart differently from now while Live sync is up | the board's `rewireRefusal`, asked of the plan the deletion would leave (`splitReceiversMoved`) | the same: the session would write nothing for the halves the deletion moved; a source drawn onto the output, or the SIM view's None, leaves it one source or none and is taken |
 | An undo / redo whose result would leave +48V and HI-Z both on for a jack | `patchBlocked` on the peeked entry, over the state the patch would create | the app never turns one of the two on while the other is on, and an undo turns one on as much as the gesture it reverses did |
 | An undo / redo whose result would leave an input that takes one source with two, or STREAMING with none | `patchBlocked` on the peeked entry (`wireShapeBroken`), over the state the patch would create | the board never draws either — a drop onto an occupied input replaces its wire — and replaying an entry after a device read moved that input's source under it would |
 | An ON of +48V / HI-Z made while a device read was in flight, on a jack where that read finds the other one on | `readIntoPlan`, after the merge (`readRefusedSwitches`): the switch and the keys the witness saw the same edit write go back to the read's values, and the edit leaves the undo stack (`PlanHistory.retract`). In a live session, an ON its flush already sent is on the unit and is not refused (`SwitchSession.holdsOn`), and an ON the flush held back that the merge replaced with the read's value is reported and retracted the same way (`unsentRefusedSwitches`) | the surface asked the rule of a plan that had not heard what the unit holds; the unit's own switch is what the read found, and it stays |
@@ -5253,7 +5275,10 @@ An undo is refused, with the reason on the status line and **without spending th
   `app/undo-refusal.ts`) — the +48V / HI-Z exclusion, a wiring the unit cannot hold (an input that
   takes one source left with two, or STREAMING with none; status `undoWireShape`), and, while Live sync
   is up, an HPF frequency outside the 40 … 120 Hz the control link writes (status `undoHpfFreq`; offline
-  the plan keeps such a stop, so the same press works once the session has ended). The +48V / HI-Z one
+  the plan keeps such a stop, so the same press works once the session has ended) or an output whose L and R
+  the plan would hold apart differently from now, which the session does not write (status `undoSplit`; offline
+  the plan keeps such lanes, and under *Scene only* MONITOR's source and the record tracks, which that scope
+  does not write, are not asked about). The +48V / HI-Z one
   is the exclusion an entry can otherwise walk around, since its patch is applied whole and nothing
   between the edit that recorded it and this asks what the two switches end up at. Asked of the state
   rather than of the keys, because an undo turns a switch on as much as the gesture it reverses did,

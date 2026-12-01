@@ -551,6 +551,28 @@ describe("passesFor (model-driven sweep count)", () => {
     });
   }
 
+  // A unit captured holding an output's halves apart keeps them through the run: the plan holds
+  // them as lanes, which no write sends, so no pass moves them, the restore has nothing to put
+  // back, and the write-back of the addresses a pass emits and the restore does not finds none.
+  it("moves no receiver the capture holds as lanes, in any pass or the restore", () => {
+    const m = getModel("URX44V");
+    const seed = defaultPlan("URX44V");
+    seed.connections = seed.connections.filter((c) => c.to !== "out.usbmain_a:in" && c.to !== "out.sdrec.t1:in");
+    seed.connections.push(
+      { from: "ch1:out", to: "out.usbmain_a:in", kind: "patch", lanes: { L: "M" } },
+      { from: "bus.mix1:out", to: "out.usbmain_a:in", kind: "patch", lanes: { R: "R" } },
+      { from: "ch2:out", to: "out.sdrec.t1:in", kind: "record", lanes: { L: "M" } },
+      { from: "ch1:out", to: "out.sdrec.t1:in", kind: "record", lanes: { R: "M" } },
+    );
+    const held = (c: { name: string; y: number }): boolean =>
+      (c.name === "USB_OUT_SRC_A" || c.name === "SD_REC_SOURCE") && c.y <= 1;
+    for (let pass = 0; pass < passesFor(m); pass++)
+      expect(planToCommands(m, perturbedPlan(m, seed, pass)).filter(held), `pass ${pass}`).toEqual([]);
+    expect(planToCommands(m, seed, "all", { includeDeviceDriven: true }).filter(held), "the restore").toEqual([]);
+    // The control: the same receivers on one source in order are swept and restored.
+    expect(planToCommands(m, defaultPlan("URX44V")).filter(held)).toHaveLength(4);
+  });
+
   it("URX44V/44 need more than the enum floor (the gap this closes)", () => {
     // The old fixed count (PASSES) left the trailing input ports (usbsub / hdmi)
     // unreached on these models; passesFor raises it so they are covered.

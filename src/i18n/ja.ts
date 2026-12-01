@@ -801,6 +801,9 @@ export const ja: Messages = {
     writeNoChanges: "デバイスは計画と一致しています — 書き込む変更はありません",
     writeNamesNotSent: (strips: string): string =>
       `書き込む変更はありません — ${strips} の名前は空のため送信せず、デバイスは自身の名前を保ちます`,
+    writeNothing: "書き込む変更はありません",
+    splitNotSent: (outputs: string): string =>
+      `${outputs} は左右が別々の所から来ているため書き込まず、デバイスは自身の値を保ちます`,
     hpfFreqNotSent: (strips: string): string =>
       `${strips} の HPF Freq は 40〜120 Hz の外のため送信せず、デバイスは自身の値を保ちます`,
     written: (n: number): string => `${n} 件の設定をデバイスに書き込みました`,
@@ -929,6 +932,10 @@ export const ja: Messages = {
       `この操作は ${receivers} を本体が持てない結線にします — 1 本しか受けない入力に 2 本、または STREAMING のソースが無い状態です。操作は保留しました。破棄はしていません`,
     undoHpfFreq: (channels: string): string =>
       `この操作は ${channels} の HPF Freq を 40〜120 Hz の外にします — ライブ同期では送信できない値のため、操作は保留しました。破棄はしていません`,
+    undoSplit: (outputs: string): string =>
+      `この操作は ${outputs} の左右を別々の所から来る状態にします — ライブ同期ではそのような出力を書き込まないため、操作は保留しました。破棄はしていません`,
+    splitEditRefused: (outputs: string): string =>
+      `削除すると ${outputs} の左右が別々の所から来る状態になります — ライブ同期ではそのような出力を書き込まないため、削除しませんでした。代わりに 1 つのソースを描いてください`,
     midiBusy: "本体との通信中またはファイル操作中です — 完了するまで MIDI 入力は無視されます",
     themeDark: "ダークモードに切り替えました",
     themeLight: "ライトモードに切り替えました",
@@ -953,6 +960,8 @@ export const ja: Messages = {
       `操作していない設定も変更されます — プランが補った既定値、または読み込み後にデバイス側で変わった値です。\n対象: ${strips}`,
     namesNotSent: (strips: string): string =>
       `${strips} の名前は空のため送信しません — デバイスは自身の名前を保ちます。`,
+    splitNotSent: (outputs: string): string =>
+      `${outputs} は左右が別々の所から来ているため書き込みません — デバイスは自身の値を保ちます。`,
     firmwareMismatch: (device: string, supported: string): string =>
       `接続中のデバイスのファームウェア (${device}) は、このアプリの動作確認バージョン (${supported}) と異なります。正しく動作しない可能性があります。続行しますか?`,
     selfTest:

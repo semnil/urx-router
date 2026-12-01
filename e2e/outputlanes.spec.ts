@@ -1,15 +1,25 @@
 import { test, expect, type Locator, type Page } from "./fixtures";
 import { chooseOption } from "./choose-option";
 import { drag, faceplate, port, tapJack, wire } from "./graph-helpers";
-import { deviceValueOf, LIVE_COMMANDS, notifyParam, setDeviceValue, stubTauriDevice, writesOf } from "./tauri-stub";
+import {
+  deviceValueOf,
+  dialogsOf,
+  LIVE_COMMANDS,
+  notifyParam,
+  setDeviceValue,
+  stubTauriDevice,
+  writesOf,
+} from "./tauri-stub";
 import { PARAMS } from "../src/core/control/params";
+import { en } from "../src/i18n/en";
 
 // The unit stores the two halves of an analog output's patch, a USB output's source, MONITOR's
 // and STREAMING's source and each microSD Rec track apart, and holds whatever a write over the
 // control link gives each half — a swap, two sources, one half clear. A read takes both halves,
 // and the plan holds anything other than one source's L and R in order as wires carrying
 // `lanes`: the board draws one line per half, lettered L / R at the receiver's input and, for a
-// source with two sides, at the source's output; and a write sends each half from its own lane.
+// source with two sides, at the source's output; and no write sends such a receiver anything, so the
+// unit keeps the halves it holds there.
 const MAIN = PARAMS.OUT_PATCH_MAIN.id;
 const LINE = PARAMS.OUT_PATCH_LINE.id;
 const USB_A = PARAMS.USB_OUT_SRC_A.id;
@@ -173,30 +183,54 @@ test("a microSD Rec track pair holding mono channels apart draws a line from eac
     await expect(unreadBadge(page, slot), slot).toHaveCount(0);
 });
 
-test("Device > Write sends each half from its own lane", async ({ page }) => {
+// The write leaves such a receiver out — neither half, neither track — so the unit keeps what it
+// holds there, whatever it moved to since the read; the status line names it where nothing else is
+// written, and the confirm names it beside the changes that are.
+test("Device > Write leaves out an output whose halves were read apart, and names it", async ({ page }) => {
   await open_(page);
-  await halves(page, MAIN, STEREO_R, STEREO_L);
   await halves(page, USB_A, CH1_SLOT, MIX1_R);
   await setDeviceValue(page, PARAMS.SD_REC_TRACK_COUNT.id, 0, 8);
   await halves(page, SD_REC, STEREO_L, MIX1_R);
   await fetchFromDevice(page);
+  await expect(lane(page, CH1, USB_A_IN, "L")).toHaveCount(1);
+  await expect(lane(page, MIX1, T1_IN, "R")).toHaveCount(1);
 
-  // The unit moves on: every one of them back to STEREO in order.
-  await halves(page, MAIN, STEREO_L, STEREO_R);
+  // The unit moves on: both back to STEREO in order.
   await halves(page, USB_A, STEREO_L, STEREO_R);
   await halves(page, SD_REC, STEREO_L, STEREO_R);
   await page.click("#btn-device");
   await page.click("#btn-write");
+  // The stub answers every name empty, so the line names those first.
+  await expect(page.locator("#statusbar")).toHaveText(
+    /^Nothing to write — (.+ — )?USB MAIN OUT A, Track 1\/2 take their L and R from different sources and are not written, so the device keeps its own$/,
+    { timeout: 20000 },
+  );
+  expect(
+    (await writesOf(page)).filter(([id]) => id === USB_A || id === SD_REC),
+    "neither half of either is written",
+  ).toEqual([]);
+  expect(await heldAt(page, USB_A)).toEqual([STEREO_L, STEREO_R]);
+  expect(await heldAt(page, SD_REC)).toEqual([STEREO_L, STEREO_R]);
 
-  await expect.poll(() => heldAt(page, MAIN), { timeout: 20000 }).toEqual([STEREO_R, STEREO_L]);
-  await expect.poll(() => heldAt(page, USB_A), { timeout: 20000 }).toEqual([CH1_SLOT, MIX1_R]);
-  await expect.poll(() => heldAt(page, SD_REC), { timeout: 20000 }).toEqual([STEREO_L, MIX1_R]);
+  // Beside a change that does go out, the confirm says it, and the write still leaves them alone.
+  await page.locator('#graph-host g.node[data-id="ch1"]').click();
+  await page.locator("#inspector .param", { hasText: "HPF" }).getByRole("button", { name: "ON", exact: true }).click();
+  await page.click("#btn-device");
+  await page.click("#btn-write");
+  await expect(page.locator("#statusbar")).toHaveText(/^Wrote \d+ settings? to the device$/, { timeout: 20000 });
+  expect(await dialogsOf(page)).toContainEqual(
+    expect.stringContaining(
+      "USB MAIN OUT A, Track 1/2 take their L and R from different sources and are not written — the device keeps its own.",
+    ),
+  );
+  expect((await writesOf(page)).filter(([id]) => id === USB_A || id === SD_REC)).toEqual([]);
+  expect(await heldAt(page, USB_A)).toEqual([STEREO_L, STEREO_R]);
 });
 
 test("Live sync starts on a unit holding a swap, and a converge writes nothing to that output", async ({ page }) => {
   // The session snapshots the plan the read produced as device truth, so a swap read as its
   // lanes is a complete read and the session comes up; what keeps the converge an Signal Type
-  // edit starts off MAIN OUT is that the lanes write the halves the unit holds.
+  // edit starts off MAIN OUT is that no write sends a receiver holding lanes anything.
   await open_(page);
   await halves(page, MAIN, STEREO_R, STEREO_L);
 
@@ -274,6 +308,43 @@ test("deleting a lane's wire clears the half it fed and leaves the other, and un
   await undo(page);
   await expect(lane(page, CH1, USB_A_IN, "L")).toHaveCount(1);
   await expect(lane(page, MIX1, USB_A_IN, "R")).toHaveCount(1);
+});
+
+// During Live sync the session writes no output whose halves the plan holds apart, so an edit that
+// would leave one held apart differently from the unit is held back: deleting one of two lanes'
+// wires, and an undo putting lanes back where a drawn source stands. Drawing one source onto the
+// output is taken and written.
+test("during Live sync, a deletion or an undo that would leave an output's halves apart is held back", async ({
+  page,
+}) => {
+  await open_(page);
+  await halves(page, USB_A, CH1_SLOT, MIX1_R);
+  await page.click("#btn-device");
+  await page.click("#btn-live");
+  await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+  await expect(lane(page, CH1, USB_A_IN, "L")).toHaveCount(1);
+
+  await lane(page, CH1, USB_A_IN, "L").dispatchEvent("pointerdown");
+  await lane(page, CH1, USB_A_IN, "L").dispatchEvent("pointerup");
+  await page.keyboard.press("Delete");
+  await expect(page.locator("#statusbar")).toHaveText(en.status.splitEditRefused("USB MAIN OUT A"));
+  await expect(lane(page, CH1, USB_A_IN, "L")).toHaveCount(1);
+  await expect(lane(page, MIX1, USB_A_IN, "R")).toHaveCount(1);
+
+  // One source drawn over the lanes is taken and goes out.
+  await drag(page, port(page, STEREO), port(page, USB_A_IN));
+  await expect(wire(page, STEREO, USB_A_IN)).toHaveCount(1);
+  await expect.poll(() => heldAt(page, USB_A), { timeout: 20000 }).toEqual([STEREO_L, STEREO_R]);
+
+  await undo(page);
+  await expect(page.locator("#statusbar")).toHaveText(en.status.undoSplit("USB MAIN OUT A"));
+  await expect(wire(page, STEREO, USB_A_IN)).toHaveCount(1);
+  await expect(wire(page, CH1, USB_A_IN)).toHaveCount(0);
+  expect(await heldAt(page, USB_A)).toEqual([STEREO_L, STEREO_R]);
+  expect(
+    (await writesOf(page)).filter(([id, value]) => id === USB_A && value !== STEREO_L && value !== STEREO_R),
+    "nothing but the drawn source went to that output",
+  ).toEqual([]);
 });
 
 // The letters sit beside the jacks and never on a node: the receiver's left of its input port,

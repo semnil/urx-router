@@ -2085,6 +2085,46 @@ describe("an edit the host refuses", () => {
     expect(JSON.stringify(fx.plan.positions["ch1"])).toBe(moved);
     expect(fx.cb.onChange).toHaveBeenCalledTimes(1);
   });
+
+  // A deletion is also asked of the plan it would leave: the host refuses one there with the status
+  // line it hands back — during Live sync, an output's L and R left held apart differently.
+  describe("on the plan a deletion would leave", () => {
+    const lanes: GraphOptions["seed"] = (plan) => {
+      plan.connections = plan.connections.filter((c) => c.to !== USB_A);
+      plan.connections.push(
+        { from: "ch1:out", to: USB_A, kind: "patch", lanes: { L: "M" } },
+        { from: "bus.mix1:out", to: USB_A, kind: "patch", lanes: { R: "R" } },
+      );
+    };
+    const into = (): string[] => fx.plan.connections.filter((c) => c.to === USB_A).map((c) => c.from);
+
+    it("writes nothing for a deletion the host refuses there, and says what the host says", () => {
+      fx = graphFixture({ seed: lanes });
+      fx.cb.rewireRefusal.mockReturnValue("held");
+      fx.graph.deleteConnection("ch1:out", USB_A);
+      expect(fx.cb.rewireRefusal).toHaveBeenCalledTimes(1);
+      const after = fx.cb.rewireRefusal.mock.calls[0][0] as Plan;
+      expect(after.connections.filter((c) => c.to === USB_A).map((c) => c.from)).toEqual(["bus.mix1:out"]);
+      expect(into()).toEqual(["ch1:out", "bus.mix1:out"]);
+      expect(fx.cb.onChange).not.toHaveBeenCalled();
+      expect(statuses().at(-1)).toBe("held");
+    });
+
+    it("judges several deletions once, on the plan they leave together", () => {
+      fx = graphFixture({ seed: lanes });
+      fx.cb.rewireRefusal.mockImplementation((after: Plan) =>
+        after.connections.some((c) => c.to === USB_A) ? "held" : null,
+      );
+      fx.graph.deleteConnections([
+        { from: "ch1:out", to: USB_A },
+        { from: "bus.mix1:out", to: USB_A },
+      ]);
+      expect(fx.cb.rewireRefusal).toHaveBeenCalledTimes(1);
+      expect(into()).toEqual([]);
+      expect(fx.cb.onChange).toHaveBeenCalledTimes(1);
+      expect(statuses().at(-1)).toBe(t().status.connectionDeleted);
+    });
+  });
 });
 
 // A gesture belongs to the plan it began on. A plan replaced under it ends it, and a pointer
