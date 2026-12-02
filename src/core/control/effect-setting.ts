@@ -1,9 +1,4 @@
-// The control package's Insert-FX and FX-return settings (K35 "Shared Insert-FX and FX returns"): which package
-// effect a selector raw is, which package parameter an engine or array slot is for that effect, and the package's
-// codec for the three parameter settings. The package keeps that codec inside its handlers — a parameter is planned
-// only after the unit's selector is read, so the handlers have no connection-free `locate` — and exports the rule
-// data alone. The rules here are the package's; only reading them is the router's, and effect-setting.test.ts holds
-// that reading to the package's own read of every slot. No platform or transport import, as package-setting.ts.
+// Effect selectors and plan encoding use the shared rules; stored raw values use the shared decoder.
 
 import {
   decodeInteger,
@@ -14,6 +9,7 @@ import {
   planOnGrid,
 } from "@urx/device-control/catalog";
 import type { ContextStopsRule, ValueRule } from "@urx/device-control/catalog";
+import { storedValueDecoder } from "@urx/device-control/operations";
 
 /** The package's Insert-FX selector and On settings, and the FX type. */
 export type EffectHeadSettingId =
@@ -131,51 +127,31 @@ function contextStops(rule: ContextStopsRule, target: EffectParameterTarget): re
 /** A value as the package takes and returns an effect parameter: a number, a switch or a token. */
 export type ParameterValue = number | boolean | string;
 
-/** The value raw `raw` of `target` decodes to by the package's codec, undefined for a raw the package reads as an
- *  invalid response. Mirrors the package's `codecOf` for the rules the effect parameters have — a switch that is on at
- *  raw 1, a selector with no No Effect, a grid with no sentinel, stops counted from an ordinal with no read or write
- *  range of their own — and effect-setting.test.ts holds every raw of every parameter to the package's own read, so a
- *  rule of another shape fails there rather than reading here. */
+/** Decode an effect's stored raw without traffic. The codec is common to all holders and models;
+ *  its target uses a holder offering that effect. Room Size is already held by the plan. */
 export function decodeParameter(target: EffectParameterTarget, raw: number): ParameterValue | undefined {
-  const rule = ruleOf(target);
-  if (rule === undefined || !Number.isSafeInteger(raw)) return undefined;
-  const text = String(raw);
-  switch (rule.kind) {
-    case "switch":
-      return raw === 1 ? true : raw === 0 ? false : undefined;
-    case "choice": {
-      const index = decodeInteger(text, 0, rule.choices.length - 1);
-      return index === undefined ? undefined : rule.choices[index];
-    }
-    case "selector":
-      return rule.choices.find((choice) => choice.raw === text)?.token;
-    case "numeric-set":
-      return raw >= 0 && rule.values.includes(raw) ? raw : undefined;
-    case "grid": {
-      const offset = rule.offset ?? 0;
-      const value = decodeInteger(
-        text,
-        Math.round(rule.min * rule.scale) + offset,
-        Math.round(rule.max * rule.scale) + offset,
-      );
-      return value === undefined ? undefined : (value - offset) / rule.scale;
-    }
-    case "stops": {
-      if (rule.sentinel && (text === rule.sentinel.raw || rule.sentinel.reads?.includes(text)))
-        return rule.sentinel.value;
-      const ordinal = rule.ordinal as number;
-      const index = decodeInteger(text, ordinal, ordinal + rule.stops.length - 1);
-      return index === undefined ? undefined : (rule.stops[index - ordinal] as number) / rule.scale;
-    }
-    case "context-stops": {
-      const stops = contextStops(rule, target);
-      if (stops === undefined) return undefined;
-      const index = decodeInteger(text, 0, stops.length - 1);
-      return index === undefined ? undefined : (stops[index] as number) / rule.scale;
-    }
-    default:
-      return undefined;
-  }
+  if (ruleOf(target) === undefined || !Number.isSafeInteger(raw)) return undefined;
+  const holder =
+    target.id === "channel.insert-fx.parameter"
+      ? { channel: 1 }
+      : {
+          bus:
+            target.id === "bus.insert-fx.parameter"
+              ? "stereo"
+              : Object.keys(FX_PARAMETERS.effects[target.effect as keyof typeof FX_PARAMETERS.effects]!.selector)[0],
+        };
+  const decode = storedValueDecoder(
+    "URX44V",
+    target.id,
+    {
+      ...holder,
+      effect: target.effect,
+      parameter: target.parameter,
+      ...(target.band === undefined ? {} : { band: target.band }),
+    },
+    () => target.roomSize,
+  );
+  return decode?.({ kind: "numeric", value: String(raw) }) as ParameterValue | undefined;
 }
 
 /** The raw the package sends for `value` of `target`, before its own rounding: undefined where the rule has no raw

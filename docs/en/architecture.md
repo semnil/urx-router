@@ -311,14 +311,10 @@ carries a one-line map of the same directories and points here.
   - `src/core/control/` — live device control (vd protocol). Writes and Live sync are always enabled on
     desktop; the round-trip diagnostics in `selftest.ts` require experimental mode ("Preferences", Experimental features), as Compare with
     device, the `.urxf` import, the SIM view and the link statistics readout do
-    - `comp-ratio.ts` the ratios a compressor's Ratio control stops on — the channel COMP and the SSMCS
-      strip's compressor stop on the same ones and write them differently, and a module of its own is what
-      lets both of the layers below read the table at module scope (channel-tuning.md "Ratio stops where
-      the unit's control stops") /
-      `dyn-time-stops.ts` the stops the GATE / COMP / DUCKER time controls turn through, as the unit's own
-      raw tables — one attack table for all three processors, one for GATE decay and COMP release, GATE hold
-      and DUCKER decay each their own — in a module of its own for the same reason (channel-tuning.md "Time
-      values stop where the unit's controls stop") /
+    - `comp-ratio.ts` the shared ratio stops in display units, with the plan's finite INF value and ratio
+      formatting; `dyn-time-stops.ts` the shared GATE / COMP / DUCKER time stops converted to milliseconds.
+      Their rounding uses the package's exact decimal comparison, with a tie going to the lower stop
+      (channel-tuning.md "Ratio stops where the unit's control stops" and "Time values stop where the unit's controls stop") /
       `vd.ts` value encoding / `translate.ts` plan→commands (**one device address yields exactly one
       command**: an insert effect's parameters live in one engine array per effect family with no channel
       axis, so two nodes holding the same family emit the same addresses — `collapseSharedAddrs` keeps the
@@ -474,12 +470,10 @@ carries a one-line map of the same directories and points here.
       `package-setting.ts` is the setting a command carries and the package's codec for the raw value
       kept beside it, which a settings file's raw reading is decoded with: the package's own decoder, and
       an encoder from the setting's rule checked against it
-    - `effect-setting.ts` the control package's Insert-FX and FX-return rules as the router reads them: which
-      effect a selector raw is, which parameter (and band) an engine or array slot holds for an effect, and
-      the codec of the three effect parameter settings, which the package keeps inside its handlers — a
-      parameter is planned only after the unit's selector is read, so they have no connection-free decoder.
-      The rules are the package's; `effect-setting.test.ts` holds this reading of them to the package's own
-      `readSetting` and `dryRunSetting`
+    - `effect-setting.ts` maps the shared Insert-FX and FX-return selectors and parameter slots to the plan.
+      Stored raw values use `storedValueDecoder`, without traffic, including the Room Size already held for
+      REV-X Reverb Time. Plan encoding and planning use the shared rules without performing the live write's
+      prerequisite reads; `effect-setting.test.ts` checks them against `readSetting` and `dryRunSetting`
     - `input-targets.ts` the control package's targets for the router's nodes: the numbered jack of a
       MIC/LINE input node's side and the source token of a digital input source node, for the input stage,
       and the channel number of a mixer channel node, for the channel controls. The plan keeps the values on

@@ -1,3 +1,4 @@
+import { planOnGrid } from "@urx/device-control/catalog";
 // Plan → live-control command translation. Turns the editable parameters a plan
 // already holds into concrete vd value-set requests, so the result doubles as a
 // dry-run preview (what would be written to hardware) and the payload list for
@@ -1966,7 +1967,7 @@ export function admitLeaf(rule: BoundRule, v: number): number {
   if ("menu" in rule) return rule.menu.includes(v) ? v : (rule.map?.[v] ?? rule.def);
   const x = rule.integer ? Math.round(v) : v;
   const bounded = x < rule.min ? rule.min : x > rule.max ? rule.max : x;
-  if (rule.grid !== undefined) return rule.min + rule.grid * Math.round((bounded - rule.min) / rule.grid);
+  if (rule.grid !== undefined) return planOnGrid(bounded, rule.min, rule.max, 1 / rule.grid)!;
   return rule.steps ? rule.steps[nearestStepIndex(rule.steps, bounded)] : bounded;
 }
 

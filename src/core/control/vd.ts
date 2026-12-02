@@ -16,7 +16,7 @@
 // field tables from these constants at module scope, inside an import cycle with the plan,
 // and a binding read there is initialised whichever module is imported first only when it
 // comes from outside that cycle.
-import { INPUT_GAIN_DB, SOURCE_GAIN_DB } from "@urx/device-control/catalog";
+import { INPUT_GAIN_DB, SOURCE_GAIN_DB, nearestStopIndex } from "@urx/device-control/catalog";
 import { COMP_RATIO_INF, COMP_RATIO_STEPS } from "./comp-ratio";
 import { DUCKER_DECAY_STOPS_MS, DYN_ATTACK_STOPS_MS, DYN_HOLD_STOPS_MS, DYN_RELEASE_STOPS_MS } from "./dyn-time-stops";
 import { preferredNumber, R40 } from "./preferred-numbers";
@@ -75,9 +75,7 @@ export const HPF_FREQ_DEFAULT_HZ = 80;
 
 /** The stop nearest `hz`: what the plan holds for it, and what the unit's knob can set. */
 export function hpfFreqStop(hz: number): number {
-  let best = HPF_FREQ_STOPS_HZ[0];
-  for (const stop of HPF_FREQ_STOPS_HZ) if (Math.abs(stop - hz) < Math.abs(best - hz)) best = stop;
-  return best;
+  return HPF_FREQ_STOPS_HZ[Number.isFinite(hz) ? nearestStopIndex(HPF_FREQ_STOPS_HZ, 1, hz) : 0];
 }
 
 /** Whether the control link takes a write of this HPF frequency. */
