@@ -278,7 +278,8 @@ or inside a group — is written `true` / `false`: a number there loads converte
   equal, so write them equal. `on` is the side's [GEQ] (bool). `limit` 0 = ±15 dB / 1 =
   ±12 dB / 2 = ±6 dB / 3 = −24 … 0 dB. `gain` in dB on 0.5 dB steps inside the side's
   limit. **At most twelve bands of a side away from 0 dB**, as on the unit's own screen. The
-  load bounds a gain to its side's limit, and past twelve it takes the bands nearest 0 dB to
+  load bounds a gain to its side's limit and rounds to the nearest 0.5 dB step, with an exact
+  midpoint going to the lower value. Past twelve it takes the bands nearest 0 dB to
   0 dB (the higher band first between two equally far); `plan_tool.py` warns about each. The
   values — `link` and each side's `on` and `limit` included — are sent only while `eqType` is
   2 and `sampleRate` is 48 kHz or below. **On `bus.stereo` only the 20 Hz band
