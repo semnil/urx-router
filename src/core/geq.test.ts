@@ -17,12 +17,15 @@ import {
   geqSideState,
   setEqType,
   setGeqGain,
+  setGeqGains,
   setGeqLimit,
   setGeqLink,
   setGeqOn,
 } from "./geq";
 import type { NodeParams } from "./plan";
 import { defaultPlan } from "../models/initial-state";
+import { getModel } from "../models";
+import { planToCommands } from "./control/translate";
 
 /** A bus holding the given gains on each side (an index → dB map), the given limits and link. */
 function bus(
@@ -51,6 +54,9 @@ describe("geqClamp", () => {
     expect(geqClamp(-24, 0)).toBe(-15);
     expect(geqClamp(0.3, 0)).toBe(0.5);
     expect(Object.is(geqClamp(-0.2, 0), 0), "never -0").toBe(true);
+    expect(geqClamp(Infinity, 2)).toBe(6);
+    expect(geqClamp(-Infinity, 2)).toBe(-6);
+    expect(geqClamp(NaN, 2)).toBeNaN();
   });
 });
 
@@ -201,5 +207,58 @@ describe("geqOffAtRate", () => {
     p.nodeParams["bus.mix2"] = { ...p.nodeParams["bus.mix2"], ...bus("bus.mix2", { 17: 2 }) };
     expect(geqOffAtRate(p, 48_000)).toEqual([]);
     expect(p.nodeParams["bus.mix2"]?.eqType).toBe(EQ_TYPE_GEQ);
+  });
+});
+
+describe("GEQ decimal midpoints across edit paths", () => {
+  const requests = [0.25, -0.25, 0.75, -0.75];
+  it.each([0, 1, 2, 3])("keeps limit %s edits and direct planning on the same lower steps", (limit) => {
+    const expected = limit === 3 ? [0, -0.5, 0, -1] : [0, -0.5, 0.5, -1];
+    for (const link of [GEQ_LINK_OFF, GEQ_LINK_L_TO_R, GEQ_LINK_R_TO_L]) {
+      for (const side of [0, 1]) {
+        const values = Object.fromEntries(requests.map((gain, x) => [x, gain]));
+        const held = bus("bus.mix1", values, values, { link, limits: [limit, limit] });
+        let single = held;
+        for (const [x, gain] of requests.entries()) single = setGeqGain(single, "bus.mix1", side, x, gain)!;
+        const edits = [
+          held,
+          setGeqLimit(held, "bus.mix1", side, limit),
+          single,
+          setGeqGains(
+            held,
+            "bus.mix1",
+            requests.map((gain, x) => [side, x, gain] as const),
+          )!,
+        ];
+        for (const edited of edits) {
+          const plan = defaultPlan("URX44V");
+          plan.nodeParams["bus.mix1"] = edited;
+          const commands = planToCommands(getModel("URX44V"), plan);
+          for (const targetSide of link === GEQ_LINK_OFF ? [side] : [0, 1]) {
+            const sent = commands.filter(
+              (c) =>
+                c.setting?.id === "bus.geq.gain" &&
+                "bus" in c.setting.target &&
+                c.setting.target.bus === "mix-1" &&
+                "side" in c.setting.target &&
+                c.setting.target.side === (targetSide === 0 ? "left" : "right"),
+            );
+            expect(sent.slice(0, requests.length).map((c) => c.vdValue / 100)).toEqual(expected);
+          }
+        }
+        expect(gains(held, side).slice(0, 4), "the held readback values are not edited in place").toEqual(requests);
+      }
+    }
+  });
+
+  it("counts the rounded batch gains before applying the twelve-band limit, including the mirror", () => {
+    for (const link of [GEQ_LINK_OFF, GEQ_LINK_L_TO_R, GEQ_LINK_R_TO_L]) {
+      const held = bus("bus.mix1", twelve, twelve, { link });
+      const zero = setGeqGains(held, "bus.mix1", [[0, 20, 0.25]]);
+      expect(zero).not.toBeNull();
+      expect(gains(zero, 0)[20]).toBe(0);
+      expect(gains(zero, 1)[20]).toBe(0);
+      expect(setGeqGains(held, "bus.mix1", [[0, 20, -0.25]])).toBeNull();
+    }
   });
 });

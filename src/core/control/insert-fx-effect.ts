@@ -41,6 +41,7 @@
 // vd_set or a diagnostic probe. Anything doing that must snapshot every slot first
 // and write them all back explicitly; re-selecting the old type does not restore.
 
+import { INSERT_FX_PARAMETER_RULES } from "@urx/device-control/catalog";
 import { preferredNumber, R40 } from "./preferred-numbers";
 import { boundRaw } from "./vd";
 
@@ -154,14 +155,17 @@ function guitarOutputLabel(raw: number): string {
   return db === -Infinity ? "-∞ dB" : `${db.toFixed(1)} dB`;
 }
 
-// MBC index tables (raw = 0-based index into the list). Live-read full sweeps.
-const MBC_RATIO_STEPS = [1.0, 1.5, 2.0, 3.0, 5.0, 7.0, 10.0, 20.0];
-const MBC_ATTACK_MS = [
-  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 23, 26, 30, 35, 40, 50, 60, 70, 80, 100, 120, 140, 160, 180, 200,
-];
-export const MBC_RELEASE_MS = [
-  10, 15, 25, 35, 45, 55, 65, 75, 85, 100, 115, 140, 170, 230, 340, 680, 850, 1000, 1200, 1500, 1700, 2000, 2400, 3000,
-];
+/** Multi-band compressor stops in display units; the stored raw is their index. */
+function multiBandStops(parameter: "ratio" | "attack" | "release"): readonly number[] {
+  const rule =
+    INSERT_FX_PARAMETER_RULES["bus.insert-fx.parameter"].effects["multi-band-comp"]!.parameters[parameter]!.value;
+  if (rule.kind !== "stops") throw new Error(`no stop table for multi-band compressor ${parameter}`);
+  return rule.stops.map((stop) => stop / rule.scale);
+}
+
+const MBC_RATIO_STEPS = multiBandStops("ratio");
+const MBC_ATTACK_MS = multiBandStops("attack");
+export const MBC_RELEASE_MS = multiBandStops("release");
 
 // Twelve semitone names, the single source for the Key select, Pitch note row,
 // and MIDI note naming.

@@ -20,7 +20,10 @@ import { deviceWrite, deviceWriteKnob, deviceWriteName, writeErrorOf } from "./d
 import shared from "../package-records.fixture.json";
 import { errorText, t } from "../../i18n";
 import { decodeSetting, type PackageSetting } from "./package-setting";
-import type { VdCommand } from "./translate";
+import { planToCommands, type VdCommand } from "./translate";
+import { getModel } from "../../models";
+import { emptyPlan, ensureFixedConnections } from "../plan";
+import { EQ_TYPE_GEQ } from "../geq";
 
 type Args = Record<string, unknown>;
 
@@ -747,5 +750,67 @@ describe("a knob's assignment", () => {
       fail = at;
       await expect(deviceReadKnob("URX44V", 15)).rejects.toThrow(`broker-timeout: ${at}:0:15`);
     }
+  });
+});
+
+describe("plan midpoint values through deviceWrite", () => {
+  const cases = [
+    ["GATE_ATTACK", 100],
+    ["GATE_HOLD", 9],
+    ["GATE_DECAY", 107],
+    ["COMP_RATIO", 115],
+    ["COMP_ATTACK", 100],
+    ["COMP_RELEASE", 107],
+    ["DUCKER_ATTACK", 100],
+    ["DUCKER_DECAY", 13],
+  ] as const;
+  it.each(cases)("sends the lower decimal stop for %s", async (name, raw) => {
+    const model = getModel("URX44V");
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    plan.nodeParams.ch1 = {
+      gate: { attack: 0.1015, hold: 0.1, decay: 10.8 },
+      comp: { ratio: 1.175, attack: 0.1015, release: 10.8 },
+    };
+    plan.nodeParams["out.ducker1"] = { ducker: { attack: 0.1015, decay: 1.35 } };
+    const cmd = planToCommands(model, plan).find((c) => c.name === name && c.y === 0)!;
+    const shell = installShell({ vd_package_request: () => ({ record: accepted }), ...quiet });
+    await deviceWrite(cmd, cmd.vdValue);
+    expect(
+      shell.calls.filter(([method]) => method === "vd_package_request").map(([, args]) => [args.method, args.value]),
+    ).toEqual([["setNumeric", String(raw)]]);
+  });
+  it.each([
+    [0.25, "0"],
+    [-0.25, "-50"],
+  ])("sends GEQ midpoint %s after only its required reads", async (gain, raw) => {
+    const model = getModel("URX44V");
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    plan.sampleRate = 48000;
+    plan.nodeParams["bus.stereo"] = {
+      eqType: EQ_TYPE_GEQ,
+      geq: { link: 0, sides: [{ on: true, limit: 0, bands: [{ gain: gain as number }] }] },
+    };
+    const cmd = planToCommands(model, plan).find((c) => c.setting?.id === "bus.geq.gain" && c.node === "bus.stereo")!;
+    const shell = installShell({
+      vd_package_request: (args) => ({
+        record:
+          args.method === "getNumeric"
+            ? { kind: "success", value: args.paramId === 497 ? "2" : "0", evidence: { state: "read" } }
+            : accepted,
+      }),
+      ...quiet,
+    });
+    await deviceWrite(cmd, cmd.vdValue);
+    expect(
+      shell.calls
+        .filter(([method]) => method === "vd_package_request")
+        .map(([, args]) => [args.method, args.paramId, args.value]),
+    ).toEqual([
+      ["getNumeric", 497, null],
+      ["getNumeric", 893, null],
+      ["setNumeric", cmd.paramId, raw],
+    ]);
   });
 });

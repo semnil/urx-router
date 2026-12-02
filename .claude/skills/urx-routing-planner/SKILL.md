@@ -228,7 +228,9 @@ its `hiZL` / `hiZR` on, that jack's `phantom` and a gain above +40 — `plan-sch
 **moves** (a channel's `gain` / `phantom` / `clipSafe` / `hiZ`, which the app moves onto the jack or source
 the channel's index addressed), for wrong-`kind` wires, for
 Ducker params placed on a non-ducker node (move them to the channel's `out.duckerN`
-id), and for the parameters that need care on hardware (see step 6).
+id), and for the parameters that need care on hardware (see step 6). Dynamics stops and
+GEQ steps use exact decimal comparison: a midpoint goes to the lower value. GEQ load
+corrections apply the twelve-band limit after that rounding, so read every affected band in the report.
 
 **5. Self-correct from the report.** If validation fails, the report lists each
 illegal wire (and each STEREO-linked pair whose insert effect disagrees with

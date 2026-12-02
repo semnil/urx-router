@@ -197,6 +197,7 @@ describe("EQ band encoding", () => {
     expect(vdToFreq(90000)).toBe(600);
     expect(hpfFreqStop(119)).toBe(118);
     expect(hpfFreqStop(122)).toBe(125);
+    for (const value of [NaN, Infinity, -Infinity]) expect(hpfFreqStop(value)).toBe(20);
   });
 
   it("reads an HPF frequency outside the link's write window as it stands", () => {

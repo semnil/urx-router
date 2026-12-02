@@ -1,27 +1,8 @@
-// The compressor Ratio ladder, in a module of its own because two layers read it at module
-// scope: `translate.ts`, which is inside an import cycle, builds the channel COMP field from
-// it, and `vd.ts`, which imports nothing from that cycle, sizes the SSMCS raw range from it.
-// A binding read at module scope is only reliable when the module it comes from imports
-// nothing.
-//
-// The channel COMP (`36`) and the SSMCS strip's compressor (`98`) stop on the same
-// ratios and write them differently: `98` carries the index into this table, `36`
-// carries ratio×100.
+// The shared ratio ladder in display units, with the plan's finite INF representation.
+import { nearestStopIndex, RATIO_STOPS_RAW } from "@urx/device-control/catalog";
 
-// The finite stops from 4.00:1 up, which are the unit's own and follow no law.
-const COMP_RATIO_ABOVE_4: readonly number[] = [
-  4, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7, 4.8, 4.9, 5, 5.2, 5.4, 5.6, 5.8, 6, 6.2, 6.4, 6.6, 6.8, 7, 7.5, 8, 8.5, 9, 9.5,
-  10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 45, 50, 55, 60, 65, 70, 80, 90,
-  100, 150, 200, 300, 500,
-];
-
-/** Every ratio the control stops on, in order: 0.05 spacing from 1.00:1 up to 4.00:1,
- *  then `COMP_RATIO_ABOVE_4`, then INF:1. The index is the `98` raw. */
-export const COMP_RATIO_STEPS: readonly number[] = [
-  ...Array.from({ length: 60 }, (_, i) => Number((1 + 0.05 * i).toFixed(2))),
-  ...COMP_RATIO_ABOVE_4,
-  Infinity,
-];
+/** The shared finite stops followed by INF:1. SSMCS stores the index into this ladder. */
+export const COMP_RATIO_STEPS: readonly number[] = [...RATIO_STOPS_RAW.map((raw) => raw / 100), Infinity];
 
 /** The finest spacing on the ladder, which is the one below 4.00:1. */
 export const COMP_RATIO_FINEST_STEP = 0.05;
@@ -42,11 +23,9 @@ export const COMP_RATIO_CH_STEPS: readonly number[] = COMP_RATIO_STEPS.map((r) =
 
 /** The nearest stop to a value, as an index into a field's stop table. */
 export function nearestStepIndex(steps: readonly number[], v: number): number {
-  let best = 0;
-  for (let i = 1; i < steps.length; i++) {
-    if (Math.abs(steps[i] - v) < Math.abs(steps[best] - v)) best = i;
-  }
-  return best;
+  if (!Number.isFinite(v)) return 0;
+  const finite = steps[steps.length - 1] === Infinity ? steps.slice(0, -1) : steps;
+  return nearestStopIndex(finite, 1, v);
 }
 
 /** A compressor Ratio as the unit writes it: two decimals below 10:1 and one above,

@@ -105,6 +105,7 @@ import os
 import re
 import sys
 import zlib
+from fractions import Fraction
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODELS_PATH = os.path.join(HERE, "models.json")
@@ -1842,8 +1843,8 @@ def admit(rule, value):
     """The value a leaf rule admits (core/control/translate.ts `admitLeaf`), which is the value
     the write sends: a value off a menu is the menu's default; a window rounds first where it is
     an integer one, then holds the value to the window, then moves it to the nearest point of a
-    grid from the window's floor (a tie going up), or to the nearest stop where the rule has a
-    stop table (the first of two equally near)."""
+    grid or stop table. Grid and stop distances use exact decimal values, with a tie going
+    to the lower value."""
     if "menu" in rule:
         if value in rule["menu"]:
             return value
@@ -1855,14 +1856,23 @@ def admit(rule, value):
     v = rule["min"] if v < rule["min"] else rule["max"] if v > rule["max"] else v
     grid = rule.get("grid")
     if grid is not None:
-        return rule["min"] + grid * js_round((v - rule["min"]) / grid)
+        step = Fraction(str(grid))
+        units = Fraction(str(v)) / step
+        floor = units.numerator // units.denominator
+        rounded = floor + (units - floor > Fraction(1, 2))
+        return float(rounded * step)
     steps = rule.get("steps")
     if steps:
-        best = 0
-        for i in range(1, len(steps)):
-            if abs(steps[i] - v) < abs(steps[best] - v):
-                best = i
-        v = steps[best]
+        twice = 2 * Fraction(str(v))
+        low, high = 0, len(steps) - 1
+        while low < high:
+            middle = (low + high) // 2
+            boundary = Fraction(str(steps[middle])) + Fraction(str(steps[middle + 1]))
+            if twice <= boundary:
+                high = middle
+            else:
+                low = middle + 1
+        v = steps[low]
     return v
 
 
