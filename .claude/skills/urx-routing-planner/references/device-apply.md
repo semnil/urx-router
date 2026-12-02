@@ -74,6 +74,11 @@ The desktop app reflects a plan to a connected URX. Steps for the user:
    only* writes them; a plan whose point is a monitor source or a microSD recording
    source does not reach the unit until the scope is *All supported*.
 
+When a dynamics value or a GEQ gain needs rounding to a step, an exact midpoint goes to
+the lower value. GEQ gain and Limit edits use the same rounding as the write; the rounded
+values determine linked-side edits and the twelve-band limit. A GEQ gain read from the unit
+is kept until an edit or write needs rounding.
+
 A write leaves out an HPF frequency outside 40–120 Hz: the unit's own knob sets 20–600 Hz
 since System firmware V1.5, but the device connection refuses a write outside that window. The
 status line names the channels left out, and the unit keeps its own value there. During Live
