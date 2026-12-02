@@ -17,6 +17,7 @@
 // The device layer's addresses for all of it are in control/params.ts.
 
 import type { GeqParams, GeqSide, NodeParams, Plan } from "./plan";
+import { planOnGrid } from "@urx/device-control/catalog";
 
 /** EQ Type values, as the unit holds them. 1 is declared by the descriptor and never seen. */
 export const EQ_TYPE_PEQ = 0;
@@ -155,8 +156,8 @@ export function geqBandMovable(gains: readonly number[], x: number): boolean {
 /** A gain pulled into a limit's range and onto the unit's 0.5 dB steps. */
 export function geqClamp(db: number, limit: number): number {
   const [lo, hi] = geqLimitRange(limit);
-  const stepped = Math.round(db / GEQ_STEP_DB) * GEQ_STEP_DB;
-  return Math.min(hi, Math.max(lo, stepped)) + 0; // + 0 turns -0 into 0
+  const bounded = Math.min(hi, Math.max(lo, db));
+  return planOnGrid(bounded, lo, hi, 1 / GEQ_STEP_DB) ?? Number.NaN;
 }
 
 function withSides(np: NodeParams | undefined, nodeId: string, sides: GeqSideState[], link?: number): NodeParams {
