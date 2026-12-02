@@ -63,7 +63,7 @@ import {
   ssmcsInternalTarget,
 } from "./translate";
 import type { DynField, VdCommand } from "./translate";
-import { COMP_RATIO_CH_STEPS, COMP_RATIO_INF, COMP_RATIO_STEPS } from "./comp-ratio";
+import { COMP_RATIO_CH_STEPS, COMP_RATIO_INF, COMP_RATIO_STEPS, nearestStepIndex } from "./comp-ratio";
 import { GATE_RANGE_OFF_DB, VD_LEVEL_OFF } from "./vd";
 import { channelOf } from "./input-targets";
 import { isProcessingSetting } from "./package-setting";
@@ -3100,4 +3100,10 @@ describe("the oscillator through the control package", () => {
     const level = planToCommands(getModel("URX44V"), plan).find((c) => c.name === "OSC_LEVEL")!;
     expect([level.planValue, level.vdValue]).toEqual([-96, -9600]);
   });
+});
+
+it("keeps the first-stop fallback and excludes the display INF marker from finite nearest-stop searches", () => {
+  for (const value of [NaN, Infinity, -Infinity]) expect(nearestStepIndex(COMP_RATIO_STEPS, value)).toBe(0);
+  expect(nearestStepIndex(COMP_RATIO_STEPS, 1000)).toBe(COMP_RATIO_STEPS.length - 2);
+  expect(COMP_RATIO_STEPS[nearestStepIndex(COMP_RATIO_STEPS, 1.175)]).toBe(1.15);
 });
