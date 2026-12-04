@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "./fixtures";
 import { selectWire } from "./graph-helpers";
+import { chooseOption } from "./choose-option";
 
 // GRAPH <-> CONSOLE are two views of one plan. These tests cover that an edit made
 // in one view is read back in the other (both views funnel edits through
@@ -99,7 +100,8 @@ test("the graph is back in its own framing on the first frame after the CONSOLE"
 
 test("a model switched behind the CONSOLE is framed on the graph's first frame", async ({ page }) => {
   await page.click("#btn-view-console");
-  await page.selectOption("#model-picker", "URX22");
+  await chooseOption(page.locator("#model-picker"), "URX22");
+  await expect(page.locator("#model-picker")).toHaveValue("URX22");
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   const shown = await page.evaluate(() => {
     document.getElementById("btn-view-graph")!.click();
