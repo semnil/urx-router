@@ -15,7 +15,10 @@
 //           readout captions beside them, which follow the separators so that the strip does not
 //           carry one translated word among English ones. The guitar amp's Modulation is the
 //           same reason away from the strip: it names a group rather than reproducing a screen,
-//           and it sits in a row of controls the unit itself names in English.
+//           and it sits in a row of controls the unit itself names in English. The MIDI take-in
+//           modes and button types are the words a controller's own setup uses, and the audio send
+//           is written Send; Pre-fader send, Bus, Ducker, Display and the GEQ link's Off sit among the
+//           unit's English labels and stay in that language with them.
 //   tr()    this app's own copy. Each language supplies its own wording.
 //
 // Which of the three a new key takes is a judgement the author has to make and a reviewer has
@@ -122,7 +125,7 @@ export const en = {
     // hover tooltip on the PRE button (mirrors cueFull's tooltip mechanism).
     sends: dev("SENDS"),
     sendPan: tr("SEND PAN"),
-    preHint: tr("Pre-fader send"),
+    preHint: fixed("Pre-fader send"),
     cue: tr("C.INT"),
     // Full name of the C.INT chip (kept distinct from the device's plain CUE).
     cueFull: dev("Cue Interrupt"),
@@ -263,13 +266,13 @@ export const en = {
     linkedHint: tr(
       "Shares one MIDI control with the first assignment for this address; they move together, and MIDI feedback follows that first assignment.",
     ),
-    mode: { absolute: tr("Absolute"), pickup: tr("Pickup") },
+    mode: { absolute: fixed("Absolute"), pickup: fixed("Pickup") },
     // Named after the SENDER's button type (the controller-side setting the
     // user reads, e.g. Stream Deck): a momentary button (value on press, 0 on
     // release) wants edge handling, a toggle button (alternating 127/0) wants
     // value-follows-state. Stored values stay "edge" / "state" for persistence
     // compatibility.
-    buttonMode: { edge: tr("Momentary"), state: tr("Toggle") },
+    buttonMode: { edge: fixed("Momentary"), state: fixed("Toggle") },
     // Names the setting a select controls: its tooltip, half of its aria-label,
     // and the heading over that vocabulary in the legend under the table.
     modeTitle: tr("Take-in mode"),
@@ -464,7 +467,7 @@ export const en = {
     phantomLockedByHiZ: tr("Turn Hi-Z off first — +48V and Hi-Z are never on together"),
     hiZLockedByPhantom: tr("Turn +48V off first — +48V and Hi-Z are never on together"),
     channelOn: tr("Channel"),
-    sendOn: tr("Send"),
+    sendOn: fixed("Send"),
     toSt: dev("TO ST"),
     hpf: dev("HPF"),
     hpfFreq: dev("HPF Freq"),
@@ -707,9 +710,9 @@ export const en = {
     nodeKind: {
       input: tr("Input source"),
       channel: tr("Mixer channel"),
-      bus: tr("Bus"),
+      bus: fixed("Bus"),
       output: tr("Output"),
-      ducker: tr("Ducker"),
+      ducker: fixed("Ducker"),
     },
     legend: {
       signals: tr("Connection types"),
@@ -717,7 +720,7 @@ export const en = {
       source: tr("Source select"),
       send: tr("Bus send (TO ST, OSC: on/off only)"),
       patch: tr("Output / Rec select"),
-      pre: tr("Pre-fader send"),
+      pre: fixed("Pre-fader send"),
       recPoint: tr("Rec Point tap (channels only)"),
     },
   },
@@ -732,7 +735,7 @@ export const en = {
   // than points on the strip, and the ducker's key caption, whose source moves with a wire.
   dynTuning: {
     close: tr("Close"),
-    display: tr("Display"),
+    display: fixed("Display"),
     parameters: tr("Parameters"),
     // The lane captions. Every rack is one pair — what goes into the processor and what comes
     // out — so the caption names the POSITION and the tile below names the tap, instead of
@@ -800,7 +803,7 @@ export const en = {
       available: dev("Available Bands"),
       gainFlat: dev("Gain Flat"),
       // The link's off state: the unit's own wording for it was not read off its screen.
-      linkOff: tr("Off"),
+      linkOff: fixed("Off"),
       side: tr("Side"),
       hint: tr("Twelve bands at most can be away from 0 dB at once, as on the unit."),
       full: tr("Twelve bands are in use — return one to 0 dB to move this one"),

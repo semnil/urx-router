@@ -1818,6 +1818,14 @@ the inspector, and the open modal itself.
 > `High` and `Side Chain` stay `dev()`. The marker cannot tell the two kinds apart on its own: it stops
 > a translation at compile time and says nothing about whether the claim it makes is true.
 >
+> **A label of the app's own that stays English in every language is `fixed()`, not `tr()`** — a
+> `tr()` whose Japanese repeats the English says nothing about whether that was meant. They are the
+> terms above where they stand alone as a label (`Pre-fader send` on the CONSOLE hint and in the
+> Inspector legend, the node kinds `Bus` and `Ducker`, the Inspector's `Send`), the MIDI take-in modes
+> `Absolute` / `Pickup` and button types `Momentary` / `Toggle` (the words a controller's own setup
+> uses), and two words that sit among the unit's English labels on the tuning screens: `Display` and
+> the GEQ link's `Off`.
+>
 > So the whole of those seven screens is untranslated: the GATE / COMP / DUCKER rows including
 > `Range` and `Ratio`, the EQ band, filter type, frequency and gain, the input HPF frequency, the level
 > and pan / balance rows, the oscillator block with its bus assigns, the monitor block, the CH SETTING
