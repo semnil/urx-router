@@ -1576,6 +1576,9 @@ export class DynScreen {
     const display = this.displayColumn(proc);
     const controls = this.controlColumn(m);
     if (this.paramsFirst) grid.classList.add("gt-paramsleft");
+    // A rack of faders takes the whole width, with the controls below it: thirty-one faders at a
+    // size a pointer can hold need more than a column beside the controls leaves them.
+    if (this.faderRack) grid.classList.add("gt-rackfull");
     grid.append(...(this.paramsFirst ? [controls, display] : [display, controls]));
 
     const actions = el("div", "consent-actions");

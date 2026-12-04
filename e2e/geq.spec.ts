@@ -56,6 +56,40 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+// Thirty-one faders at the size a pointer is owed do not fit beside the controls, so the rack takes
+// the whole width and the controls go under it — at the window's minimum and at a wide window alike.
+for (const [w, h] of [
+  [960, 640],
+  [1440, 900],
+] as const)
+  test(`lays the faders out full width, apart and at 24px, with the controls under them at ${w}px @webkit`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto("/");
+    await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+    const sec = await eqSection(page, "bus.mix1");
+    await chooseOption(eqType(sec), "2");
+    await page.click("#btn-view-console");
+    await page.locator('[data-dyn-node="bus.mix1"][data-dyn-open="geq"]').click();
+    await expect(box(page)).toBeVisible();
+    const faders = await box(page)
+      .locator(".gt-fader input")
+      .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+    expect(faders).toHaveLength(31);
+    for (const [i, f] of faders.entries()) {
+      expect(f.width, `band ${i}`).toBeGreaterThanOrEqual(24);
+      if (i) expect(f.left - faders[i - 1].right, `band ${i} clear of the one before`).toBeGreaterThanOrEqual(0);
+    }
+    const rack = await box(page)
+      .locator(".gt-faders")
+      .evaluate((e) => e.getBoundingClientRect().toJSON() as DOMRect);
+    const controls = await box(page)
+      .locator(".prefs-row", { hasText: en.dynTuning.geq.available })
+      .evaluate((e) => e.getBoundingClientRect().toJSON() as DOMRect);
+    expect(controls.top, "the controls sit under the rack").toBeGreaterThanOrEqual(rack.bottom);
+  });
+
 test("the EQ Type picks the screen a bus's EQ opens, and a fader steps 0.5 dB", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");

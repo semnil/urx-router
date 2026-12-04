@@ -3688,7 +3688,8 @@ input[type="range"]:focus-visible,
    at the width the display column has. */
 .gt-faders {
   display: grid;
-  grid-template-columns: repeat(var(--gt-fader-cols, 31), minmax(0, 1fr));
+  /* Never narrower than a fader: below that the faders overlapped, 16px apart at 18px wide. */
+  grid-template-columns: repeat(var(--gt-fader-cols, 31), minmax(24px, 1fr));
   gap: 2px;
   padding: 6px 0 4px;
 }
@@ -3746,7 +3747,8 @@ input[type="range"]:focus-visible,
   appearance: none;
   writing-mode: vertical-lr;
   direction: rtl;
-  width: 18px;
+  /* 24px: the target size a pointer is owed (WCAG 2.2 2.5.8). */
+  width: 24px;
   height: 200px;
   margin: 0;
   background: transparent;
@@ -5162,6 +5164,12 @@ button.consent-btn-primary {
    to be restated for it too — a media query adds no specificity of its own. */
 #dyn-screen-box .prefs-grid.gt-paramsleft {
   grid-template-columns: 1fr 230px;
+}
+/* A rack of faders (`DynBinding.faderRack`, a graphic EQ's bands) takes the whole width at every
+   window size, and the controls go under it: 31 faders 24px wide with the 2px gap between them need
+   804px, which the display column beside the controls does not leave in the 1180px box. */
+#dyn-screen-box .prefs-grid.gt-rackfull {
+  grid-template-columns: 1fr;
 }
 @media (max-width: 860px) {
   #dyn-screen-box .prefs-grid,
