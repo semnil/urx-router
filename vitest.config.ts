@@ -29,8 +29,7 @@ export default defineConfig({
     testTimeout: 30_000,
     // scripts/ is tooling rather than app code, so it is included here but deliberately
     // left out of the coverage set below: what those files need is the pins, not a
-    // percentage. `check-merge-gates` is the one with a test today, and it is the guard
-    // over the checks a merge waits for.
+    // percentage.
     include: ["src/**/*.test.ts", "scripts/**/*.test.mjs"],
     // With URX_VITEST_WORKER_LOG set, each worker appends its pid and its test file to that file when the
     // file starts and when it ends, so a worker that exits mid-file is named by its file and its pid
