@@ -154,10 +154,11 @@ function markerRect(
  * The pill is 13–15px tall, well under the 44px a pointer target wants, so the box is grown
  * by `HIT_PAD` on every side — the plot carries nothing else a press means, which is what
  * makes a generous target safe here and is why the COMP screen's three grips were not.
- * Later markers win, matching the paint order, so the one drawn on top is the one hit. Markers drawn
- * at the same spot — two bands on one frequency share the composite there, and past the scale the
- * same edge — are taken in turn instead: a press on them while one is selected selects the one under
- * it, so each is reached by pressing again.
+ * The one drawn on top is the one hit, matching the paint order — unless the selected band's marker
+ * is among those under the press: then it is the one beneath that, wrapping to the top. Markers can
+ * cover one another whole (two bands on one frequency share the composite there, and at a frame edge
+ * a narrower pill is moved in less than a wider one), and a press on the selected marker has no other
+ * use, so pressing again takes each in turn.
  */
 export function pickBandMarker(
   c: CanvasRenderingContext2D,
@@ -168,18 +169,14 @@ export function pickBandMarker(
   c.save();
   c.font = PLOT_FONT;
   const rects = marks.map((b) => markerRect(c, g, b));
-  // Where each sits at one size: the selected pill is taller, which moves its centre at an edge.
-  const spots = marks.map((b) => markerRect(c, g, { ...b, active: false }));
   c.restore();
   const hits = [...rects.keys()].filter((i) => {
     const r = rects[i];
     return Math.abs(at.x - r.x) <= r.w / 2 + HIT_PAD && Math.abs(at.y - r.y) <= r.h / 2 + HIT_PAD;
   });
   if (!hits.length) return null;
-  const top = spots[hits[hits.length - 1]];
-  const stack = hits.filter((i) => Math.abs(spots[i].x - top.x) < 0.5 && Math.abs(spots[i].y - top.y) < 0.5);
-  const held = stack.findIndex((i) => marks[i].active);
-  return held === -1 ? stack[stack.length - 1] : stack[(held - 1 + stack.length) % stack.length];
+  const held = hits.findIndex((i) => marks[i].active);
+  return held === -1 ? hits[hits.length - 1] : hits[(held - 1 + hits.length) % hits.length];
 }
 
 const HIT_PAD = 7;

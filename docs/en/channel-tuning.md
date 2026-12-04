@@ -479,8 +479,10 @@ where the letter is: a marker moves with its band's frequency AND with the compo
 and a hit test written from the same numbers separately would drift the moment either changed. The
 box is the pill grown by 7 px on every side — the pill is 13–15 px tall, well under what a pointer
 target wants, and the plot carries nothing else a press means. Where markers overlap, the one drawn on top
-takes the press; markers drawn at the very same spot — two bands on one frequency, which share the composite
-there — are taken in turn, so pressing there again selects the one beneath the selected one.
+takes the press, unless the selected band's marker is under it too: then the one beneath the selected one
+does, wrapping to the top. Markers can cover one another whole — two bands on one frequency share the
+composite there, and at a frame edge a one-letter pill is moved in less than a two-letter one — so pressing
+again takes each in turn.
 
 **The plot is a focus stop and the arrow keys move the band**, the keyboard reach a segmented bar
 would have. A canvas is a single stop, so Left/Right step and Home/End go to the ends. Selecting rebuilds the column, so focus is restored onto the new canvas the

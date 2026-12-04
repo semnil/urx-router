@@ -90,36 +90,41 @@ describe("a band off the gain scale", () => {
     expect(pickBandMarker(c, g, [mark(db)], { x: p.x + p.w / 2, y: H / 2 }), "the middle of the plot").toBeNull();
   });
 
-  // Two bands on one frequency draw at one spot, on the scale and off it: pressing there again
-  // reaches the other, whichever is selected, and a marker on its own is still picked at once.
+  // Two bands on one frequency draw over each other, on the scale and off it — and at a frame edge a
+  // one-letter pill moves in less than a two-letter one, so the narrow one sits inside the wide one's
+  // target. Pressing again reaches the other whichever is selected; a marker on its own is picked at once.
   it.each([
-    ["on the scale", 1000, 9],
-    ["above the scale", 1000, 36],
-    ["below the scale at 20 Hz", 20, -36],
-  ])("takes coincident markers in turn, %s", (_case, hz, db) => {
+    ["LM and HM on the scale", 1, 2, 1000, 9],
+    ["LM and HM above the scale", 1, 2, 1000, 36],
+    ["LM and HM below the scale at 20 Hz", 1, 2, 20, -36],
+    ["L and LM above the scale at 20 Hz", 0, 1, 20, 36],
+    ["L and HM below the scale at 20 kHz", 0, 2, 20000, -36],
+    ["HM and H above the scale at 20 kHz", 2, 3, 20000, 36],
+  ])("takes markers over each other in turn: %s", (_case, a, b, hz, db) => {
     const g = freqGeo(W, H, 0);
     const { c, pills } = context();
+    const lone = [0, 1, 2, 3].find((i) => i !== a && i !== b)!;
     const marks = (sel: number): BandMarker[] =>
       ["L", "LM", "HM", "H"].map((label, i) => ({
         label,
-        hz: i === 1 || i === 2 ? hz : i === 0 ? 100 : 10000,
-        db: i === 1 || i === 2 ? db : 0,
+        hz: i === a || i === b ? hz : [100, 400, 2500, 8000][i],
+        db: i === a || i === b ? db : 0,
         on: true,
         active: i === sel,
       }));
-    drawBandMarkers(c, g, {}, marks(0));
-    const p = pills[2];
-    const centre = { x: p.x + p.w / 2, y: p.y + p.h / 2 };
-    let sel = 0;
+    drawBandMarkers(c, g, {}, marks(lone));
+    // The centre of the one drawn first, which the later one covers.
+    const centre = { x: pills[a].x + pills[a].w / 2, y: pills[a].y + pills[a].h / 2 };
+    let sel = lone;
     const seen: number[] = [];
     for (let press = 0; press < 4; press++) {
       sel = pickBandMarker(c, g, marks(sel), centre)!;
       seen.push(sel);
     }
-    expect(seen).toEqual([2, 1, 2, 1]);
-    const lone = pills[0];
-    expect(pickBandMarker(c, g, marks(3), { x: lone.x + lone.w / 2, y: lone.y + lone.h / 2 })).toBe(0);
-    expect(pickBandMarker(c, g, marks(0), { x: lone.x + lone.w / 2, y: lone.y + lone.h / 2 })).toBe(0);
+    expect(seen).toEqual([b, a, b, a]);
+    const at = { x: pills[lone].x + pills[lone].w / 2, y: pills[lone].y + pills[lone].h / 2 };
+    expect(pickBandMarker(c, g, marks(a), at)).toBe(lone);
+    expect(pickBandMarker(c, g, marks(lone), at)).toBe(lone);
   });
 
   // 20 Hz and 20 kHz are the frame's side edges, on a whole plot and on the right half SSMCS MAIN
