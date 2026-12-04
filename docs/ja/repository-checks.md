@@ -368,6 +368,11 @@ Codecov が報告する必須のコンテキストには、すべてのプルリ
 Markdown の表の行の間に貼った注記は、そこで表を終わらせる。
 表を続けるには、**ヘッダーと区切りの行を書き直す**。
 
+`pnpm check:md` は、git が一覧にする Markdown — 追跡しているものと、追跡していないが無視もしていないもの — を
+読む。なので、プルリクエストが運ぶ集合を検査する: 無視しているフォルダーの中のローカルのレポート、入れ子の
+非公開のノート、submodule のファイルは読まない。git が一覧にできないディレクトリは、ファイル 0 本で通すのでは
+なく、検査を失敗させる。
+
 `scripts/check-md-tables.mjs` がそれを捕まえる (`pnpm check:md`、`docs.yml`、
 そして `PostToolUse` のフック — `.claude/settings.json` は追跡しているので、フックはどのクローンにも届く。
 `scripts/md-hook.sh` は、同じきっかけで `check-assets-index.mjs --hook` を走らせるので、

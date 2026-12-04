@@ -12,14 +12,9 @@
 //
 // Exits 1 on findings; --hook exits 2 so the message is fed back to Claude.
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { extname, join, relative, sep } from "node:path";
-
-const SKIP_ANYWHERE = new Set(["node_modules", ".git"]);
-// Matched against the path relative to the scan root, so a documentation
-// directory that happens to be named "dist" deeper in the tree still gets read.
-// The nested private reference repository runs this same script itself.
-const SKIP_PATHS = new Set(["dist", "reference", "src-tauri/target", ".claude/skills/urx-routing-planner-workspace"]);
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { extname, join, relative } from "node:path";
 
 const TABLE_ROW = /^\s{0,3}\|/;
 const DELIMITER_ROW = /^\s{0,3}\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*\|?\s*$/;
@@ -28,21 +23,27 @@ const FENCE = /^\s{0,3}(```|~~~)/;
 // A table inside a blockquote carries a "> " prefix on every line.
 const unquote = (line) => line.replace(/^\s{0,3}(?:>\s?)+/, "");
 
-function collect(root, dir = root, found = []) {
-  if (statSync(dir).isFile()) {
-    if (extname(dir).toLowerCase() === ".md") found.push(dir);
-    return found;
+// The Markdown files under a directory, as git lists them: tracked, and untracked but not ignored.
+// What git ignores — a build output, a local report, the nested private repository — is not this
+// repository's document, and a submodule's files are its own repository's to check, so the set is
+// the one CI checks out, wherever this runs. A directory git cannot list is an error, not an empty
+// set: "no broken tables" read off no files is the answer this check must not give.
+function collect(root) {
+  if (statSync(root).isFile()) return extname(root).toLowerCase() === ".md" ? [root] : [];
+  const listed = spawnSync("git", ["ls-files", "-co", "--exclude-standard", "-z", "--", ":(icase)*.md"], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 1 << 26,
+  });
+  if (listed.error || listed.status !== 0) {
+    console.error(`check-md-tables: git could not list ${root}: ${listed.error?.message ?? listed.stderr.trim()}`);
+    process.exit(2);
   }
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      const rel = relative(root, path).split(sep).join("/");
-      if (!SKIP_ANYWHERE.has(entry.name) && !SKIP_PATHS.has(rel)) collect(root, path, found);
-    } else if (extname(entry.name).toLowerCase() === ".md") {
-      found.push(path);
-    }
-  }
-  return found;
+  return listed.stdout
+    .split("\0")
+    .filter(Boolean)
+    .map((rel) => join(root, rel))
+    .filter((path) => existsSync(path));
 }
 
 function check(file) {

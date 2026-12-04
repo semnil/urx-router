@@ -364,6 +364,11 @@ add are in the `pnpm check:skips` row of [reusable-assets.md](reusable-assets.md
 A note pasted between rows of a Markdown table ends it; **restate the header + separator row** to
 resume the table.
 
+`pnpm check:md` reads the Markdown git lists — tracked, and untracked but not ignored — so it checks
+the set a pull request carries: a local report in an ignored folder, the nested private notes and a
+submodule's own files are not read, and a directory git cannot list fails the check rather than
+passing on no files.
+
 `scripts/check-md-tables.mjs` catches it (`pnpm check:md`, `docs.yml`, and a `PostToolUse` hook —
 `.claude/settings.json` is tracked so the hook reaches every clone; `scripts/md-hook.sh` runs
 `check-assets-index.mjs --hook` behind the same trigger, so an asset row broken by an edit to the
