@@ -140,7 +140,11 @@ function markerRect(
   // however far the response has gone past them for a band off the scale.
   const lo = g.pad.t + h / 2;
   const hi = g.h - g.pad.b - h / 2;
-  return { x, y: Math.min(hi, Math.max(lo, g.py(b.db))), w, h };
+  // Sideways the same: 20 Hz and 20 kHz are the frame's own left and right edges, so a band set
+  // to either end had half its pill outside the frame.
+  const left = g.px(EQ_FREQ_MIN_HZ) + w / 2;
+  const right = g.px(EQ_FREQ_MAX_HZ) - w / 2;
+  return { x: Math.min(right, Math.max(left, x)), y: Math.min(hi, Math.max(lo, g.py(b.db))), w, h };
 }
 
 /**

@@ -89,4 +89,24 @@ describe("a band off the gain scale", () => {
     expect(pickBandMarker(c, g, [mark(db)], { x: p.x + p.w / 2, y: p.y + p.h / 2 })).toBe(0);
     expect(pickBandMarker(c, g, [mark(db)], { x: p.x + p.w / 2, y: H / 2 }), "the middle of the plot").toBeNull();
   });
+
+  // 20 Hz and 20 kHz are the frame's side edges, on a whole plot and on the right half SSMCS MAIN
+  // draws: the pill stays whole inside the frame there too, on and off the scale, and is picked there.
+  it.each([
+    ["20 Hz, on the scale", 20, 6, 0],
+    ["20 kHz, on the scale", 20000, 6, 0],
+    ["20 Hz, above the scale", 20, 36, 0],
+    ["20 kHz, below the scale", 20000, -36, 0],
+    ["20 Hz, on a right half", 20, 6, 350],
+    ["20 kHz, on a right half", 20000, -36, 350],
+  ])("is drawn whole inside the frame at %s", (_case, hz, db, x0) => {
+    const g = freqGeo(x0 ? W / 2 : W, H, x0);
+    const at: BandMarker = { label: "HM", hz, db, on: true, active: true };
+    const { c, pills } = context();
+    drawBandMarkers(c, g, {}, [at]);
+    const [p] = pills;
+    expect(p.x, "inside the left of the frame").toBeGreaterThanOrEqual(g.px(20));
+    expect(p.x + p.w, "inside the right of the frame").toBeLessThanOrEqual(g.px(20000));
+    expect(pickBandMarker(c, g, [at], { x: p.x + p.w / 2, y: p.y + p.h / 2 })).toBe(0);
+  });
 });

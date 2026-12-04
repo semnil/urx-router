@@ -1949,7 +1949,9 @@ Three deliberate exceptions, each stated where it is made:
 - **An EQ band's marker stays in the frame when the response at its frequency has left the scale**,
   whole at the edge the response left by. On the 4-band EQ and the SSMCS EQ face the markers are the
   only pointer path to a band, so a band boosted past +18 dB (two bands on one frequency reach it) had
-  no target at all; the curve beside the marker still leaves the frame.
+  no target at all; the curve beside the marker still leaves the frame. Sideways the same holds for every
+  marker: 20 Hz and 20 kHz are the frame's side edges, so a band set to either end has its marker moved in
+  by half its width, whole inside the frame.
 
 ## Scope
 
