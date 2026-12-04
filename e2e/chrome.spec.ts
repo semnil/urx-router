@@ -283,6 +283,39 @@ test.describe("focus ring", () => {
   });
 });
 
+// The inspector's title stays pinned while its list scrolls, and nothing of the list shows or takes a
+// press above it: the scroller carries no top inset of its own for the list to scroll through.
+for (const [w, h] of [
+  [1440, 900],
+  [390, 844],
+] as const)
+  test(`the inspector's pinned title covers the top of the list at ${w}px @webkit`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto("/");
+    await page.locator('#graph-host g.node[data-id="ch1"]').click();
+    const title = page.locator("#inspector h2");
+    await expect(title).toHaveText("CH 1");
+    const inspector = page.locator("#inspector");
+    // The narrow sheet slides up; it is read once it stands still.
+    await expect
+      .poll(() => inspector.evaluate((e) => getComputedStyle(e).transform))
+      .toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/);
+    await inspector.evaluate((e) => void (e.scrollTop = 300));
+    const covered = await inspector.evaluate((ins) => {
+      const r = ins.getBoundingClientRect();
+      const pinned = [...ins.children].filter((c) => getComputedStyle(c).position === "sticky");
+      const lowest = Math.max(...pinned.map((c) => c.getBoundingClientRect().top));
+      const out: string[] = [];
+      for (let y = r.top + 2; y < lowest; y += 2) {
+        const hit = document.elementFromPoint(r.left + 60, y);
+        if (!pinned.some((p) => p === hit || p.contains(hit))) out.push(`${Math.round(y - r.top)}: ${hit?.className}`);
+      }
+      return { out, gap: lowest - r.top };
+    });
+    expect(covered.gap, "the pinned title sits at the top edge").toBeLessThanOrEqual(2);
+    expect(covered.out, "nothing of the list shows above the title").toEqual([]);
+  });
+
 test.describe("toolbar", () => {
   test("the brand is the logo alone (no tagline, no meter decoration)", async ({ page }) => {
     // The brand block is static markup untouched by i18n / model state, so no

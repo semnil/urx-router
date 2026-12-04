@@ -913,7 +913,10 @@ input[type="range"]:focus-visible,
 #inspector {
   width: 300px;
   flex-shrink: 0;
-  padding: 16px 18px;
+  /* No top inset on the scroller itself: the pinned title stops at the scroller's top edge, so an
+     inset there is a band the list scrolls through above the title, visible and pressable. The
+     inset is the leading child's own instead — the title's padding, or a warning's margin. */
+  padding: 0 18px 16px;
   overflow-y: auto;
   background: var(--panel);
   border-left: 1px solid var(--line);
@@ -932,6 +935,15 @@ input[type="range"]:focus-visible,
   font: 600 15px var(--mono);
   letter-spacing: 0.04em;
   color: var(--text);
+}
+
+/* The panel's top inset, carried by whatever leads it (the close button before it is drawn only in
+   the narrow sheet). */
+#inspector > .inspector-close + h2 {
+  padding-top: 18px;
+}
+#inspector > .inspector-close + .warning {
+  margin-top: 16px;
 }
 
 #inspector h3 {
@@ -2165,7 +2177,9 @@ input[type="range"]:focus-visible,
     border-top: 1px solid var(--line);
     border-radius: 14px 14px 0 0;
     box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.45);
-    padding-top: 22px;
+    /* As on the side panel, no top inset on the scroller: the close button leads the sheet and
+       carries it, so nothing scrolls through a band above the pinned button and title. */
+    padding-top: 0;
     padding-bottom: calc(16px + env(safe-area-inset-bottom));
     transform: translateY(105%);
     transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1);
@@ -2195,7 +2209,7 @@ input[type="range"]:focus-visible,
     z-index: 1;
     width: 34px;
     height: 34px;
-    margin: -4px 0 0 auto;
+    margin: 22px 0 -4px auto;
     padding: 0;
     color: var(--text-dim);
     background: none;
@@ -2205,6 +2219,14 @@ input[type="range"]:focus-visible,
   #inspector .inspector-close svg {
     width: 18px;
     height: 18px;
+  }
+
+  /* The close button carries the sheet's inset here, so what follows it takes none of its own. */
+  #inspector > .inspector-close + h2 {
+    padding-top: 2px;
+  }
+  #inspector > .inspector-close + .warning {
+    margin-top: 0;
   }
 
   #inspector .inspector-close:hover {
