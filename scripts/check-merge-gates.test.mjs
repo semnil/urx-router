@@ -94,6 +94,14 @@ describe("the arrangement a merge condition needs", () => {
     expect(findingsOf(text).join("\n")).toContain("matrix job");
   });
 
+  it("rejects a required context whose matrix is written inline", () => {
+    const text = HEALTHY.replace(
+      "  gate:\n    needs: [work]\n",
+      "  gate:\n    strategy: { matrix: { shard: [1, 2] } }\n    needs: [work]\n",
+    );
+    expect(findingsOf(text).join("\n")).toContain("matrix job");
+  });
+
   // Rule 3. A skipped job reports success, so a condition on the required job itself is a
   // green that measured nothing.
   it("rejects a condition on the required job", () => {
@@ -287,6 +295,29 @@ describe("the arrangement a merge condition needs", () => {
       "  work:\n    runs-on: ubuntu-latest\n",
       `  work:\n    runs-on: ${runsOn}\n    strategy:\n      fail-fast: false\n      matrix:\n        ${axis}\n`,
     );
+    expect(findingsOf(text).join("\n")).toContain("takes its runner from its matrix");
+  });
+
+  // The same runner choice in the other spellings YAML and the expression syntax allow.
+  it.each([
+    [
+      "bracket access",
+      "    runs-on: ${{ matrix['os'] }}\n    strategy:\n      matrix:\n        os: [macos-26, windows-latest]\n",
+    ],
+    [
+      "a block list",
+      '    runs-on:\n      - "${{ matrix.os }}"\n    strategy:\n      matrix:\n        os: [macos-26, windows-latest]\n',
+    ],
+    [
+      "a folded string",
+      "    runs-on: >-\n      ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [macos-26, windows-latest]\n",
+    ],
+    [
+      "an inline strategy",
+      "    runs-on: ${{ matrix.os }}\n    strategy: { fail-fast: false, matrix: { os: [macos-26, windows-latest] } }\n",
+    ],
+  ])("refuses a gated job whose runner comes from its matrix, written as %s", (_form, keys) => {
+    const text = HEALTHY.replace("  work:\n    runs-on: ubuntu-latest\n", `  work:\n${keys}`);
     expect(findingsOf(text).join("\n")).toContain("takes its runner from its matrix");
   });
 

@@ -157,6 +157,22 @@ function parse(text) {
 
 const textOf = (root, node) => root.lines.slice(node.from, node.to).join("\n");
 
+// A node's text with comments taken out and whitespace run together: one line whatever form
+// the value took — on the key's own line, folded onto the next, or as a block list.
+const plainText = (root, node) =>
+  root.lines.slice(node.from, node.to).map(stripComment).join(" ").replace(/\s+/g, " ").trim();
+
+// Whether a job declares a matrix: `matrix:` under `strategy:`, or written inline
+// (`strategy: { matrix: … }`), which the reader stores as a value with no children.
+const hasMatrix = (root, job) => {
+  const strategy = job.children.get("strategy");
+  if (!strategy) return false;
+  return strategy.children.has("matrix") || /(?:^|[\s{,])matrix\s*:/.test(plainText(root, strategy));
+};
+
+// A `runs-on` that picks its runner from the matrix, by `matrix.x` or `matrix['x']`.
+const MATRIX_RUNNER = /\$\{\{[^}]*\bmatrix\s*[.[]/;
+
 // Accepts the three shapes these files use: `needs: a`, `needs: [a, b]` and a block list.
 function listOf(node) {
   if (!node) return [];
@@ -481,7 +497,7 @@ function checkJob(workflow, id, job, context) {
     );
   }
   // 2. A matrix job reports one check per combination ("race (1)"), never the bare name.
-  if (job.children.get("strategy")?.children.has("matrix")) {
+  if (hasMatrix(workflow.root, job)) {
     finding(
       where,
       `required context \`${context}\` is a matrix job, which reports "${context} (…)" per combination and never \`${context}\``,
@@ -606,9 +622,10 @@ function checkJob(workflow, id, job, context) {
   //    so its cancellation is its own result.
   for (const dep of needs) {
     const other = workflow.jobs.get(dep);
-    if (!other?.children.get("strategy")?.children.has("matrix")) continue;
-    const runsOn = other.children.get("runs-on")?.value ?? "";
-    if (/\$\{\{[^}]*\bmatrix\./.test(runsOn)) {
+    if (!other || !hasMatrix(workflow.root, other)) continue;
+    const node = other.children.get("runs-on");
+    const runsOn = node ? plainText(workflow.root, node).replace(/^runs-on\s*:\s*/, "") : "";
+    if (MATRIX_RUNNER.test(runsOn)) {
       finding(
         where,
         `\`${dep}\` takes its runner from its matrix (\`runs-on: ${runsOn}\`): an entry cancelled before any runner takes ` +
@@ -934,6 +951,8 @@ const CODECOV_ACTION = "codecov/codecov-action";
 // with no matrix, and null for a matrix this reader cannot count — an `include` or
 // `exclude`, an expression, or a value that is not a plain list.
 function combinationsOf(job) {
+  // A `strategy:` written inline is a value with no children: nothing here can count it.
+  if (job.children.get("strategy")?.value) return null;
   const matrix = job.children.get("strategy")?.children.get("matrix");
   if (!matrix) return 1;
   if (matrix.value || matrix.children.size === 0) return null;
@@ -1010,7 +1029,7 @@ function checkCodecovUploads(uploads, codecovSource) {
   }
   const { workflow, id, job } = uploads[0];
   const where = owners[0];
-  if (job.children.get("strategy")?.children.has("matrix")) {
+  if (hasMatrix(workflow.root, job)) {
     finding(
       where,
       "uploads to Codecov from a matrix job — each combination uploads as it finishes, so Codecov can post a " +
