@@ -407,6 +407,66 @@ describe.skipIf(!toolsAvailable)("tag-release.yml's block", () => {
   });
 });
 
+// create-release's github-script, run with a fake client. A run made again with "Re-run all jobs"
+// finds its first attempt's draft for the tag and takes it, so the tag keeps one draft and
+// verify-draft reads the one this run uploaded to; two drafts are a state it refuses to choose in.
+describe("release.yml's create-release script", () => {
+  const script = runBlock(read(RELEASE).replace(/\r\n/g, "\n"), "create-release:", "script");
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+
+  const run = async (releases) => {
+    const created = [];
+    const listReleases = () => {};
+    const github = {
+      paginate: async (method) => {
+        if (method !== listReleases) throw new Error("paginated something other than the release list");
+        return releases;
+      },
+      rest: {
+        repos: {
+          listReleases,
+          createRelease: async (params) => {
+            created.push(params);
+            return { data: { id: 900 } };
+          },
+        },
+      },
+    };
+    const context = { repo: { owner: "semnil", repo: "urx-router" } };
+    const core = { info: () => {} };
+    const env = { ...process.env, TAG: "v1.20.0", PRERELEASE: "false" };
+    const body = new AsyncFunction("github", "context", "core", "process", script);
+    const id = await body(github, context, core, { env });
+    return { id, created };
+  };
+
+  it("creates the draft when the tag has none", async () => {
+    const { id, created } = await run([{ id: 1, draft: false, tag_name: "v1.19.0" }]);
+    expect(id).toBe(900);
+    expect(created).toEqual([
+      expect.objectContaining({ tag_name: "v1.20.0", name: "v1.20.0", draft: true, prerelease: false }),
+    ]);
+  });
+
+  it("takes the draft a first attempt left for the tag, and creates none", async () => {
+    const { id, created } = await run([
+      { id: 7, draft: true, tag_name: "v1.20.0" },
+      { id: 1, draft: false, tag_name: "v1.19.0" },
+    ]);
+    expect(id).toBe(7);
+    expect(created).toEqual([]);
+  });
+
+  it("refuses to choose between two drafts of the tag", async () => {
+    await expect(
+      run([
+        { id: 7, draft: true, tag_name: "v1.20.0" },
+        { id: 8, draft: true, tag_name: "v1.20.0" },
+      ]),
+    ).rejects.toThrow("2 draft releases carry v1.20.0 (ids 7, 8)");
+  });
+});
+
 if (!toolsAvailable) {
   // Not a warning to be scrolled past: nothing else in this repository judges the version's
   // shape before the tag exists.

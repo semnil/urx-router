@@ -888,6 +888,24 @@ function checkStepBounds(workflows) {
   }
 }
 
+// Every job carries its own `timeout-minutes`: without one a hung runner holds the job for the
+// six-hour default, and a gate waiting on it reports nothing until then. A job that calls a
+// reusable workflow (`uses:` on the job) takes no `timeout-minutes` key at all, and its own
+// jobs are asked in their own file.
+function checkJobBounds(workflows) {
+  for (const workflow of workflows) {
+    if (!workflow.root) continue;
+    for (const [id, job] of workflow.jobs) {
+      if (job.children.has("uses") || job.children.get("timeout-minutes")?.value) continue;
+      finding(
+        `${workflow.path} (${id})`,
+        "carries no job `timeout-minutes` — a hung runner holds it, and every gate waiting on it, for the " +
+          "six-hour default",
+      );
+    }
+  }
+}
+
 // --- the Codecov upload count -----------------------------------------------------
 
 const CODECOV_CONFIG = ".github/codecov.yml";
@@ -1434,6 +1452,7 @@ export function inspect({ workflowSources, manifestSource, codecovSource = null,
   checkPreconditionChains(workflows);
   checkPullRequestFieldConsumers(workflows);
   checkStepBounds(workflows);
+  checkJobBounds(workflows);
   const uploads = codecovUploads(workflows);
   checkCodecovUploads(uploads, codecovSource);
   checkCodecovRequired(uploads, codecovContexts, codecovSource);

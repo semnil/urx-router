@@ -337,7 +337,8 @@ and ticking the box is not what makes the field read: what is written under it i
 ## `pnpm check:gates`
 
 `pnpm check:gates` checks that every context `.github/required-checks.json` names is still
-reportable on EVERY pull request, and every workflow step that fetches from a host outside GitHub
+reportable on EVERY pull request, every workflow job carries its own `timeout-minutes` (a job calling a
+reusable workflow aside), and every workflow step that fetches from a host outside GitHub
 carries its own `timeout-minutes`, and the Codecov uploads are made from one job after every report
 exists, one per report, with `.github/codecov.yml`'s `codecov.notify.after_n_builds` equal to their
 number, and a required context Codecov reports has those uploads on every pull request and a status
@@ -362,6 +363,11 @@ add are in the `pnpm check:skips` row of [reusable-assets.md](reusable-assets.md
 
 A note pasted between rows of a Markdown table ends it; **restate the header + separator row** to
 resume the table.
+
+`pnpm check:md` reads the Markdown git lists — tracked, and untracked but not ignored — so it checks
+the set a pull request carries: a local report in an ignored folder, the nested private notes and a
+submodule's own files are not read, and a directory git cannot list fails the check rather than
+passing on no files.
 
 `scripts/check-md-tables.mjs` catches it (`pnpm check:md`, `docs.yml`, and a `PostToolUse` hook —
 `.claude/settings.json` is tracked so the hook reaches every clone; `scripts/md-hook.sh` runs

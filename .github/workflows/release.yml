@@ -155,12 +155,28 @@ jobs:
           PRERELEASE: ${{ needs.check-tag.outputs.prerelease }}
         with:
           result-encoding: string
+          # A run made again with "Re-run all jobs" comes back here with its first attempt's
+          # draft still in place. That draft is the one taken, so the tag keeps one draft and
+          # `verify-draft` reads the draft this run uploaded to. More than one is a state this
+          # job cannot choose between, and it stops rather than guessing.
           script: |
+            const owner = context.repo.owner
+            const repo = context.repo.repo
+            const tag = process.env.TAG
+            const releases = await github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 100 })
+            const drafts = releases.filter((r) => r.draft && r.tag_name === tag)
+            if (drafts.length > 1) {
+              throw new Error(`${drafts.length} draft releases carry ${tag} (ids ${drafts.map((r) => r.id).join(', ')}); delete all but one and run again`)
+            }
+            if (drafts.length === 1) {
+              core.info(`taking the draft ${tag} already holds (id ${drafts[0].id})`)
+              return drafts[0].id
+            }
             const { data } = await github.rest.repos.createRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              tag_name: process.env.TAG,
-              name: process.env.TAG,
+              owner,
+              repo,
+              tag_name: tag,
+              name: tag,
               draft: true,
               prerelease: process.env.PRERELEASE === 'true',
               generate_release_notes: true,
@@ -418,10 +434,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check-tag.outputs.version }}
+          # The updater entries the build matrix above produces: the macOS bundle as a DMG
+          # install and as the .app the updater replaces, the Windows installer under its
+          # generic and its NSIS name. A draft both builds succeeded for can still lack one.
+          PLATFORMS: darwin-aarch64,darwin-aarch64-app,windows-x86_64,windows-x86_64-nsis
         run: |
           mkdir -p draft
           gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern latest.json --dir draft
-          node scripts/verify-release-draft.mjs --tag "${TAG}" --latest draft/latest.json
+          node scripts/verify-release-draft.mjs --tag "${TAG}" --latest draft/latest.json --platforms "${PLATFORMS}"
 
   # The run's own verdict, said in terms of the tag. Nothing waits on this workflow's
   # conclusion — tag-release.yml dispatches it and ends — and a tag whose release failed

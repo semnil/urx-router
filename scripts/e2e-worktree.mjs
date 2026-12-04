@@ -34,8 +34,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { buildCommon } from "./build-common.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
@@ -89,11 +90,61 @@ if (existsSync(wt)) throw new Error(`${wt} already exists`);
 const [port, tracePort] = flag("port", null) ? [Number(flag("port")), Number(flag("port")) + 1] : await portPair();
 
 console.log(`worktree ${wt}\nHEAD     ${head}\nports    ${port} / ${tracePort}`);
+// Built here, in the checkout: the worktree below carries no submodule, and its node_modules is a
+// link back to this checkout's, through which `@urx/device-control` resolves to this checkout's
+// dist/ — so this is the build the run tests against, and its servers have none of their own to make.
+buildCommon(ROOT);
 git(["worktree", "add", "--detach", wt, "HEAD"]);
 
 let status = 1;
 // Every link this run creates inside the worktree, unlinked before the worktree is removed.
 const links = [];
+let child = null;
+let cleaned = false;
+
+/** Take the worktree down: the links first, then the tree. Once, whichever way the run ends. */
+function cleanup() {
+  if (cleaned) return;
+  cleaned = true;
+  // Drop the link before anything deletes the directory: it points at the real
+  // node_modules, and a recursive delete that followed it would take the install
+  // with it. unlinkSync removes the link itself, never its target.
+  const link = join(wt, "node_modules");
+  if (existsSync(link)) unlinkSync(link);
+  // A kept worktree keeps the carried links, since they are part of the state the run
+  // tested. Before any removal they are unlinked: Git for Windows deletes through a
+  // junction, which would empty the directory a carried link points at.
+  if (KEEP) {
+    console.log(`\nkept ${wt}`);
+    if (links.length) {
+      console.log("unlink the carried links before removing it — Git for Windows deletes through a junction:");
+      for (const l of links) console.log(`  ${l}`);
+    }
+    console.log(`remove with: git worktree remove --force ${wt}`);
+  } else {
+    for (const l of links) {
+      try {
+        unlinkSync(l);
+      } catch (e) {
+        if (e.code !== "ENOENT") throw e;
+      }
+    }
+    git(["worktree", "remove", "--force", wt], ROOT, true);
+    rmSync(wt, { recursive: true, force: true });
+  }
+}
+
+// A Ctrl-C ends this process without running a `finally`, and a worktree left behind holds the
+// link into the install — which a later `git worktree remove --force` on Windows deletes through.
+// So the signal does the cleanup itself, synchronously, after handing the signal to the run.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => {
+    child?.kill(signal);
+    cleanup();
+    process.exit(128 + (constants.signals[signal] ?? 0));
+  });
+}
+
 try {
   // Tracked modifications, staged and unstaged alike. --binary so an image or any
   // other non-text change applies rather than being dropped from the patch.
@@ -166,7 +217,7 @@ try {
   const cli = join(ROOT, "node_modules", "@playwright", "test", "cli.js");
   const env = { ...process.env, E2E_PORT: String(port), E2E_TRACE_PORT: String(tracePort) };
   status = await new Promise((res) => {
-    const child = spawn(process.execPath, [cli, "test", ...passThrough], { cwd: wt, env, stdio: "inherit" });
+    child = spawn(process.execPath, [cli, "test", ...passThrough], { cwd: wt, env, stdio: "inherit" });
     child.on("exit", (code) => res(code ?? 1));
     child.on("error", (e) => {
       console.error(e.message);
@@ -174,31 +225,6 @@ try {
     });
   });
 } finally {
-  // Drop the link before anything deletes the directory: it points at the real
-  // node_modules, and a recursive delete that followed it would take the install
-  // with it. unlinkSync removes the link itself, never its target.
-  const link = join(wt, "node_modules");
-  if (existsSync(link)) unlinkSync(link);
-  // A kept worktree keeps the carried links, since they are part of the state the run
-  // tested. Before any removal they are unlinked: Git for Windows deletes through a
-  // junction, which would empty the directory a carried link points at.
-  if (KEEP) {
-    console.log(`\nkept ${wt}`);
-    if (links.length) {
-      console.log("unlink the carried links before removing it — Git for Windows deletes through a junction:");
-      for (const l of links) console.log(`  ${l}`);
-    }
-    console.log(`remove with: git worktree remove --force ${wt}`);
-  } else {
-    for (const l of links) {
-      try {
-        unlinkSync(l);
-      } catch (e) {
-        if (e.code !== "ENOENT") throw e;
-      }
-    }
-    git(["worktree", "remove", "--force", wt], ROOT, true);
-    rmSync(wt, { recursive: true, force: true });
-  }
+  cleanup();
 }
 process.exit(status);

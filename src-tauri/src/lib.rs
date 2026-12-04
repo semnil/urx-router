@@ -168,7 +168,9 @@ fn write_atomic(path: &str, bytes: &[u8], allowed: &[&str]) -> Result<(), String
     };
     {
         use std::io::Write;
-        if let Err(e) = file.write_all(bytes).and_then(|()| file.flush()) {
+        // On the device before the rename: a rename that lands ahead of the data leaves, after a
+        // power loss, a name that points at nothing written — neither the old file nor the new.
+        if let Err(e) = file.write_all(bytes).and_then(|()| sync_to_disk(&file)) {
             drop(file);
             let _ = fs::remove_file(&tmp);
             return Err(io_error(&e));
@@ -184,7 +186,40 @@ fn write_atomic(path: &str, bytes: &[u8], allowed: &[&str]) -> Result<(), String
         let _ = fs::remove_file(&tmp);
         return Err(io_error(&e));
     }
+    // The rename is an entry in the directory, and on Unix that entry is the directory's to
+    // flush: until it is, a power loss can bring back the name as it stood before the save.
+    #[cfg(unix)]
+    if let Some(dir) = target.parent() {
+        open_directory(dir)
+            .and_then(|d| sync_to_disk(&d))
+            .map_err(|e| io_error(&e))?;
+    }
     Ok(())
+}
+
+/// A handle on `dir` to flush it through. On macOS it is opened for search rather than for reading:
+/// a folder the user may add to but not list (Finder's "Write only (Drop Box)") takes the save, and
+/// a read-open of it would fail after the file was already in place.
+#[cfg(unix)]
+fn open_directory(dir: &std::path::Path) -> std::io::Result<fs::File> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_SEARCH)
+            .open(dir)
+    }
+    #[cfg(not(target_os = "macos"))]
+    fs::File::open(dir)
+}
+
+/// Flush `file` — its contents and what describes them — to the device: `F_FULLFSYNC` on macOS,
+/// `fsync` elsewhere on Unix, `FlushFileBuffers` on Windows.
+fn sync_to_disk(file: &fs::File) -> std::io::Result<()> {
+    #[cfg(test)]
+    tests::SYNCS.with(|n| n.set(n.get() + 1));
+    file.sync_all()
 }
 
 /// The path a write to `path` lands on, and whether a file is there already. An
@@ -1495,6 +1530,12 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    thread_local! {
+        /// How many times this thread flushed a file to the device (`sync_to_disk`), for the tests
+        /// that pin it.
+        pub(super) static SYNCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     // A mobile entry point and the gating of the desktop-only modules are one decision,
     // and no build this project makes can say so: an attribute compiled for a target
     // nothing here targets is invisible to `cargo test`, to CI and to both installers.
@@ -1674,6 +1715,41 @@ mod tests {
     // double-fired save, or a dev build and an installed one exporting to the same
     // file — so the second truncated under the first and the later rename installed a
     // mixed body. It also destroyed a pre-existing operator file of that name.
+    // A save that returns success has reached the device: the new contents before the rename that
+    // installs them, and on Unix the directory entry the rename wrote. Both a new file and a
+    // replaced one.
+    #[test]
+    fn an_atomic_write_flushes_the_file_and_its_directory() {
+        let dir = scratch_dir("atomic-sync");
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("plan.json");
+        let per_write = if cfg!(unix) { 2 } else { 1 };
+        for contents in [&b"{}"[..], &b"{\"a\":1}"[..]] {
+            let before = SYNCS.with(|n| n.get());
+            super::write_atomic(target.to_str().unwrap(), contents, &["json"]).unwrap();
+            assert_eq!(SYNCS.with(|n| n.get()) - before, per_write);
+            assert_eq!(std::fs::read(&target).unwrap(), contents);
+        }
+    }
+
+    // A folder the user may add to but not list: the save lands, and says so — new and replaced.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_atomic_write_into_a_write_only_folder_succeeds() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch_dir("atomic-dropbox");
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("plan.json");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let results: Vec<_> = [&b"{}"[..], &b"{\"a\":1}"[..]]
+            .into_iter()
+            .map(|contents| super::write_atomic(target.to_str().unwrap(), contents, &["json"]))
+            .collect();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(results, vec![Ok(()), Ok(())]);
+        assert_eq!(std::fs::read(&target).unwrap(), b"{\"a\":1}");
+    }
+
     #[test]
     fn an_atomic_write_leaves_a_sibling_named_tmp_alone() {
         let dir = scratch_dir("atomic");

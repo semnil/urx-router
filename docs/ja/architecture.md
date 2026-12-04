@@ -5105,8 +5105,9 @@ Windows は NSIS だけを生成し、MSI (WiX) は作らない。WiX はスタ�
 失って白紙アイコンになる。NSIS のショートカットは `$INSTDIR\urx-router.exe` を直接指し、アイコンもその
 実行ファイルから取る。更新ではショートカットに手を付けない — `/UPDATE` のときアンインストーラーはピン解除と
 削除のブロックを飛ばし、インストーラーは作り直しを飛ばし、インストール先は前回のインストール先に戻る
-(`pnpm-lock.yaml` が解決する `@tauri-apps/cli-v2.11.4` タグの tauri-bundler `installer.nsi` —
-installer.nsi:823-849・:914-954・:897-901)。ピン留めしたショートカットの参照先は更新がその場で書き換える
+(tauri-bundler の NSIS テンプレート — `installer.nsi` とそれが読み込む include — のうち、
+`$UpdateMode <> 1` のときだけ走る `Section Uninstall` の中のブロック、`Function CreateOrUpdateStartMenuShortcut` の
+`$UpdateMode = 1` で途中で抜ける箇所、`.onInit` が呼ぶ `Function RestorePreviousInstallLocation`)。ピン留めしたショートカットの参照先は更新がその場で書き換える
 パスそのものなので、これが起きない。
 既存の MSI インストールは NSIS 側が `DisplayName` + `Publisher` の一致で検出して先にアンインストールする
 (アップデーターのパッシブ実行でも動く) が、インストール先が `%LOCALAPPDATA%\URX Router` へ移るため、
@@ -5140,7 +5141,10 @@ latest.json の version と各署名の trusted comment の version がタグと
 2 つ目の署名で、version を載せる trusted comment を署名したもの — で、Node 標準の Ed25519 を使うため
 バンドルの DL は要らない (各バンドル本体に対する file signature はクライアントが確かめる)。また、
 クライアントが parse する形になっていない署名 — 74 バイトの file signature、既知のアルゴリズム、
-trusted comment の接頭辞 — は拒否し、クライアントと同じ地点で弾く。2 つの
+trusted comment の接頭辞 — は拒否し、クライアントと同じ地点で弾く。さらに、ビルドの matrix が作る
+すべての項目があることを求める (`--platforms`。ジョブが matrix の横で名指す): 両方のビルドが成功しても、
+片方の OS の項目が抜けることはありえ、そのときアップデーターはその OS に何も出さないのに、ある項目は
+どれも検証を通る。2 つの
 version が食い違う draft は installed client が一様に拒否するので、これは公開前に人が手で行っていた
 確認であり、いまは赤い run になる (`scripts/verify-release-draft.mjs`、傍らの本物の v1.18.2 manifest に
 対して `scripts/verify-release-draft.test.mjs` が固定)。このジョブが `contents: write` を持つのは
@@ -5352,7 +5356,9 @@ Ubuntu のミラーから libwebkit2gtk を取ってくる必要があり、そ�
 `cargo build`、tauri-action、Codecov へのアップロード、Windows の E2E ジョブの `playwright install` — の
 上限の決め方を説明する場所も、そのヘッダーだけである。そのため、これらのステップはどれも、そこを指すだけの上限を持つ。
 
-**`pnpm check:gates` がその半分を確かめる**: それらのアクションか `.github/actions/install-browsers` を
+**`pnpm check:gates` が両方を確かめる**。自分の `timeout-minutes` を持たないジョブは、この検査で失敗する。
+ただし、再利用のワークフローを呼ぶジョブ (ジョブに `uses:` を持つもの) は除く — そのキーを持てず、呼ばれた先の
+ジョブはそのファイルの中で確かめられるからである。そして、それらのアクションか `.github/actions/install-browsers` を
 使うステップ、または `run:` にそれらのコマンドを持つステップは、自分の `timeout-minutes` が無ければこの
 検査で失敗する。また、ステップの `uses:` で使うアクションを、チェッカーがそのような取得をするものとも、
 取得が GitHub のものだけのものとも分類していなければ、誰かが分類するまで拒否される — 2 つの一覧は

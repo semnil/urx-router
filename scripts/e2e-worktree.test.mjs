@@ -7,7 +7,7 @@
 // The symlink cases are separate tests from the plain-file one, and each is skipped by name where
 // this machine cannot make that kind of link (a file symlink on Windows without Developer Mode),
 // so the others still run.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
@@ -69,7 +69,11 @@ for (const rel of JSON.parse(process.env.STUB_PROBE)) {
   }
 }
 writeFileSync(process.env.STUB_OUT, JSON.stringify({ cwd: realpathSync(process.cwd()), out }));
-process.exit(Number(process.env.STUB_EXIT || 0));
+if (process.env.STUB_HOLD) {
+  // A run that is still going when the operator presses Ctrl-C: it says it is up, and waits.
+  writeFileSync(process.env.STUB_HOLD, "up");
+  setInterval(() => {}, 1000);
+} else process.exit(Number(process.env.STUB_EXIT || 0));
 `;
 
 const roots = [];
@@ -96,6 +100,7 @@ function fixture() {
   writeFileSync(join(repo, ".gitignore"), "node_modules\n");
   writeFileSync(join(repo, "tracked.txt"), "tracked\n");
   copyFileSync(PROGRAM, join(repo, "scripts", "e2e-worktree.mjs"));
+  copyFileSync(join(dirname(PROGRAM), "build-common.mjs"), join(repo, "scripts", "build-common.mjs"));
   git(repo, "add", ".");
   git(repo, "commit", "-q", "-m", "init");
   const cli = join(repo, "node_modules", "@playwright", "test");
@@ -105,7 +110,7 @@ function fixture() {
 }
 
 /** Runs the program over `repo` and returns its exit code plus the stub's record. */
-function run({ root, repo }, probe, inside = "", { keep = false, exit = 0 } = {}) {
+function run({ root, repo }, probe, inside = "", { keep = false, exit = 0, env = {} } = {}) {
   const wt = join(root, "wt");
   const out = join(root, "stub.json");
   const args = [join(repo, "scripts", "e2e-worktree.mjs"), "--path", wt, "--port", "4398", ...(keep ? ["--keep"] : [])];
@@ -118,11 +123,86 @@ function run({ root, repo }, probe, inside = "", { keep = false, exit = 0 } = {}
       STUB_PROBE: JSON.stringify(probe),
       STUB_INSIDE: inside,
       STUB_EXIT: String(exit),
+      ...env,
     },
   });
   const seen = existsSync(out) ? JSON.parse(readFileSync(out, "utf8")) : null;
   return { code: r.status, stdout: r.stdout, stderr: r.stderr, seen, wt, wtLeft: existsSync(wt) };
 }
+
+// A Ctrl-C reaches the program while its run holds the worktree. No `finally` runs then, so the
+// signal does the cleanup: the worktree goes, and the install its link pointed at stays.
+describe.skipIf(process.platform === "win32")("e2e-worktree interrupted", () => {
+  it("removes the worktree and leaves the install it linked", async () => {
+    const f = fixture();
+    const wt = join(f.root, "wt");
+    const up = join(f.root, "up");
+    const prog = spawn(
+      process.execPath,
+      [join(f.repo, "scripts", "e2e-worktree.mjs"), "--path", wt, "--port", "4398"],
+      {
+        cwd: f.repo,
+        env: { ...process.env, STUB_OUT: join(f.root, "stub.json"), STUB_PROBE: "[]", STUB_HOLD: up },
+        stdio: "ignore",
+      },
+    );
+    const exited = new Promise((res) => prog.on("exit", (code, signal) => res({ code, signal })));
+    for (let i = 0; i < 200 && !existsSync(up); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(existsSync(up), "the run came up").toBe(true);
+    expect(existsSync(wt)).toBe(true);
+    prog.kill("SIGINT");
+    const { code } = await exited;
+    expect(code).toBe(130);
+    expect(existsSync(wt), "the worktree is gone").toBe(false);
+    expect(git(f.repo, "worktree", "list")).not.toContain(wt);
+    expect(existsSync(join(f.repo, "node_modules", "@playwright", "test", "cli.js")), "the install stays").toBe(true);
+  }, 20_000);
+});
+
+// The control package is built in the checkout, where its source is: the worktree carries no
+// submodule, and resolves the package through its link to the checkout's node_modules.
+describe.skipIf(process.platform === "win32")("e2e-worktree builds the control package", () => {
+  /** A `pnpm` on PATH that logs where and how it was called, and exits `status`. */
+  const pnpmStub = (root, status = 0) => {
+    const bin = join(root, "bin");
+    mkdirSync(bin, { recursive: true });
+    const log = join(root, "pnpm.log");
+    writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "$(pwd -P) $*" >> "${log}"\nexit ${status}\n`, { mode: 0o755 });
+    return { PATH: `${bin}:${process.env.PATH}`, log };
+  };
+  const withSource = (f) => {
+    mkdirSync(join(f.repo, "vendor/urx-device/packages/control"), { recursive: true });
+    writeFileSync(join(f.repo, "vendor/urx-device/packages/control/tsconfig.json"), "{}");
+  };
+
+  it("builds it in the checkout before the run", () => {
+    const f = fixture();
+    withSource(f);
+    const { PATH, log } = pnpmStub(f.root);
+    const r = run(f, [], "", { env: { PATH } });
+    expect(r.code).toBe(0);
+    expect(readFileSync(log, "utf8")).toBe(`${f.repo} build:common\n`);
+    expect(r.seen, "the run went ahead").not.toBeNull();
+  });
+
+  it("builds nothing where the checkout carries no source", () => {
+    const f = fixture();
+    const { PATH, log } = pnpmStub(f.root);
+    expect(run(f, [], "", { env: { PATH } }).code).toBe(0);
+    expect(existsSync(log)).toBe(false);
+  });
+
+  it("makes no worktree and starts no run when the build fails", () => {
+    const f = fixture();
+    withSource(f);
+    const { PATH } = pnpmStub(f.root, 1);
+    const r = run(f, [], "", { env: { PATH } });
+    expect(r.code).not.toBe(0);
+    expect(r.stderr).toContain("pnpm build:common failed");
+    expect(r.seen).toBeNull();
+    expect(r.wtLeft).toBe(false);
+  });
+});
 
 describe("e2e-worktree carries the working tree", () => {
   it("carries an untracked file whose name git would quote", () => {

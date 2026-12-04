@@ -5885,9 +5885,10 @@ major upgrade deletes the old ProductCode's cache — so every update leaves a p
 a path that no longer exists, which the shell draws as a blank icon. An NSIS shortcut targets
 `$INSTDIR\urx-router.exe` directly and takes its icon from that executable, and an update leaves it where it is:
 under `/UPDATE` the uninstaller skips its unpin-and-delete block and the installer skips recreating the
-shortcut, while the install directory is restored from the previous install (tauri-bundler's
-`installer.nsi` at the `@tauri-apps/cli-v2.11.4` tag, the version `pnpm-lock.yaml` resolves —
-installer.nsi:823-849, :914-954 and :897-901). The path a pinned shortcut points at is the one the update
+shortcut, while the install directory is restored from the previous install (tauri-bundler's NSIS template,
+`installer.nsi` and the includes it pulls in: the block in `Section Uninstall` that runs only when
+`$UpdateMode <> 1`, the return on `$UpdateMode = 1` in `Function CreateOrUpdateStartMenuShortcut`, and
+`Function RestorePreviousInstallLocation`, which `.onInit` calls). The path a pinned shortcut points at is the one the update
 rewrites in place, so it cannot happen. An existing MSI install is detected by the NSIS
 installer (matching `DisplayName` + `Publisher`) and uninstalled first — this runs even under the updater's
 passive mode — but the install location moves to `%LOCALAPPDATA%\URX Router`, so that one migration prompts
@@ -5926,7 +5927,9 @@ signature, over the trusted comment that carries the version — with Node's own
 it needs no bundle download; the file signature over each bundle is the client's to check.
 It also refuses a signature that is not structurally what the client parses — a 74-byte file
 signature, a known algorithm, a trusted-comment prefix — so it rejects at the same point the
-client does. A
+client does. It also asks for every entry the build matrix produces (`--platforms`, which the job
+names beside the matrix): two builds that both succeeded can still leave one system's entry out, and
+the updater then offers that system nothing while every entry that is there verifies. A
 draft whose two versions disagree is one every installed client refuses, so this is the
 check a person once did by hand before publishing, now a red run
 (`scripts/verify-release-draft.mjs`, pinned by `scripts/verify-release-draft.test.mjs`
@@ -6143,7 +6146,9 @@ is explained — pnpm setup and `pnpm install`, the Rust toolchain, cargo-about,
 `cargo test` / `cargo build`, tauri-action, the Codecov upload and the Windows E2E job's
 `playwright install` — so each of those steps carries a bare bound that points at it.
 
-**`pnpm check:gates` holds that half**: a step that uses one of those actions or
+**`pnpm check:gates` holds both halves.** A job without a `timeout-minutes` of its own fails it, except
+one that calls a reusable workflow (`uses:` on the job), which has no key for one and whose jobs are asked
+in their own file. And a step that uses one of those actions or
 `.github/actions/install-browsers`, or whose `run:` holds one of those commands, fails it without a
 `timeout-minutes` of its own, and a step `uses:` of an action the checker classifies neither as such a
 fetch nor as one whose fetches are GitHub's is refused until someone classifies it — the two lists are

@@ -10,7 +10,7 @@ permissions: {}
 jobs:
   assign:
     if: github.event_name == 'issues' && github.repository_owner == 'semnil'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       issues: write
@@ -49,7 +49,7 @@ jobs:
   test:
     name: Issue auto-assignment tests
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read

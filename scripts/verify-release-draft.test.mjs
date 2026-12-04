@@ -73,7 +73,7 @@ const dropTrustedPrefix = (field) =>
 
 // Runs the CLI the workflow's verify-draft step runs, reading tauri.conf.json and
 // package.json from its working directory as the job's checkout gives them.
-function runCli(latest, { tag = "v1.18.2", version = "1.18.2" } = {}) {
+function runCli(latest, { tag = "v1.18.2", version = "1.18.2", platforms } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "vrd-"));
   mkdirSync(join(dir, "src-tauri"));
   mkdirSync(join(dir, "draft"));
@@ -83,7 +83,8 @@ function runCli(latest, { tag = "v1.18.2", version = "1.18.2" } = {}) {
     JSON.stringify({ plugins: { updater: { pubkey: realPubkey } } }),
   );
   writeFileSync(join(dir, "draft/latest.json"), JSON.stringify(latest));
-  return spawnSync(process.execPath, [scriptPath, "--tag", tag, "--latest", "draft/latest.json"], {
+  const extra = platforms === undefined ? [] : ["--platforms", platforms];
+  return spawnSync(process.execPath, [scriptPath, "--tag", tag, "--latest", "draft/latest.json", ...extra], {
     cwd: dir,
     encoding: "utf8",
   });
@@ -136,6 +137,17 @@ describe("verifyReleaseDraft", () => {
       packageVersion: "1.18.3",
     });
     expect(errors.join("\n")).toMatch(/no platforms/);
+  });
+
+  // Two builds that both succeeded can still leave one system's entry out of the manifest: the
+  // updater then offers that system nothing, while every entry that IS there verifies.
+  it("fails when an entry the release builds is missing", () => {
+    const latest = JSON.parse(readFileSync(samplePath, "utf8"));
+    const required = Object.keys(latest.platforms);
+    const args = { tag: "v1.18.2", pubkey: realPubkey, packageVersion: "1.18.2", platforms: required };
+    expect(verifyReleaseDraft({ ...args, latest })).toEqual([]);
+    delete latest.platforms[required.at(-1)];
+    expect(verifyReleaseDraft({ ...args, latest })).toEqual([`latest.json has no ${required.at(-1)} entry`]);
   });
 
   it("fails when a platform has no signature", () => {
@@ -235,6 +247,24 @@ describe("verify-release-draft CLI", () => {
   it("exits 0 on the genuine manifest", () => {
     const run = runCli(sample());
     expect(run.status, run.stderr).toBe(0);
+  });
+
+  // release.yml names the entries its build matrix produces, and they are the ones a real release
+  // carried: a name spelled differently there would fail every release, and one left out passes a
+  // draft without it.
+  it("takes the entries release.yml names, and those are the genuine manifest's", () => {
+    const named = /PLATFORMS: (\S+)/.exec(
+      readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"),
+    );
+    expect(named, "release.yml names its platforms").not.toBeNull();
+    const platforms = named[1];
+    expect(platforms.split(",").sort()).toEqual(Object.keys(sample().platforms).sort());
+    expect(runCli(sample(), { platforms }).status).toBe(0);
+    const latest = sample();
+    delete latest.platforms[platforms.split(",")[0]];
+    const run = runCli(latest, { platforms });
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain(`latest.json has no ${platforms.split(",")[0]} entry`);
   });
 
   for (const [name, mutate] of [
