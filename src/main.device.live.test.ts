@@ -1351,6 +1351,40 @@ describe("the live session", () => {
     expect(shell.count("vd_params_subscribe")).toBe(2);
   });
 
+  // A meter registration the CONSOLE made for a session that has since ended belongs to nothing on
+  // screen: its late failure is dropped, rather than taken for the failure of the next session's start.
+  it("starts the next session through a late meter failure of the one that ended", SLOW, async () => {
+    const shell = await bootDevice();
+    $("btn-view-console").click();
+    let failA: (e: Error) => void = () => {};
+    let meterCalls = 0;
+    shell.answer("vd_meters_subscribe", () =>
+      ++meterCalls === 1 ? new Promise((_, reject) => (failA = reject)) : null,
+    );
+    let releaseB: () => void = () => {};
+    let watchCalls = 0;
+    shell.answer("vd_watch_link", () =>
+      ++watchCalls === 2 ? new Promise<null>((resolve) => (releaseB = () => resolve(null))) : null,
+    );
+
+    $("btn-live").click();
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+    await vi.waitFor(() => expect(shell.count("vd_meters_subscribe")).toBe(1), { timeout: 10_000 });
+    $("btn-live").click();
+    await invoked(shell, "vd_disconnect");
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 10_000 });
+
+    $("btn-live").click();
+    await vi.waitFor(() => expect(shell.count("vd_watch_link")).toBe(2), { timeout: 25_000 });
+    failA(new Error("session A registration failed"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    releaseB();
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+    expect(errors(shell)).toEqual([]);
+    $("btn-live").click();
+    await vi.waitFor(() => expect(shell.count("vd_disconnect")).toBe(2), { timeout: 10_000 });
+  });
+
   it("reports a session that cannot start, and leaves the toggle off", SLOW, async () => {
     const shell = await bootDevice();
     shell.answer("vd_connect", () => {

@@ -3502,6 +3502,11 @@ export class Console {
     try {
       unsub = await subscribeMeters(this.store, addrs);
     } catch (e) {
+      // A registration nothing wants any more — its session ended, or a re-scope replaced it —
+      // belongs to nothing on screen, and `onMeterError` ends the Live session: one left behind must
+      // not stop the session now up, or the start of the next one. The tuning screen and the SIM
+      // view guard theirs the same way.
+      if (this.subSig !== sig || !this.live) return;
       this.subSig = "";
       this.hooks.onMeterError?.(e instanceof Error ? e.message : String(e));
       return;
