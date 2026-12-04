@@ -34,8 +34,9 @@ describe("check-md-tables reads what git lists", () => {
     const dir = repo();
     const r = check(dir);
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain("docs/tracked.md");
-    expect(r.stderr).toContain("docs/new.md");
+    // The check names a file by its path relative to the checkout, in the platform's own separators.
+    expect(r.stderr).toContain(join("docs", "tracked.md"));
+    expect(r.stderr).toContain(join("docs", "new.md"));
     expect(r.stderr).not.toContain("report.md");
     expect(r.stderr).toContain("across 2 Markdown file(s)");
   });
