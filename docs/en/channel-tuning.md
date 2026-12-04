@@ -36,7 +36,7 @@ gives the same two for the compressor):
 
 1. A GATE threshold in dB is directly comparable with the PRE GATE meter's dBFS: the threshold and
    the meter share one coordinate.
-2. All three points of interest are metered — PRE GATE (106) in, GATE GR (107), PRE COMP (108) out —
+2. All three points of interest are metered — PRE GATE in, GATE GR, PRE COMP out —
    on the same mono-channel axis.
 
 The first is what earns the screen's one gesture: the threshold is a **fader cap dragged on the
@@ -53,8 +53,8 @@ The parts of the meters' behaviour that constrain this design:
 | --- | --- |
 | The notify period is 100.0 ms exactly, and every tick is sent whether or not the value changed | Painting faster than 10 Hz shows nothing new; no interpolation is applied between frames, so most frames carry nothing and write nothing — the lane writes are quantized and skipped when unchanged, and the readout text is throttled to ~6 Hz like the console's |
 | Each frame is an **instantaneous sample**, not a window extreme | An event shorter than 100 ms is missed with probability (1 − width / 100 ms) |
-| The **level** meters (106 / 108) are peak detectors with a release of about 30 dB/s | They hold transients themselves. An app-side release would double what the device already does, so none is added; the peak hold on those lanes is cosmetic |
-| The **GR** meter (107) has no ballistics at all — it carries the applied gain | Its peak hold is the only thing that makes a caught gate action readable, and it cannot recover one that was never sampled |
+| The **level** meters (PRE GATE / PRE COMP) are peak detectors with a release of about 30 dB/s | They hold transients themselves. An app-side release would double what the device already does, so none is added; the peak hold on those lanes is cosmetic |
+| The **GR** meter (GATE GR) has no ballistics at all — it carries the applied gain | Its peak hold is the only thing that makes a caught gate action readable, and it cannot recover one that was never sampled |
 | GR idles at **two** values, and which one is not arbitrary: one means the processor is **not engaged** (gate off, comp off), the other — the OVER sentinel — means it **is** engaged with no reduction to report | Both decode as "no reduction", and neither may raise a clip flag. The compressor is the processor that tells the two apart, being the only one whose engagement can be toggled without changing what it would report |
 | A GR meter carries the **reduction alone**: the makeup gain moves the downstream level tap and leaves the GR meter where it was | The lane is readable at any makeup setting, and needs no caveat about makeup hiding the compressor's work. The opposite (a net-gain reading) would have made the lane useless above modest makeup values |
 
@@ -72,7 +72,7 @@ On a linked pair the unit behaves as follows:
 
 | Fact | Consequence for the screen |
 | --- | --- |
-| With the pair linked, a signal in one side alone moves that member's whole strip (`100` / `106` / `108` / `109` / `111` / `112` / `113` / `115` at its own x) and leaves the other member's at the floor; two sides at different levels read at their own levels | The two bars are the two members' own taps at one stage — not one value drawn twice, and not a separate address family that only a linked pair lights. No other meter address the unit declares follows the pair |
+| With the pair linked, a signal in one side alone moves that member's whole strip (INPUT, PRE GATE, PRE COMP, SIDE CHAIN, PRE EQ, PRE INS FX, PRE FADER and POST, each read at that member's own channel) and leaves the other member's at the floor; two sides at different levels read at their own levels | The two bars are the two members' own taps at one stage — not one value drawn twice, and not a separate address family that only a linked pair lights. No other meter address the unit declares follows the pair |
 | The **gate's** reduction meter goes from shut to the OVER sentinel on **both** members when **either** side alone carries signal | One detector for the pair, so both members' GR addresses carry one figure |
 | The **compressor's** reduction reads the same figure on both members with one side driven | The same, and it is why the reduction lane is not widened with the level lanes |
 | With PAN/BAL switched to PAN the unit still draws four bars | The rule keys on Signal Type alone, not on the pair's PAN/BAL mode |
@@ -85,7 +85,7 @@ SSMCS bank / INS FX goes through it.
 **The SSMCS side-chain lane is the exception, and it is one bar** — the unit's COMP Side Chain screen
 (user guide, "SC meter") draws a single column there while its input/output meter draws two, read off
 a linked pair. Its two addresses are not one figure the way the reduction's are: in SSMCS with the
-strip's compressor and its side chain both on, a tone in one side moved that member's `109` and left
+strip's compressor and its side chain both on, a tone in one side moved that member's side-chain tap and left
 the other's at the floor. **The unit's own column is the member the screen was opened on** — with the
 tone on CH2 alone and CH1 silent, CH1's column stayed at the floor — so the lane reads that member
 too. The alternative, the pair's primary on both members' screens, would put the partner's meter under
@@ -225,7 +225,7 @@ input on another, and on the side-chain face it is neither: that face's own outp
 feed, which is not metered at all.
 
 The lane's own name still reaches the operator — the readout tile prints it — so nothing is lost, only
-moved to the surface with room for it. The meter-id numbers (`108`, `111`, …) are not printed on the
+moved to the surface with room for it. The meter addresses behind the lanes are not printed on the
 screen: they address the protocol, not the signal.
 
 ### The GR lane
@@ -346,7 +346,7 @@ shows.
 
 ## COMP
 
-The same three-tap shape one stage downstream — PRE COMP (108) in, COMP GR (110), PRE EQ (111) out —
+The same three-tap shape one stage downstream — PRE COMP in, COMP GR, PRE EQ out —
 and the same display. What the compressor changes:
 
 **The curve is read, not dragged.** The unit's own COMP screen (user guide p.104) puts T
@@ -502,8 +502,8 @@ where the taps differ, since the EQ sits at a different point in each chain:
 
 | Node | In | Out |
 | --- | --- | --- |
-| Mono channel | PRE EQ (111) | PRE INS FX (112) |
-| Stereo channel | INPUT (101) — its pre-EQ point | PRE FADER (114) |
+| Mono channel | PRE EQ | PRE INS FX |
+| Stereo channel | INPUT — its pre-EQ point | PRE FADER |
 | MIX / STEREO master | PRE EQ (sum) | PRE FADER (post-EQ) |
 
 A stereo node's taps carry L and R, which the rack draws as **two bars in one lane** under one
@@ -664,12 +664,12 @@ arrives from somewhere else entirely. Every difference below follows from that.
 
 ### Four lanes in three slots
 
-| Lane | Address | Notes |
+| Lane | Meter | Notes |
 | --- | --- | --- |
 | KEY | the key source's own tap — a channel's **moves with its Rec Point** (see below), a bus's is its POST | **One bar, whatever the source's width.** Carries the threshold cap |
-| PRE DUCKER | `116 : 2p, 2p+1` | The host channel, post-fader. Stereo, so two bars |
-| POST | `120 : 2p, 2p+1` | The host's output. **The reduction is drawn in this slot** |
-| DUCKER GR | `119 : p` | No column of its own (`DynLane.sameSlot`); keeps its own readout tile |
+| PRE DUCKER | the host stereo channel's PRE DUCKER tap, its L and R | The host channel, post-fader. Stereo, so two bars |
+| POST | the host stereo channel's POST tap, its L and R | The host's output. **The reduction is drawn in this slot** |
+| DUCKER GR | the ducker's reduction meter, one per stereo pair, read at the pair it hangs under | No column of its own (`DynLane.sameSlot`); keeps its own readout tile |
 
 **Which tap the key lane reads.** The block diagram settles it: the `Rec Point` selector's output is
 the very signal it labels `CH OUT`, and `DUCKER 1-4 SOURCE` takes `CH 1-4 OUT` / `CH 5/6-11/12 OUT` as
@@ -805,14 +805,14 @@ holds it at the default viewport and again at 960x640; jsdom lays nothing out, s
 else it could be held.
 
 **The address set changes with the face.** MAIN's four taps are the union of the CURVE and EQ faces', and
-SIDE CHAIN adds `109`, which MAIN does not carry, so a face change narrows, widens or swaps the registration;
+SIDE CHAIN adds the side-chain tap, which MAIN does not carry, so a face change narrows, widens or swaps the registration;
 the same comparison the DUCKER's moving key tap needs (below, "Scope") carries it.
 
-**The internal stages are the taps that already exist**: 108 into the compressor, 110 its reduction,
-111 between the compressor and the EQ, 112 after the EQ. 111 is a live tap in this mode — the SSMCS
-Mid band moves 112 and leaves 108 and 111 where they are.
+**The internal stages are the taps that already exist**: PRE COMP into the compressor, COMP GR its reduction,
+PRE EQ between the compressor and the EQ, PRE INS FX after the EQ. PRE EQ is a live tap in this mode — the SSMCS
+Mid band moves PRE INS FX and leaves PRE COMP and PRE EQ where they are.
 That is why MAIN carries four lanes rather than three: the transfer curve's live dot has to point at
-the compressor's own output, and 112 would put the EQ's gain on the compressor's curve.
+the compressor's own output, and PRE INS FX would put the EQ's gain on the compressor's curve.
 
 ### The lane ruler, and what it does not carry
 
@@ -821,23 +821,23 @@ level. GATE and COMP use -72 / -54 because those are their thresholds' domains; 
 value in dBFS at all**, so there is nothing for a fader cap to ride and the rack has no gesture. The
 corner is driven by an internal value the unit never shows.
 
-The reduction lane is the COMP screen's: address 110, merged into the PRE EQ column, on the COMP face only. On
+The reduction lane is the COMP screen's: COMP GR, merged into the PRE EQ column, on the COMP face only. On
 MAIN the same reduction is the gap between the transfer curve and unity under the live dot, plus its
 readout tile.
 
-**The SSMCS COMP face's Side Chain segment carries a third lane: the side chain itself.** It reads address `109`, which is
+**The SSMCS COMP face's Side Chain segment carries a third lane: the side chain itself.** It reads the side-chain tap, which is
 the side-chain filter's output — what this compressor's detector is listening to, and the one quantity on
 the unit's own COMP screen that moves only while the side chain is on. It stands between the input and
 the reduction, which is the causal order: the level arrives, the detector hears its own version of it,
 the reduction follows, the level leaves.
 
 **It is not a stage the audio passes through**, and the arrangement must not be read as a chain: with
-the compressor held off its knee, sweeping the filter moves `109` against `108` by the filter's whole
-gain while `111` against `108` stays where it was. The filter is
-a branch off the compressor's input, so `108` is both PRE COMP and the filter's input — they are one tap,
-not two — and `109` is a key signal rather than audio.
+the compressor held off its knee, sweeping the filter moves the side-chain tap against PRE COMP by the filter's whole
+gain while PRE EQ against PRE COMP stays where it was. The filter is
+a branch off the compressor's input, so the PRE COMP tap is also the filter's input — they are one tap,
+not two — and the side-chain tap carries a key signal rather than audio.
 
-`109` is therefore **not** one of the meter points the console offers. It reads its floor unless the
+The side-chain tap is therefore **not** one of the meter points the console offers. It reads its floor unless the
 channel is SSMCS with both the strip's compressor and its side chain on, so as a console tap it would be
 a black column nearly everywhere; `meters.ts` keeps it out of `monoTaps` and hands it out through
 `sidechainTap` instead. SIDE CHAIN carries three lanes and CURVE two, fewer than MAIN's four — both share the display
@@ -866,7 +866,7 @@ The alternative to subtracting is to anchor the block to the level it was taken 
 app does not: it makes the block touch the bar, so the two read as one column, and it gives the
 eye two moving edges to read a length from instead of one.
 
-**The offset is a parameter, not a second meter reading.** Computing it as `108` - `111` gives the same
+**The offset is a parameter, not a second meter reading.** Computing it as PRE COMP minus PRE EQ gives the same
 quantity — and is wrong to read frame by frame. Those are separate meter addresses whose frames
 arrive at separate instants, so the difference is of two different moments, and since each carries its own
 release, a reduction coming off would make the bar *lengthen* before it shortened. Out Gain is excluded from it:
@@ -969,14 +969,14 @@ is the same assumption the shipped COMP curve carries.
   accident. A band switched off leaves the response and keeps its marker, which sits on the composite
   curve at its own frequency: selected-but-not-contributing is two states, and one picture reads both.
 - **Out Gain is drawn on the COMPRESSOR's baseline, and the unit applies it after the EQ**: Out Gain
-  moves tap `112` one-for-one and leaves `108` and `111` where they are, so the strip runs
-  `108 → compressor → 111 → 3-band EQ → Out Gain → 112`. It is drawn on the other plot anyway, and the
+  moves the PRE INS FX tap one-for-one and leaves PRE COMP and PRE EQ where they are, so the strip runs
+  PRE COMP → compressor → PRE EQ → 3-band EQ → Out Gain → PRE INS FX. It is drawn on the other plot anyway, and the
   reason is the axis: this one's gain scale IS the band gain range, so an offset of up to 18 dB pushes
   the response off the frame and takes the shape the operator opened the screen for with it. The
   transfer plot's output axis already runs to +18 because the drive and the makeup add, and a strip
   output gain reads there as a lifted baseline. Drawn on NEITHER curve, a slider worth ±18 dB would move
   nothing on screen at all.
-  **The live dot is lifted to match.** The transfer plot's dot is the pair (`108`, `111`), and `111` is
+  **The live dot is lifted to match.** The transfer plot's dot is the pair (PRE COMP, PRE EQ), and PRE EQ is
   upstream of Out Gain — so drawn raw it would sit exactly Out Gain below the curve at every input level.
   The plot's `outOffsetDb` adds the plan's Out Gain to the output reading before
   plotting it; the MAIN face's left half draws the same curve and takes the same lift, through the same
@@ -992,7 +992,7 @@ draws, from the three rows underneath it — the compressor's own sliders are on
 a slider whose curve is not the one drawn moves nothing the operator can see.
 
 **It is the same bell as the strip's MID band — one law draws both.** The compressor's own reduction
-and meter `109`, which carries the filter's output, read the side-chain filter alike, and the MID band
+and the side-chain tap, which carries the filter's output, read the side-chain filter alike, and the MID band
 read through the audio path is identical to the side chain read through the detector path. Peak gain
 and centre frequency are exactly what is set; 0 dB is an exact bypass.
 
@@ -1026,7 +1026,7 @@ Side Chain keeps all three: what the filter does is the DIFFERENCE between the i
 dropping the input leaves that face unable to answer its own question — and the filter's own output is
 not metered at all, so there is no pair to reduce it to. COMP GR merges into the PRE EQ column it was
 taken off in both. The taps differ by segment, so moving between them re-arranges the rack and changes the
-subscription too — Side Chain adds `109`.
+subscription too — Side Chain adds the side-chain tap.
 
 **The marker carries what the curve cannot.** Flat arrives two ways — the filter switched out, and the
 filter engaged at 0 dB — and neither has a curve to be told apart by. `on` dims the marker for the
@@ -1088,8 +1088,8 @@ a slot rather than what is in it.
   continuous — a type selector, an on/off — keep their own shape and span the grid, so the order
   the signal meets them survives the layout.
 - **Fields name an engine slot, not a parameter.** Insert-FX values live in `insertFxParams` keyed by
-  family and slot, so a field's key is `ifx6` and only the catalogue knows what slot 6 is under the
-  family on screen — which is why `fieldLabel` and `fieldText` are asked with the context. Every range,
+  family and slot, so a field's key is `ifx6` and only the catalogue knows which parameter that key holds
+  under the family on screen — which is why `fieldLabel` and `fieldText` are asked with the context. Every range,
   default, enum and formatter comes from `core/control/insert-fx-effect.ts`; nothing here restates one.
 - **The compander's rows are grouped by what shapes the response** — Threshold, Ratio, Width, then the
   makeup, then Attack and Release — rather than in the device's read order, which is what the catalogue
@@ -1109,8 +1109,8 @@ a slot rather than what is in it.
   Threshold is the other shape: held to 0.1 dB, it turns a whole dB (`rawTurnStep`), the unit's encoder
   click, and keeps the tenths.
 - **Every continuous row and every switch carries a MIDI id, scoped by FAMILY and SLOT.** A mapping
-  names the value it was made on rather than "whatever this node's insert effect calls its sixth
-  slot", so one made on a guitar amp does not bind while the node holds Pitch Fix. An ENUM row
+  names the value it was made on rather than "whatever this node's insert effect keeps under that
+  key", so one made on a guitar amp does not bind while the node holds Pitch Fix. An ENUM row
   answers none — a select has no normalized domain — which is the treatment COMP's knee already
   gets, and it is why Pitch Fix's Scale and its twelve notes have no MIDI half at all (the notes
   are a keyboard this file builds rather than catalogue rows). A mapping is refused at the moment
@@ -1289,8 +1289,8 @@ the unit settles it, and every insert-FX row it names is initial-capital (archit
 "Localization" carries that reading with the three other rows it decided). The
 labels are the catalogue's own strings, printed as the unit prints them.
 
-**Slot 7 is Volume on Clean and Gain on the other three**, which is what the unit prints. The
-catalogue swaps the label alone: the slot, its encoding and its range are one thing across the
+**One knob is Volume on Clean and Gain on the other three**, which is what the unit prints. The
+catalogue swaps the label alone: the parameter, its encoding and its range are one thing across the
 four, and the row keeps the position the emit path walks.
 
 **The columns reverse for an amp.** Its panel is a dozen controls and its display is a level rack
@@ -1336,7 +1336,7 @@ the plan's.
 is not a shape they fit; placed mid-panel they would end the row they land in and leave the rest of it
 empty.
 
-**The twelve note slots are ABSOLUTE semitones.** Slot 22 is C whatever the Key is: with Key = G and
+**The twelve note slots are ABSOLUTE semitones.** The first of them is C whatever the Key is: with Key = G and
 Scale = Major they read back as C D E F# G A B. So the buttons are named
 from C and are not laid out as a keyboard: black and white keys would draw a root that is not there.
 
@@ -1403,20 +1403,20 @@ Scale is written.
 
 | Effect sits on | Input lane | Output lane | Reduction |
 | --- | --- | --- | --- |
-| MONO IN channel | PRE INS FX (`112:ch`) | PRE FADER (`113:ch`) | `132:0` — x is **not** the channel |
-| Output bus | PRE INS FX (post-fader) | POST (post-insert) | `133:band` — x is the effect's BAND |
+| MONO IN channel | PRE INS FX (the channel's own) | PRE FADER (the channel's own) | the input insert effect's reduction meter — one figure, **not** one per channel |
+| Output bus | PRE INS FX (post-fader) | POST (post-insert) | the output insert effect's reduction meter — one per BAND of the effect, not per bus |
 
-`133` takes no node at all: one output insert effect runs device-wide (the `out-dyn` 1-of slot), so
-which bus holds it does not enter the address. The multi-band compressor reads LOW / MID / HIGH on
-`133:0/1/2` and leaves `133:3` unused; a single-band effect reads band 0.
+The output insert effect's reduction meter takes no node at all: one output insert effect runs device-wide (the `out-dyn` 1-of slot), so
+which bus holds it does not enter the address. The meter has four band slots: the multi-band compressor reads LOW / MID / HIGH on
+the first three and leaves the fourth unused; a single-band effect reads the first alone.
 
-`132` takes no node either, though its catalogue entry (`x_type: "mono"`, `x0..x3`) says it does: a
-compander engaged on any one channel reports at `132:0`, and two engaged at once still produce one
-value there. `132:1`, `132:2` and `132:3` hold the not-engaged value in every configuration, including
+The input insert effect's reduction meter takes no node either, though the unit's meter catalogue lists it as four meters, one per mono channel: a
+compander engaged on any one channel reports on the first of the four — the one that would be CH 1's — and two engaged at once still produce one
+value there. The other three hold the not-engaged value in every configuration, including
 ones where the channel they would name is reducing. So a per-channel table addresses three meters
 that can never move and one that shows CH 1 whatever another channel is doing.
 
-**With two holders it carries one of them, and not the other**: `132:0` follows one holder's reduction,
+**With two holders it carries one of them, and not the other**: that first meter follows one holder's reduction,
 and the other's is reported nowhere. Which of "the higher-numbered holder" and "the most recently
 selected" that is has not been separated, so the rule behind it is open — but the app does not need
 it, because it does not draw the lane in that state at all.
@@ -1432,7 +1432,7 @@ than one, rather than drawing the neighbour's number on this node's screen.
 The guitar and Pitch Fix faces show two lanes, not three. This is not a display choice about a value
 the app could show: the unit reports no reduction for either.
 
-| Effect on the channel | Its output | `132` on every band |
+| Effect on the channel | Its output | The input reduction meter, all four |
 | --- | --- | --- |
 | Drive amp, own noise gate at maximum | -16 dB → the floor | not engaged throughout |
 | Pitch Fix, running | -54…-48 dB | not engaged throughout |
@@ -1441,10 +1441,10 @@ the app could show: the unit reports no reduction for either.
 
 The not-engaged value is all those faces would get, so a lane there is a bar that cannot
 move, which reads as "no reduction right now" rather than as "never" — the same trap as a per-channel
-`132` address returning a plausible number for the wrong channel. What decides the lane is therefore
+slot of the input reduction meter returning a plausible number for the wrong channel. What decides the lane is therefore
 the family the unit METERS (`hasReduction`: the compander and the multi-band compressor). The first
 row above is why: a Drive amp's noise gate takes the output from -16 dB to the floor, over 100 dB,
-and moves `132` not once — so attenuation cannot decide it.
+and moves the input reduction meter not once — so attenuation cannot decide it.
 
 The reduction merges into the OUTPUT column, as every reduction on every screen does, and is shortened by
 the gain the processor adds — the rule every merged reduction follows. For the compander that gain is its
@@ -1453,7 +1453,7 @@ only attenuates the level, so offsetting by the lift alone keeps the level bar a
 off the top of the same ruler apart.
 
 **The multi-band compressor is the exception, and it is the only one.** Its reduction is metered per
-BAND — `133:0/1/2` are LOW / MID / HIGH — and each of its band faces carries the one that belongs to
+BAND — the meter's first three band slots are LOW / MID / HIGH — and each of its band faces carries the one that belongs to
 it, merged into the output column the way every other reduction on every other screen is.
 
 ### The multi-band compressor is four faces
@@ -1473,7 +1473,7 @@ one panel fits, and is still nineteen values with nothing saying which five belo
 is why the effect is split into faces.
 
 **A band's Bypass leads its face** because it decides whether anything under it reaches the signal at
-all. It is one control per band — engine slots 12 / 17 / 22, the fifth of each band's block of five —
+all. It is one control per band — the fifth of each band's block of five in the engine array —
 so MAIN carries none of them.
 
 **A bypassed band passes through at unity**, with neither its compression nor its make-up, so its
@@ -1723,8 +1723,8 @@ FX arrangement, for the INS FX reason.
 
 It owns the selected effect's parameters and the meter subscription for its FX channel.
 It does not own EFFECT TYPE, the channel fader, the FX send amounts or the sample rate. The first is
-on the strip beside it and in the inspector; the rest are on the surfaces that carry them. Slots 1 and 2 of the
-effect array belong to nothing here: no control of the unit's own reaches either, so the app neither
+on the strip beside it and in the inspector; the rest are on the surfaces that carry them. The two
+entries at the head of the effect array, ahead of the effect's own parameters, belong to nothing here: no control of the unit's own reaches either, so the app neither
 writes nor reads them, and the unit keeps whatever it holds there.
 
 **No EFFECT TYPE row, deliberately.** Count what the writer emits and the selector is the odd one out:
@@ -1830,10 +1830,10 @@ the face is one panel and the segmented bar reserves its space without drawing.
 | Rev.R3 (Hall / Room / Plate) | Density, FB.Gain, E/R Delay, E/R Bal. | Rev.Time, Ini.Delay, Hi.Ratio, Diffusion | HPF, LPF |
 | Mono Delay / Ping Pong | HPF, LPF, Delay, FB.Gain | Hi.Ratio, Sync, BPM, Note | — |
 
-**The effect array's slot 2 is nowhere in the app.** No control of the unit's own reaches it: its
+**The second of the effect array's two leading entries is nowhere in the app.** No control of the unit's own reaches it: its
 effect screen does not show it, and the effect guide's parameter tables for REV-X, REV R3, Mono Delay
 and Ping Pong Delay list it for none of them. What a value there does to the signal is therefore
-unestablished, and this app writes only what it has confirmed on the unit — so the slot has no card, no
+unestablished, and this app writes only what it has confirmed on the unit — so the entry has no card, no
 readout, no MIDI id, no field in the plan, no place in a read and no command. The unit keeps whatever it
 holds there, and a document naming it names nothing.
 
@@ -1845,9 +1845,9 @@ and the delays two.
 
 ### The rack is the effect's own input and output
 
-Two lanes: `131` — the FX send sum arriving at the effect, mono, because the sum is — and `103`, the
+Two lanes: INPUT — the FX send sum arriving at the effect, mono, because the sum is — and PRE FADER, the
 stereo tap immediately after the effect and before the channel fader. So the shared Input / Output
-captions are literally true here; there is a fader between `103` and the channel's post-fader `118`,
+captions are literally true here; there is a fader between PRE FADER and the channel's post-fader POST,
 and that one belongs to the CONSOLE strip rather than to this screen.
 
 **No reduction lane.** All five of the unit's reduction meters are identified and an FX channel's
@@ -1889,11 +1889,11 @@ exact complements — written and unheard while Sync is off, unwritten and follo
 ### The value keys name the plan key, not a slot
 
 The INS FX screen keys a field by family and slot. This one cannot: **the two delay types are both
-family `delay` and both put the delay time on slot 6**, differing only in the range they take (Mono
+family `delay` and both put the delay time at the same place in the effect array**, differing only in the range they take (Mono
 0.1-2700 ms, Ping Pong 1.0-1350 ms), so `fx:delay:6` would name two different parameters — and a Mono
 time handed to the Ping Pong descriptor is clamped at the unit while the plan goes on showing what it
 was set to. The catalogue's own keys already carry a family name exactly where two families collide and
-share one where the parameter really is one (`reverbTime` is slot 7 of both reverbs), so they are
+share one where the parameter really is one (`reverbTime` is Rev.Time in both reverbs), so they are
 unique and they mean the right thing. The purpose is the same as INS FX's: a device follow can replace
 the effect while a knob is under the pointer, and a drag still firing at a detached row lands under the
 outgoing family's own name rather than under the incoming family's parameter of that slot.
@@ -1963,7 +1963,7 @@ own front panel — moves that address while the screen stays on the node it was
 therefore compares its address set on every rebind and re-subscribes when it differs; without that the
 key bar reads `—` until the screen is closed and reopened.
 
-The remaining confirmed GR meters are DUCKER (119) and the insert FX (132 input / 133 output). Their
+The remaining confirmed GR meters are DUCKER and the insert FX (input and output). Their
 axes are **not** the mono channel index the gate's and comp's share — the ducker's is the stereo
 pair, the output insert FX's is the effect band, and the input insert FX's is neither a channel nor
 anything the app can name — so each one added has to bring its own axis, read off the unit, rather than inherit
@@ -2217,8 +2217,8 @@ and the same learn gesture the CONSOLE strips use (`ui/midi-learn.ts`; the catal
   logarithmic field or a stop table is concerned they cannot even take different routes to it.
 - **…and both ends of a field are reachable from the wire, and hold there.** Full scale is the field's
   `max` and zero its `min`. On a stop table those are its top and bottom stops, which are the unit's own
-  ceiling and floor, so a reading the UNIT reports at either end is a fixed point: `vdToHold(196000)` is
-  1960, and a write of the position that reading sits at lands back on 1960. A linear field's span is a
+  ceiling and floor, so a reading the UNIT reports at either end is a fixed point: `vdToHold` decodes the unit's top Hold reading to
+  1960 ms, and a write of the position that reading sits at lands back on 1960 ms. A linear field's span is a
   whole number of steps on every GATE / COMP / DUCKER row, so its top is `max` on the grid; `linearCodec`
   also bounds its result into the field's own range, so a rounded last step never lands past `max`.
   `controls.test.ts` holds both ends of every GATE / COMP / DUCKER field, and every wire position of each
