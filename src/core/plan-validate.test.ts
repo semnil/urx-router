@@ -2060,6 +2060,21 @@ describe("prepareLoadedPlan", () => {
     expect(Object.keys(plan.nodeNames).sort()).toEqual(nameable.sort());
   });
 
+  // A name the load rewrote — cut to the unit's length, its trailing padding or a character the
+  // file format refuses removed — is the load's, as a value it bounded is: recorded as the fill's,
+  // so the write confirm names the strip when the write sends it.
+  it.each(["ABCDEFGHIJKL", "ab   ", "a\u0001b"])("records the name %j the load rewrote as the fill's", (name) => {
+    const m = getModel("URX44V");
+    const doc = JSON.parse(serialize(defaultPlan("URX44V")));
+    doc.nodeNames.ch2 = name;
+    const plan = deserialize(JSON.stringify(doc));
+    const problems = planProblems(m, plan);
+    expect(problems.some((p) => p.reason === "documentText" && p.node === "ch2")).toBe(true);
+    prepareLoadedPlan(m, plan, problems);
+    expect(plan.nodeNames.ch2).not.toBe(name);
+    expect(plan.paramSource?.get(nodeNameContestKey("ch2"))).toBe("default");
+  });
+
   // A Track Count of the wrong kind is dropped, reported and refilled as every other kind mismatch
   // is, rather than coerced to 1, 0 or NaN by the rate rule the document goes through first.
   it.each([[true], [false], [[]], [[{}]], [{ a: 1 }]])("drops and reports a Track Count of %j", (value) => {
