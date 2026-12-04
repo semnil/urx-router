@@ -4870,11 +4870,21 @@ function confirmLiveRate(rate: number): Promise<boolean> | null {
   if (!liveSessionUp || rate === plan.sampleRate) return null;
   const deviceRate = formatRate(plan.sampleRate);
   const nextRate = formatRate(rate);
-  return (async () =>
-    (await askLiveRate(rate, {
-      recording: t().error.rateDuringRecordingLive(deviceRate, nextRate),
-      playback: t().error.rateDuringPlaybackLive(deviceRate, nextRate),
-    })) && liveRateOpen())();
+  return (async () => {
+    try {
+      return (
+        (await askLiveRate(rate, {
+          recording: t().error.rateDuringRecordingLive(deviceRate, nextRate),
+          playback: t().error.rateDuringPlaybackLive(deviceRate, nextRate),
+        })) && liveRateOpen()
+      );
+    } catch (err) {
+      // The confirm could not be raised: nothing was agreed to, and the press says why rather than
+      // ending in silence — every caller (the picker, an undo, a redo) takes the false.
+      showError(errorText(err));
+      return false;
+    }
+  })();
 }
 
 /**
