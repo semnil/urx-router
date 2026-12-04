@@ -598,6 +598,25 @@ function checkJob(workflow, id, job, context) {
       );
     }
   }
+  // 8. A matrix job's result in `needs` is the aggregate of its entries, and it does NOT come
+  //    out `cancelled` when one entry is cancelled before any runner takes it while another
+  //    passes — the gate then reads a platform that never ran as green. GitHub's macOS arm64
+  //    queue does exactly that under capacity limits. Entries that differ only by shard run on
+  //    one image; entries that differ by RUNNER are platforms, and each has to be its own job
+  //    so its cancellation is its own result.
+  for (const dep of needs) {
+    const other = workflow.jobs.get(dep);
+    if (!other?.children.get("strategy")?.children.has("matrix")) continue;
+    const runsOn = other.children.get("runs-on")?.value ?? "";
+    if (/\$\{\{[^}]*\bmatrix\./.test(runsOn)) {
+      finding(
+        where,
+        `\`${dep}\` takes its runner from its matrix (\`runs-on: ${runsOn}\`): an entry cancelled before any runner takes ` +
+          `it leaves \`needs.${dep}.result\` passing while another entry passes, so \`${context}\` would pass a platform ` +
+          `that never ran. Make each platform a job of its own`,
+      );
+    }
+  }
   // 7. A gate that waits for everything and then fails on nothing is the worst outcome
   //    here: a required check that is green by construction. The rules above are all
   //    about the job's own keys and cannot see that, because the failing part lives in a

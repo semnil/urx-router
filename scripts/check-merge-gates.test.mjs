@@ -275,6 +275,29 @@ describe("the arrangement a merge condition needs", () => {
     expect(findingsOf(text).join("\n")).toContain("cannot fail");
   });
 
+  // Rule 8. An entry GitHub never finds a runner for is cancelled without making the matrix
+  // job's aggregate `cancelled` while another entry passes, so a gated job whose entries are
+  // different platforms passes the gate with one platform unrun. Shards on one image are not
+  // refused.
+  it.each([
+    ["${{ matrix.os }}", "os: [macos-26, windows-latest]"],
+    ["${{ matrix.runner }}", "runner: [ubuntu-latest, windows-latest]"],
+  ])("refuses a gated job whose runner comes from its matrix: runs-on: %s", (runsOn, axis) => {
+    const text = HEALTHY.replace(
+      "  work:\n    runs-on: ubuntu-latest\n",
+      `  work:\n    runs-on: ${runsOn}\n    strategy:\n      fail-fast: false\n      matrix:\n        ${axis}\n`,
+    );
+    expect(findingsOf(text).join("\n")).toContain("takes its runner from its matrix");
+  });
+
+  it("accepts a gated matrix of shards on one runner", () => {
+    const text = HEALTHY.replace(
+      "  work:\n    runs-on: ubuntu-latest\n",
+      "  work:\n    runs-on: ubuntu-latest\n    strategy:\n      fail-fast: false\n      matrix:\n        shard: [1, 2, 3]\n",
+    );
+    expect(findingsOf(text)).toEqual([]);
+  });
+
   it("reports a required context no workflow reports", () => {
     const text = HEALTHY.replace("  gate:\n", "  renamed:\n").replace("[work]", "[work]");
     expect(findingsOf(text).join("\n")).toContain("no pull-request workflow reports it");
