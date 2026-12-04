@@ -97,6 +97,10 @@ interface Decision {
   target: number;
 }
 
+/** What one write of a decision came to: it landed, the device lock swallowed it, or the control
+ *  refused it for the reason given. */
+type CommitResult = "applied" | "locked" | ControlRefusal;
+
 export class MidiEngine {
   private mappings: MidiMapping[] = [];
   private byKey = new Map<string, MidiMapping[]>();
@@ -266,7 +270,7 @@ export class MidiEngine {
     if (matched.length === 1) {
       if (!this.dropEcho(matched[0], ev)) {
         const only = this.attempt(matched[0], ev);
-        if (only?.decision) this.commit(only.decision);
+        if (only?.decision) this.declineIf(only.decision, this.commit(only.decision));
       }
       return;
     }
@@ -355,12 +359,28 @@ export class MidiEngine {
     // orders parted company, one flipping the value the operator was shown and the other
     // flipping the one the release had just put there. Retrying the decision also keeps the
     // 14-bit assembly and the pickup engagement to the one pass that owns them.
-    let pending = ordered.filter((d) => !this.commit(d));
+    //
+    // A refusal is reported once the retries are done, and only for a decision that never landed:
+    // a member another member's write let through edited the plan, and `declined` says nothing was.
+    const last = new Map<Decision, Exclude<CommitResult, "applied">>();
+    const tryCommit = (d: Decision): boolean => {
+      const result = this.commit(d);
+      if (result === "applied") return true;
+      last.set(d, result);
+      return false;
+    };
+    let pending = ordered.filter((d) => !tryCommit(d));
     for (let pass = 0; pass < matched.length && pending.length > 0; pass++) {
-      const again = pending.filter((d) => !this.commit(d));
+      const again = pending.filter((d) => !tryCommit(d));
       if (again.length === pending.length) break;
       pending = again;
     }
+    for (const d of pending) this.declineIf(d, last.get(d));
+  }
+
+  /** Tell the caller about a write the control itself refused, once per message. */
+  private declineIf({ control }: Decision, result: CommitResult | undefined): void {
+    if (result !== undefined && result !== "applied" && result !== "locked") this.hooks.declined?.(control, result);
   }
 
   // One report per gated window, on the first message that would actually have
@@ -449,24 +469,24 @@ export class MidiEngine {
     return { mapping, control, decision: { mapping, control, key, isHead, before, target } };
   }
 
-  /** Write one decided edit. False when the control refused it — which a gang retries, since
-   *  the lock may belong to a member of this same message.
+  /** Write one decided edit: `"applied"`, `"locked"` when the device lock swallowed it, or the
+   *  reason the control refused it — either of which a gang retries, since the lock may belong to
+   *  a member of this same message. The caller reports a refusal (`declineIf`).
    *
    *  The value is read AGAIN here rather than taken from the decision: between deciding and
    *  writing, another member may have moved this control (the funnel mirrors an insert-FX edit
    *  onto a linked partner) or released the lock that was hiding its value. What `applied`
    *  reports has to be the difference this write actually made. */
-  private commit({ mapping, control, key, isHead, target }: Decision): boolean {
+  private commit({ mapping, control, key, isHead, target }: Decision): CommitResult {
     const before = control.get();
     const why = control.refuses?.(target) ?? null;
     if (why !== null) {
       this.hooks.trace?.(`refuse ${mapping.control} (${why})`);
-      this.hooks.declined?.(control, why);
-      return false;
+      return why;
     }
     if (!control.set(target)) {
       this.hooks.trace?.(`drop locked ${mapping.control}`);
-      return false; // device-locked — swallowed, or retried by a gang
+      return "locked"; // device-locked — swallowed, or retried by a gang
     }
     const after = control.get();
     // The controller already shows what it sent: remember the applied value as
@@ -483,7 +503,7 @@ export class MidiEngine {
     }
     this.hooks.trace?.(`apply ${mapping.control} ${before} -> ${after}`);
     if (after !== before) this.hooks.applied(control);
-    return true;
+    return "applied";
   }
 
   // Toggles: "edge" (default) flips on each on-value — a note-on, or a CC ≥ 64;
