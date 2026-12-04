@@ -968,8 +968,8 @@ test("the STREAMING strip has a DELAY on/off chip and a TIME knob", async ({ pag
   await expect(time).toHaveAttribute("aria-valuenow", "2");
 });
 
-// The ruler draws the ticks the console declares (a unit test holds that each is a detent), in that
-// order top to bottom, each at the fader travel of its own detent and the bottom one at off.
+// The ruler draws the ticks the scale names (a unit test holds that each is a detent), in that order
+// top to bottom, each at the fader travel of its own detent and the bottom one at off.
 test("the dB scale ticks sit on real level_gain detents", async ({ page }) => {
   const ticks = await strip(page, "CH 1")
     .locator(".con-scale .t")
@@ -980,8 +980,8 @@ test("the dB scale ticks sit on real level_gain detents", async ({ page }) => {
         top: e.getBoundingClientRect().top,
       })),
     );
-  const expected = LEVEL_SCALE_TICKS.map((db, i) => (i === LEVEL_SCALE_TICKS.length - 1 ? "-∞" : String(db)));
-  expect(ticks.map((t) => t.label)).toEqual(expected);
+  // Written out, not read from LEVEL_SCALE_TICKS: a tick dropped from the declaration has to fail here.
+  expect(ticks.map((t) => t.label)).toEqual(["10", "5", "0", "-5", "-10", "-20", "-40", "-∞"]);
   const travel = LEVEL_SCALE_TICKS.map((db, i) =>
     i === LEVEL_SCALE_TICKS.length - 1 ? 0 : (levelToPos(db) / LEVEL_POS_MAX) * 100,
   );
