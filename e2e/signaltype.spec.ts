@@ -468,9 +468,21 @@ test("leaving STEREO centres the pair's pans, as the unit does", async ({ page }
 });
 
 test("MONO x 2 (unlinked) leaves send pans untouched", async ({ page }, testInfo) => {
-  // No Signal Type change: the seeded CH1 → MIX1 send keeps its default pan (unset),
-  // never the STEREO hard-pan, confirming the re-init does not run while unlinked.
-  expect(panOf(await savedPlan(page, testInfo), "ch1:out", "bus.mix1:in")).toBeUndefined();
+  // The send is wired: a pan read off a wire that is not there would be just as unset.
+  const before = await savedPlan(page, testInfo);
+  expect(
+    before.connections.some((c: { from: string; to: string }) => c.from === "ch1:out" && c.to === "bus.mix1:in"),
+  ).toBe(true);
+  expect(panOf(before, "ch1:out", "bus.mix1:in")).toBeUndefined();
+  // A send edit on CH 2. Linked, the pair moves as one and the edit reaches CH 1's send too;
+  // unlinked, CH 2's send moves alone and CH 1's keeps its unset pan.
+  await selectWire(page, "ch2:out", "bus.mix1:in");
+  const pan = param(page, "Pan").locator('input[type="range"]');
+  await pan.focus();
+  await page.keyboard.press("End");
+  const after = await savedPlan(page, testInfo);
+  expect(panOf(after, "ch2:out", "bus.mix1:in"), "the edit landed on CH 2's send").toBe(63);
+  expect(panOf(after, "ch1:out", "bus.mix1:in")).toBeUndefined();
 });
 
 // A console strip located by its scribble's node name (exact).
