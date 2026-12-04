@@ -337,7 +337,8 @@ and ticking the box is not what makes the field read: what is written under it i
 ## `pnpm check:gates`
 
 `pnpm check:gates` checks that every context `.github/required-checks.json` names is still
-reportable on EVERY pull request, and every workflow step that fetches from a host outside GitHub
+reportable on EVERY pull request, every workflow job carries its own `timeout-minutes` (a job calling a
+reusable workflow aside), and every workflow step that fetches from a host outside GitHub
 carries its own `timeout-minutes`, and the Codecov uploads are made from one job after every report
 exists, one per report, with `.github/codecov.yml`'s `codecov.notify.after_n_builds` equal to their
 number, and a required context Codecov reports has those uploads on every pull request and a status

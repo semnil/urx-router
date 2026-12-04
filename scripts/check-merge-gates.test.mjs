@@ -28,6 +28,7 @@ jobs:
     needs: [work]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: fail unless every job passed
         if: contains(needs.*.result, 'failure')
@@ -35,6 +36,7 @@ jobs:
           exit 1
   work:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - run: echo work
 `;
@@ -108,7 +110,7 @@ describe("the arrangement a merge condition needs", () => {
 
   // Rule 5. A job the gate does not wait for is a job whose failure blocks nothing.
   it("rejects a job no gate waits for", () => {
-    const text = `${HEALTHY}  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo extra\n`;
+    const text = `${HEALTHY}  extra:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo extra\n`;
     expect(findingsOf(text).join("\n")).toContain("does not wait for extra");
   });
 
@@ -308,6 +310,7 @@ jobs:
     - work
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
     - name: fail unless every job passed
       if: contains(needs.*.result, 'failure')
@@ -315,6 +318,7 @@ jobs:
         exit 1
   work:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
     - run: echo work
 `;
@@ -644,16 +648,19 @@ on:
 jobs:
   notice:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - run: echo notice
   draft:
     needs: ${draftNeeds}
     if: needs.check.outputs.ok == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - run: echo draft
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - run: echo check
   bundle:
@@ -661,6 +668,7 @@ jobs:
     if: >-
       ${bundleIf}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - run: echo bundle
 `;
@@ -749,6 +757,38 @@ jobs:
 // step using an action the checker does not classify is refused until it is classified.
 // The lists are spelled out here rather than imported: a test deriving them the way the
 // checker does cannot see the two drift together.
+// Every job carries its own bound; a job that calls a reusable workflow has no key for one, and
+// the jobs it calls are asked in their own file.
+describe("every job carries a bound", () => {
+  const workflow = (job) => `name: A
+on:
+  push:
+jobs:
+${job}`;
+  const jobFindings = (job) => findingsOf(workflow(job)).filter((f) => /job `timeout-minutes`/.test(f));
+
+  it("refuses a job with no `timeout-minutes`, and passes it with one", () => {
+    const bare = "  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n";
+    expect(jobFindings(bare)).toEqual([
+      ".github/workflows/a.yml (build): carries no job `timeout-minutes` — a hung runner holds it, and every gate " +
+        "waiting on it, for the six-hour default",
+    ]);
+    const bound = "  build:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - run: echo ok\n";
+    expect(jobFindings(bound)).toEqual([]);
+  });
+
+  // A step's bound is not the job's.
+  it("does not take a step's `timeout-minutes` for the job's", () => {
+    const stepOnly =
+      "  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n        timeout-minutes: 10\n";
+    expect(jobFindings(stepOnly)).toHaveLength(1);
+  });
+
+  it("does not ask a job that calls a reusable workflow", () => {
+    expect(jobFindings("  call:\n    uses: ./.github/workflows/b.yml\n")).toEqual([]);
+  });
+});
+
 describe("external fetches carry a step bound", () => {
   const workflow = (steps) => `name: A
 on:
@@ -890,10 +930,12 @@ on:
 jobs:
   unit:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - run: echo unit
   e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     strategy:
       matrix:
         shard: [1, 2, 3]
@@ -902,6 +944,7 @@ jobs:
   coverage:
     needs: [unit, e2e]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
 ${upload("unit")}${upload("e2e-1")}${upload("e2e-2")}${upload("e2e-3")}`;
   const waitsFor = (n) => `codecov:\n  notify:\n    after_n_builds: ${n}\n`;
@@ -996,6 +1039,7 @@ on:
 jobs:
   extra:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
 ${upload("extra")}`;
     const found = inspect({
@@ -1031,16 +1075,19 @@ on:
 jobs:
   preflight:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - run: echo scope
   unit:
     needs: preflight
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - run: echo unit
   coverage:
     needs: [unit]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
 ${upload("unit")}`;
   const requiring = (extra = {}) =>

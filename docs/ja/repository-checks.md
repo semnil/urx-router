@@ -341,6 +341,7 @@ import がそれを走らせたら、vitest の argv でツリーを読んでし
 
 `pnpm check:gates` は、次のことを確かめる: `.github/required-checks.json`
 が名指すすべてのコンテキストが、**すべての**プルリクエストで今も報告できること。
+ワークフローのどのジョブも自分の `timeout-minutes` を持つこと (再利用のワークフローを呼ぶジョブは除く)。
 GitHub の外のホストから取得するワークフローのステップが、どれも自分の `timeout-minutes` を持つこと。
 Codecov へのアップロードが、すべてのレポートが揃った後に 1 つのジョブから、レポートごとに 1 回ずつ行われ、
 `.github/codecov.yml` の `codecov.notify.after_n_builds` がその回数に等しいこと。そして、

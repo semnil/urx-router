@@ -5355,7 +5355,9 @@ Ubuntu のミラーから libwebkit2gtk を取ってくる必要があり、そ�
 `cargo build`、tauri-action、Codecov へのアップロード、Windows の E2E ジョブの `playwright install` — の
 上限の決め方を説明する場所も、そのヘッダーだけである。そのため、これらのステップはどれも、そこを指すだけの上限を持つ。
 
-**`pnpm check:gates` がその半分を確かめる**: それらのアクションか `.github/actions/install-browsers` を
+**`pnpm check:gates` が両方を確かめる**。自分の `timeout-minutes` を持たないジョブは、この検査で失敗する。
+ただし、再利用のワークフローを呼ぶジョブ (ジョブに `uses:` を持つもの) は除く — そのキーを持てず、呼ばれた先の
+ジョブはそのファイルの中で確かめられるからである。そして、それらのアクションか `.github/actions/install-browsers` を
 使うステップ、または `run:` にそれらのコマンドを持つステップは、自分の `timeout-minutes` が無ければこの
 検査で失敗する。また、ステップの `uses:` で使うアクションを、チェッカーがそのような取得をするものとも、
 取得が GitHub のものだけのものとも分類していなければ、誰かが分類するまで拒否される — 2 つの一覧は

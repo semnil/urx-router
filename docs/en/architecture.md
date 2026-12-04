@@ -6145,7 +6145,9 @@ is explained — pnpm setup and `pnpm install`, the Rust toolchain, cargo-about,
 `cargo test` / `cargo build`, tauri-action, the Codecov upload and the Windows E2E job's
 `playwright install` — so each of those steps carries a bare bound that points at it.
 
-**`pnpm check:gates` holds that half**: a step that uses one of those actions or
+**`pnpm check:gates` holds both halves.** A job without a `timeout-minutes` of its own fails it, except
+one that calls a reusable workflow (`uses:` on the job), which has no key for one and whose jobs are asked
+in their own file. And a step that uses one of those actions or
 `.github/actions/install-browsers`, or whose `run:` holds one of those commands, fails it without a
 `timeout-minutes` of its own, and a step `uses:` of an action the checker classifies neither as such a
 fetch nor as one whose fetches are GitHub's is refused until someone classifies it — the two lists are
