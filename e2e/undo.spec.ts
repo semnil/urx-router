@@ -298,7 +298,7 @@ test("refuses while a fader drag is still in progress", async ({ page }) => {
 // stands and the undo stays refused until the finger lifts. The touches go through Chromium's own input pipeline over CDP, so the page
 // hears trusted touch pointer events, and the mouse is the real one.
 test.describe("a touch drag held while the mouse is used", () => {
-  type Seen = { wheel: number[]; move: number[] };
+  type Seen = { wheel: number[]; move: number[]; click: number[] };
 
   /** Seed one entry, park the mouse, and start dragging CH 1 with one finger. Returns the
    *  places the two nodes have to end up at, and the rest of the finger's gesture. */
@@ -337,10 +337,11 @@ test.describe("a touch drag held while the mouse is used", () => {
 
     // What the history is handed from here on, recorded where it reads it.
     await page.evaluate(() => {
-      const seen: Seen = { wheel: [], move: [] };
+      const seen: Seen = { wheel: [], move: [], click: [] };
       (window as unknown as { __seen: Seen }).__seen = seen;
       window.addEventListener("wheel", (e) => seen.wheel.push(e.buttons), true);
       window.addEventListener("pointermove", (e) => e.pointerType === "mouse" && seen.move.push(e.buttons), true);
+      window.addEventListener("click", (e) => seen.click.push(e.button), true);
     });
     const seen = () => page.evaluate(() => (window as unknown as { __seen: Seen }).__seen);
 
@@ -381,6 +382,7 @@ test.describe("a touch drag held while the mouse is used", () => {
   test("a mouse click elsewhere does not end it", async ({ page }) => {
     const t = await touchDrag(page);
     await page.mouse.click(t.bar.x + 60, t.bar.y + t.bar.height / 2);
+    await expect.poll(async () => (await t.seen()).click).toEqual([0]);
     await t.refusedThenLifted();
   });
 });
