@@ -5378,7 +5378,9 @@ in-progress note from the shortcut.
 **The board from the keyboard.** The board's `<svg>` is a `group` named after the GRAPH view, and each node a
 `button` named by its label (the CH SETTING name in device-label mode) whose `aria-pressed` says whether it is
 selected. One node at a time carries `tabindex="0"` (a roving tab stop, `syncRovingNode` in `graph.ts`), so the
-board is one stop in the page's Tab order however many nodes it draws. The focused node wears the amber ring as an
+board is one stop in the page's Tab order however many nodes it draws. No focus listener sits on the `<svg>`
+itself — the one that follows the roving node is on its HTML host — because Chromium, and so WebView2, makes an
+SVG element carrying a focus listener a stop of its own. The focused node wears the amber ring as an
 SVG stroke — a `.focus-ring` rect drawn last in the node, stroked by the stylesheet under `:focus-visible` and
 stroke-less in an export — because an outline on an SVG group is not painted in WebKit; a node dimmed as a whole
 dims its ring with it, while a badged node's ring sits beside its dimmed body. Focus is carried by node id across
