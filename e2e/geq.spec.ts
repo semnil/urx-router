@@ -135,10 +135,7 @@ test("a rate above 48 kHz puts a bus back to 4band PEQ, says which, and holds th
     })}`,
   );
   await expect(page.locator("#statusbar")).toContainText(en.status.planLoaded);
-  await page.locator("#rate-picker").evaluate((el: HTMLSelectElement) => {
-    el.value = "88200";
-    el.dispatchEvent(new Event("change"));
-  });
+  await chooseOption(page.locator("#rate-picker"), "88200");
   await expect(page.locator("#statusbar")).toContainText("MIX 1 went back to 4band PEQ");
   const sec = await eqSection(page, "bus.mix1");
   await expect(eqType(sec)).toHaveValue("0");

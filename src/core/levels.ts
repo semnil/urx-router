@@ -32,6 +32,10 @@ export const LEVEL_STEPS_DB: readonly number[] = [
   -6, -5, -4, -3.2, -2, -1.2, -0.4, 0, 0.4, 1.2, 2, 3.2, 4, 5, 6, 7.2, 8.8, 10,
 ];
 
+/** The fader ruler's ticks, top to bottom. Every one is a detent; the last, the lowest, is drawn
+ *  as -∞ at the off position below it. */
+export const LEVEL_SCALE_TICKS: readonly number[] = [10, 5, 0, -5, -10, -20, -40, -96];
+
 // Slider positions: 0 = off (-∞), 1..LEVEL_STEPS_DB.length map to the grid. An
 // index-based slider over [0, LEVEL_POS_MAX] only ever lands on real detents.
 export const LEVEL_POS_MAX = LEVEL_STEPS_DB.length;

@@ -193,13 +193,16 @@ test("the desktop shell unlocks the device rows (stubbed Tauri)", async ({ page 
 
 test("every dismissal locks while a check is in flight (stubbed Tauri)", async ({ page }) => {
   await stubTauriBoot(page);
-  // Delay the updater answer so the in-flight window is observable.
+  // The updater's answer is held until the case releases it, so the in-flight window lasts as long
+  // as the assertions about it take, whatever the machine's speed.
   await page.addInitScript(() => {
-    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string) => Promise<unknown> } })
-      .__TAURI_INTERNALS__;
-    const invoke = internals.invoke.bind(internals);
-    internals.invoke = (cmd: string, ...rest: unknown[]) => {
-      if (cmd === "plugin:updater|check") return new Promise((r) => setTimeout(() => r(null), 700));
+    const w = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (cmd: string) => Promise<unknown> };
+      __urxReleaseCheck?: () => void;
+    };
+    const invoke = w.__TAURI_INTERNALS__.invoke.bind(w.__TAURI_INTERNALS__);
+    w.__TAURI_INTERNALS__.invoke = (cmd: string, ...rest: unknown[]) => {
+      if (cmd === "plugin:updater|check") return new Promise((r) => (w.__urxReleaseCheck = () => r(null)));
       return (invoke as (...a: unknown[]) => Promise<unknown>)(cmd, ...rest);
     };
   });
@@ -218,6 +221,7 @@ test("every dismissal locks while a check is in flight (stubbed Tauri)", async (
   await expect(page.locator("#prefs-device-scope button").first()).toBeDisabled();
   await expect(page.locator("#prefs-update-now")).toBeDisabled();
   // Settled: the outcome lands and every dismissal and control returns.
+  await page.evaluate(() => (window as unknown as { __urxReleaseCheck: () => void }).__urxReleaseCheck());
   await expect(page.locator("#prefs-update-note")).toHaveText("Already up to date.");
   await expect(page.locator("#prefs-modal .consent-btn-secondary")).toBeEnabled();
   await expect(page.locator("#prefs-lang")).toBeEnabled();

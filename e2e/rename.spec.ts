@@ -96,6 +96,10 @@ test("inputs and outputs carry no name field; only channels and buses do", async
 
   await node(page, "in.micline_1_2").click();
   await expect(nameInput(page)).toHaveCount(0);
+
+  await node(page, "out.usbmain_a").click();
+  await expect(page.locator("#inspector h2"), "the output is the one selected").toHaveText(/USB/);
+  await expect(nameInput(page)).toHaveCount(0);
 });
 
 test("a color swatch adds a top accent cap; re-clicking it clears the cap", async ({ page }) => {

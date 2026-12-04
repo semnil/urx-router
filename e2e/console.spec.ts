@@ -20,6 +20,7 @@ import {
   stubTauriDevice,
 } from "./tauri-stub";
 import { PARAMS } from "../src/core/control/params";
+import { LEVEL_POS_MAX, LEVEL_SCALE_TICKS, levelToPos } from "../src/core/levels";
 import { planParamZ } from "./plan-param";
 import { drag, port, wire } from "./graph-helpers";
 
@@ -967,10 +968,26 @@ test("the STREAMING strip has a DELAY on/off chip and a TIME knob", async ({ pag
   await expect(time).toHaveAttribute("aria-valuenow", "2");
 });
 
+// The ruler draws the ticks the scale names (a unit test holds that each is a detent), in that order
+// top to bottom, each at the fader travel of its own detent and the bottom one at off.
 test("the dB scale ticks sit on real level_gain detents", async ({ page }) => {
-  const scale = strip(page, "CH 1").locator(".con-scale");
-  await expect(scale).toContainText("20");
-  await expect(scale).toContainText("40");
+  const ticks = await strip(page, "CH 1")
+    .locator(".con-scale .t")
+    .evaluateAll((els) =>
+      els.map((e) => ({
+        label: (e.textContent ?? "").replace("−", "-"),
+        bottom: parseFloat((e as HTMLElement).style.bottom),
+        top: e.getBoundingClientRect().top,
+      })),
+    );
+  // Written out, not read from LEVEL_SCALE_TICKS: a tick dropped from the declaration has to fail here.
+  expect(ticks.map((t) => t.label)).toEqual(["10", "5", "0", "-5", "-10", "-20", "-40", "-∞"]);
+  const travel = LEVEL_SCALE_TICKS.map((db, i) =>
+    i === LEVEL_SCALE_TICKS.length - 1 ? 0 : (levelToPos(db) / LEVEL_POS_MAX) * 100,
+  );
+  ticks.forEach((t, i) => expect(t.bottom, ticks[i].label).toBeCloseTo(travel[i], 6));
+  const tops = ticks.map((t) => t.top);
+  expect(tops, "drawn top to bottom").toEqual([...tops].sort((a, b) => a - b));
 });
 
 test("the -∞ tick sits at the fader's bottom of travel", async ({ page }) => {
