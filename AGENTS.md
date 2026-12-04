@@ -66,7 +66,7 @@ pnpm check:pr-assumptions # the PR body's assumptions field (`PR_BODY` or `--fil
 pnpm check:gates  # every required context reportable on every PR, step bounds on external fetches, the Codecov upload count; `--ruleset` diffs the live ruleset (admin `gh`)
 pnpm check:skips  # every permanently skipped race case is registered in e2e/race/skip-ledger.json, and every spec file still collects at least the floor that ledger names
 pnpm check:platform "<binary>" # macOS only: the platform version a built Mach-O records against src-tauri/.cargo/config.toml
-pnpm verify:release-draft --tag <vX.Y.Z> --latest <path to latest.json> # verify a release draft's updater manifest
+pnpm verify:release-draft --tag <vX.Y.Z> --latest <path to latest.json> [--platforms <name,…>] # verify a release draft's updater manifest
 pnpm bench:meters # CONSOLE render bench in Playwright WebKit (--tree <git worktree> measures an older revision the same way)
 cargo test --manifest-path src-tauri/Cargo.toml  # the shell's own tests — `cargo check` does NOT compile #[cfg(test)]
 cargo fmt --manifest-path src-tauri/Cargo.toml   # the Rust half of the `format` check — nothing applies it for you (Conventions)

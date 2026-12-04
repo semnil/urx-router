@@ -5140,7 +5140,10 @@ latest.json の version と各署名の trusted comment の version がタグと
 2 つ目の署名で、version を載せる trusted comment を署名したもの — で、Node 標準の Ed25519 を使うため
 バンドルの DL は要らない (各バンドル本体に対する file signature はクライアントが確かめる)。また、
 クライアントが parse する形になっていない署名 — 74 バイトの file signature、既知のアルゴリズム、
-trusted comment の接頭辞 — は拒否し、クライアントと同じ地点で弾く。2 つの
+trusted comment の接頭辞 — は拒否し、クライアントと同じ地点で弾く。さらに、ビルドの matrix が作る
+すべての項目があることを求める (`--platforms`。ジョブが matrix の横で名指す): 両方のビルドが成功しても、
+片方の OS の項目が抜けることはありえ、そのときアップデーターはその OS に何も出さないのに、ある項目は
+どれも検証を通る。2 つの
 version が食い違う draft は installed client が一様に拒否するので、これは公開前に人が手で行っていた
 確認であり、いまは赤い run になる (`scripts/verify-release-draft.mjs`、傍らの本物の v1.18.2 manifest に
 対して `scripts/verify-release-draft.test.mjs` が固定)。このジョブが `contents: write` を持つのは

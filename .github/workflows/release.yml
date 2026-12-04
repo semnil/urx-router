@@ -418,10 +418,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check-tag.outputs.version }}
+          # The updater entries the build matrix above produces: the macOS bundle as a DMG
+          # install and as the .app the updater replaces, the Windows installer under its
+          # generic and its NSIS name. A draft both builds succeeded for can still lack one.
+          PLATFORMS: darwin-aarch64,darwin-aarch64-app,windows-x86_64,windows-x86_64-nsis
         run: |
           mkdir -p draft
           gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern latest.json --dir draft
-          node scripts/verify-release-draft.mjs --tag "${TAG}" --latest draft/latest.json
+          node scripts/verify-release-draft.mjs --tag "${TAG}" --latest draft/latest.json --platforms "${PLATFORMS}"
 
   # The run's own verdict, said in terms of the tag. Nothing waits on this workflow's
   # conclusion — tag-release.yml dispatches it and ends — and a tag whose release failed

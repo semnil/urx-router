@@ -75,8 +75,10 @@ export function parseSignature(signatureField) {
 }
 
 /** Returns the reasons the draft is not a releasable manifest; an empty array means it is.
- *  Collects every reason rather than stopping at the first, so one run names all of them. */
-export function verifyReleaseDraft({ tag, latest, pubkey, packageVersion }) {
+ *  Collects every reason rather than stopping at the first, so one run names all of them.
+ *  `platforms` names the entries the release builds: one missing is an installer the updater
+ *  cannot offer on that system, whatever the entries that are there say. */
+export function verifyReleaseDraft({ tag, latest, pubkey, packageVersion, platforms: required = [] }) {
   const errors = [];
   const expected = String(tag).replace(/^v/, "");
 
@@ -86,6 +88,7 @@ export function verifyReleaseDraft({ tag, latest, pubkey, packageVersion }) {
   const platforms = latest?.platforms ?? {};
   const names = Object.keys(platforms);
   if (names.length === 0) errors.push("latest.json names no platforms");
+  for (const name of required) if (!names.includes(name)) errors.push(`latest.json has no ${name} entry`);
 
   const key = parsePublicKey(pubkey);
   for (const name of names) {
@@ -120,8 +123,12 @@ function arg(name, fallback) {
 function main() {
   const tag = arg("--tag", process.env.GITHUB_REF_NAME);
   const latestPath = arg("--latest");
+  // The entries the release builds, comma-separated; release.yml names them beside the build matrix.
+  const platforms = (arg("--platforms", "") ?? "").split(",").filter(Boolean);
   if (!tag || !latestPath) {
-    console.error("usage: verify-release-draft.mjs --tag <vX.Y.Z> --latest <path to latest.json>");
+    console.error(
+      "usage: verify-release-draft.mjs --tag <vX.Y.Z> --latest <path to latest.json> [--platforms <name,name,…>]",
+    );
     process.exitCode = 2;
     return;
   }
@@ -129,7 +136,7 @@ function main() {
   const pubkey = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")).plugins.updater.pubkey;
   const packageVersion = JSON.parse(readFileSync("package.json", "utf8")).version;
 
-  const errors = verifyReleaseDraft({ tag, latest, pubkey, packageVersion });
+  const errors = verifyReleaseDraft({ tag, latest, pubkey, packageVersion, platforms });
   if (errors.length === 0) {
     console.log(
       `release draft ${tag} verified: version agrees and ${Object.keys(latest.platforms).length} signature(s) authentic`,

@@ -5926,7 +5926,9 @@ signature, over the trusted comment that carries the version — with Node's own
 it needs no bundle download; the file signature over each bundle is the client's to check.
 It also refuses a signature that is not structurally what the client parses — a 74-byte file
 signature, a known algorithm, a trusted-comment prefix — so it rejects at the same point the
-client does. A
+client does. It also asks for every entry the build matrix produces (`--platforms`, which the job
+names beside the matrix): two builds that both succeeded can still leave one system's entry out, and
+the updater then offers that system nothing while every entry that is there verifies. A
 draft whose two versions disagree is one every installed client refuses, so this is the
 check a person once did by hand before publishing, now a red run
 (`scripts/verify-release-draft.mjs`, pinned by `scripts/verify-release-draft.test.mjs`
