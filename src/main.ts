@@ -7575,6 +7575,8 @@ onLangChange(() => {
   prefs.refresh();
   deviceSetup?.refresh();
   dynScreen.refresh();
+  // The glass's lock reasons are the app's own strings, pushed to it only when they are asked for.
+  simView?.relock();
   setStatus(t().status.language(LANG_NAMES[getLang()]));
 });
 
