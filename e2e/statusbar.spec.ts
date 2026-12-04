@@ -1,4 +1,5 @@
 import { test, expect } from "./fixtures";
+import { chooseOption } from "./choose-option";
 import { LIVE_COMMANDS, stubTauriDevice } from "./tauri-stub";
 import { PARAMS } from "../src/core/control/params";
 import { en } from "../src/i18n/en";
@@ -28,10 +29,7 @@ test("at the minimum width a long line is cut in its lead, and the send behind i
   // The bar's right end is taken by the session's CUE readout.
   await expect(page.locator("#cue-bar")).toBeVisible();
 
-  await page.locator("#rate-picker").evaluate((el: HTMLSelectElement) => {
-    el.value = "88200";
-    el.dispatchEvent(new Event("change"));
-  });
+  await chooseOption(page.locator("#rate-picker"), "88200");
   const lead = page.locator("#statusbar > .status-lead");
   const tail = page.locator("#statusbar > .status-tail");
   await expect(lead).toContainText("went back to 4band PEQ", { timeout: 20_000 });

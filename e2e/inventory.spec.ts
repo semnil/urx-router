@@ -480,10 +480,7 @@ test("the rate-choice modal shows all three answers and the high-rate note", asy
   await stubTauriDevice(page, { values: { 766: 48000, 848: 1, 839: 8 } });
   await page.goto("/");
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
-  await page.locator("#rate-picker").evaluate((el: HTMLSelectElement) => {
-    el.value = "96000";
-    el.dispatchEvent(new Event("change"));
-  });
+  await chooseOption(page.locator("#rate-picker"), "96000");
   await page.click("#btn-device");
   await page.click("#btn-write");
   await expect(page.locator("#rate-choice")).toBeVisible();
