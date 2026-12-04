@@ -29,7 +29,7 @@
 
 - [ ] Verified on hardware — model and System firmware:
 - [ ] Ran something the checks do not cover — say what and what it showed (a measurement, a
-      manual repro, the race harness on a PR touching none of the paths its trigger names):
+      manual repro, the race harness on a documentation-only PR, which its `detect` skips):
 - [ ] Nothing beyond the checks
 - [ ] Assumptions this PR rests on are listed here, each with what would settle it — or "none".
       No check can report the one nobody wrote down

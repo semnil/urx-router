@@ -196,11 +196,11 @@ jobs:
       # The harness's permanent skips: each is registered with the test that keeps its
       # reason true, or with a statement that nothing does. It asks both runners what they
       # collect rather than reading the specs, so it needs the install this job already
-      # has — docs.yml, where the other three checks live, deliberately has none. Nothing
-      # is lost by not running it there: this job runs on every pull request, a
-      # Markdown/docs-only one included. Beside the race tier itself it
-      # would report on a smaller set of pull requests, since that tier's trigger skips one
-      # whose diff touches neither src/ nor e2e/race/ nor the version.
+      # has — docs.yml, where the repository's other checks live, deliberately has none.
+      # Nothing is lost by not running it there: this job runs on every pull request, a
+      # Markdown/docs-only one included. Beside the race tier itself it would report on a
+      # smaller set of pull requests, since that tier's `detect` skips the harness on one
+      # whose diff is documentation alone.
       - run: pnpm check:skips
       - run: pnpm test:coverage --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       # The report is uploaded to Codecov by the `coverage` job, once every report exists.
