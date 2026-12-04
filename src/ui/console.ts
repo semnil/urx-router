@@ -27,7 +27,7 @@ import {
   type PlanConnection,
   type SsmcsParams,
 } from "../core/plan";
-import { LEVEL_POS_MAX, levelToPos, posToLevel, stepLevel } from "../core/levels";
+import { LEVEL_POS_MAX, LEVEL_SCALE_TICKS, levelToPos, posToLevel, stepLevel } from "../core/levels";
 import { hiZPatch, inputOnRefused, jackGainRange, jackIndex } from "../core/input-lock";
 import type { InputSwitch } from "../core/input-lock";
 import {
@@ -181,7 +181,7 @@ const NORMAL_RANGE: LevelRange = {
   toFrac: (db) => levelToPos(db) / LEVEL_POS_MAX,
   fromFrac: (f) => posToLevel(Math.round(f * LEVEL_POS_MAX)),
   step: (base, delta) => stepLevel(base, delta),
-  ticks: [10, 5, 0, -5, -10, -20, -40, -96],
+  ticks: [...LEVEL_SCALE_TICKS],
 };
 
 function dbToFrac(db: number, r: LevelRange): number {

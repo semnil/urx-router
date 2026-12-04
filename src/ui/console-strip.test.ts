@@ -13,6 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chips, consoleHost, dragY, key, wheel, type ConsoleHost } from "./console.test-util";
 import type { ConsoleMidiHooks } from "./console";
+import { LEVEL_SCALE_TICKS, LEVEL_STEPS_DB } from "../core/levels";
 import { tipOf } from "./glyph";
 import { sendConnection, setExclusiveConnection } from "../core/plan";
 import { BUS_TYPE_FIXED, PAN_BAL_BAL, PAN_BAL_PAN } from "../core/control/params";
@@ -1556,5 +1557,15 @@ describe("FX 2 above 96 kHz", () => {
       row.click();
     }
     expect(JSON.stringify(h.plan), "no type was taken").toBe(before);
+  });
+});
+
+// The fader ruler names levels the fader can stop at: every tick is a level_gain detent, top to
+// bottom, so no mark on the ruler stands between two settings the unit can hold.
+describe("the fader ruler's ticks", () => {
+  it("are level_gain detents, in descending order", () => {
+    for (const db of LEVEL_SCALE_TICKS) expect(LEVEL_STEPS_DB, String(db)).toContain(db);
+    expect([...LEVEL_SCALE_TICKS]).toEqual([...LEVEL_SCALE_TICKS].sort((a, b) => b - a));
+    expect(LEVEL_SCALE_TICKS.at(-1), "the bottom tick is the lowest detent, drawn as off").toBe(LEVEL_STEPS_DB[0]);
   });
 });
