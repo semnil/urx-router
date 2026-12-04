@@ -7,7 +7,7 @@
 // The symlink cases are separate tests from the plain-file one, and each is skipped by name where
 // this machine cannot make that kind of link (a file symlink on Windows without Developer Mode),
 // so the others still run.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
@@ -69,7 +69,11 @@ for (const rel of JSON.parse(process.env.STUB_PROBE)) {
   }
 }
 writeFileSync(process.env.STUB_OUT, JSON.stringify({ cwd: realpathSync(process.cwd()), out }));
-process.exit(Number(process.env.STUB_EXIT || 0));
+if (process.env.STUB_HOLD) {
+  // A run that is still going when the operator presses Ctrl-C: it says it is up, and waits.
+  writeFileSync(process.env.STUB_HOLD, "up");
+  setInterval(() => {}, 1000);
+} else process.exit(Number(process.env.STUB_EXIT || 0));
 `;
 
 const roots = [];
@@ -123,6 +127,35 @@ function run({ root, repo }, probe, inside = "", { keep = false, exit = 0 } = {}
   const seen = existsSync(out) ? JSON.parse(readFileSync(out, "utf8")) : null;
   return { code: r.status, stdout: r.stdout, stderr: r.stderr, seen, wt, wtLeft: existsSync(wt) };
 }
+
+// A Ctrl-C reaches the program while its run holds the worktree. No `finally` runs then, so the
+// signal does the cleanup: the worktree goes, and the install its link pointed at stays.
+describe.skipIf(process.platform === "win32")("e2e-worktree interrupted", () => {
+  it("removes the worktree and leaves the install it linked", async () => {
+    const f = fixture();
+    const wt = join(f.root, "wt");
+    const up = join(f.root, "up");
+    const prog = spawn(
+      process.execPath,
+      [join(f.repo, "scripts", "e2e-worktree.mjs"), "--path", wt, "--port", "4398"],
+      {
+        cwd: f.repo,
+        env: { ...process.env, STUB_OUT: join(f.root, "stub.json"), STUB_PROBE: "[]", STUB_HOLD: up },
+        stdio: "ignore",
+      },
+    );
+    const exited = new Promise((res) => prog.on("exit", (code, signal) => res({ code, signal })));
+    for (let i = 0; i < 200 && !existsSync(up); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(existsSync(up), "the run came up").toBe(true);
+    expect(existsSync(wt)).toBe(true);
+    prog.kill("SIGINT");
+    const { code } = await exited;
+    expect(code).toBe(130);
+    expect(existsSync(wt), "the worktree is gone").toBe(false);
+    expect(git(f.repo, "worktree", "list")).not.toContain(wt);
+    expect(existsSync(join(f.repo, "node_modules", "@playwright", "test", "cli.js")), "the install stays").toBe(true);
+  }, 20_000);
+});
 
 describe("e2e-worktree carries the working tree", () => {
   it("carries an untracked file whose name git would quote", () => {
