@@ -2537,7 +2537,9 @@ input[type="range"]:focus-visible,
 .con-scribble .id {
   font: 600 8px var(--mono);
   letter-spacing: 1px;
-  opacity: 0.9;
+  /* At the name's full ink: the grounds the channel colours give already sit at the contrast
+     floor the halo carries, and a fade takes the device name under it. An empty row's dash
+     stays faint below. */
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
