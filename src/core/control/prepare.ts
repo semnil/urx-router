@@ -264,13 +264,17 @@ export function buildModifiedPlan(plan: Plan): Plan {
 }
 
 /**
- * The write batches a run sends for a modified plan, in order: the whole plan; then, for each
- * selectable input, the channels routed through that input with the source selects and the
- * input stage they put on a jack or source; then the plan's own source selects, which leaves the
- * unit on the routing it was captured with. Each batch is sent tolerantly on its own.
+ * The write batches a run sends for a modified plan, in order: the whole plan but its sample rate;
+ * then, for each selectable input, the channels routed through that input with the source selects
+ * and the input stage they put on a jack or source; then the plan's own source selects, which leaves
+ * the unit on the routing it was captured with. Each batch is sent tolerantly on its own.
+ *
+ * The rate is the captured one — `buildModifiedPlan` spreads node and connection values only — so
+ * writing it changes nothing, and with Follow USB on (the unit's factory setting) or the recorder
+ * holding a file the write is stopped before it is sent, which ends the run before anything else.
  */
 export function prepareBatches(model: DeviceModel, plan: Plan): VdCommand[][] {
-  const batches = [dryRun(model, plan)];
+  const batches = [dryRun(model, plan).filter((c) => c.name !== "SAMPLE_RATE")];
   const inputs = selectableInputIds(model).length;
   for (let pass = 0; pass < inputs; pass++) {
     const routed = structuredClone(plan);

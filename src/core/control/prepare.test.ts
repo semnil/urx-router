@@ -193,6 +193,15 @@ describe("prepareBatches", () => {
     expect(phantom.every((c) => c.planValue === 0)).toBe(true);
   });
 
+  it("writes no sample rate: the plan keeps the captured one", () => {
+    expect(
+      dryRun(model, plan).some((c) => c.name === "SAMPLE_RATE"),
+      "the premise: the plan emits it",
+    ).toBe(true);
+    expect(plan.sampleRate).toBe(defaultPlan("URX44V").sampleRate);
+    expect(batches.flat().filter((c) => c.name === "SAMPLE_RATE")).toEqual([]);
+  });
+
   it("ends on the plan's own source selects", () => {
     const selects = (cmds: ReturnType<typeof dryRun>) =>
       cmds.filter((c) => c.name.includes("INPUT_SOURCE")).map((c) => [at(c), c.vdValue]);
@@ -246,6 +255,23 @@ describe("runPrepareModified", () => {
     });
     mocks.captureDeviceState.mockReset();
   });
+
+  // Follow USB on — the unit's factory setting — or the recorder holding a file stops a rate write
+  // before it is sent. The run writes no rate, so neither state reaches it.
+  it.each(["follow-usb-on", "recorder-busy"])(
+    "writes everything while a rate write would be stopped: %s",
+    async (why) => {
+      captureOk();
+      mocks.vdSet.mockImplementation((id) =>
+        id === PARAMS.SAMPLE_RATE.id
+          ? Promise.reject(Object.assign(new Error(`${why}: 848:0:0`), { notSent: true }))
+          : Promise.resolve(),
+      );
+      const report = await runPrepareModified(model);
+      expect(report).toMatchObject({ aborted: false, residual: 0, errors: [], written: plannedCommands().length });
+      expect(mocks.vdSet.mock.calls.filter(([id]) => id === PARAMS.SAMPLE_RATE.id)).toEqual([]);
+    },
+  );
 
   it("captures, writes the spread plan whole, and reports what landed", async () => {
     captureOk();
