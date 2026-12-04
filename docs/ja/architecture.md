@@ -5205,8 +5205,9 @@ macOS の warm build はリリースと同じ Tauri CLI を通す (`pnpm tauri b
 macOS の署名・公証は任意で、署名 secret (`MACOS_SIGNING_CERT` / `MACOS_SIGNING_CERT_PASSWORD` /
 `MACOS_SIGNING_IDENTITY`) と公証 secret (`MACOS_NOTARIZATION_USERNAME` / `MACOS_NOTARIZATION_PASSWORD` /
 `MACOS_NOTARIZATION_TEAM_ID`) があれば `tauri-action` に渡し、無ければ未署名で配布する
-(secret 名は他リポジトリと共通化)。これらの secret と自動更新の署名鍵が届くのはビルドのジョブの
-`tauri-action` のステップだけで、それらのジョブではサードパーティのビルドコードを 1 つも実行しない。
+(secret 名は他リポジトリと共通化)。これらの secret が届くのは `build-macos` の `tauri-action` のステップだけで、自動更新の署名鍵は
+そのステップと `build-windows` の `tauri-action` のステップに届く。`build-windows` は macOS のバンドルに
+署名しないので、Apple の材料は 1 つも渡さない。それらのジョブではサードパーティのビルドコードを 1 つも実行しない。
 フロントエンドのビルドと Rust のコンパイル (各クレートのビルドスクリプトと手続き型マクロを含む) は
 コンパイルのジョブで走る。コンパイルのジョブは secret を持たず、同じプラットフォームのビルドのジョブへは
 バイナリだけを artifact として渡す。ビルドのジョブは自分専用の VM で始まるため、コンパイルのジョブが

@@ -440,7 +440,7 @@ jobs:
           if-no-files-found: error
 
   # The same packaging on the other platform, kept in step with build-macos, without the macOS
-  # executable bit to restore or platform version to read.
+  # executable bit to restore, platform version to read or Apple credentials to hold.
   build-windows:
     needs: [check-tag, create-release, licenses, compile-macos, compile-windows]
     # The same condition as build-macos's, for the same reasons.
@@ -491,14 +491,9 @@ jobs:
           # signs the bundles and emits latest.json only when these are set.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # macOS signing + notarization. All optional: with the secrets unset
-          # tauri-action ships an unsigned bundle (Gatekeeper warning on launch).
-          APPLE_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERT }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
-          APPLE_PASSWORD: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.MACOS_NOTARIZATION_TEAM_ID }}
+          # No Apple signing or notarization material: it signs nothing here, and a step that does
+          # not need a secret is not handed it. scripts/release-secrets.test.mjs holds it to
+          # build-macos.
         with:
           # tauri-action runs `<tauriScript> build <args>`; the script runs `tauri bundle`.
           tauriScript: node scripts/tauri-bundle.mjs

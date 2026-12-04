@@ -6001,7 +6001,8 @@ macOS signing and notarization are optional: when the signing secrets (`MACOS_SI
 (`MACOS_NOTARIZATION_USERNAME` / `MACOS_NOTARIZATION_PASSWORD` / `MACOS_NOTARIZATION_TEAM_ID`) are
 present the workflow forwards them to `tauri-action`; otherwise it ships an unsigned bundle. The
 secret names are shared with the author's other repos for reuse.
-Those secrets and the updater key reach the build jobs' `tauri-action` step alone, and no
+Those secrets reach `build-macos`'s `tauri-action` step alone, and the updater key that step and
+`build-windows`'s, which signs no macOS bundle and so is handed none of the Apple material; no
 third-party build code runs in those jobs. The frontend build and the Rust compile — every crate's build
 script and procedural macro among them — run in the compile jobs, which hold no secret and hand their
 platform's build job nothing but the binary, as an artifact. A build job starts on a VM of its own, so

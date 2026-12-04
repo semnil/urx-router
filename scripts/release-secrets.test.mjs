@@ -12,7 +12,9 @@
 //     the build jobs and `verify-draft` grant `contents: write` — `verify-draft` holds it only to
 //     read the draft Release, which GitHub hides from a read-only token, and it names no
 //     secret and runs no build code, so it joins the write-holders rather than being refused;
-//   - no job but a build job names a secret, and in one only the tauri-action step does;
+//   - no job but a build job names a secret, and in one only the tauri-action step does; the
+//     Apple signing and notarization secrets (`secrets.MACOS_*`) only build-macos's, since
+//     nothing else signs or notarizes for macOS;
 //   - each platform's compile job builds the binary — `tauri build --no-bundle` — and hands it
 //     to the same platform's build job as an artifact that job downloads; on macOS the build
 //     job restores the executable bit an artifact drops before the bundle copies the binary
@@ -46,6 +48,9 @@ const PAIRS = [
   { compile: "compile-windows", build: "build-windows", app: false },
 ];
 const BUILD_JOBS = new Set(PAIRS.map((p) => p.build));
+// The one job that signs and notarizes for macOS, and the secrets only it may name.
+const APPLE_SIGNER = "build-macos";
+const APPLE_SECRET = /\bsecrets\.MACOS_/;
 const WRITERS = new Set(["create-release", ...BUILD_JOBS, "verify-draft"]);
 
 // --- reading the workflow ----------------------------------------------------------------
@@ -148,6 +153,7 @@ function exposures(text) {
       found.push(`job ${job} grants contents: write`);
     }
     if (!BUILD_JOBS.has(job) && namesSecret(lines)) found.push(`job ${job} names a secret`);
+    if (job !== APPLE_SIGNER && lines.some((l) => APPLE_SECRET.test(l))) found.push(`job ${job} names an Apple secret`);
   }
   for (const pair of PAIRS) found.push(...pairExposures(jobs, pair));
   return found;
@@ -272,6 +278,16 @@ describe("release.yml keeps third-party build code away from the signing materia
       )(WORKFLOW);
       expect(exposures(jobEnv)).toContain(`the ${build} job's env names a secret`);
     }
+  });
+
+  it("refuses the Apple signing material anywhere but build-macos", () => {
+    const windows = inJob(
+      "build-windows",
+      /^( {10})TAURI_SIGNING_PRIVATE_KEY_PASSWORD: (.*)\n/m,
+      "$1TAURI_SIGNING_PRIVATE_KEY_PASSWORD: $2\n$1APPLE_PASSWORD: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}\n",
+    )(WORKFLOW);
+    expect(exposures(windows)).toContain("job build-windows names an Apple secret");
+    expect(jobText(WORKFLOW, "build-macos")).toMatch(/secrets\.MACOS_NOTARIZATION_PASSWORD/);
   });
 
   it.each(PAIRS.map((p) => [p.build]))("refuses %s compiling, building or testing", (build) => {
