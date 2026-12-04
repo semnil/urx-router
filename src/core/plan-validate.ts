@@ -1177,6 +1177,11 @@ export function applyLoadRepairs(model: DeviceModel, plan: Plan, problems: LoadP
   applyNodeColors(plan, colors);
   const texts = problems.filter((p) => p.reason === "documentText");
   applyDocumentText(plan, texts);
+  // A name the load rewrote is the load's, as a value it bounded is: recorded as the fill's, so the
+  // write confirm names its strip. A name nothing is left of is completed, and recorded, by the fill.
+  for (const p of texts) {
+    if (p.field === "nodeNames" && p.value) source.set(nodeNameContestKey(p.node), "default");
+  }
   return { booleans, ranged, supplied, sendLevels, linkedPairs, linkedPans, oneKnobs, mbcKnobs, colors, texts };
 }
 

@@ -66,7 +66,8 @@ export const isStereoTap = (tap: MeterTap | null | undefined): boolean => tap?.r
  */
 export function sidechainTap(nodeId: string, modelId?: string): MeterTap | undefined {
   const channel = channelsOf(modelId)[nodeId];
-  if (!tapFor(nodeId, "precomp", modelId) || channel === undefined) return undefined;
+  // `tapFor` falls back to the node's last tap for a key it lacks, so the PRE COMP point is asked for by name.
+  if (!tapsFor(nodeId, modelId).some((t) => t.key === "precomp") || channel === undefined) return undefined;
   return tapOf("sidechain", "SIDE CHAIN", channelLevelPoint(modelOf(modelId), channel, "sidechain"));
 }
 

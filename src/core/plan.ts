@@ -34,7 +34,10 @@ import { geqOffAtRate } from "./geq";
  */
 export function setPlanSampleRate(plan: Plan, rate: number): void {
   plan.sampleRate = rate;
-  const at = trackCountAtRate(plan.nodeParams[SDREC_NODE_ID]?.sdRecTrackCount, rate);
+  // Only a count that is a number moves with the rate: anything else is left as it stands for the
+  // load's kind check to drop and report, which `Math.min` would otherwise turn into 1, 0 or NaN.
+  const count = plan.nodeParams[SDREC_NODE_ID]?.sdRecTrackCount;
+  const at = trackCountAtRate(typeof count === "number" && Number.isFinite(count) ? count : undefined, rate);
   if (at !== undefined) {
     plan.nodeParams[SDREC_NODE_ID] = { ...plan.nodeParams[SDREC_NODE_ID], sdRecTrackCount: at };
   }
@@ -681,8 +684,9 @@ export function deserialize(text: string): Plan {
 export function deserializeDocument(text: string): PlanDocument {
   // One leading byte-order mark is dropped: a desktop read keeps it and a browser read does
   // not, and every entry point reaches this function.
-  const data = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text) as Record<string, unknown>;
-  if (data.format !== PLAN_FORMAT) {
+  const data: unknown = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text);
+  // A JSON `null` is as much "not a plan" as an array or a number, and reading a field off it would throw.
+  if (!isPlainRecord(data) || data.format !== PLAN_FORMAT) {
     throw new PlanError("notPlanFile");
   }
   // Version gate. A document tagged NEWER than this build is refused rather than
@@ -1206,7 +1210,7 @@ export function hasConnection(plan: Plan, from: string, to: string): boolean {
  * a kind there would hide it — except a wire carrying lanes on a route only a lane takes
  * (`laneOnlyKind`), whose kind is as derivable as a rule's.
  */
-function normalizeConnectionKinds(model: DeviceModel, plan: Plan): void {
+export function normalizeConnectionKinds(model: DeviceModel, plan: Plan): void {
   for (const c of plan.connections) {
     const kind =
       model.rules.find((r) => r.from === c.from && r.to === c.to)?.kind ??

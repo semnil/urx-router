@@ -82,11 +82,12 @@ export interface PrepareReport {
   applied: number;
   /** Commands the device accepted. */
   written: number;
-  /** Commands the device rejected (a genuine device lock: skipped, not aborted on). */
+  /** Commands the device refused (a genuine device lock: skipped, not aborted on). */
   residual: number;
   /** Read/send failures collected along the way. */
   errors: string[];
-  /** True if the user cancelled before the write finished, or Console Lock stopped it. */
+  /** True if the write stopped before it finished: the user cancelled, Console Lock stopped it, or a
+   *  write failed without the unit refusing it (no answer, the link lost), whose line is in `errors`. */
   aborted: boolean;
   /** True when the unit was under Console Lock, or went into it: nothing was written, or the
    *  write stopped at its next command. */
@@ -263,13 +264,17 @@ export function buildModifiedPlan(plan: Plan): Plan {
 }
 
 /**
- * The write batches a run sends for a modified plan, in order: the whole plan; then, for each
- * selectable input, the channels routed through that input with the source selects and the
- * input stage they put on a jack or source; then the plan's own source selects, which leaves the
- * unit on the routing it was captured with. Each batch is sent tolerantly on its own.
+ * The write batches a run sends for a modified plan, in order: the whole plan but its sample rate;
+ * then, for each selectable input, the channels routed through that input with the source selects
+ * and the input stage they put on a jack or source; then the plan's own source selects, which leaves
+ * the unit on the routing it was captured with. Each batch is sent tolerantly on its own.
+ *
+ * The rate is the captured one — `buildModifiedPlan` spreads node and connection values only — so
+ * writing it changes nothing, and with Follow USB on (the unit's factory setting) or the recorder
+ * holding a file the write is stopped before it is sent, which ends the run before anything else.
  */
 export function prepareBatches(model: DeviceModel, plan: Plan): VdCommand[][] {
-  const batches = [dryRun(model, plan)];
+  const batches = [dryRun(model, plan).filter((c) => c.name !== "SAMPLE_RATE")];
   const inputs = selectableInputIds(model).length;
   for (let pass = 0; pass < inputs; pass++) {
     const routed = structuredClone(plan);
@@ -319,10 +324,13 @@ export async function runPrepareModified(model: DeviceModel, outer?: AbortSignal
     const plan = buildModifiedPlan(cap.plan);
     // Tolerant send: the live write path aborts the whole operation at the first
     // failure, but a scene audit wants every writable parameter to land. sendCommands
-    // stops at the first rejection and marks the rest skipped, so drop the rejected
-    // command and retry the remainder — only the genuinely device-locked params are
-    // recorded, the rest still get written.
+    // stops at the first failure and marks the rest skipped, so a command the unit
+    // REFUSED is dropped and the remainder retried — only the genuinely device-locked
+    // params are recorded, the rest still get written. Any other failure (no answer,
+    // the link lost) leaves the write's fate unknown and says nothing about the next
+    // one, so it ends the run as a failure on the device link does everywhere else.
     const rejected: string[] = [];
+    let failed: string | null = null;
     const send = async (list: VdCommand[]): Promise<void> => {
       let commands = list;
       while (commands.length) {
@@ -334,21 +342,28 @@ export async function runPrepareModified(model: DeviceModel, outer?: AbortSignal
         const idx = outcomes.findIndex(reachedAndFailed);
         if (idx === -1) break;
         const c = commands[idx];
-        // `||`, not `??`: sendCommands always sets `error` to a string on a reached
-        // failure, so the nullish form never fired — while an Error carrying an empty
-        // message (a rejection with no reason, which the transport can produce) got
-        // through it and printed a bare trailing colon. Both are "the device refused
-        // and said nothing", and both have to read as that.
-        rejected.push(`${c.name}@${c.paramId}:${c.x}:${c.y}: ${outcomes[idx].error || "rejected"}`);
+        const line = `${c.name}@${c.paramId}:${c.x}:${c.y}: ${outcomes[idx].error || "failed"}`;
+        if (outcomes[idx].result !== "refused") {
+          failed = line;
+          return;
+        }
+        rejected.push(line);
         commands = commands.slice(idx + 1);
       }
     };
     // Write the whole modified plan (dryRun = planToCommands): the values are
     // deliberately distinctive, so almost everything differs from the device anyway
     // — a diffPlan pre-read would re-read the entire device to filter almost nothing.
-    for (const batch of prepareBatches(model, plan)) await send(batch);
+    for (const batch of prepareBatches(model, plan)) {
+      await send(batch);
+      if (failed !== null) break;
+    }
     report.residual = rejected.length;
     report.errors.push(...rejected);
+    if (failed !== null) {
+      report.aborted = true;
+      report.errors.push(failed);
+    }
     // A stop that arrived with the last write still ends the run as a stop.
     markStop();
     return report;

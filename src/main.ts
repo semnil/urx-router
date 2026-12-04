@@ -38,6 +38,7 @@ import {
   emptyPlan,
   encodePlanParam,
   ensureFixedConnections,
+  normalizeConnectionKinds,
   normalizeNodeName,
   PlanError,
   processorOn,
@@ -4422,7 +4423,12 @@ function loadFromText(text: string, path?: string): boolean | null {
     // STREAMING settings too, and keeps the current ones for those as well.
     const carriedScene = doc.sceneScoped && next.modelId === plan.modelId;
     const boundary = doc.sceneBoundary;
-    if (carriedScene) applySceneExternal(next, captureSceneExternal(plan, boundary));
+    // The keep sorts the document's wires by kind, so each kind is restated from the rule table
+    // first: a device-wide wire stored under another kind would otherwise ride in with the scene.
+    if (carriedScene) {
+      normalizeConnectionKinds(getModel(next.modelId), next);
+      applySceneExternal(next, captureSceneExternal(plan, boundary));
+    }
     // Surface every violation as a copyable report. A device readback runs neither
     // check — the unit is the authority for what it is actually running — which is
     // what splits the two classes: illegal routing is a plan this app cannot

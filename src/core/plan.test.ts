@@ -156,6 +156,18 @@ describe("serialize / deserialize round-trip", () => {
 });
 
 describe("deserialize errors", () => {
+  // Every JSON value that is not an object is as much "not a plan" as an object without the tag —
+  // `null` included, which a field read would otherwise throw a TypeError on.
+  it.each(["[]", "null", "1", '"x"'])("rejects the JSON %s with notPlanFile", (text) => {
+    try {
+      deserialize(text);
+      expect.unreachable("should have thrown PlanError");
+    } catch (e) {
+      expect(e).toBeInstanceOf(PlanError);
+      expect((e as PlanError).code).toBe("notPlanFile");
+    }
+  });
+
   it("rejects a non-plan document with notPlanFile", () => {
     try {
       deserialize(JSON.stringify({ hello: "world" }));
