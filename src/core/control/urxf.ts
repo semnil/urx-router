@@ -260,6 +260,9 @@ interface Descriptor {
  *  u16 count only when flag says array (a scalar record is 6 bytes, not 8). */
 function readDescriptors(view: DataView, bytes: Uint8Array, at: number, len: number): Descriptor[] {
   const table: Descriptor[] = [];
+  // A parameter declared twice leaves no way to tell which record the unit meant, and reading
+  // the values would keep whichever came last without a word.
+  const seen = new Set<number>();
   const end = at + len;
   let cursor = at;
   while (cursor < end) {
@@ -273,6 +276,8 @@ function readDescriptors(view: DataView, bytes: Uint8Array, at: number, len: num
     // A zero-width element spans no bytes whatever the count says, so it would pass
     // both length checks and turn one descriptor into up to 65535 values.
     if (elemSize === 0) throw new UrxfError("badDescriptor", `element size 0 on parameter ${id}`);
+    if (seen.has(id)) throw new UrxfError("badDescriptor", `parameter ${id} declared twice`);
+    seen.add(id);
     table.push({
       id,
       typecode: view.getUint8(cursor + 3),

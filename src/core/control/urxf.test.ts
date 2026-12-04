@@ -550,3 +550,24 @@ describe("a file's SSMCS internal settings", () => {
     expect(plan.nodeParams.ch2?.ssmcs).toBeUndefined();
   });
 });
+
+// The parser throws on anything it cannot account for, and a parameter declared twice is one: which
+// record the unit meant cannot be told, and keeping the last would land its values without a word.
+describe("a chunk declaring one parameter id twice", () => {
+  it("is refused rather than read as the last record's values", () => {
+    const bytes = buildUrxf([
+      {
+        chunk: "CURRENT",
+        block: "CSF_BACKUP",
+        label: "",
+        fields: [
+          { id: 14, typecode: 1, elemSize: 2, values: [1] },
+          { id: 15, typecode: 1, elemSize: 2, values: [2] },
+        ],
+      },
+    ]);
+    // Both are 6-byte scalar records; the second's id (BE u16) sits 6 bytes into the F payload.
+    new DataView(bytes.buffer).setUint16(FILE_HEADER + CHUNK_HEADER + BLOCK_HEADER + 6, 14, false);
+    expect(() => parseUrxf(bytes)).toThrow(expect.objectContaining({ name: "UrxfError", code: "badDescriptor" }));
+  });
+});
