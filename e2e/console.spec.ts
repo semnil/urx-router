@@ -1449,3 +1449,18 @@ test("the gain knob names the other channel on its jack after a rewire", async (
   await expect(gain("CH 1")).toHaveAttribute("aria-description", "Shared with C H 3");
   await expect(gain("CH 1")).not.toHaveAttribute("title");
 });
+
+// The SENDS header takes the app's amber ring, inside it as its rack neighbours do: the rack clips what
+// is drawn outside it.
+test("the SENDS header takes the amber focus ring inside it", async ({ page }) => {
+  const sh = strip(page, "CH 1").locator(".con-sh");
+  await page.keyboard.press("Shift");
+  await sh.focus();
+  const ring = await sh.evaluate((e) => {
+    const s = getComputedStyle(e);
+    return { fv: e.matches(":focus-visible"), color: s.outlineColor, offset: s.outlineOffset, style: s.outlineStyle };
+  });
+  expect(ring.fv).toBe(true);
+  expect(ring).toMatchObject({ color: await colorToken(page, "--led"), offset: "-2px", style: "solid" });
+});
+

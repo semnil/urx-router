@@ -750,7 +750,9 @@ button.consent-btn-secondary {
 .tools button:focus-visible,
 select:focus-visible,
 #inspector button:focus-visible,
-.recent-row:focus-visible {
+.recent-row:focus-visible,
+.mw-del:focus-visible,
+.mw-learnbtn:not(.on):focus-visible {
   outline: 2px solid var(--led);
   outline-offset: 2px;
 }
@@ -772,9 +774,9 @@ select:focus-visible,
    would vanish on the panel. The third is the rule below this one, for a lit face
    whose ring is drawn inside it.
 
-   These eight surfaces carried no rule at all and were showing the UA's blue
-   ring. Three of them genuinely need the white (the lit faces: the primary
-   dialog action, an engaged Preferences toggle, the threshold cap). The other
+   These nine surfaces would show the UA's blue ring without a rule. Four of them
+   genuinely need the white (the lit faces: the primary dialog action, an engaged
+   Preferences toggle, the threshold cap, an armed MIDI Learn). The other
    five would work in amber, so two same-looking buttons — .prefs-btn and its
    .tools button neighbour — now differ in ring colour alone; that is a known
    cost of stating the rule once, and dropping those five selectors is all it
@@ -789,6 +791,7 @@ select:focus-visible,
 #follow-usb:focus-visible,
 input[type="range"]:focus-visible,
 .gt-cap:focus-visible,
+.mw-learnbtn.on:focus-visible,
 #load-report-body:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 1px;
@@ -2675,7 +2678,8 @@ input[type="range"]:focus-visible,
    base layout. */
 .con-chip:focus-visible,
 .con-sl:focus-visible,
-.con-slp:focus-visible {
+.con-slp:focus-visible,
+.con-sh:focus-visible {
   outline: 2px solid var(--led);
   outline-offset: -2px;
 }

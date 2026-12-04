@@ -1,4 +1,4 @@
-import { test, expect, colorToken, contrastRatio, type Page } from "./fixtures";
+import { test, expect, colorToken, contrastRatio, type Locator, type Page } from "./fixtures";
 import { planParamZ } from "./plan-param";
 import { LIVE_COMMANDS, answerTimingOf, installAnswerQueue, installPackageCalls, untilAnswered } from "./tauri-stub";
 import { pickBand, screenBox } from "./dyn-helpers";
@@ -378,6 +378,32 @@ test("this spec's stub answers each command on a later task, in the order asked"
 // light theme too: the dashed ring on an armable control, the armed ring and the dot on a
 // control that is already bound, all in the accent's ink. Reduced motion holds the armed
 // ring still, so the one colour it has is the one measured.
+// The MIDI window's own buttons take the app's focus rings: amber on Learn and on a row's remove
+// button, and the white ring with its halo on a lit Learn, where amber would vanish.
+test("the MIDI window's Learn and remove buttons take the app's focus rings", async ({ page }) => {
+  await page.click("#btn-view-console");
+  const win = await openMidiWindow(page);
+  await pickInputPort(page, win);
+  await setLearn(page, win, true);
+  const fader = strip(page, "CH 1").locator(".con-fader");
+  await fader.click();
+  await sendMidi(page, [0xb0, 7, 100], [0xb0, 7, 101]);
+  await expect(fader).toHaveClass(/\bmidi-mapped\b/);
+  const ring = async (el: Locator) => {
+    await win.keyboard.press("Shift");
+    await el.focus();
+    return el.evaluate((e) => ({ fv: e.matches(":focus-visible"), color: getComputedStyle(e).outlineColor }));
+  };
+  const amber = await colorToken(win, "--led");
+  const learn = win.locator(".mw-learnbtn");
+  await expect(learn).toHaveAttribute("aria-pressed", "true");
+  expect(await ring(learn)).toEqual({ fv: true, color: "rgb(255, 255, 255)" });
+  await setLearn(page, win, false);
+  await expect(learn).toHaveAttribute("aria-pressed", "false");
+  expect(await ring(learn)).toEqual({ fv: true, color: amber });
+  expect(await ring(win.locator(".mw-del").first())).toEqual({ fv: true, color: amber });
+});
+
 test("learn mode's rings and dot read on the light panel", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("urx-theme", "light"));
   await page.emulateMedia({ reducedMotion: "reduce" });
