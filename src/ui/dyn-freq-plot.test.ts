@@ -90,6 +90,38 @@ describe("a band off the gain scale", () => {
     expect(pickBandMarker(c, g, [mark(db)], { x: p.x + p.w / 2, y: H / 2 }), "the middle of the plot").toBeNull();
   });
 
+  // Two bands on one frequency draw at one spot, on the scale and off it: pressing there again
+  // reaches the other, whichever is selected, and a marker on its own is still picked at once.
+  it.each([
+    ["on the scale", 1000, 9],
+    ["above the scale", 1000, 36],
+    ["below the scale at 20 Hz", 20, -36],
+  ])("takes coincident markers in turn, %s", (_case, hz, db) => {
+    const g = freqGeo(W, H, 0);
+    const { c, pills } = context();
+    const marks = (sel: number): BandMarker[] =>
+      ["L", "LM", "HM", "H"].map((label, i) => ({
+        label,
+        hz: i === 1 || i === 2 ? hz : i === 0 ? 100 : 10000,
+        db: i === 1 || i === 2 ? db : 0,
+        on: true,
+        active: i === sel,
+      }));
+    drawBandMarkers(c, g, {}, marks(0));
+    const p = pills[2];
+    const centre = { x: p.x + p.w / 2, y: p.y + p.h / 2 };
+    let sel = 0;
+    const seen: number[] = [];
+    for (let press = 0; press < 4; press++) {
+      sel = pickBandMarker(c, g, marks(sel), centre)!;
+      seen.push(sel);
+    }
+    expect(seen).toEqual([2, 1, 2, 1]);
+    const lone = pills[0];
+    expect(pickBandMarker(c, g, marks(3), { x: lone.x + lone.w / 2, y: lone.y + lone.h / 2 })).toBe(0);
+    expect(pickBandMarker(c, g, marks(0), { x: lone.x + lone.w / 2, y: lone.y + lone.h / 2 })).toBe(0);
+  });
+
   // 20 Hz and 20 kHz are the frame's side edges, on a whole plot and on the right half SSMCS MAIN
   // draws: the pill stays whole inside the frame there too, on and off the scale, and is picked there.
   it.each([
