@@ -35,6 +35,22 @@ describe("the desktop-only surfaces", () => {
     expect(shell.count("vd_connect")).toBeGreaterThan(0);
   });
 
+  // Closing over unapplied edits asks first; a confirm that could not be raised is not a yes, so the
+  // screen stays open with its edits and the failure is said, as an error dialog.
+  it("says so and keeps the device setup open when its discard confirm fails", SLOW, async () => {
+    const shell = await bootDevice({ vd_get_str: "" }, true, { [`${PARAMS.DEVICE_LANGUAGE.id}/0/0`]: 0 });
+    $("btn-device-setup").click();
+    await vi.waitFor(() => expect($("device-setup-modal").hidden).toBe(false), { timeout: 20_000 });
+    const lang = document.querySelector<HTMLSelectElement>("#device-setup-language")!;
+    lang.value = "1";
+    lang.dispatchEvent(new Event("change", { bubbles: true }));
+    shell.failOnce("plugin:dialog|message", new Error("the dialog could not open"));
+    document.querySelector<HTMLButtonElement>("#device-setup-modal .consent-btn-secondary")!.click();
+    await vi.waitFor(() => expect(errors(shell)).toContain("the dialog could not open"));
+    expect($("device-setup-modal").hidden, "the screen stays open").toBe(false);
+    expect(document.querySelector<HTMLSelectElement>("#device-setup-language")!.value, "with its edit").toBe("1");
+  });
+
   // While a session is up the screen reads and writes over the session's connection: no second
   // connection, the session stays up, and a change applied there goes to the unit behind the
   // session's own writes.

@@ -10,10 +10,8 @@ export function watchToolbarEdge(bar: HTMLElement): void {
   bar.addEventListener("scroll", sync, { passive: true });
   // The children as well as the bar: a language switch, the Live sync tally or a control the build
   // shows changes how wide the content is without changing the bar's own box.
-  if (typeof ResizeObserver !== "undefined") {
-    const watch = new ResizeObserver(sync);
-    watch.observe(bar);
-    for (const child of bar.children) watch.observe(child);
-  }
+  const watch = new ResizeObserver(sync);
+  watch.observe(bar);
+  for (const child of bar.children) watch.observe(child);
   sync();
 }
