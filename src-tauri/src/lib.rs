@@ -190,11 +190,28 @@ fn write_atomic(path: &str, bytes: &[u8], allowed: &[&str]) -> Result<(), String
     // flush: until it is, a power loss can bring back the name as it stood before the save.
     #[cfg(unix)]
     if let Some(dir) = target.parent() {
-        fs::File::open(dir)
+        open_directory(dir)
             .and_then(|d| sync_to_disk(&d))
             .map_err(|e| io_error(&e))?;
     }
     Ok(())
+}
+
+/// A handle on `dir` to flush it through. On macOS it is opened for search rather than for reading:
+/// a folder the user may add to but not list (Finder's "Write only (Drop Box)") takes the save, and
+/// a read-open of it would fail after the file was already in place.
+#[cfg(unix)]
+fn open_directory(dir: &std::path::Path) -> std::io::Result<fs::File> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_SEARCH)
+            .open(dir)
+    }
+    #[cfg(not(target_os = "macos"))]
+    fs::File::open(dir)
 }
 
 /// Flush `file` — its contents and what describes them — to the device: `F_FULLFSYNC` on macOS,
@@ -1713,6 +1730,24 @@ mod tests {
             assert_eq!(SYNCS.with(|n| n.get()) - before, per_write);
             assert_eq!(std::fs::read(&target).unwrap(), contents);
         }
+    }
+
+    // A folder the user may add to but not list: the save lands, and says so — new and replaced.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_atomic_write_into_a_write_only_folder_succeeds() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch_dir("atomic-dropbox");
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("plan.json");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let results: Vec<_> = [&b"{}"[..], &b"{\"a\":1}"[..]]
+            .into_iter()
+            .map(|contents| super::write_atomic(target.to_str().unwrap(), contents, &["json"]))
+            .collect();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(results, vec![Ok(()), Ok(())]);
+        assert_eq!(std::fs::read(&target).unwrap(), b"{\"a\":1}");
     }
 
     #[test]
