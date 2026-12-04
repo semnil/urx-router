@@ -297,7 +297,8 @@ export interface PlanProblem {
   reason: PlanProblemReason;
 }
 
-/** The kind of the routes into `to`, which every rule into one input shares. */
+/** The kind of the first rule into `to`. Not every input takes one kind — a bus takes both `send`
+ *  and `sendSwitch`, neither of which takes lanes — but every receiver that takes lanes does. */
 function receiverKind(model: DeviceModel, to: string): RoutingRule["kind"] | undefined {
   return model.rules.find((rule) => rule.to === to)?.kind;
 }
