@@ -1,4 +1,5 @@
-// Pins where release.yml lets the signing material go. The `build` job holds the updater
+// Pins where release.yml lets the signing material go. The build jobs (`build-macos`,
+// `build-windows`, one per platform) hold the updater
 // signing key, the Developer ID certificate, the notarization credentials and a token that
 // can write releases; this file holds that no third-party build code runs in that job, so
 // none of it can read the keys or leave something behind for the step that holds them.
@@ -8,14 +9,15 @@
 //
 // The rules, each a property of the workflow text:
 //   - the workflow-level `permissions` grant nothing beyond read, and only `create-release`,
-//     `build` and `verify-draft` grant `contents: write` — `verify-draft` holds it only to
+//     the build jobs and `verify-draft` grant `contents: write` — `verify-draft` holds it only to
 //     read the draft Release, which GitHub hides from a read-only token, and it names no
 //     secret and runs no build code, so it joins the write-holders rather than being refused;
-//   - no job but `build` names a secret, and in `build` only the tauri-action step does;
-//   - `compile` builds the binary — `tauri build --no-bundle` — and hands it to `build` as an
-//     artifact that `build` downloads, restoring the executable bit an artifact drops before
-//     the bundle copies the binary into the .app;
-//   - `build` runs no build: no `tauri build`, `cargo build` / `cargo test`, or package
+//   - no job but a build job names a secret, and in one only the tauri-action step does;
+//   - each platform's compile job builds the binary — `tauri build --no-bundle` — and hands it
+//     to the same platform's build job as an artifact that job downloads; on macOS the build
+//     job restores the executable bit an artifact drops before the bundle copies the binary
+//     into the .app;
+//   - a build job runs no build: no `tauri build`, `cargo build` / `cargo test`, or package
 //     manager `build` / `test` script, every install carries `--ignore-scripts`, nothing
 //     restores a cache, and the checkout leaves no token in the git configuration;
 //   - tauri-action's `tauriScript` is scripts/tauri-bundle.mjs, which turns the `build` it is
@@ -38,7 +40,13 @@ const SHIM = "scripts/tauri-bundle.mjs";
 // LF line ends, whatever line ends the checkout wrote (`core.autocrlf` writes CRLF).
 const read = (path) => readFileSync(join(ROOT, path), "utf8").replace(/\r\n/g, "\n");
 
-const WRITERS = new Set(["create-release", "build", "verify-draft"]);
+// Each platform's compile job and the build job that packages its binary.
+const PAIRS = [
+  { compile: "compile-macos", build: "build-macos", app: true },
+  { compile: "compile-windows", build: "build-windows", app: false },
+];
+const BUILD_JOBS = new Set(PAIRS.map((p) => p.build));
+const WRITERS = new Set(["create-release", ...BUILD_JOBS, "verify-draft"]);
 
 // --- reading the workflow ----------------------------------------------------------------
 
@@ -139,35 +147,41 @@ function exposures(text) {
     if (grantsWrite(section(lines, "permissions", 4)) && !WRITERS.has(job)) {
       found.push(`job ${job} grants contents: write`);
     }
-    if (job !== "build" && namesSecret(lines)) found.push(`job ${job} names a secret`);
+    if (!BUILD_JOBS.has(job) && namesSecret(lines)) found.push(`job ${job} names a secret`);
   }
+  for (const pair of PAIRS) found.push(...pairExposures(jobs, pair));
+  return found;
+}
 
-  const compile = jobs.get("compile");
-  const build = jobs.get("build");
-  if (!compile) found.push("no compile job");
-  if (!build) return [...found, "no build job"];
-  if (namesSecret(section(build, "env", 4)?.body ?? [])) found.push("the build job's env names a secret");
+/** What one platform's compile and build jobs let through, each finding naming its job. */
+function pairExposures(jobs, { compile: compileName, build: buildName, app }) {
+  const found = [];
+  const compile = jobs.get(compileName);
+  const build = jobs.get(buildName);
+  if (!compile) found.push(`no ${compileName} job`);
+  if (!build) return [...found, `no ${buildName} job`];
+  if (namesSecret(section(build, "env", 4)?.body ?? [])) found.push(`the ${buildName} job's env names a secret`);
 
   const compileSteps = compile ? steps(compile) : [];
   if (compile && !compileSteps.some((s) => /\btauri\s+build\b/.test(s.run ?? "") && /--no-bundle\b/.test(s.run))) {
-    found.push("compile does not build the binary with tauri build --no-bundle");
+    found.push(`${compileName} does not build the binary with tauri build --no-bundle`);
   }
   const handed = compileSteps.find((s) => s.uses?.startsWith("actions/upload-artifact@"))?.input("name");
-  if (compile && !handed) found.push("compile uploads no artifact");
+  if (compile && !handed) found.push(`${compileName} uploads no artifact`);
 
-  if (!needsOf(build).includes("compile")) found.push("build does not need compile");
+  if (!needsOf(build).includes(compileName)) found.push(`${buildName} does not need ${compileName}`);
   const all = steps(build);
   if (handed && !all.some((s) => s.uses?.startsWith("actions/download-artifact@") && s.input("name") === handed)) {
-    found.push(`build does not download ${handed}`);
+    found.push(`${buildName} does not download ${handed}`);
   }
 
   const checkout = all.find((s) => s.uses?.startsWith("actions/checkout@"));
   if (checkout?.input("persist-credentials") !== "false") {
-    found.push("the build job's checkout leaves the token in the git configuration");
+    found.push(`the ${buildName} job's checkout leaves the token in the git configuration`);
   }
   const bundleAt = all.findIndex((s) => s.uses?.startsWith("tauri-apps/tauri-action@"));
   for (const [i, step] of all.entries()) {
-    const label = `build step ${i + 1} (${step.uses ?? step.run})`;
+    const label = `${buildName} step ${i + 1} (${step.uses ?? step.run})`;
     if (step.secrets && i !== bundleAt) found.push(`${label} holds a secret`);
     if (BUILDS.test(step.run ?? "")) found.push(`${label} runs a build`);
     if (INSTALLS.test(step.run ?? "") && !/--ignore-scripts\b/.test(step.run)) {
@@ -177,18 +191,20 @@ function exposures(text) {
       found.push(`${label} restores a cache`);
     }
   }
-  if (bundleAt < 0) return [...found, "no tauri-action step"];
+  if (bundleAt < 0) return [...found, `no tauri-action step in ${buildName}`];
   if (all[bundleAt].input("tauriScript") !== `node ${SHIM}`) {
-    found.push(`the tauri-action step does not run the Tauri CLI through ${SHIM}`);
+    found.push(`the ${buildName} tauri-action step does not run the Tauri CLI through ${SHIM}`);
   }
   // An artifact's files arrive with mode 644, so the macOS binary needs its executable bit
   // back before the bundle copies it into the .app.
-  const downloadAt = all.findIndex(
-    (s) => s.uses?.startsWith("actions/download-artifact@") && s.input("name") === handed,
-  );
-  const chmodAt = all.findIndex((s) => /\bchmod \+x\b.*urx-router/.test(s.run ?? ""));
-  if (chmodAt < 0 || chmodAt < downloadAt || chmodAt > bundleAt) {
-    found.push("build does not restore the binary's executable bit between the download and the bundle");
+  if (app) {
+    const downloadAt = all.findIndex(
+      (s) => s.uses?.startsWith("actions/download-artifact@") && s.input("name") === handed,
+    );
+    const chmodAt = all.findIndex((s) => /\bchmod \+x\b.*urx-router/.test(s.run ?? ""));
+    if (chmodAt < 0 || chmodAt < downloadAt || chmodAt > bundleAt) {
+      found.push(`${buildName} does not restore the binary's executable bit between the download and the bundle`);
+    }
   }
   return found;
 }
@@ -204,10 +220,10 @@ function mutate(text, from, to) {
   return out;
 }
 
-// The build job's lines in the raw text, from its header to the next job's.
-const BUILD_JOB = /^ {2}build:\n[\s\S]*?(?=^ {2}[\w-]+:\n)/m;
-const inBuild = (from, to) => (text) => {
-  const job = BUILD_JOB.exec(text)[0];
+// One job's lines in the raw text, from its header to the next job's.
+const jobText = (text, name) => new RegExp(`^ {2}${name}:\\n[\\s\\S]*?(?=^ {2}[\\w-]+:\\n)`, "m").exec(text)[0];
+const inJob = (name, from, to) => (text) => {
+  const job = jobText(text, name);
   return text.replace(job, mutate(job, from, to));
 };
 
@@ -216,85 +232,102 @@ describe("release.yml keeps third-party build code away from the signing materia
     expect(exposures(WORKFLOW)).toEqual([]);
   });
 
-  it("refuses contents: write beyond create-release, build and verify-draft", () => {
+  it("refuses contents: write beyond create-release, the build jobs and verify-draft", () => {
     const wide = mutate(WORKFLOW, /^permissions:\n {2}contents: read$/m, "permissions:\n  contents: write");
     expect(exposures(wide)).toContain("the workflow grants contents: write to every job");
     const all = mutate(WORKFLOW, /^permissions:\n {2}contents: read$/m, "permissions: write-all");
     expect(exposures(all)).toContain("the workflow grants write-all to every job");
-    const compile = mutate(WORKFLOW, /^( {4}permissions:\n {6}contents: )read$/m, "$1write");
-    expect(exposures(compile)).toContain("job compile grants contents: write");
+    for (const { compile } of PAIRS) {
+      const text = inJob(compile, /^( {4}permissions:\n {6}contents: )read$/m, "$1write")(WORKFLOW);
+      expect(exposures(text)).toContain(`job ${compile} grants contents: write`);
+    }
     const gate = mutate(WORKFLOW, /^ {2}release-gate:\n/m, "  release-gate:\n    permissions: write-all\n");
     expect(exposures(gate)).toContain("job release-gate grants contents: write");
   });
 
-  it("refuses a secret anywhere but build's tauri-action step", () => {
+  it("refuses a secret anywhere but a build job's tauri-action step", () => {
     const licenses = mutate(
       WORKFLOW,
       /^( {4})uses: \.\/\.github\/workflows\/licenses\.yml\n/m,
       "$1uses: ./.github/workflows/licenses.yml\n$1secrets: inherit\n",
     );
     expect(exposures(licenses)).toContain("job licenses names a secret");
-    const compile = mutate(
-      WORKFLOW,
-      /^( {6})- run: pnpm tauri build --no-bundle (.*)\n/m,
-      "$1- run: pnpm tauri build --no-bundle $2\n$1  env:\n$1    TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}\n",
-    );
-    expect(exposures(compile)).toContain("job compile names a secret");
-    const install = inBuild(
-      /^( {6})- run: pnpm install (.*)\n/m,
-      "$1- run: pnpm install $2\n$1  env:\n$1    APPLE_PASSWORD: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}\n",
-    )(WORKFLOW);
-    expect(exposures(install).some((f) => /\(pnpm install .*\) holds a secret$/.test(f))).toBe(true);
-    const jobEnv = inBuild(
-      /^( {4})steps:\n/m,
-      "$1env:\n$1  APPLE_PASSWORD: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}\n$1steps:\n",
-    )(WORKFLOW);
-    expect(exposures(jobEnv)).toContain("the build job's env names a secret");
-  });
-
-  it("refuses a build job that compiles, builds or tests", () => {
-    for (const command of ["pnpm build", "pnpm tauri build", "cargo build --release", "pnpm test"]) {
-      const text = inBuild(/^( {6})- id: tauri\n/m, `$1- run: ${command}\n$1- id: tauri\n`)(WORKFLOW);
-      expect(exposures(text).some((f) => f.endsWith(`(${command}) runs a build`))).toBe(true);
+    for (const { compile, build } of PAIRS) {
+      const compiled = inJob(
+        compile,
+        /^( {6})- run: pnpm tauri build --no-bundle(.*)\n/m,
+        "$1- run: pnpm tauri build --no-bundle$2\n$1  env:\n$1    TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}\n",
+      )(WORKFLOW);
+      expect(exposures(compiled)).toContain(`job ${compile} names a secret`);
+      const install = inJob(
+        build,
+        /^( {6})- run: pnpm install (.*)\n/m,
+        "$1- run: pnpm install $2\n$1  env:\n$1    APPLE_PASSWORD: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}\n",
+      )(WORKFLOW);
+      expect(exposures(install).some((f) => f.startsWith(`${build} step`) && / holds a secret$/.test(f))).toBe(true);
+      const jobEnv = inJob(
+        build,
+        /^( {4})steps:\n/m,
+        "$1env:\n$1  APPLE_PASSWORD: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}\n$1steps:\n",
+      )(WORKFLOW);
+      expect(exposures(jobEnv)).toContain(`the ${build} job's env names a secret`);
     }
   });
 
-  it("refuses install scripts and caches in the build job", () => {
-    const scripts = inBuild(/(- run: pnpm install --frozen-lockfile) --ignore-scripts/, "$1")(WORKFLOW);
-    expect(exposures(scripts).some((f) => f.endsWith("installs with install scripts on"))).toBe(true);
-    const pnpmCache = inBuild(/^( {10}node-version: 24\n)/m, "$1          cache: pnpm\n")(WORKFLOW);
+  it.each(PAIRS.map((p) => [p.build]))("refuses %s compiling, building or testing", (build) => {
+    for (const command of ["pnpm build", "pnpm tauri build", "cargo build --release", "pnpm test"]) {
+      const text = inJob(build, /^( {6})- id: tauri\n/m, `$1- run: ${command}\n$1- id: tauri\n`)(WORKFLOW);
+      expect(
+        exposures(text).some((f) => f.startsWith(`${build} step`) && f.endsWith(`(${command}) runs a build`)),
+      ).toBe(true);
+    }
+  });
+
+  it.each(PAIRS.map((p) => [p.build]))("refuses install scripts and caches in %s", (build) => {
+    const scripts = inJob(build, /(- run: pnpm install --frozen-lockfile) --ignore-scripts/, "$1")(WORKFLOW);
+    expect(exposures(scripts).some((f) => f.startsWith(build) && f.endsWith("installs with install scripts on"))).toBe(
+      true,
+    );
+    const pnpmCache = inJob(build, /^( {10}node-version: 24\n)/m, "$1          cache: pnpm\n")(WORKFLOW);
     expect(exposures(pnpmCache).some((f) => /\(actions\/setup-node@.*\) restores a cache$/.test(f))).toBe(true);
-    const rustCache = inBuild(
+    const rustCache = inJob(
+      build,
       /^( {6})- id: tauri\n/m,
       "$1- uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2\n$1- id: tauri\n",
     )(WORKFLOW);
     expect(exposures(rustCache).some((f) => /\(swatinem\/rust-cache@.*\) restores a cache$/.test(f))).toBe(true);
   });
 
-  it("refuses a build checkout that persists the token", () => {
-    const text = inBuild(/\n\s*persist-credentials: false/, "")(WORKFLOW);
-    expect(exposures(text)).toContain("the build job's checkout leaves the token in the git configuration");
+  it.each(PAIRS.map((p) => [p.build]))("refuses a %s checkout that persists the token", (build) => {
+    const text = inJob(build, /\n\s*persist-credentials: false/, "")(WORKFLOW);
+    expect(exposures(text)).toContain(`the ${build} job's checkout leaves the token in the git configuration`);
   });
 
-  it("refuses a tauri-action that is not started through the bundle script", () => {
-    const text = mutate(WORKFLOW, /^ {10}tauriScript: .*\n/m, "");
-    expect(exposures(text)).toContain(`the tauri-action step does not run the Tauri CLI through ${SHIM}`);
-  });
+  it.each(PAIRS.map((p) => [p.build]))(
+    "refuses a tauri-action in %s not started through the bundle script",
+    (build) => {
+      const text = inJob(build, /^ {10}tauriScript: .*\n/m, "")(WORKFLOW);
+      expect(exposures(text)).toContain(`the ${build} tauri-action step does not run the Tauri CLI through ${SHIM}`);
+    },
+  );
 
-  it("refuses a binary that compile does not build or build does not take", () => {
-    const noCompile = mutate(WORKFLOW, /pnpm tauri build --no-bundle/, "pnpm tauri build");
-    expect(exposures(noCompile)).toContain("compile does not build the binary with tauri build --no-bundle");
-    const notNeeded = mutate(
-      WORKFLOW,
-      /needs: \[check-tag, create-release, licenses, compile\]/,
-      "needs: [check-tag, create-release, licenses]",
-    );
-    expect(exposures(notNeeded)).toContain("build does not need compile");
-    const otherName = inBuild(/name: app-binary-/, "name: other-binary-")(WORKFLOW);
-    expect(exposures(otherName)).toContain("build does not download app-binary-${{ matrix.platform }}");
-    const noChmod = inBuild(/^ {6}- if: runner\.os == 'macOS'\n {8}run: chmod \+x .*\n/m, "")(WORKFLOW);
+  it.each(PAIRS.map((p) => [p.compile, p.build]))(
+    "refuses a binary that %s does not build or %s does not take",
+    (compile, build) => {
+      const noCompile = inJob(compile, /pnpm tauri build --no-bundle/, "pnpm tauri build")(WORKFLOW);
+      expect(exposures(noCompile)).toContain(`${compile} does not build the binary with tauri build --no-bundle`);
+      const notNeeded = inJob(build, new RegExp(`, ${compile}([,\\]])`), "$1")(WORKFLOW);
+      expect(exposures(notNeeded)).toContain(`${build} does not need ${compile}`);
+      const handed = /name: (app-binary-\S+)/.exec(jobText(WORKFLOW, compile))[1];
+      const otherName = inJob(build, /name: app-binary-/, "name: other-binary-")(WORKFLOW);
+      expect(exposures(otherName)).toContain(`${build} does not download ${handed}`);
+    },
+  );
+
+  it("refuses a macOS build that does not restore the binary's executable bit", () => {
+    const noChmod = inJob("build-macos", /^ {6}- run: chmod \+x .*\n/m, "")(WORKFLOW);
     expect(exposures(noChmod)).toContain(
-      "build does not restore the binary's executable bit between the download and the bundle",
+      "build-macos does not restore the binary's executable bit between the download and the bundle",
     );
   });
 });

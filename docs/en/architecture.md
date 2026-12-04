@@ -5921,15 +5921,17 @@ mode, so it would pop a dialog mid-auto-update. The `LICENSE.txt` on the agreeme
 Releases are automated by `.github/workflows/release.yml`. Pushing a `vX.Y.Z`
 tag — or, for a prerelease, `vX.Y.Z-` followed by `alpha`, `beta` or `rc` and then
 digits and dots only (`v1.9.0-rc1`, `v1.9.0-rc.2`; **not** `v1.9.0-rc-2`) — runs
-seven jobs: `check-tag` validates the tag and fails the run on one outside those
+nine jobs: `check-tag` validates the tag and fails the run on one outside those
 forms, `create-release` opens a **draft** GitHub Release, `licenses`
-generates the bundled notice once (see "Third-party licenses" below), a
-`compile` matrix (`macos-26` / `windows-latest`) builds each platform's binary, a
-`build` matrix packages that binary with
-[`tauri-action`](https://github.com/tauri-apps/tauri-action) and attaches the
+generates the bundled notice once (see "Third-party licenses" below),
+`compile-macos` (`macos-26`) and `compile-windows` (`windows-latest`) build each platform's binary,
+`build-macos` and `build-windows` package that binary with
+[`tauri-action`](https://github.com/tauri-apps/tauri-action) and attach the
 bundles to the draft, `verify-draft` reads the assembled draft and fails the run
 when its updater manifest is not releasable (below), and `release-gate` fails the
-run when a tag ends without them. The draft is left for manual review before publishing. A
+run when a tag ends without them. One job per platform rather than a matrix, for the reason
+"What a merge waits for" gives: a platform whose job never got a runner is then its own `cancelled`
+result, which `release-gate` fails on. The draft is left for manual review before publishing. A
 manual `workflow_dispatch` run builds without creating a release, uploading the
 bundles as job artifacts only (to verify the packaging pipeline).
 
@@ -5941,8 +5943,8 @@ signature, over the trusted comment that carries the version — with Node's own
 it needs no bundle download; the file signature over each bundle is the client's to check.
 It also refuses a signature that is not structurally what the client parses — a 74-byte file
 signature, a known algorithm, a trusted-comment prefix — so it rejects at the same point the
-client does. It also asks for every entry the build matrix produces (`--platforms`, which the job
-names beside the matrix): two builds that both succeeded can still leave one system's entry out, and
+client does. It also asks for every entry the two build jobs produce (`--platforms`, which the job
+names beside them): two builds that both succeeded can still leave one system's entry out, and
 the updater then offers that system nothing while every entry that is there verifies. A
 draft whose two versions disagree is one every installed client refuses, so this is the
 check a person once did by hand before publishing, now a red run
@@ -5963,8 +5965,8 @@ than taken from the build machine.** A `-platform_version` link argument there s
 `LC_BUILD_VERSION` — the deployment floor and the SDK version — and cargo applies it to the release
 build and to `pnpm tauri dev` alike, so the two agree whatever Xcode each ran under; what the SDK half
 decides is in "Display themes". `RUSTFLAGS` in the environment REPLACES that table rather than adding
-to it, which would drop the argument with no other symptom than a build that succeeds, so the `build`
-job reads the values back off the packaged binary (`scripts/check-macho-platform.mjs`) and fails the
+to it, which would drop the argument with no other symptom than a build that succeeds, so `build-macos`
+reads the values back off the packaged binary (`scripts/check-macho-platform.mjs`) and fails the
 run when they disagree with the file. `pnpm check:platform <binary>` is the same check by hand. On a
 runner whose own SDK equals the declared version that read-back cannot tell a dropped argument from a
 kept one — the binary records the same numbers either way — so the check that can is `pnpm test
@@ -5977,7 +5979,7 @@ took place rather than only what the file asked for. `post-merge.yml`'s `warm-ca
 build it is about to do, the second so a pull request compiles the crate under the release's SDK.
 The workflow headers carry the runner-image retirement behind that choice.
 
-The `compile` matrix restores its Rust cache read-only: a run can restore caches from its own ref or the
+The compile jobs restore their Rust cache read-only: a run can restore caches from its own ref or the
 default branch only, and every tag is its own scope, so a cache saved during a release is unreachable
 from the next one. `post-merge.yml`'s `warm-cache` job fills it — and the platform pnpm caches — by
 building the same targets on `main` instead, which is what keeps a release from recompiling the whole
@@ -5999,15 +6001,15 @@ macOS signing and notarization are optional: when the signing secrets (`MACOS_SI
 (`MACOS_NOTARIZATION_USERNAME` / `MACOS_NOTARIZATION_PASSWORD` / `MACOS_NOTARIZATION_TEAM_ID`) are
 present the workflow forwards them to `tauri-action`; otherwise it ships an unsigned bundle. The
 secret names are shared with the author's other repos for reuse.
-Those secrets and the updater key reach the `build` job's `tauri-action` step alone, and no
-third-party build code runs in that job. The frontend build and the Rust compile — every crate's build
-script and procedural macro among them — run in `compile`, which holds no secret and hands `build`
-nothing but the binary, as an artifact. `build` starts on a VM of its own, so nothing `compile` writes
-to its workspace, its install or its environment reaches it: its checkout leaves no token in the git
+Those secrets and the updater key reach the build jobs' `tauri-action` step alone, and no
+third-party build code runs in those jobs. The frontend build and the Rust compile — every crate's build
+script and procedural macro among them — run in the compile jobs, which hold no secret and hand their
+platform's build job nothing but the binary, as an artifact. A build job starts on a VM of its own, so
+nothing a compile job writes to its workspace, its install or its environment reaches it: its checkout leaves no token in the git
 configuration, it restores no cache, it installs the dependencies with their install scripts off, and
 it starts `tauri-action` through `scripts/tauri-bundle.mjs`, which turns the `tauri build` the action
 runs into `tauri bundle` — packaging, signing and notarizing that binary without compiling anything
-or running `beforeBuildCommand`. Only `create-release`, `build` and `verify-draft` can write to the
+or running `beforeBuildCommand`. Only `create-release`, the two build jobs and `verify-draft` can write to the
 repository contents (`verify-draft` holds that permission only to read the draft, which GitHub hides from
 a read-only token; it holds no secret and runs no build code). `pnpm test release-secrets` holds the
 arrangement.

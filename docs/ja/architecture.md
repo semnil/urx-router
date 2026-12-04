@@ -5137,13 +5137,15 @@ MSI で入れた個体は、自分のアップデーターでここへ来る (MS
 リリースは `.github/workflows/release.yml` で自動化する。`vX.Y.Z` タグ (プレリリースは
 `vX.Y.Z-` に続けて `alpha` / `beta` / `rc`、その後は数字とドットのみ。`v1.9.0-rc1` や
 `v1.9.0-rc.2` は通り、`v1.9.0-rc-2` は通らない) を push すると
-7 ジョブが走る: `check-tag` がタグを検証し、この形から外れたタグでは run を失敗させる。
+9 ジョブが走る: `check-tag` がタグを検証し、この形から外れたタグでは run を失敗させる。
 `create-release` が **draft** の GitHub Release を作り、`licenses` が同梱する通知を 1 回だけ生成し
-(後述の「サードパーティライセンス」)、`compile` マトリクス (`macos-26` / `windows-latest`) が
-各プラットフォームのバイナリをビルドし、`build` マトリクスがそのバイナリを
+(後述の「サードパーティライセンス」)、`compile-macos` (`macos-26`) と `compile-windows` (`windows-latest`) が
+各プラットフォームのバイナリをビルドし、`build-macos` と `build-windows` がそのバイナリを
 [`tauri-action`](https://github.com/tauri-apps/tauri-action) でパッケージして draft に添付し、
 `verify-draft` が組み上がった draft を読み、その updater manifest が出荷可能でないときは run を
-失敗させ (後述)、タグがそれらを揃えずに終わったときは `release-gate` が run を失敗させる。draft は公開前に手動レビューする。手動 `workflow_dispatch`
+失敗させ (後述)、タグがそれらを揃えずに終わったときは `release-gate` が run を失敗させる。matrix ではなく
+プラットフォームごとのジョブにしているのは「マージが待つもの」の理由による: ランナーが付かなかった
+プラットフォームのジョブが、それ自身の `cancelled` という結果になり、`release-gate` がそれで失敗する。draft は公開前に手動レビューする。手動 `workflow_dispatch`
 実行ではリリースを作らず、成果物を job artifact としてのみ残す (パッケージ検証用)。
 
 `verify-draft` は組み上がった draft を読み、その updater manifest が出荷可能でないときは拒否する:
@@ -5152,8 +5154,8 @@ latest.json の version と各署名の trusted comment の version がタグと
 2 つ目の署名で、version を載せる trusted comment を署名したもの — で、Node 標準の Ed25519 を使うため
 バンドルの DL は要らない (各バンドル本体に対する file signature はクライアントが確かめる)。また、
 クライアントが parse する形になっていない署名 — 74 バイトの file signature、既知のアルゴリズム、
-trusted comment の接頭辞 — は拒否し、クライアントと同じ地点で弾く。さらに、ビルドの matrix が作る
-すべての項目があることを求める (`--platforms`。ジョブが matrix の横で名指す): 両方のビルドが成功しても、
+trusted comment の接頭辞 — は拒否し、クライアントと同じ地点で弾く。さらに、2 つのビルドのジョブが作る
+すべての項目があることを求める (`--platforms`。ジョブがその横で名指す): 両方のビルドが成功しても、
 片方の OS の項目が抜けることはありえ、そのときアップデーターはその OS に何も出さないのに、ある項目は
 どれも検証を通る。2 つの
 version が食い違う draft は installed client が一様に拒否するので、これは公開前に人が手で行っていた
@@ -5173,7 +5175,7 @@ GitHub が draft を read-only トークンに見せないからだけで、署�
 `LC_BUILD_VERSION` の両方 — 動作要件の下限と SDK バージョン — を決め、cargo がリリースビルドにも
 `pnpm tauri dev` にも適用するため、各々がどの Xcode で走っても両者は一致する。SDK 側の値が何を決めるかは
 「表示テーマ」を参照。環境変数 `RUSTFLAGS` はこのテーブルに追加するのではなく**置き換える**ため、
-引数が落ちてもビルドが成功する以外の症状が出ない。そこで `build` ジョブがパッケージ済みバイナリから値を
+引数が落ちてもビルドが成功する以外の症状が出ない。そこで `build-macos` がパッケージ済みバイナリから値を
 読み戻し (`scripts/check-macho-platform.mjs`)、ファイルの宣言と食い違えば run を失敗させる。
 手で同じ検査をするには `pnpm check:platform <binary>`。ランナーの SDK が宣言した版と同じとき、この
 読み戻しは、引数が落ちたビルドと落ちていないビルドを見分けられない (バイナリはどちらでも同じ数値を
@@ -5185,7 +5187,7 @@ GitHub が draft を read-only トークンに見せないからだけで、署�
 前者はリリースが復元するキャッシュがこれから行うビルドを表すため、後者は pull request がリリースと同じ
 SDK で crate をコンパイルするため。その選択の背後にあるランナーイメージの提供終了の日程はワークフローのヘッダにある。
 
-`compile` マトリクスは Rust キャッシュを復元専用で使う: 復元できるのは自分の ref かデフォルトブランチの
+コンパイルのジョブは Rust キャッシュを復元専用で使う: 復元できるのは自分の ref かデフォルトブランチの
 キャッシュだけで、タグはそれぞれ別スコープになるため、リリース中に保存したキャッシュは次のリリース
 から読めない。代わりに `post-merge.yml` の `warm-cache` ジョブが `main` 上で同じターゲットをビルドして
 Rust とプラットフォーム版 pnpm のキャッシュを温める — これがリリースの依存ツリー全体の再コンパイルを
@@ -5203,16 +5205,16 @@ macOS の warm build はリリースと同じ Tauri CLI を通す (`pnpm tauri b
 macOS の署名・公証は任意で、署名 secret (`MACOS_SIGNING_CERT` / `MACOS_SIGNING_CERT_PASSWORD` /
 `MACOS_SIGNING_IDENTITY`) と公証 secret (`MACOS_NOTARIZATION_USERNAME` / `MACOS_NOTARIZATION_PASSWORD` /
 `MACOS_NOTARIZATION_TEAM_ID`) があれば `tauri-action` に渡し、無ければ未署名で配布する
-(secret 名は他リポジトリと共通化)。これらの secret と自動更新の署名鍵が届くのは `build` ジョブの
-`tauri-action` のステップだけで、そのジョブではサードパーティのビルドコードを 1 つも実行しない。
+(secret 名は他リポジトリと共通化)。これらの secret と自動更新の署名鍵が届くのはビルドのジョブの
+`tauri-action` のステップだけで、それらのジョブではサードパーティのビルドコードを 1 つも実行しない。
 フロントエンドのビルドと Rust のコンパイル (各クレートのビルドスクリプトと手続き型マクロを含む) は
-`compile` で走る。`compile` は secret を持たず、`build` へはバイナリだけを artifact として渡す。
-`build` は自分専用の VM で始まるため、`compile` が作業領域・インストール・環境へ書いたものは届かない。
-`build` の checkout は git の設定にトークンを残さず、キャッシュを復元せず、依存は install スクリプトを
+コンパイルのジョブで走る。コンパイルのジョブは secret を持たず、同じプラットフォームのビルドのジョブへは
+バイナリだけを artifact として渡す。ビルドのジョブは自分専用の VM で始まるため、コンパイルのジョブが
+作業領域・インストール・環境へ書いたものは届かない。ビルドのジョブの checkout は git の設定にトークンを残さず、キャッシュを復元せず、依存は install スクリプトを
 止めて導入し、`tauri-action` は `scripts/tauri-bundle.mjs` 経由で起動する。このスクリプトはアクションが
 実行する `tauri build` を `tauri bundle` に置き換えるので、何もコンパイルせず `beforeBuildCommand` も
 走らせずに、そのバイナリをパッケージ・署名・公証する。リポジトリの内容に書き込めるのは
-`create-release`・`build`・`verify-draft` だけである (`verify-draft` が持つのは draft の読み取りのため
+`create-release`・2 つのビルドのジョブ・`verify-draft` だけである (`verify-draft` が持つのは draft の読み取りのため
 だけで — GitHub が draft を read-only トークンに見せない — secret を持たずビルドコードも走らせない)。
 この配置は `pnpm test release-secrets` が固定している。
 Windows のコンソールウィンドウは `src-tauri/src/main.rs` の
