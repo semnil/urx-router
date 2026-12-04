@@ -2205,11 +2205,13 @@ input[type="range"]:focus-visible,
     transform: translateY(0);
   }
 
+  /* Pinned with the title once the list scrolls: above it, so the button stays visible and takes
+     the press. */
   #inspector .inspector-close {
     display: block;
     position: sticky;
     top: 0;
-    z-index: 1;
+    z-index: 4;
     width: 34px;
     height: 34px;
     margin: 22px 0 -4px auto;

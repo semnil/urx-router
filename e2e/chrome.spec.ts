@@ -316,6 +316,37 @@ for (const [w, h] of [
     expect(covered.out, "nothing of the list shows above the title").toEqual([]);
   });
 
+// In the narrow sheet the close button pins beside the title: however far the list scrolls, the
+// button is the one taking a press at its centre, the title's text stays clear of it, and it closes.
+test("the narrow sheet's close button stays above the pinned title and closes it @webkit", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.locator('#graph-host g.node[data-id="ch1"]').click();
+  const inspector = page.locator("#inspector");
+  await expect
+    .poll(() => inspector.evaluate((e) => getComputedStyle(e).transform))
+    .toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/);
+  for (const scroll of [0, 300]) {
+    await inspector.evaluate((e, y) => void (e.scrollTop = y), scroll);
+    const at = await inspector.evaluate((ins) => {
+      const close = ins.querySelector<HTMLElement>(".inspector-close")!;
+      const b = close.getBoundingClientRect();
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      const text = document.createRange();
+      text.selectNodeContents(ins.querySelector("h2")!);
+      return {
+        onButton: close === hit || close.contains(hit),
+        textRight: text.getBoundingClientRect().right,
+        left: b.left,
+      };
+    });
+    expect(at.onButton, `the button takes the press at scroll ${scroll}`).toBe(true);
+    expect(at.textRight, `the title clears the button at scroll ${scroll}`).toBeLessThanOrEqual(at.left);
+  }
+  await page.locator("#inspector .inspector-close").click();
+  await expect(page.locator("body")).not.toHaveClass(/has-selection/);
+});
+
 test.describe("toolbar", () => {
   test("the brand is the logo alone (no tagline, no meter decoration)", async ({ page }) => {
     // The brand block is static markup untouched by i18n / model state, so no
