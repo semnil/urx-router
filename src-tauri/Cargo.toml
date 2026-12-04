@@ -9,7 +9,7 @@ edition = "2021"
 # The highest rust-version the locked dependencies declare, which
 # tests/rust_version.rs holds; every build here (CI and both platforms) runs
 # stable.
-rust-version = "1.90"
+rust-version = "1.94"
 
 [lib]
 name = "urx_router_lib"
