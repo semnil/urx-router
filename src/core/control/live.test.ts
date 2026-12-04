@@ -4913,6 +4913,80 @@ describe("LiveSync: Console Lock", () => {
     live.end();
   });
 
+  // A write the SHELL held for the lock reaches the page with the lock already taken, and it is the
+  // same stop as one the page held: a converge head the flush sent ahead of it leaves drift, so the
+  // read-back behind the lock reads the unit the head reset.
+  it("leaves drift when the shell holds a write behind a converge head", async () => {
+    const plan = basePlan();
+    const onError = vi.fn();
+    const live = new LiveSync({
+      getModel: () => model,
+      getPlan: () => plan,
+      onError,
+      onSent: () => {},
+      onCollapsed: () => {},
+    });
+    live.begin();
+    plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, compEqType: 1 };
+    plan.nodeParams.ch4 = { ...plan.nodeParams.ch4, on: false };
+    let headSent = false;
+    let release: () => void = () => {};
+    vi.mocked(vdSet).mockImplementation(async (id) => {
+      if (id === PARAMS.COMP_EQ_TYPE.id) {
+        headSent = true;
+        return;
+      }
+      if (!headSent) return;
+      release = live.hold();
+      live.setLocked(true);
+      throw new Error("writes-held: the unit is under Console Lock (fetch 3)");
+    });
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    await live.idle();
+    const calls = vi.mocked(vdSet).mock.calls.map((c) => c[0]);
+    expect(calls[0], "the premise: the head went out first").toBe(PARAMS.COMP_EQ_TYPE.id);
+    expect(calls.length, "the premise: a write behind the head was held").toBeGreaterThanOrEqual(2);
+    expect(onError).not.toHaveBeenCalled();
+    expect(live.isActive()).toBe(true);
+    expect(live.unsent().drift).toBe(true);
+    release();
+    live.end();
+  });
+
+  it("leaves drift when the shell holds a rename behind a converge head", async () => {
+    const plan = basePlan();
+    const onError = vi.fn();
+    const live = new LiveSync({
+      getModel: () => model,
+      getPlan: () => plan,
+      onError,
+      onSent: () => {},
+      onCollapsed: () => {},
+    });
+    live.begin();
+    plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, compEqType: 1 };
+    plan.nodeNames = { ...plan.nodeNames, ch1: "Vox" };
+    let release: () => void = () => {};
+    vi.mocked(vdSetStr).mockImplementation(async () => {
+      release = live.hold();
+      live.setLocked(true);
+      throw new Error("writes-held: the unit is under Console Lock (fetch 3)");
+    });
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    await live.idle();
+    expect(
+      vi.mocked(vdSet).mock.calls.map((c) => c[0]),
+      "the premise: the head went out",
+    ).toContain(PARAMS.COMP_EQ_TYPE.id);
+    expect(vi.mocked(vdSetStr), "the premise: a rename was held").toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(live.unsent().drift).toBe(true);
+    release();
+    live.end();
+  });
+
   it("ends the session as before for a failure that is not the lock's", async () => {
     const plan = basePlan();
     const onError = vi.fn();
