@@ -380,6 +380,36 @@ describe("the arrangement a merge condition needs", () => {
   });
 });
 
+// The reader resolves no anchor, alias or merge key, so a value reached through one would be
+// judged by another rule than the same value written out; the workflows may use none.
+describe("anchors and aliases", () => {
+  const work = "  work:\n    runs-on: ubuntu-latest\n";
+  it.each([
+    ["an anchored scalar and its alias", "  work:\n    name: &platform ${{ matrix.os }}\n    runs-on: *platform\n"],
+    ["an anchored block", "  work:\n    runs-on: ubuntu-latest\n    env: &env\n      A: '1'\n"],
+    ["a merge key", "  work:\n    runs-on: ubuntu-latest\n    env:\n      <<: *env\n"],
+    ["an alias in a flow list", "  work:\n    runs-on: ubuntu-latest\n    needs: [gate, *other]\n"],
+    ["an alias as a list item", "  work:\n    runs-on: ubuntu-latest\n    needs:\n      - *other\n"],
+  ])("refuses %s", (_case, job) => {
+    expect(findingsOf(HEALTHY.replace(work, job)).join("\n")).toContain("YAML anchor, alias or merge key");
+  });
+
+  it.each([
+    ["a glob in a quoted string", "  work:\n    runs-on: ubuntu-latest\n    env:\n      GLOB: '**/*.md'\n"],
+    [
+      "a script line in a block scalar",
+      "  work:\n    runs-on: ubuntu-latest\n    env:\n      S: |\n        ls *.txt\n        x: *y &z\n",
+    ],
+    [
+      "`*` inside an expression",
+      "  work:\n    runs-on: ubuntu-latest\n    env:\n      R: ${{ contains(needs.*.result, 'failure') }}\n",
+    ],
+    ["a glob in a flow list", "  work:\n    runs-on: ubuntu-latest\n    env:\n      P: [docs/**, src/*.ts]\n"],
+  ])("accepts %s", (_case, job) => {
+    expect(findingsOf(HEALTHY.replace(work, job))).toEqual([]);
+  });
+});
+
 // The style where a sequence item sits at its key's own column is valid YAML and common in
 // action READMEs. Reading it wrongly did not fail to read the file — it produced a
 // confident false diagnosis, and false findings on a required context block the merge.

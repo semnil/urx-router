@@ -970,6 +970,41 @@ function checkJobBounds(workflows) {
   }
 }
 
+// --- anchors and aliases ---------------------------------------------------------
+
+// The reader takes every value where it is written and resolves no YAML anchor (`&name`),
+// alias (`*name`) or merge key (`<<:`), so a runner or a matrix reached through one would be
+// judged by a different rule than the same value written out — a gated job could take its
+// runner from a matrix under an alias and pass. The workflows use none, and none is allowed:
+// a value is written where it is used. Lines inside a block scalar (`run: |`) are a script's,
+// not YAML, and are not read; nor is what sits inside `${{ … }}` or a quoted string.
+function checkAnchors(workflows) {
+  const ANCHOR = /(?:^|[\s[{,])[&*][A-Za-z0-9_-]+(?=[\s,\]}]|$)/;
+  const MERGE = /(?:^|[\s{,])<<\s*:/;
+  for (const workflow of workflows) {
+    const lines = workflow.root?.lines;
+    if (!lines) continue;
+    let block = null;
+    for (const [n, raw] of lines.entries()) {
+      const indent = raw.length - raw.trimStart().length;
+      if (block !== null && (!raw.trim() || indent > block)) continue;
+      block = null;
+      const line = stripComment(raw)
+        .replace(/\$\{\{.*?\}\}/g, "")
+        .replace(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/g, '""')
+        .trim();
+      if (/(?:^|:\s|^-\s)[|>][-+0-9]*$/.test(line)) block = indent;
+      if (ANCHOR.test(line) || MERGE.test(line)) {
+        finding(
+          `${workflow.path}:${n + 1}`,
+          "uses a YAML anchor, alias or merge key — the checks here read each value where it is written and " +
+            "resolve none, so a value reached through one is not judged by the same rule. Write the value out",
+        );
+      }
+    }
+  }
+}
+
 // --- the Codecov upload count -----------------------------------------------------
 
 const CODECOV_CONFIG = ".github/codecov.yml";
@@ -1519,6 +1554,7 @@ export function inspect({ workflowSources, manifestSource, codecovSource = null,
   checkPullRequestFieldConsumers(workflows);
   checkStepBounds(workflows);
   checkJobBounds(workflows);
+  checkAnchors(workflows);
   const uploads = codecovUploads(workflows);
   checkCodecovUploads(uploads, codecovSource);
   checkCodecovRequired(uploads, codecovContexts, codecovSource);
