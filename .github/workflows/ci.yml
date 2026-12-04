@@ -93,16 +93,23 @@ jobs:
         # documentation would skip the build and the tests with `ci-required` still green.
         # The count is the only tell the response carries, and the pull request has a
         # second, exact one: `changed_files` on the PR itself, which is not the same query.
+        #
+        # A renamed file is listed at its destination alone, so moving code into docs/
+        # would read as a documentation-only change. Each entry's `previous_filename` is
+        # judged as well, and the count is taken before those are added: the ceiling and
+        # `changed_files` both count entries, not names.
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == 'pull_request' ]]; then
             ceiling=3000
-            files=$(gh api --paginate "repos/${REPO}/pulls/${PR}/files" -q '.[].filename') || files=''
+            entries=$(gh api --paginate "repos/${REPO}/pulls/${PR}/files" -q '.[] | .filename + "\t" + (.previous_filename // "")') || entries=''
             declared=$(gh api "repos/${REPO}/pulls/${PR}" -q '.changed_files') || declared=''
           else
             ceiling=300
-            files=$(gh api "repos/${REPO}/compare/${BEFORE}...${AFTER}" -q '.files[].filename') || files=''
+            entries=$(gh api "repos/${REPO}/compare/${BEFORE}...${AFTER}" -q '.files[] | .filename + "\t" + (.previous_filename // "")') || entries=''
             declared=''
           fi
+          files=$(printf '%s\n' "${entries}" | cut -f1 | sed '/^$/d')
+          previous=$(printf '%s\n' "${entries}" | cut -f2 | sed '/^$/d')
           if [[ -z "${files}" ]]; then
             echo 'could not read the changed files — running everything rather than guessing'
             echo 'code=true' >> "$GITHUB_OUTPUT"
@@ -120,8 +127,13 @@ jobs:
             exit 0
           fi
           echo "${files}"
+          if [[ -n "${previous}" ]]; then
+            echo 'renamed from:'
+            echo "${previous}"
+          fi
           code=false
           while IFS= read -r file; do
+            [[ -z "${file}" ]] && continue
             case "${file}" in
               # Generated from src/models/, and skill-export.test.ts diffs it against the
               # generator, so this .md is code as far as the unit tests are concerned.
@@ -129,7 +141,7 @@ jobs:
               docs/*|*.md) ;;
               *) code=true ;;
             esac
-          done <<< "${files}"
+          done <<< "${files}"$'\n'"${previous}"
           echo "code=${code}" >> "$GITHUB_OUTPUT"
           echo "code=${code}"
 
