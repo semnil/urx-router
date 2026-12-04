@@ -1209,7 +1209,7 @@ export function hasConnection(plan: Plan, from: string, to: string): boolean {
  * a kind there would hide it — except a wire carrying lanes on a route only a lane takes
  * (`laneOnlyKind`), whose kind is as derivable as a rule's.
  */
-function normalizeConnectionKinds(model: DeviceModel, plan: Plan): void {
+export function normalizeConnectionKinds(model: DeviceModel, plan: Plan): void {
   for (const c of plan.connections) {
     const kind =
       model.rules.find((r) => r.from === c.from && r.to === c.to)?.kind ??
