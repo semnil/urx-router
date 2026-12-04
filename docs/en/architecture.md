@@ -5885,9 +5885,10 @@ major upgrade deletes the old ProductCode's cache — so every update leaves a p
 a path that no longer exists, which the shell draws as a blank icon. An NSIS shortcut targets
 `$INSTDIR\urx-router.exe` directly and takes its icon from that executable, and an update leaves it where it is:
 under `/UPDATE` the uninstaller skips its unpin-and-delete block and the installer skips recreating the
-shortcut, while the install directory is restored from the previous install (tauri-bundler's
-`installer.nsi` at the `@tauri-apps/cli-v2.11.4` tag, the version `pnpm-lock.yaml` resolves —
-installer.nsi:823-849, :914-954 and :897-901). The path a pinned shortcut points at is the one the update
+shortcut, while the install directory is restored from the previous install (tauri-bundler's NSIS template,
+`installer.nsi` and the includes it pulls in: the block in `Section Uninstall` that runs only when
+`$UpdateMode <> 1`, the return on `$UpdateMode = 1` in `Function CreateOrUpdateStartMenuShortcut`, and
+`Function RestorePreviousInstallLocation`, which `.onInit` calls). The path a pinned shortcut points at is the one the update
 rewrites in place, so it cannot happen. An existing MSI install is detected by the NSIS
 installer (matching `DisplayName` + `Publisher`) and uninstalled first — this runs even under the updater's
 passive mode — but the install location moves to `%LOCALAPPDATA%\URX Router`, so that one migration prompts

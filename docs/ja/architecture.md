@@ -5105,8 +5105,9 @@ Windows は NSIS だけを生成し、MSI (WiX) は作らない。WiX はスタ�
 失って白紙アイコンになる。NSIS のショートカットは `$INSTDIR\urx-router.exe` を直接指し、アイコンもその
 実行ファイルから取る。更新ではショートカットに手を付けない — `/UPDATE` のときアンインストーラーはピン解除と
 削除のブロックを飛ばし、インストーラーは作り直しを飛ばし、インストール先は前回のインストール先に戻る
-(`pnpm-lock.yaml` が解決する `@tauri-apps/cli-v2.11.4` タグの tauri-bundler `installer.nsi` —
-installer.nsi:823-849・:914-954・:897-901)。ピン留めしたショートカットの参照先は更新がその場で書き換える
+(tauri-bundler の NSIS テンプレート — `installer.nsi` とそれが読み込む include — のうち、
+`$UpdateMode <> 1` のときだけ走る `Section Uninstall` の中のブロック、`Function CreateOrUpdateStartMenuShortcut` の
+`$UpdateMode = 1` で途中で抜ける箇所、`.onInit` が呼ぶ `Function RestorePreviousInstallLocation`)。ピン留めしたショートカットの参照先は更新がその場で書き換える
 パスそのものなので、これが起きない。
 既存の MSI インストールは NSIS 側が `DisplayName` + `Publisher` の一致で検出して先にアンインストールする
 (アップデーターのパッシブ実行でも動く) が、インストール先が `%LOCALAPPDATA%\URX Router` へ移るため、
