@@ -166,8 +166,9 @@ export class MidiEngine {
     this.gated = false;
   }
 
-  /** True when this mapping shares its address with an earlier one — a gang
-   *  member, not the feedback head — so the assignment list can tag it. */
+  /** True when this mapping is a member of a gang that is not its resolvable head (`headOf`) —
+   *  which is not always a later one, since a stale first mapping hands the head on — so the
+   *  assignment list can tag it. */
   isLinkedMember(mapping: MidiMapping): boolean {
     const key = addrKey(mapping.addr);
     const list = this.byKey.get(key);
