@@ -157,6 +157,50 @@ function parse(text) {
 
 const textOf = (root, node) => root.lines.slice(node.from, node.to).join("\n");
 
+// A node's text with comments taken out and whitespace run together: one line whatever form
+// the value took — on the key's own line, folded onto the next, or as a block list.
+const plainText = (root, node) =>
+  root.lines.slice(node.from, node.to).map(stripComment).join(" ").replace(/\s+/g, " ").trim();
+
+// Whether a job declares a matrix: `matrix:` under `strategy:`, or written inline
+// (`strategy: { matrix: … }`, the key quoted or not), which the reader stores as a value with
+// no children.
+const hasMatrix = (root, job) => {
+  const strategy = job.children.get("strategy");
+  if (!strategy) return false;
+  return strategy.children.has("matrix") || /(?:^|[\s{,])(["']?)matrix\1\s*:/.test(plainText(root, strategy));
+};
+
+// The bodies of the `${{ … }}` expressions in `text`, with their string literals taken out. A
+// literal is single-quoted (`''` escapes a quote) and may hold `}` — `format('{0}-{1}', …)` —
+// which a pattern scanning to the first `}` would take for the expression's end.
+function expressionsOf(text) {
+  const bodies = [];
+  for (let at = text.indexOf("${{"); at !== -1; at = text.indexOf("${{", at)) {
+    let body = "";
+    let i = at + 3;
+    for (; i < text.length && !text.startsWith("}}", i); i++) {
+      if (text[i] !== "'") {
+        body += text[i];
+        continue;
+      }
+      for (i++; i < text.length; i++) {
+        if (text[i] !== "'") continue;
+        if (text[i + 1] === "'") i++;
+        else break;
+      }
+      body += "''";
+    }
+    bodies.push(body);
+    at = i + 2;
+  }
+  return bodies;
+}
+
+// A `runs-on` that picks its runner from the matrix: an expression reading `matrix.x` or
+// `matrix['x']`, alone or inside a function such as `format`.
+const matrixRunner = (runsOn) => expressionsOf(runsOn).some((body) => /\bmatrix\s*[.[]/.test(body));
+
 // Accepts the three shapes these files use: `needs: a`, `needs: [a, b]` and a block list.
 function listOf(node) {
   if (!node) return [];
@@ -481,7 +525,7 @@ function checkJob(workflow, id, job, context) {
     );
   }
   // 2. A matrix job reports one check per combination ("race (1)"), never the bare name.
-  if (job.children.get("strategy")?.children.has("matrix")) {
+  if (hasMatrix(workflow.root, job)) {
     finding(
       where,
       `required context \`${context}\` is a matrix job, which reports "${context} (…)" per combination and never \`${context}\``,
@@ -595,6 +639,26 @@ function checkJob(workflow, id, job, context) {
           `per run — two runs reporting it on one commit share the group, and the dropped one leaves the context at ` +
           `\`cancelled\`, which satisfies no merge. Key the non-pull-request case on \`github.run_id\`` +
           (cancels ? "" : ", or add `queue: max` so a pending run is not replaced"),
+      );
+    }
+  }
+  // 8. A matrix job's result in `needs` is the aggregate of its entries, and it does NOT come
+  //    out `cancelled` when one entry is cancelled before any runner takes it while another
+  //    passes — the gate then reads a platform that never ran as green. GitHub's macOS arm64
+  //    queue does exactly that under capacity limits. Entries that differ only by shard run on
+  //    one image; entries that differ by RUNNER are platforms, and each has to be its own job
+  //    so its cancellation is its own result.
+  for (const dep of needs) {
+    const other = workflow.jobs.get(dep);
+    if (!other || !hasMatrix(workflow.root, other)) continue;
+    const node = other.children.get("runs-on");
+    const runsOn = node ? plainText(workflow.root, node).replace(/^runs-on\s*:\s*/, "") : "";
+    if (matrixRunner(runsOn)) {
+      finding(
+        where,
+        `\`${dep}\` takes its runner from its matrix (\`runs-on: ${runsOn}\`): an entry cancelled before any runner takes ` +
+          `it leaves \`needs.${dep}.result\` passing while another entry passes, so \`${context}\` would pass a platform ` +
+          `that never ran. Make each platform a job of its own`,
       );
     }
   }
@@ -906,6 +970,41 @@ function checkJobBounds(workflows) {
   }
 }
 
+// --- anchors and aliases ---------------------------------------------------------
+
+// The reader takes every value where it is written and resolves no YAML anchor (`&name`),
+// alias (`*name`) or merge key (`<<:`), so a runner or a matrix reached through one would be
+// judged by a different rule than the same value written out — a gated job could take its
+// runner from a matrix under an alias and pass. The workflows use none, and none is allowed:
+// a value is written where it is used. Lines inside a block scalar (`run: |`) are a script's,
+// not YAML, and are not read; nor is what sits inside `${{ … }}` or a quoted string.
+function checkAnchors(workflows) {
+  const ANCHOR = /(?:^|[\s[{,])[&*][A-Za-z0-9_-]+(?=[\s,\]}]|$)/;
+  const MERGE = /(?:^|[\s{,])<<\s*:/;
+  for (const workflow of workflows) {
+    const lines = workflow.root?.lines;
+    if (!lines) continue;
+    let block = null;
+    for (const [n, raw] of lines.entries()) {
+      const indent = raw.length - raw.trimStart().length;
+      if (block !== null && (!raw.trim() || indent > block)) continue;
+      block = null;
+      const line = stripComment(raw)
+        .replace(/\$\{\{.*?\}\}/g, "")
+        .replace(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/g, '""')
+        .trim();
+      if (/(?:^|:\s|^-\s)[|>][-+0-9]*$/.test(line)) block = indent;
+      if (ANCHOR.test(line) || MERGE.test(line)) {
+        finding(
+          `${workflow.path}:${n + 1}`,
+          "uses a YAML anchor, alias or merge key — the checks here read each value where it is written and " +
+            "resolve none, so a value reached through one is not judged by the same rule. Write the value out",
+        );
+      }
+    }
+  }
+}
+
 // --- the Codecov upload count -----------------------------------------------------
 
 const CODECOV_CONFIG = ".github/codecov.yml";
@@ -915,6 +1014,8 @@ const CODECOV_ACTION = "codecov/codecov-action";
 // with no matrix, and null for a matrix this reader cannot count — an `include` or
 // `exclude`, an expression, or a value that is not a plain list.
 function combinationsOf(job) {
+  // A `strategy:` written inline is a value with no children: nothing here can count it.
+  if (job.children.get("strategy")?.value) return null;
   const matrix = job.children.get("strategy")?.children.get("matrix");
   if (!matrix) return 1;
   if (matrix.value || matrix.children.size === 0) return null;
@@ -991,7 +1092,7 @@ function checkCodecovUploads(uploads, codecovSource) {
   }
   const { workflow, id, job } = uploads[0];
   const where = owners[0];
-  if (job.children.get("strategy")?.children.has("matrix")) {
+  if (hasMatrix(workflow.root, job)) {
     finding(
       where,
       "uploads to Codecov from a matrix job — each combination uploads as it finishes, so Codecov can post a " +
@@ -1453,6 +1554,7 @@ export function inspect({ workflowSources, manifestSource, codecovSource = null,
   checkPullRequestFieldConsumers(workflows);
   checkStepBounds(workflows);
   checkJobBounds(workflows);
+  checkAnchors(workflows);
   const uploads = codecovUploads(workflows);
   checkCodecovUploads(uploads, codecovSource);
   checkCodecovRequired(uploads, codecovContexts, codecovSource);

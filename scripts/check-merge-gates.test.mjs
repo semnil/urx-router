@@ -94,6 +94,22 @@ describe("the arrangement a merge condition needs", () => {
     expect(findingsOf(text).join("\n")).toContain("matrix job");
   });
 
+  it("rejects a required context whose inline matrix key is quoted", () => {
+    const text = HEALTHY.replace(
+      "  gate:\n    needs: [work]\n",
+      '  gate:\n    strategy: {"matrix": {"shard": [1, 2]}}\n    needs: [work]\n',
+    );
+    expect(findingsOf(text).join("\n")).toContain("matrix job");
+  });
+
+  it("rejects a required context whose matrix is written inline", () => {
+    const text = HEALTHY.replace(
+      "  gate:\n    needs: [work]\n",
+      "  gate:\n    strategy: { matrix: { shard: [1, 2] } }\n    needs: [work]\n",
+    );
+    expect(findingsOf(text).join("\n")).toContain("matrix job");
+  });
+
   // Rule 3. A skipped job reports success, so a condition on the required job itself is a
   // green that measured nothing.
   it("rejects a condition on the required job", () => {
@@ -275,6 +291,73 @@ describe("the arrangement a merge condition needs", () => {
     expect(findingsOf(text).join("\n")).toContain("cannot fail");
   });
 
+  // Rule 8. An entry GitHub never finds a runner for is cancelled without making the matrix
+  // job's aggregate `cancelled` while another entry passes, so a gated job whose entries are
+  // different platforms passes the gate with one platform unrun. Shards on one image are not
+  // refused.
+  it.each([
+    ["${{ matrix.os }}", "os: [macos-26, windows-latest]"],
+    ["${{ matrix.runner }}", "runner: [ubuntu-latest, windows-latest]"],
+  ])("refuses a gated job whose runner comes from its matrix: runs-on: %s", (runsOn, axis) => {
+    const text = HEALTHY.replace(
+      "  work:\n    runs-on: ubuntu-latest\n",
+      `  work:\n    runs-on: ${runsOn}\n    strategy:\n      fail-fast: false\n      matrix:\n        ${axis}\n`,
+    );
+    expect(findingsOf(text).join("\n")).toContain("takes its runner from its matrix");
+  });
+
+  // The same runner choice in the other spellings YAML and the expression syntax allow.
+  it.each([
+    [
+      "bracket access",
+      "    runs-on: ${{ matrix['os'] }}\n    strategy:\n      matrix:\n        os: [macos-26, windows-latest]\n",
+    ],
+    [
+      "a block list",
+      '    runs-on:\n      - "${{ matrix.os }}"\n    strategy:\n      matrix:\n        os: [macos-26, windows-latest]\n',
+    ],
+    [
+      "a folded string",
+      "    runs-on: >-\n      ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [macos-26, windows-latest]\n",
+    ],
+    [
+      "an inline strategy",
+      "    runs-on: ${{ matrix.os }}\n    strategy: { fail-fast: false, matrix: { os: [macos-26, windows-latest] } }\n",
+    ],
+    [
+      "an inline strategy with a quoted key",
+      '    runs-on: ${{ matrix.os }}\n    strategy: {"fail-fast": false, "matrix": {"os": ["macos-26", "windows-latest"]}}\n',
+    ],
+    [
+      "a runner built by format()",
+      "    runs-on: ${{ format('{0}-{1}', matrix.family, matrix.image) }}\n    strategy:\n      matrix:\n        family: [macos, windows]\n        image: [latest]\n",
+    ],
+    [
+      "a single-quoted scalar",
+      "    runs-on: '${{ matrix.os }}'\n    strategy:\n      matrix:\n        os: [macos-26, windows-latest]\n",
+    ],
+  ])("refuses a gated job whose runner comes from its matrix, written as %s", (_form, keys) => {
+    const text = HEALTHY.replace("  work:\n    runs-on: ubuntu-latest\n", `  work:\n${keys}`);
+    expect(findingsOf(text).join("\n")).toContain("takes its runner from its matrix");
+  });
+
+  // A string literal that merely spells `matrix.` picks no runner from the matrix.
+  it("accepts a runner whose expression only quotes the word matrix", () => {
+    const text = HEALTHY.replace(
+      "  work:\n    runs-on: ubuntu-latest\n",
+      "  work:\n    runs-on: ${{ format('{0}', 'matrix.os') && 'ubuntu-latest' }}\n    strategy:\n      matrix:\n        shard: [1, 2]\n",
+    );
+    expect(findingsOf(text)).toEqual([]);
+  });
+
+  it("accepts a gated matrix of shards on one runner", () => {
+    const text = HEALTHY.replace(
+      "  work:\n    runs-on: ubuntu-latest\n",
+      "  work:\n    runs-on: ubuntu-latest\n    strategy:\n      fail-fast: false\n      matrix:\n        shard: [1, 2, 3]\n",
+    );
+    expect(findingsOf(text)).toEqual([]);
+  });
+
   it("reports a required context no workflow reports", () => {
     const text = HEALTHY.replace("  gate:\n", "  renamed:\n").replace("[work]", "[work]");
     expect(findingsOf(text).join("\n")).toContain("no pull-request workflow reports it");
@@ -294,6 +377,36 @@ describe("the arrangement a merge condition needs", () => {
   it("reports an empty workflow directory rather than passing over it", () => {
     const { findings } = inspect({ workflowSources: [], manifestSource: MANIFEST });
     expect(findings.join("\n")).toContain("no workflow files found");
+  });
+});
+
+// The reader resolves no anchor, alias or merge key, so a value reached through one would be
+// judged by another rule than the same value written out; the workflows may use none.
+describe("anchors and aliases", () => {
+  const work = "  work:\n    runs-on: ubuntu-latest\n";
+  it.each([
+    ["an anchored scalar and its alias", "  work:\n    name: &platform ${{ matrix.os }}\n    runs-on: *platform\n"],
+    ["an anchored block", "  work:\n    runs-on: ubuntu-latest\n    env: &env\n      A: '1'\n"],
+    ["a merge key", "  work:\n    runs-on: ubuntu-latest\n    env:\n      <<: *env\n"],
+    ["an alias in a flow list", "  work:\n    runs-on: ubuntu-latest\n    needs: [gate, *other]\n"],
+    ["an alias as a list item", "  work:\n    runs-on: ubuntu-latest\n    needs:\n      - *other\n"],
+  ])("refuses %s", (_case, job) => {
+    expect(findingsOf(HEALTHY.replace(work, job)).join("\n")).toContain("YAML anchor, alias or merge key");
+  });
+
+  it.each([
+    ["a glob in a quoted string", "  work:\n    runs-on: ubuntu-latest\n    env:\n      GLOB: '**/*.md'\n"],
+    [
+      "a script line in a block scalar",
+      "  work:\n    runs-on: ubuntu-latest\n    env:\n      S: |\n        ls *.txt\n        x: *y &z\n",
+    ],
+    [
+      "`*` inside an expression",
+      "  work:\n    runs-on: ubuntu-latest\n    env:\n      R: ${{ contains(needs.*.result, 'failure') }}\n",
+    ],
+    ["a glob in a flow list", "  work:\n    runs-on: ubuntu-latest\n    env:\n      P: [docs/**, src/*.ts]\n"],
+  ])("accepts %s", (_case, job) => {
+    expect(findingsOf(HEALTHY.replace(work, job))).toEqual([]);
   });
 });
 
@@ -995,11 +1108,12 @@ ${upload("unit")}${upload("e2e-1")}${upload("e2e-2")}${upload("e2e-3")}`;
     );
   });
 
-  it("rejects an uploading job that is itself a matrix", () => {
-    const text = HEALTHY_UPLOADS.replace(
-      "    needs: [unit, e2e]\n",
-      "    needs: [unit, e2e]\n    strategy:\n      matrix:\n        n: [1]\n",
-    );
+  it.each([
+    ["block form", "    strategy:\n      matrix:\n        n: [1]\n"],
+    ["inline", "    strategy: { matrix: { n: [1] } }\n"],
+    ["inline, the key quoted", '    strategy: {"matrix": {"n": [1]}}\n'],
+  ])("rejects an uploading job that is itself a matrix, written in %s", (_form, strategy) => {
+    const text = HEALTHY_UPLOADS.replace("    needs: [unit, e2e]\n", `    needs: [unit, e2e]\n${strategy}`);
     expect(uploadFindings(text).join("\n")).toContain("uploads to Codecov from a matrix job");
   });
 
