@@ -472,7 +472,7 @@ for (const { name, params, values, open } of [
     params: [PARAMS.TIME_ZONE.id] as number[],
     values: {},
     open: async (page: Page): Promise<void> => {
-      await tapInto(page, lcd(page).getByRole("button", { name: "Date/Time", exact: true }), "setup.datetime");
+      await tapInto(page, lcd(page).getByRole("button", { name: "Date slash Time", exact: true }), "setup.datetime");
       await tapInto(page, lcd(page).getByRole("button", { name: /^Time Zone/ }), "setup.datetime.zone");
       await lcd(page).locator('.pick-dialog-row[aria-pressed="false"]').first().click();
     },
@@ -994,7 +994,7 @@ for (const model of ["URX22", "URX44", "URX44V"] as const) {
     await tapInto(
       page,
       lcd(page)
-        .getByRole("button", { name: /^CH 1 / })
+        .getByRole("button", { name: /^C H 1(?: |$)/ })
         .first(),
       "ch.setting",
     );
@@ -1029,7 +1029,7 @@ test("SSMCS on a linked pair leaves the same plan from the LCD as from the Inspe
   await tapInto(
     page,
     lcd(page)
-      .getByRole("button", { name: /^CH 1 / })
+      .getByRole("button", { name: /^C H 1(?: |$)/ })
       .first(),
     "ch.setting",
   );
@@ -1099,7 +1099,7 @@ test("a name, a colour, an output's source and the rate set on the LCD reach the
   await tapInto(
     page,
     lcd(page)
-      .getByRole("button", { name: /^CH 1 / })
+      .getByRole("button", { name: /^C H 1(?: |$)/ })
       .first(),
     "ch.setting",
   );
@@ -1148,7 +1148,7 @@ test("a mono pair chosen for a USB output on the LCD wires both of its channels 
   await lcd(page)
     .getByRole("button", { name: /^USB MAIN A:/ })
     .click();
-  await lcd(page).getByRole("button", { name: "CH 1/2", exact: true }).click();
+  await lcd(page).getByRole("button", { name: "C H 1 slash 2", exact: true }).click();
   const sources = (p: SavedPlan) =>
     p.connections
       .filter((c) => c.to === "out.usbmain_a:in")
