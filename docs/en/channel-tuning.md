@@ -603,14 +603,16 @@ bus runs in place of its 4-band PEQ when the Inspector's EQ Type says Flex12GEQ.
 values while the bus runs the other, and neither reaches the signal then — so the EQ section's launcher
 and the CONSOLE strip's EQ opener open the screen of the type the bus runs.
 
-**The display column is thirty-one vertical faders**, one per band from 20 Hz to 20 kHz on the
-1/3-octave series, named as the unit labels them. There is no response curve. Each fader's fill runs from 0 dB to its
+**The display is thirty-one vertical faders**, one per band from 20 Hz to 20 kHz on the
+1/3-octave series, named as the unit labels them, across the whole width of the screen with the controls
+and the readouts under them at every window size: a fader is 24px wide, the size a pointer is owed, and
+thirty-one of them with their gaps need more than the column beside the controls leaves. There is no response curve. Each fader's fill runs from 0 dB to its
 value, so a cut and a boost read in opposite directions. A reading and a name each reach five characters,
-wider than a column, so neighbouring faders put them on alternate lines. The level lanes stay beside the
-rack — PRE EQ in, PRE FADER out — as on the 4-band screen.
+wider than a column, so neighbouring faders put them on alternate lines. The level readouts — PRE EQ in,
+PRE FADER out, as on the 4-band screen — sit under the rack with the controls.
 
 **One side at a time.** The bar over the display switches between the two sides (ST L / ST R on STEREO,
-MIX *n* L / R on a MIX), as the unit's screen does. Beside the rack are the shown side's [GEQ] button,
+MIX *n* L / R on a MIX), as the unit's screen does. Under the rack are the shown side's [GEQ] button,
 the GEQ Link, the side's GEQ Limit, Available Bands and Gain Flat.
 
 **What the unit does to the values, the app does at the edit** (`core/geq.ts`), so the screen, the
