@@ -58,6 +58,7 @@ describe("browser drops", () => {
     const zone = initDropzone({
       caption: (extensions) => `Accept: ${extensions.join(",")}`,
       onReject: (reason, name, extensions) => rejects.push([reason, name, extensions]),
+      ready: () => true,
     });
     zone.register("json", async (file) => {
       accepted.push({ file, text: await file.text(), bytes: await file.bytes() });
@@ -115,6 +116,33 @@ describe("browser drops", () => {
 });
 
 describe("Tauri drops", () => {
+  // Behind the first-run consent nothing may open: a drag raises no advert, and a drop reads
+  // nothing and refuses nothing, until the gate is answered.
+  it("takes nothing while it is not ready, and takes the next drop once it is", async () => {
+    mocks.isTauri.mockReturnValue(true);
+    const handlers = new Map<string, (payload: unknown) => void>();
+    mocks.listenEvent.mockImplementation(async (event, handler) => void handlers.set(event, handler));
+    const { scrim } = installDom();
+    let ready = false;
+    const onReject = vi.fn();
+    const received: DroppedFile[] = [];
+    const zone = initDropzone({ caption: () => "drop", onReject, ready: () => ready });
+    zone.register("json", (file) => void received.push(file));
+
+    handlers.get("tauri://drag-enter")?.(undefined);
+    expect(scrim.hidden).toBe(true);
+    handlers.get("tauri://drag-drop")?.({ paths: ["C:/x/plan.json"] });
+    handlers.get("tauri://drag-drop")?.({ paths: ["C:/x/notes.txt"] });
+    expect(received).toEqual([]);
+    expect(onReject).not.toHaveBeenCalled();
+
+    ready = true;
+    handlers.get("tauri://drag-enter")?.(undefined);
+    expect(scrim.hidden).toBe(false);
+    handlers.get("tauri://drag-drop")?.({ paths: ["C:/x/plan.json"] });
+    expect(received.map((f) => f.path)).toEqual(["C:/x/plan.json"]);
+  });
+
   it("adapts shell paths to lazy text/binary readers", async () => {
     mocks.isTauri.mockReturnValue(true);
     const handlers = new Map<string, (payload: unknown) => void>();
@@ -125,6 +153,7 @@ describe("Tauri drops", () => {
     const zone = initDropzone({
       caption: (extensions) => extensions.join(" / "),
       onReject: (reason, name) => rejects.push([reason, name]),
+      ready: () => true,
     });
     zone.register("json", (file) => void received.push(file));
 
@@ -152,7 +181,7 @@ describe("Tauri drops", () => {
   it("takes the shell's drag events for its own window only", () => {
     mocks.isTauri.mockReturnValue(true);
     installDom();
-    initDropzone({ caption: () => "", onReject: vi.fn() });
+    initDropzone({ caption: () => "", onReject: vi.fn(), ready: () => true });
     expect(mocks.listenEvent.mock.calls.map(([event, , scope]) => [event, scope])).toEqual([
       ["tauri://drag-enter", "window"],
       ["tauri://drag-leave", "window"],
@@ -165,7 +194,7 @@ describe("Tauri drops", () => {
     mocks.listenEvent.mockRejectedValue(new Error("plugin unavailable"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     installDom();
-    expect(() => initDropzone({ caption: () => "", onReject: vi.fn() })).not.toThrow();
+    expect(() => initDropzone({ caption: () => "", onReject: vi.fn(), ready: () => true })).not.toThrow();
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith("drag & drop unavailable:", expect.any(Error)));
   });
 });

@@ -25,6 +25,7 @@ import { planParamZ } from "./plan-param";
 import { chooseOption } from "./choose-option";
 import { insertFxSection, openInsertFxSection } from "./insert-fx-section";
 import { en } from "../src/i18n/en";
+import { ja } from "../src/i18n/ja";
 
 // The SIM view: the unit's LCD (urx-lcd-sim) as a third surface over the same plan,
 // offered at a start with experimental mode on only. Its edits go through the plan's funnels, so the
@@ -197,6 +198,19 @@ test("holds Software Integration shut on the LCD with no session, with the reaso
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
   await patch.click();
   await expect(sim(page).locator('.lcd[data-screen="setup.patch"]:not([inert])')).toHaveCount(1);
+});
+
+// The reason is the app's own words, so it follows a language switch made while the glass is up.
+test("gives the held entry's reason in the language switched to", async ({ page }) => {
+  await openSim(page);
+  const lcd = sim(page).locator(".lcd[data-screen]:not([inert])");
+  await lcd.getByRole("button", { name: "SETUP", exact: true }).click();
+  const integration = lcd.getByRole("button", { name: /Software\s*Integration/ });
+  await expect(integration).toHaveAttribute("title", en.sim.lockIntegrationOff);
+  await page.click("#btn-prefs");
+  await chooseOption(page.locator("#prefs-lang"), "ja");
+  await page.click("#prefs-modal .consent-btn-secondary");
+  await expect(integration).toHaveAttribute("title", ja.sim.lockIntegrationOff);
 });
 
 // A session tells the glass whether a DAW holds the unit, and the glass draws the entry as the unit

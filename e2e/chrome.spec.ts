@@ -283,6 +283,70 @@ test.describe("focus ring", () => {
   });
 });
 
+// The inspector's title stays pinned while its list scrolls, and nothing of the list shows or takes a
+// press above it: the scroller carries no top inset of its own for the list to scroll through.
+for (const [w, h] of [
+  [1440, 900],
+  [390, 844],
+] as const)
+  test(`the inspector's pinned title covers the top of the list at ${w}px @webkit`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto("/");
+    await page.locator('#graph-host g.node[data-id="ch1"]').click();
+    const title = page.locator("#inspector h2");
+    await expect(title).toHaveText("CH 1");
+    const inspector = page.locator("#inspector");
+    // The narrow sheet slides up; it is read once it stands still.
+    await expect
+      .poll(() => inspector.evaluate((e) => getComputedStyle(e).transform))
+      .toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/);
+    await inspector.evaluate((e) => void (e.scrollTop = 300));
+    const covered = await inspector.evaluate((ins) => {
+      const r = ins.getBoundingClientRect();
+      const pinned = [...ins.children].filter((c) => getComputedStyle(c).position === "sticky");
+      const lowest = Math.max(...pinned.map((c) => c.getBoundingClientRect().top));
+      const out: string[] = [];
+      for (let y = r.top + 2; y < lowest; y += 2) {
+        const hit = document.elementFromPoint(r.left + 60, y);
+        if (!pinned.some((p) => p === hit || p.contains(hit))) out.push(`${Math.round(y - r.top)}: ${hit?.className}`);
+      }
+      return { out, gap: lowest - r.top };
+    });
+    expect(covered.gap, "the pinned title sits at the top edge").toBeLessThanOrEqual(2);
+    expect(covered.out, "nothing of the list shows above the title").toEqual([]);
+  });
+
+// In the narrow sheet the close button pins beside the title: however far the list scrolls, the
+// button is the one taking a press at its centre, the title's text stays clear of it, and it closes.
+test("the narrow sheet's close button stays above the pinned title and closes it @webkit", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.locator('#graph-host g.node[data-id="ch1"]').click();
+  const inspector = page.locator("#inspector");
+  await expect
+    .poll(() => inspector.evaluate((e) => getComputedStyle(e).transform))
+    .toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/);
+  for (const scroll of [0, 300]) {
+    await inspector.evaluate((e, y) => void (e.scrollTop = y), scroll);
+    const at = await inspector.evaluate((ins) => {
+      const close = ins.querySelector<HTMLElement>(".inspector-close")!;
+      const b = close.getBoundingClientRect();
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      const text = document.createRange();
+      text.selectNodeContents(ins.querySelector("h2")!);
+      return {
+        onButton: close === hit || close.contains(hit),
+        textRight: text.getBoundingClientRect().right,
+        left: b.left,
+      };
+    });
+    expect(at.onButton, `the button takes the press at scroll ${scroll}`).toBe(true);
+    expect(at.textRight, `the title clears the button at scroll ${scroll}`).toBeLessThanOrEqual(at.left);
+  }
+  await page.locator("#inspector .inspector-close").click();
+  await expect(page.locator("body")).not.toHaveClass(/has-selection/);
+});
+
 test.describe("toolbar", () => {
   test("the brand is the logo alone (no tagline, no meter decoration)", async ({ page }) => {
     // The brand block is static markup untouched by i18n / model state, so no
@@ -433,6 +497,35 @@ test.describe("toolbar", () => {
     const picker = await rect(page.locator("#rate-picker"));
     const follow = await rect(page.locator("#follow-usb"));
     expect(follow.left - picker.right).toBeCloseTo(10, 0);
+  });
+
+  // Below its own width the rack scrolls, and its right edge fades into the bar while more lies past
+  // it. The fade is a shade of its own over the edge, not a mask on the toolbar: a menu opened from
+  // the rack is a fixed panel inside it, and stays whole.
+  test("fades its right edge while more lies past it, and leaves an open menu whole @webkit", async ({ page }) => {
+    await page.setViewportSize({ width: 700, height: 640 });
+    await page.goto("/");
+    const bar = page.locator("#toolbar");
+    const shade = () => bar.evaluate((e) => getComputedStyle(e, "::after").content);
+    await expect(bar).toHaveClass(/\boverflow-end\b/);
+    expect(await shade()).not.toBe("none");
+    await page.click("#btn-file");
+    const item = page.locator("#btn-new");
+    await expect(item).toBeVisible();
+    const at = (await item.boundingBox())!;
+    const hit = await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x, y)?.id ?? "",
+      [at.x + at.width / 2, at.y + at.height / 2],
+    );
+    expect(hit, "the open menu is what a press there reaches").toBe("btn-new");
+    expect(await item.evaluate((e) => getComputedStyle(e.closest("#toolbar")!).maskImage)).toBe("none");
+    await page.keyboard.press("Escape");
+    // Scrolled to its end, nothing lies past the edge.
+    await bar.evaluate((e) => void (e.scrollLeft = e.scrollWidth));
+    await expect(bar).not.toHaveClass(/\boverflow-end\b/);
+    await page.setViewportSize({ width: 1400, height: 800 });
+    await bar.evaluate((e) => void (e.scrollLeft = 0));
+    await expect(bar, "at a width the rack fits, no edge is marked").not.toHaveClass(/\boverflow-end\b/);
   });
 
   test("the device menu groups live sync, transfers, MIDI, and the experimental self-test", async ({ page }) => {

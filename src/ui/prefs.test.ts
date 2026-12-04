@@ -254,6 +254,22 @@ describe("PrefsPanel", () => {
     expect(hooks.setPreventSleep).toHaveBeenNthCalledWith(2, true);
   });
 
+  // The refusal is written into the note on screen when the OS answers, not into the one the
+  // press saw: a render while the answer was outstanding replaced that one.
+  it("reports a sleep refusal that lands after a re-render", async () => {
+    const { panel, hooks } = install();
+    const answer = deferred<string | null>();
+    vi.mocked(hooks.setPreventSleep).mockReturnValueOnce(answer.promise);
+    panel.open();
+    row(t().prefs.preventSleep).querySelectorAll<HTMLButtonElement>("button")[0].click();
+    const before = document.querySelector("#prefs-sleep-error");
+    panel.refresh();
+    expect(document.querySelector("#prefs-sleep-error"), "the premise: the render replaced the note").not.toBe(before);
+    answer.resolve("permission denied");
+    await vi.waitFor(() => expect(document.querySelector("#prefs-sleep-error")?.textContent).toBe("permission denied"));
+    expect(getSettings().preventSleep).toBe(false);
+  });
+
   it("locks dismissal during an update check and reports every terminal outcome", async () => {
     const flight = deferred<UpdateCheckOutcome>();
     const { panel, hooks } = install();

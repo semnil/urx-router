@@ -32,6 +32,25 @@ const openSetup = async (page: import("@playwright/test").Page): Promise<void> =
   await expect(page.locator("#device-setup-modal")).toBeVisible();
 };
 
+// A pair's longest face keeps its label off the button's edges: Multi Channels set the toggle's width.
+test("keeps Multi Channels clear of its button's edges @webkit", async ({ page }) => {
+  await stubTauriDevice(page, { values: DEVICE_VALUES });
+  await page.goto("/");
+  await openSetup(page);
+  const button = page.locator("#device-setup-box .prefs-row button", { hasText: "Multi Channels" });
+  await expect(button).toHaveCount(1);
+  const fit = await button.evaluate((b) => {
+    const r = document.createRange();
+    r.selectNodeContents(b);
+    const t = r.getBoundingClientRect();
+    const bb = b.getBoundingClientRect();
+    return { left: t.left - bb.left, right: bb.right - t.right, lines: r.getClientRects().length };
+  });
+  expect(fit.lines, "on one line").toBe(1);
+  expect(fit.left).toBeGreaterThanOrEqual(6);
+  expect(fit.right).toBeGreaterThanOrEqual(6);
+});
+
 test("opens on the values read from the device and writes nothing", async ({ page }) => {
   await stubTauriDevice(page, { values: DEVICE_VALUES });
   await page.goto("/");

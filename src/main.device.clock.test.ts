@@ -948,6 +948,26 @@ describe("the sample rate during Live sync", () => {
     expect(picker().value).toBe("48000");
   });
 
+  // A confirm that cannot be raised agrees to nothing, and the press says so instead of ending in
+  // silence. The undo and redo of a rate ask through the same confirm.
+  it("writes nothing, and says why, when the rate's confirm cannot be raised", SLOW, async () => {
+    const shell = await bootDevice(
+      {
+        "plugin:dialog|message": (a: Record<string, unknown>) => {
+          if (a.buttons === "OkCancel") throw new Error("dialog unavailable");
+          return "Ok";
+        },
+      },
+      true,
+      SEED,
+    );
+    await goLive();
+    chooseRate(44_100);
+    await vi.waitFor(() => expect(errors(shell)).toEqual(["dialog unavailable"]), { timeout: 10_000 });
+    expect(rateWrites(shell)).toEqual([]);
+    expect(picker().value).toBe("48000");
+  });
+
   it.each([
     [1, (from: string, to: string) => t().error.rateDuringPlaybackLive(from, to)],
     [3, (from: string, to: string) => t().error.rateDuringRecordingLive(from, to)],

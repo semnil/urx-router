@@ -267,6 +267,24 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
+/* While the rack runs past its right edge (`overflow-end`, `watchToolbarEdge`), the edge fades into
+   the bar so the cut reads as more to scroll to. A shade of the bar's own ground, pinned to the
+   visible edge, rather than a mask on the toolbar: a mask on it reaches the menus, which are fixed
+   panels inside it, and hid an open one. Its negative margins take back its width and the gap before
+   it, so it adds nothing to what scrolls, and it reaches over the end padding to the bar's edge. */
+#toolbar.overflow-end::after {
+  content: "";
+  position: sticky;
+  right: -16px;
+  flex: none;
+  align-self: stretch;
+  width: 56px;
+  margin: 0 -16px 0 -66px;
+  pointer-events: none;
+  background: var(--bar);
+  mask-image: linear-gradient(to right, transparent, #000 75%);
+}
+
 /* The view tabs close the rack's left group; what follows them stands at its right end. */
 #view-tabs {
   margin-right: auto;
@@ -732,7 +750,9 @@ button.consent-btn-secondary {
 .tools button:focus-visible,
 select:focus-visible,
 #inspector button:focus-visible,
-.recent-row:focus-visible {
+.recent-row:focus-visible,
+.mw-del:focus-visible,
+.mw-learnbtn:not(.on):focus-visible {
   outline: 2px solid var(--led);
   outline-offset: 2px;
 }
@@ -754,9 +774,9 @@ select:focus-visible,
    would vanish on the panel. The third is the rule below this one, for a lit face
    whose ring is drawn inside it.
 
-   These eight surfaces carried no rule at all and were showing the UA's blue
-   ring. Three of them genuinely need the white (the lit faces: the primary
-   dialog action, an engaged Preferences toggle, the threshold cap). The other
+   These nine surfaces would show the UA's blue ring without a rule. Four of them
+   genuinely need the white (the lit faces: the primary dialog action, an engaged
+   Preferences toggle, the threshold cap, an armed MIDI Learn). The other
    five would work in amber, so two same-looking buttons — .prefs-btn and its
    .tools button neighbour — now differ in ring colour alone; that is a known
    cost of stating the rule once, and dropping those five selectors is all it
@@ -771,6 +791,7 @@ select:focus-visible,
 #follow-usb:focus-visible,
 input[type="range"]:focus-visible,
 .gt-cap:focus-visible,
+.mw-learnbtn.on:focus-visible,
 #load-report-body:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 1px;
@@ -895,7 +916,10 @@ input[type="range"]:focus-visible,
 #inspector {
   width: 300px;
   flex-shrink: 0;
-  padding: 16px 18px;
+  /* No top inset on the scroller itself: the pinned title stops at the scroller's top edge, so an
+     inset there is a band the list scrolls through above the title, visible and pressable. The
+     inset is the leading child's own instead — the title's padding, or a warning's margin. */
+  padding: 0 18px 16px;
   overflow-y: auto;
   background: var(--panel);
   border-left: 1px solid var(--line);
@@ -914,6 +938,15 @@ input[type="range"]:focus-visible,
   font: 600 15px var(--mono);
   letter-spacing: 0.04em;
   color: var(--text);
+}
+
+/* The panel's top inset, carried by whatever leads it (the close button before it is drawn only in
+   the narrow sheet). */
+#inspector > .inspector-close + h2 {
+  padding-top: 18px;
+}
+#inspector > .inspector-close + .warning {
+  margin-top: 16px;
 }
 
 #inspector h3 {
@@ -2147,7 +2180,9 @@ input[type="range"]:focus-visible,
     border-top: 1px solid var(--line);
     border-radius: 14px 14px 0 0;
     box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.45);
-    padding-top: 22px;
+    /* As on the side panel, no top inset on the scroller: the close button leads the sheet and
+       carries it, so nothing scrolls through a band above the pinned button and title. */
+    padding-top: 0;
     padding-bottom: calc(16px + env(safe-area-inset-bottom));
     transform: translateY(105%);
     transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1);
@@ -2170,14 +2205,16 @@ input[type="range"]:focus-visible,
     transform: translateY(0);
   }
 
+  /* Pinned with the title once the list scrolls: above it, so the button stays visible and takes
+     the press. */
   #inspector .inspector-close {
     display: block;
     position: sticky;
     top: 0;
-    z-index: 1;
+    z-index: 4;
     width: 34px;
     height: 34px;
-    margin: -4px 0 0 auto;
+    margin: 22px 0 -4px auto;
     padding: 0;
     color: var(--text-dim);
     background: none;
@@ -2187,6 +2224,14 @@ input[type="range"]:focus-visible,
   #inspector .inspector-close svg {
     width: 18px;
     height: 18px;
+  }
+
+  /* The close button carries the sheet's inset here, so what follows it takes none of its own. */
+  #inspector > .inspector-close + h2 {
+    padding-top: 2px;
+  }
+  #inspector > .inspector-close + .warning {
+    margin-top: 0;
   }
 
   #inspector .inspector-close:hover {
@@ -2494,7 +2539,9 @@ input[type="range"]:focus-visible,
 .con-scribble .id {
   font: 600 8px var(--mono);
   letter-spacing: 1px;
-  opacity: 0.9;
+  /* At the name's full ink: the grounds the channel colours give already sit at the contrast
+     floor the halo carries, and a fade takes the device name under it. An empty row's dash
+     stays faint below. */
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2566,8 +2613,13 @@ input[type="range"]:focus-visible,
   position: absolute;
   inset: 0;
 }
-.con-side .dim {
-  opacity: 0.4;
+/* The shown side is marked rather than the hidden one faded: a faded digit on the channel's own
+   colour fell under every contrast floor, and it names the other half of the pair, not a control
+   out of use. */
+.con-side .shown {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
 }
 .con-chips {
   display: flex;
@@ -2635,7 +2687,8 @@ input[type="range"]:focus-visible,
    base layout. */
 .con-chip:focus-visible,
 .con-sl:focus-visible,
-.con-slp:focus-visible {
+.con-slp:focus-visible,
+.con-sh:focus-visible {
   outline: 2px solid var(--led);
   outline-offset: -2px;
 }
@@ -4510,7 +4563,9 @@ button.consent-btn-primary {
 .prefs-toggle {
   display: flex;
   gap: 6px;
-  width: 220px;
+  /* Set by the longest face a pair carries: Device setup's Multi Channels, which a narrower box
+     leaves with its letters at the button's edges. */
+  width: 240px;
   flex-shrink: 0;
 }
 .prefs-toggle.narrow {

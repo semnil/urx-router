@@ -667,7 +667,8 @@ carries a one-line map of the same directories and points here.
   of their own, with no imports so the E2E fixture asks the app's own question / `dropzone.ts` drag & drop onto the window (two
   paths: the shell's `tauri://drag-*` events carrying real paths on desktop, taken only for the main window,
   DOM drag events carrying `File` objects in a browser; DOM handlers registered only outside Tauri so a drop
-  is never handled twice) /
+  is never handled twice; a drop behind the first-run consent is not taken) / `toolbar-edge.ts` marks the
+  toolbar (`overflow-end`) while its content runs past the right edge, which the stylesheet fades into the bar /
   `consent.ts` first-launch consent gate (fullscreen inert modal, disclaimer text, persisted in
   `localStorage`, declining exits the app; desktop only) / `load-report.ts` copyable report modal for plan
   load failures (`?plan=` decode failures, routing validation failures) / `rate-choice.ts` three-way modal
@@ -1818,6 +1819,14 @@ the inspector, and the open modal itself.
 > `High` and `Side Chain` stay `dev()`. The marker cannot tell the two kinds apart on its own: it stops
 > a translation at compile time and says nothing about whether the claim it makes is true.
 >
+> **A label of the app's own that stays English in every language is `fixed()`, not `tr()`** — a
+> `tr()` whose Japanese repeats the English says nothing about whether that was meant. They are the
+> terms above where they stand alone as a label (`Pre-fader send` on the CONSOLE hint and in the
+> Inspector legend, the node kinds `Bus` and `Ducker`, the Inspector's `Send`), the MIDI take-in modes
+> `Absolute` / `Pickup` and button types `Momentary` / `Toggle` (the words a controller's own setup
+> uses), and two words that sit among the unit's English labels on the tuning screens: `Display` and
+> the GEQ link's `Off`.
+>
 > So the whole of those seven screens is untranslated: the GATE / COMP / DUCKER rows including
 > `Range` and `Ratio`, the EQ band, filter type, frequency and gain, the input HPF frequency, the level
 > and pan / balance rows, the oscillator block with its bus assigns, the monitor block, the CH SETTING
@@ -2079,8 +2088,9 @@ name** (the monitor buses carry no CH SETTING name, so their second line names t
 node master ON/OFF (see the inactive-dim note below). Its hit area reaches from the strip's own top-left corner across
 to where the name text starts and down to the chip row, so it covers the start of the device-name row; the name text is
 not part of it. On a stereo channel the name is the button that switches the side the strip shows: its hit area is the
-rest of the scribble, under the LED's, and the hidden side's number dims ("CH 5/6" with the 6 dimmed while CH 5 is
-shown). It arms no MIDI control. Below it sit two 2-column chip groups: (1) channel / input (HA) — **MUTE**, only on the strips that
+rest of the scribble, under the LED's, and the shown side's number is underlined, both numbers at the name's full ink
+("CH 5/6" with the 5 underlined while CH 5 is shown) — a faded digit on the channel's own colour falls under every
+contrast floor, and it names the other half of the pair rather than a control out of use. It arms no MIDI control. Below it sit two 2-column chip groups: (1) channel / input (HA) — **MUTE**, only on the strips that
 send to STEREO (channels, FX channels, MIX buses): it drives that fixed → STEREO send's ON/OFF — an **input /
 FX channel's → STEREO assign ON** (firmware V1.3, the post-fader SEND TO STEREO switch) or a **MIX bus's
 MIX → STEREO TO ST switch** (`params.on`, muted = TO ST off) — never the node master (channel ON / FX-channel ON /
@@ -5369,7 +5379,9 @@ in-progress note from the shortcut.
 **The board from the keyboard.** The board's `<svg>` is a `group` named after the GRAPH view, and each node a
 `button` named by its label (the CH SETTING name in device-label mode) whose `aria-pressed` says whether it is
 selected. One node at a time carries `tabindex="0"` (a roving tab stop, `syncRovingNode` in `graph.ts`), so the
-board is one stop in the page's Tab order however many nodes it draws. The focused node wears the amber ring as an
+board is one stop in the page's Tab order however many nodes it draws. No focus listener sits on the `<svg>`
+itself — the one that follows the roving node is on its HTML host — because Chromium, and so WebView2, makes an
+SVG element carrying a focus listener a stop of its own. The focused node wears the amber ring as an
 SVG stroke — a `.focus-ring` rect drawn last in the node, stroked by the stylesheet under `:focus-visible` and
 stroke-less in an export — because an outline on an SVG group is not painted in WebKit; a node dimmed as a whole
 dims its ring with it, while a badged node's ring sits beside its dimmed body. Focus is carried by node id across
@@ -6284,6 +6296,9 @@ gate runs only on the desktop (`isTauri()`); the browser/demo never sees it. The
 at any other), a profile that has not accepted it shows the gate,
 logs `[self-test] waiting for first-run consent` (or `[prepare-modified] …`), and runs nothing until the gate is
 accepted — they reach the device layer with nothing on screen to press, so the inert app does not hold them.
+A file dropped on the window while the gate stands is not taken either: the drop target raises no advert and reads
+nothing until the gate is answered (`initDropzone`'s `ready`), so no plan opens and no path joins the recent list
+behind it. The file is dropped again once the gate is accepted.
 
 ### Issue auto-assignment
 

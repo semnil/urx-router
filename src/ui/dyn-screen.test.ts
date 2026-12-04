@@ -849,6 +849,22 @@ describe("refresh", () => {
     expect(cap.hasPointerCapture(1)).toBe(false);
   });
 
+  // The cap moves up and down, and says so; Home and End take it to the ends of its range, as they
+  // take the plot beside it.
+  it("is a vertical slider whose Home and End reach the ends of its range", () => {
+    host = dynHost();
+    const screen = new DynScreen(host.hooks);
+    screen.open(GATE, "ch1");
+    const cap = host.box.querySelector<HTMLElement>("#dyn-threshold-cap")!;
+    expect(cap.getAttribute("aria-orientation")).toBe("vertical");
+    const threshold = (): number =>
+      (host.patches.at(-1)!.patch as Record<string, Record<string, number>>).gate.threshold;
+    cap.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    expect(threshold()).toBe(Number(cap.getAttribute("aria-valuemax")));
+    cap.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    expect(threshold()).toBe(Number(cap.getAttribute("aria-valuemin")));
+  });
+
   // Escape closes the screen from the keyboard while the mouse button can still be down on
   // the cap or the plot. Neither drag may outlive the screen: their moves would go on
   // writing the threshold into the plan and out to a live unit until the release.

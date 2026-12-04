@@ -27,6 +27,7 @@ function install(model: "URX22" | "URX44" | "URX44V" = "URX44V") {
     model: () => getModel(modelId),
     apply: vi.fn(async () => true),
     confirmDiscard: vi.fn(async () => true),
+    report: vi.fn(),
   };
   const panel = new DeviceSetupPanel(hooks);
   return { panel, hooks, setModel: (next: typeof modelId) => void (modelId = next) };
@@ -337,6 +338,35 @@ describe("DeviceSetupPanel", () => {
     await panel.requestClose();
     expect(panel.isOpen()).toBe(false);
     expect(hooks.confirmDiscard).toHaveBeenCalledTimes(2);
+  });
+
+  // A confirm that cannot be raised is no answer at all: the edits stay, the failure is said, and
+  // the screen takes the next Close, Escape or Apply as it would have before.
+  it("keeps the edits and says so when the discard confirm cannot be raised", async () => {
+    const { panel, hooks } = install();
+    vi.mocked(hooks.confirmDiscard).mockRejectedValueOnce(new Error("dialog-failed")).mockResolvedValueOnce(true);
+    panel.open(defaultDeviceSetup(getModel("URX44V")));
+    change(document.querySelector("#device-setup-language") as HTMLSelectElement, "1");
+
+    await panel.requestClose();
+    expect(panel.isOpen()).toBe(true);
+    expect(hooks.report).toHaveBeenCalledWith(new Error("dialog-failed"));
+
+    await panel.requestClose();
+    expect(hooks.confirmDiscard).toHaveBeenCalledTimes(2);
+    expect(panel.isOpen()).toBe(false);
+  });
+
+  it("keeps the edits and says so when an apply throws", async () => {
+    const { panel, hooks } = install();
+    vi.mocked(hooks.apply).mockRejectedValueOnce(new Error("apply-threw"));
+    panel.open(defaultDeviceSetup(getModel("URX44V")));
+    change(document.querySelector("#device-setup-language") as HTMLSelectElement, "1");
+    (document.querySelector("#device-setup-apply") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(hooks.report).toHaveBeenCalledWith(new Error("apply-threw")));
+    expect(document.querySelector("#device-setup-pending")?.textContent).not.toBe("");
+    (document.querySelector("#device-setup-apply") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(hooks.apply).toHaveBeenCalledTimes(2));
   });
 
   // Every edit and every bank tab rebuilds the box, including a brightness step taken from
