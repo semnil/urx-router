@@ -297,18 +297,21 @@ describe("runPrepareModified", () => {
   });
 
   // The live write path aborts the whole operation at the first failure; a scene
-  // audit instead wants every writable parameter to land, so the rejected command
-  // is dropped and the remainder retried.
+  // audit instead wants every writable parameter to land, so a command the unit
+  // refused is dropped and the remainder retried.
   it("retries past a refused command instead of skipping the rest", async () => {
     captureOk();
     const expected = plannedCommands();
     const bad = sentOnce()[1];
     mocks.vdSet.mockImplementation((id, x, y) =>
-      id === bad.paramId && x === bad.x && y === bad.y ? Promise.reject(new Error("locked")) : Promise.resolve(),
+      id === bad.paramId && x === bad.x && y === bad.y
+        ? Promise.reject(new Error("broker-rejected: locked"))
+        : Promise.resolve(),
     );
     const report = await runPrepareModified(model);
     expect(report.residual).toBe(1);
-    expect(report.errors).toEqual([`${bad.name}@${bad.paramId}:${bad.x}:${bad.y}: locked`]);
+    expect(report.aborted).toBe(false);
+    expect(report.errors).toEqual([`${bad.name}@${bad.paramId}:${bad.x}:${bad.y}: broker-rejected: locked`]);
     // Everything except the refused one landed, and the refused one was tried once.
     expect(report.written).toBe(expected.length - 1);
     expect(mocks.vdSet).toHaveBeenCalledTimes(expected.length);
@@ -320,7 +323,7 @@ describe("runPrepareModified", () => {
     const once = sentOnce();
     const locked = new Set([once[0], once[2]].map((c) => `${c.paramId}:${c.x}:${c.y}`));
     mocks.vdSet.mockImplementation((id, x, y) =>
-      locked.has(`${id}:${x}:${y}`) ? Promise.reject(new Error("locked")) : Promise.resolve(),
+      locked.has(`${id}:${x}:${y}`) ? Promise.reject(new Error("broker-rejected: locked")) : Promise.resolve(),
     );
     const report = await runPrepareModified(model);
     expect(report.residual).toBe(2);
@@ -334,22 +337,37 @@ describe("runPrepareModified", () => {
     captureOk();
     const first = plannedCommands()[0];
     mocks.vdSet.mockImplementation((id, x, y) =>
-      id === first.paramId && x === first.x && y === first.y ? Promise.reject("locked") : Promise.resolve(),
+      id === first.paramId && x === first.x && y === first.y
+        ? Promise.reject("broker-rejected: locked")
+        : Promise.resolve(),
     );
     const report = await runPrepareModified(model);
-    expect(report.errors[0]).toBe(`${first.name}@${first.paramId}:${first.x}:${first.y}: locked`);
+    expect(report.errors[0]).toBe(`${first.name}@${first.paramId}:${first.x}:${first.y}: broker-rejected: locked`);
   });
 
-  // A rejection carrying no reason still has to read as a refusal rather than as a
-  // line that trails off after the colon.
-  it("gives a refusal with an empty message a reason of its own", async () => {
+  // A failure the unit did not answer as a refusal — no answer, the link lost, or one with
+  // no reason at all — leaves the write's fate unknown: the run stops there and says so,
+  // addressed, rather than counting it and every command after it as device-locked.
+  it.each([
+    ["the link lost", new Error("device-lost"), "device-lost"],
+    ["no answer", new Error("timeout"), "timeout"],
+    ["no reason", new Error(""), "failed"],
+  ])("ends the run at a failure that is not a refusal: %s", async (_label, err, reason) => {
     captureOk();
-    const first = plannedCommands()[0];
+    const once = sentOnce();
+    const bad = once[1];
     mocks.vdSet.mockImplementation((id, x, y) =>
-      id === first.paramId && x === first.x && y === first.y ? Promise.reject(new Error("")) : Promise.resolve(),
+      id === bad.paramId && x === bad.x && y === bad.y ? Promise.reject(err) : Promise.resolve(),
     );
     const report = await runPrepareModified(model);
-    expect(report.errors[0]).toBe(`${first.name}@${first.paramId}:${first.x}:${first.y}: rejected`);
+    expect(report.aborted).toBe(true);
+    expect(report.residual).toBe(0);
+    expect(report.errors).toEqual([`${bad.name}@${bad.paramId}:${bad.x}:${bad.y}: ${reason}`]);
+    // Nothing is handed over after it: every command ahead of it landed, and the run ended there.
+    const at = plannedCommands().findIndex((c) => c.paramId === bad.paramId && c.x === bad.x && c.y === bad.y);
+    expect(report.written).toBe(at);
+    expect(mocks.vdSet).toHaveBeenCalledTimes(at + 1);
+    expect(mocks.vdDisconnect).toHaveBeenCalled();
   });
 
   it("reports a cancel as aborted rather than throwing, and still disconnects", async () => {

@@ -554,7 +554,8 @@ carries a one-line map of the same directories and points here.
       first ("the URX22 stereo fader block holds, provided its instance follows stereo-pair position"). The
       private notes hold how each question is measured and what the readings were) / `prepare.ts` audit-prep writer
       (`--prepare-modified` launch flag, no UI exposure): captures the device, spreads every writable plan
-      scalar to a distinctive in-range value, and writes it (tolerant send, no restore) so a scene
+      scalar to a distinctive in-range value, and writes it (tolerant send: a write the unit refused is
+      passed over, any other failure ends the run; no restore) so a scene
       SAVE/RECALL audit can save and diff the result; shares the `floorSilent` silence contract with
       `selftest.ts`. What a device scene stores vs not — and which excluded settings URX Router still
       preserves — is documented in `docs/{en,ja}/known-issues.md`
