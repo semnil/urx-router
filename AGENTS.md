@@ -44,7 +44,7 @@ pnpm tauri dev    # desktop app (Rust required; install via rustup if missing)
 pnpm build        # tsc --noEmit + vite build
 pnpm build:demo   # browser demo build (VITE_DEMO=1; excludes save/image export)
 pnpm preview      # serve the built dist/ at http://localhost:4173 (browser check of a build:demo bundle)
-pnpm e2e:serve    # vite build + preview on 4173 — what playwright.config.ts launches as its webServer (E2E_PORT overrides)
+pnpm e2e:serve    # build:common where the submodule is checked out, vite build + preview on 4173 — what playwright.config.ts launches as its webServer (E2E_PORT overrides)
 pnpm e2e:serve:trace # e2e:serve --trace: serves dist-trace on E2E_TRACE_PORT, 4174
 pnpm e2e:worktree # the suite in a throwaway worktree on its own port pair, beside another checkout's run
 pnpm sync:merged  # after a merge: fast-forward the default branch, remove the merged worktree and branch. Reports; `--apply` acts (Conventions)

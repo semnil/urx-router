@@ -115,7 +115,10 @@ them empty. `pnpm install` links `vendor/urx-lcd-sim` as it is and urx-device's 
 `vendor/urx-device` by path, so `git submodule update --init` runs before `pnpm install` and before any
 cargo command. The control package is consumed as built: `pnpm build:common` compiles it into its own
 `dist/`, which its git ignores, and every build, dev and test script runs that first, so a moved submodule
-is rebuilt by the next of them.
+is rebuilt by the next of them. The E2E servers (`pnpm e2e:serve`, `pnpm e2e:serve:trace`) build it too, but
+only in a tree that carries the submodule's source (`scripts/build-common.mjs`): the throwaway tree
+`pnpm e2e:worktree` makes carries none, and resolves the package through its link to the checkout's
+`node_modules`, so `pnpm e2e:worktree` builds it in the checkout before making that tree.
 
 `src-tauri/tauri.conf.json` bundles `src-tauri/THIRD_PARTY_LICENSES.html` as a resource, and the
 file is ignored by git. A new worktree therefore has none, and its first build fails in the build script

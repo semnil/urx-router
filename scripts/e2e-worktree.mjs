@@ -36,6 +36,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { constants, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { buildCommon } from "./build-common.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
@@ -89,6 +90,10 @@ if (existsSync(wt)) throw new Error(`${wt} already exists`);
 const [port, tracePort] = flag("port", null) ? [Number(flag("port")), Number(flag("port")) + 1] : await portPair();
 
 console.log(`worktree ${wt}\nHEAD     ${head}\nports    ${port} / ${tracePort}`);
+// Built here, in the checkout: the worktree below carries no submodule, and its node_modules is a
+// link back to this checkout's, through which `@urx/device-control` resolves to this checkout's
+// dist/ — so this is the build the run tests against, and its servers have none of their own to make.
+buildCommon(ROOT);
 git(["worktree", "add", "--detach", wt, "HEAD"]);
 
 let status = 1;

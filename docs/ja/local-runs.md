@@ -112,7 +112,10 @@ node <out>.mjs
 `vendor/urx-device` から path で取る。だから `git submodule update --init` を `pnpm install` と cargo の
 コマンドの前に走らせる。control パッケージは組み立てたものを使う: `pnpm build:common` がそれを自分の `dist/`
 (その git が無視する) へコンパイルし、ビルド・dev・テストの各スクリプトが最初にそれを走らせるので、動いた
-submodule は次のどれかで組み立て直される。
+submodule は次のどれかで組み立て直される。E2E のサーバー (`pnpm e2e:serve`・`pnpm e2e:serve:trace`) もそれを
+組み立てるが、submodule のソースがあるツリーでだけ組み立てる (`scripts/build-common.mjs`): `pnpm e2e:worktree`
+が作る使い捨てのツリーにはソースが無く、パッケージはチェックアウトの `node_modules` へのリンクを通して
+解決されるので、`pnpm e2e:worktree` はそのツリーを作る前に、チェックアウトで組み立てる。
 
 `src-tauri/tauri.conf.json` は、`src-tauri/THIRD_PARTY_LICENSES.html` をリソースとして同梱する。このファイルは git が無視する。
 新しい worktree にはこのファイルが無く、最初のビルドは、ビルドスクリプトの `resource path ... doesn't exist` で

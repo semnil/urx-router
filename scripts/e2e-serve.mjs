@@ -15,6 +15,7 @@
 // would test that checkout's bundle. Both fail loudly instead.
 import { createServer } from "node:http";
 import { build, preview } from "vite";
+import { buildCommon } from "./build-common.mjs";
 
 const TRACE = process.argv.includes("--trace");
 const DEFAULT_PORT = TRACE ? 4174 : 4173;
@@ -32,6 +33,10 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 const outDir = TRACE ? "dist-trace" : "dist";
 const mode = TRACE ? "trace" : undefined;
 
+// The control package first, so the bundle is built against the dist/ of the source checked out
+// here rather than whatever an earlier build left. Playwright starts its two servers one after
+// the other, so the two never write that dist/ at once.
+buildCommon(process.cwd());
 await build({ mode, build: { outDir } });
 
 const server = await preview({ mode, build: { outDir }, preview: { port, strictPort: true } });
