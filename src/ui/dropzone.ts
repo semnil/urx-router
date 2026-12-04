@@ -32,6 +32,9 @@ export interface DropzoneOptions {
    *  drag, so it follows both the language and a late registration. */
   caption: (accepted: string[]) => string;
   onReject: (rejection: DropRejection, name: string, accepted: string[]) => void;
+  /** False while nothing may be opened yet — the first-run consent is still unanswered. A drop
+   *  then raises no advert and reads nothing. */
+  ready: () => boolean;
 }
 
 export interface Dropzone {
@@ -45,6 +48,7 @@ export function initDropzone(opts: DropzoneOptions): Dropzone {
   const handlers = new Map<string, (file: DroppedFile) => void | Promise<void>>();
 
   const show = (): void => {
+    if (!opts.ready()) return;
     label.textContent = opts.caption([...handlers.keys()]);
     scrim.hidden = false;
   };
@@ -59,7 +63,7 @@ export function initDropzone(opts: DropzoneOptions): Dropzone {
   // registered for must say so rather than fail later as a parse error.
   const take = (names: string[], make: () => DroppedFile): void => {
     hide();
-    if (names.length === 0) return;
+    if (names.length === 0 || !opts.ready()) return;
     if (names.length > 1) return opts.onReject("multiple", baseName(names[0]), [...handlers.keys()]);
     const file = make();
     const handler = handlers.get(extensionOf(file.name));

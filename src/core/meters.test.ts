@@ -14,6 +14,7 @@ import {
   MeterStore,
   METER_OVER_RAW,
   METER_TOP_DB,
+  sidechainTap,
   subscribeMeters,
   tapAddrs,
   tapFor,
@@ -391,5 +392,26 @@ describe("meter subscription ownership", () => {
     // A frame still in flight for the old registration reaches its callback.
     staleDeliver({ meterId: 106, x: 0, value: -200 });
     expect(stale.readingTap({ key: "pregate", label: "PRE GATE", l: [106, 0] })).toBeNull();
+  });
+});
+
+// A stereo channel has no PRE COMP point and no side chain: the answer is no tap, as a bus gets,
+// rather than the package's refusal of a point that does not exist.
+describe("sidechainTap on a channel with no PRE COMP point", () => {
+  it.each([
+    ["URX44V", "ch_5_6"],
+    ["URX44", "ch_5_6"],
+    ["URX22", "ch_3_4"],
+  ])("answers no tap on %s %s", (model, node) => {
+    expect(
+      tapsFor(node, model).some((t) => t.key === "precomp"),
+      "the premise: no PRE COMP tap",
+    ).toBe(false);
+    expect(tapsFor(node, model).length, "the premise: but it does have taps").toBeGreaterThan(0);
+    expect(sidechainTap(node, model)).toBeUndefined();
+  });
+
+  it("still answers a mono channel's side chain", () => {
+    expect(sidechainTap("ch1", "URX44V")?.key).toBe("sidechain");
   });
 });

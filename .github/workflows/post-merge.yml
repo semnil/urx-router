@@ -36,8 +36,9 @@ jobs:
   # Builds the binary only (no bundling or signing). Runs on every merge rather
   # than on src-tauri changes alone: a restore refreshes the cache's eviction
   # clock, and a tag can follow any merge. A miss is silent — it only shows up
-  # as a slow release — so the matrix, each entry's cacheKey included, has to
-  # stay identical to release.yml's compile job.
+  # as a slow release — so each entry here, its cacheKey included, has to stay
+  # identical to the release.yml compile job for the same platform (compile-macos,
+  # compile-windows), whose rust-cache shared-key is that cacheKey.
   warm-cache:
     strategy:
       fail-fast: false

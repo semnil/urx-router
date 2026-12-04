@@ -9,16 +9,20 @@ import { deserialize, emptyPlan, serialize } from "../plan";
 import type { Plan } from "../plan";
 import {
   balanceLabel,
+  DELAY_SYNC_SLOT,
   delayMs,
   FX_TYPE_DEFAULTS,
   formatFx1Hz,
   formatFx2Hz,
   fx2FreqHz,
+  FX_EFFECT_ARRAY_PARAM,
   FX_EFFECT_TYPE_DEFAULT,
+  fxDescRawToSend,
   fxEffectTypes,
   fxFamilyOf,
   fxParams,
   fxRawForDesc,
+  fxRowOwners,
   fxTypeDefaults,
   initDelayMs,
   migrateFxEffectParams,
@@ -928,5 +932,26 @@ describe("what the writer sends while tempo Sync is on", () => {
     const hit = planToFollowOnlyAddrs(getModel("URX44V"), plan).find((f) => f.param === 685 && f.y === 6);
     expect(hit?.node).toBe("bus.fx2");
     expect(hit?.name).toBe("FX_EFFECT_PARAM");
+  });
+});
+
+// The delay time is left to the unit only while Sync goes out on, so the skip reads Sync as the
+// write sends it: a stored value the send rounds to off leaves the plan's delay time to be sent.
+describe("the delay-time skip follows the Sync value the write sends", () => {
+  const MONO_DELAY = 1024;
+  const DELAY_TIME_SLOT = 6;
+  it.each([0.4, -1])("Sync stored as %s", (sync) => {
+    const syncDesc = fxParams(MONO_DELAY).find((d) => d.slot === DELAY_SYNC_SLOT)!;
+    expect(fxDescRawToSend(syncDesc, sync), "the premise: the write sends Sync off").toBe(0);
+    expect(fxRowOwners(MONO_DELAY, { sync, delay: 3000 }).size, "no row is the unit's").toBe(0);
+    const model = getModel("URX44V");
+    const plan = defaultPlan("URX44V");
+    plan.nodeParams["bus.fx2"] = {
+      ...plan.nodeParams["bus.fx2"],
+      fxEffect: { type: MONO_DELAY, params: { ...plan.nodeParams["bus.fx2"]?.fxEffect?.params, sync, delay: 3000 } },
+    };
+    const array = planToCommands(model, plan).filter((c) => c.paramId === FX_EFFECT_ARRAY_PARAM[1]);
+    expect(array.find((c) => c.y === DELAY_SYNC_SLOT)?.vdValue, "Sync goes out off").toBe(0);
+    expect(array.find((c) => c.y === DELAY_TIME_SLOT)?.vdValue, "the plan's delay time goes out").toBe(3000);
   });
 });

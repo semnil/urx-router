@@ -51,21 +51,6 @@ export function freqAt(g: DynPlotGeo, x: number, x0 = 0): number {
   return Math.exp(Math.log(EQ_FREQ_MIN_HZ) + ((x - x0 - g.pad.l) / w) * span);
 }
 
-/**
- * Whether a gain lands inside the frame. Off the scale is off the frame, for a marker as
- * much as for the curve: pinning one to the floor would mark a frequency at a level the
- * response never reaches there.
- *
- * The tolerance is what makes the EDGE of the scale part of it. A band at the gain range's
- * own maximum evaluates to the maximum give or take the last bit of a double, and which
- * side it lands on is arithmetic rather than design: the 4-band bell at +18 dB comes out
- * 17.999999999999986 and keeps its marker, the morphing strip's comes out
- * 18.000000000000004 and lost it. 1e-6 dB is some five orders of magnitude under a pixel
- * on this axis, so nothing a reader could see is let through by it.
- */
-const SCALE_EPS = 1e-6;
-export const onGainScale = (db: number): boolean => db <= GAIN_TOP + SCALE_EPS && db >= GAIN_BOTTOM - SCALE_EPS;
-
 /** Grid, tick labels, axis names and the 0 dB line the curve is read against. `x0`
  *  offsets it inside a wider canvas, as `freqGeo`'s does. */
 export function drawFreqAxes(c: CanvasRenderingContext2D, g: DynPlotGeo, tok: Record<string, string>, x0 = 0): void {
@@ -151,10 +136,15 @@ function markerRect(
   // of that area IS the gain range's maximum — so a band at full boost had the upper
   // half of its pill cut off, which is the setting a side chain reaches most often
   // (it has one band, and +18 dB is a place people put it). The pill moves; the curve
-  // it marks does not, so the two part company by at most half a pill at the extremes.
+  // it marks does not, so the two part company by half a pill at the extremes, and by
+  // however far the response has gone past them for a band off the scale.
   const lo = g.pad.t + h / 2;
   const hi = g.h - g.pad.b - h / 2;
-  return { x, y: Math.min(hi, Math.max(lo, g.py(b.db))), w, h };
+  // Sideways the same: 20 Hz and 20 kHz are the frame's own left and right edges, so a band set
+  // to either end had half its pill outside the frame.
+  const left = g.px(EQ_FREQ_MIN_HZ) + w / 2;
+  const right = g.px(EQ_FREQ_MAX_HZ) - w / 2;
+  return { x: Math.min(right, Math.max(left, x)), y: Math.min(hi, Math.max(lo, g.py(b.db))), w, h };
 }
 
 /**
@@ -164,7 +154,11 @@ function markerRect(
  * The pill is 13–15px tall, well under the 44px a pointer target wants, so the box is grown
  * by `HIT_PAD` on every side — the plot carries nothing else a press means, which is what
  * makes a generous target safe here and is why the COMP screen's three grips were not.
- * Later markers win, matching the paint order, so the one drawn on top is the one hit.
+ * The one drawn on top is the one hit, matching the paint order — unless the selected band's marker
+ * is among those under the press: then it is the one beneath that, wrapping to the top. Markers can
+ * cover one another whole (two bands on one frequency share the composite there, and at a frame edge
+ * a narrower pill is moved in less than a wider one), and a press on the selected marker has no other
+ * use, so pressing again takes each in turn.
  */
 export function pickBandMarker(
   c: CanvasRenderingContext2D,
@@ -174,14 +168,15 @@ export function pickBandMarker(
 ): number | null {
   c.save();
   c.font = PLOT_FONT;
-  let hit: number | null = null;
-  for (const [i, b] of marks.entries()) {
-    if (!onGainScale(b.db)) continue;
-    const r = markerRect(c, g, b);
-    if (Math.abs(at.x - r.x) <= r.w / 2 + HIT_PAD && Math.abs(at.y - r.y) <= r.h / 2 + HIT_PAD) hit = i;
-  }
+  const rects = marks.map((b) => markerRect(c, g, b));
   c.restore();
-  return hit;
+  const hits = [...rects.keys()].filter((i) => {
+    const r = rects[i];
+    return Math.abs(at.x - r.x) <= r.w / 2 + HIT_PAD && Math.abs(at.y - r.y) <= r.h / 2 + HIT_PAD;
+  });
+  if (!hits.length) return null;
+  const held = hits.findIndex((i) => marks[i].active);
+  return held === -1 ? hits[hits.length - 1] : hits[(held - 1 + hits.length) % hits.length];
 }
 
 const HIT_PAD = 7;
@@ -203,7 +198,8 @@ export function drawBandMarkers(
   c.textBaseline = "middle";
   c.lineWidth = 1.5;
   for (const b of marks) {
-    if (!onGainScale(b.db)) continue;
+    // A band whose response has left the scale is drawn too, whole at the edge it left by: the
+    // marker is the band's one pointer target, and the curve beside it still leaves the frame.
     const { x, y, w, h } = markerRect(c, g, b);
     c.globalAlpha = inert ? 0.3 : b.on ? 1 : 0.35;
     // The ink follows the face. The selected marker is the lit face, so it takes the

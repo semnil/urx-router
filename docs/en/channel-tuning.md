@@ -478,7 +478,11 @@ The hit test and the drawing go through one function, so a press cannot land som
 where the letter is: a marker moves with its band's frequency AND with the composite curve under it,
 and a hit test written from the same numbers separately would drift the moment either changed. The
 box is the pill grown by 7 px on every side — the pill is 13–15 px tall, well under what a pointer
-target wants, and the plot carries nothing else a press means.
+target wants, and the plot carries nothing else a press means. Where markers overlap, the one drawn on top
+takes the press, unless the selected band's marker is under it too: then the one beneath the selected one
+does, wrapping to the top. Markers can cover one another whole — two bands on one frequency share the
+composite there, and at a frame edge a one-letter pill is moved in less than a two-letter one — so pressing
+again takes each in turn.
 
 **The plot is a focus stop and the arrow keys move the band**, the keyboard reach a segmented bar
 would have. A canvas is a single stop, so Left/Right step and Home/End go to the ends. Selecting rebuilds the column, so focus is restored onto the new canvas the
@@ -492,8 +496,9 @@ a pill with its initials — a marker and not a grip: a grip would have to say w
 a drag moved, and four of them on one plot cannot (the reason the COMP screen carries none of its three). The
 sliders stay the editing path; the marker only selects. Off the
 scale is off the frame — see [Off the scale is off the frame](#off-the-scale-is-off-the-frame), which is
-the rule for every plot here; a high-pass passes the -18 dB floor within an octave of its corner, and
-the markers follow the same rule. Each marker sits at its band's own frequency and at the **composite**
+the rule for every plot here; a high-pass passes the -18 dB floor within an octave of its corner. The
+markers are the one exception to it (see there): a band whose response has left the scale keeps its
+marker, whole at the frame's edge, since the marker is the band's only pointer target. Each marker sits at its band's own frequency and at the **composite**
 response there, so it is always on the curve: a pass filter has no gain to place it by, and two
 overlapping bands would otherwise plant their markers off the line being read.
 
@@ -603,14 +608,16 @@ bus runs in place of its 4-band PEQ when the Inspector's EQ Type says Flex12GEQ.
 values while the bus runs the other, and neither reaches the signal then — so the EQ section's launcher
 and the CONSOLE strip's EQ opener open the screen of the type the bus runs.
 
-**The display column is thirty-one vertical faders**, one per band from 20 Hz to 20 kHz on the
-1/3-octave series, named as the unit labels them. There is no response curve. Each fader's fill runs from 0 dB to its
+**The display is thirty-one vertical faders**, one per band from 20 Hz to 20 kHz on the
+1/3-octave series, named as the unit labels them, across the whole width of the screen with the controls
+and the readouts under them at every window size: a fader is 24px wide, the size a pointer is owed, and
+thirty-one of them with their gaps need more than the column beside the controls leaves. There is no response curve. Each fader's fill runs from 0 dB to its
 value, so a cut and a boost read in opposite directions. A reading and a name each reach five characters,
-wider than a column, so neighbouring faders put them on alternate lines. The level lanes stay beside the
-rack — PRE EQ in, PRE FADER out — as on the 4-band screen.
+wider than a column, so neighbouring faders put them on alternate lines. The level readouts — PRE EQ in,
+PRE FADER out, as on the 4-band screen — sit under the rack with the controls.
 
 **One side at a time.** The bar over the display switches between the two sides (ST L / ST R on STEREO,
-MIX *n* L / R on a MIX), as the unit's screen does. Beside the rack are the shown side's [GEQ] button,
+MIX *n* L / R on a MIX), as the unit's screen does. Under the rack are the shown side's [GEQ] button,
 the GEQ Link, the side's GEQ Limit, Available Bands and Gain Flat.
 
 **What the unit does to the values, the app does at the edit** (`core/geq.ts`), so the screen, the
@@ -1928,14 +1935,14 @@ processor does not have:
 | --- | --- |
 | EQ | A high-pass passes the -18 dB floor within an octave of its corner, so the curve would lie along the bottom of the frame |
 | GATE | A closed shelf sits at threshold + range, which reaches -144 dB while the range is still finite (threshold -72 … -56 with the deepest ranges). Clamped to the -128 axis, it draws the same picture as a -∞ range: a gate that is not closed, looking closed |
-| Markers | Pinned to the floor, a marker names a frequency at a level the response never reaches there |
+| Markers | Pinned to an edge, a marker names a frequency at a level the response does not have there — which a band off the scale accepts, for its marker is its control (the third exception below) |
 | COMP | Nothing — the -54 … +18 axes contain the whole response (makeup gain only adds, the knee interpolation only subtracts), which `src/ui/dyn-plot.test.ts` checks at the extremes rather than assuming |
 
 The split is structural, not a convention each descriptor has to remember: `drawAxes` is called
 unclipped (its tick labels belong in the gutters `geo.pad` reserves) and `drawCurve` inside the clip.
 A new processor's plot inherits the rule by existing.
 
-Two deliberate exceptions, both stated where they are made:
+Three deliberate exceptions, each stated where it is made:
 
 - **An annotation of a value may be clamped**, because it describes the value rather than being it —
   the gate's range label stays readable at the bottom of the frame while the shelf it names has left
@@ -1943,6 +1950,12 @@ Two deliberate exceptions, both stated where they are made:
 - **The gate's -∞ range is pinned to the axis floor**, since the floor is what stands for -∞ there (it
   is the GR meters' own floor, and the label prints "-∞"). That is a representation, not a clamp, and
   it is what makes the finite case distinguishable, since the finite case leaves the frame.
+- **An EQ band's marker stays in the frame when the response at its frequency has left the scale**,
+  whole at the edge the response left by. On the 4-band EQ and the SSMCS EQ face the markers are the
+  only pointer path to a band, so a band boosted past +18 dB (two bands on one frequency reach it) had
+  no target at all; the curve beside the marker still leaves the frame. Sideways the same holds for every
+  marker: 20 Hz and 20 kHz are the frame's side edges, so a band set to either end has its marker moved in
+  by half its width, whole inside the frame.
 
 ## Scope
 

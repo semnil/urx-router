@@ -28,6 +28,14 @@ async function tabToBoard(page: Page): Promise<string> {
   throw new Error("Tab never reached the board");
 }
 
+// The board is one stop: the Tab after the toolbar's last control lands on its node, with no stop on
+// the bare svg in between. Chromium (and so WebView2) made one of an svg that carried a focus listener.
+test("Tab goes from the toolbar to the board's node with no stop on the board itself", async ({ page }) => {
+  await page.locator("#btn-prefs").focus();
+  await page.keyboard.press("Tab");
+  expect(await focusedId(page), "the next stop is a node").not.toBeNull();
+});
+
 test("Tab reaches the board, and Enter selects the node it reached", async ({ page }) => {
   const first = await tabToBoard(page);
   await expect(page.locator("#graph-host svg")).toHaveAttribute("role", "group");

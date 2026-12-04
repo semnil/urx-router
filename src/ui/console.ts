@@ -1995,12 +1995,13 @@ export class Console {
     const txt = el("span", "txt");
     const sides = this.sideParts(m);
     if (sides) {
-      // A stereo channel's name switches the side the strip shows; the hidden side's number dims.
+      // A stereo channel's name switches the side the strip shows; the shown side's number is
+      // underlined, and both are drawn at the name's full ink.
       const shown = displayedSide(m.id);
       const [l, r] = [el("span", ""), el("span", "")];
       l.textContent = sides.l;
       r.textContent = sides.r;
-      (shown === "L" ? r : l).classList.add("dim");
+      (shown === "L" ? l : r).classList.add("shown");
       txt.append(sides.prefix, l, "/", r);
       txt.classList.add("con-side");
       txt.dataset.ctl = "side";
@@ -3502,6 +3503,11 @@ export class Console {
     try {
       unsub = await subscribeMeters(this.store, addrs);
     } catch (e) {
+      // A registration nothing wants any more — its session ended, or a re-scope replaced it —
+      // belongs to nothing on screen, and `onMeterError` ends the Live session: one left behind must
+      // not stop the session now up, or the start of the next one. The tuning screen and the SIM
+      // view guard theirs the same way.
+      if (this.subSig !== sig || !this.live) return;
       this.subSig = "";
       this.hooks.onMeterError?.(e instanceof Error ? e.message : String(e));
       return;

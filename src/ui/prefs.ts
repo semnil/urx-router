@@ -261,7 +261,7 @@ export class PrefsPanel {
       const failed = this.note("");
       failed.classList.add("warn");
       failed.id = "prefs-sleep-error";
-      const sleepToggle = this.onOff(s.preventSleep, (on) => void this.applyKeepAwake(on, failed));
+      const sleepToggle = this.onOff(s.preventSleep, (on) => void this.applyKeepAwake(on));
       sleepToggle.id = "prefs-prevent-sleep";
       sec.append(this.row(m.preventSleep, sleepToggle, !desktop), this.note(m.sleepNote), failed);
       right.append(sec);
@@ -427,9 +427,12 @@ export class PrefsPanel {
   // so an ON face never claims a suppression nothing is keeping. Off-line there is
   // nothing to take, so the toggle only stores and the hold waits for the next
   // session. A refusal leaves the row where it was, explained below it.
-  private async applyKeepAwake(on: boolean, note: HTMLElement): Promise<void> {
+  private async applyKeepAwake(on: boolean): Promise<void> {
     const failed = await this.hooks.setPreventSleep(on);
-    note.textContent = failed ?? "";
+    // Found again after the await, as the update check's note is: a render while the OS answered
+    // (another setting, the language, a session ending) replaced the note the press saw.
+    const note = this.box.querySelector<HTMLElement>("#prefs-sleep-error");
+    if (note) note.textContent = failed ?? "";
     if (!failed) this.apply({ preventSleep: on });
   }
 

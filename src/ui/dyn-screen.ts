@@ -1576,6 +1576,9 @@ export class DynScreen {
     const display = this.displayColumn(proc);
     const controls = this.controlColumn(m);
     if (this.paramsFirst) grid.classList.add("gt-paramsleft");
+    // A rack of faders takes the whole width, with the controls below it: thirty-one faders at a
+    // size a pointer can hold need more than a column beside the controls leaves them.
+    if (this.faderRack) grid.classList.add("gt-rackfull");
     grid.append(...(this.paramsFirst ? [controls, display] : [display, controls]));
 
     const actions = el("div", "consent-actions");
@@ -1899,6 +1902,8 @@ export class DynScreen {
     const locked = this.capLocked();
     cap.tabIndex = locked ? -1 : 0;
     cap.setAttribute("role", "slider");
+    // It moves up and down: without this a reader announces the horizontal default.
+    cap.setAttribute("aria-orientation", "vertical");
     const field = this.capField();
     const m = t();
     cap.setAttribute(
@@ -1963,10 +1968,12 @@ export class DynScreen {
       const unit = this.capField()?.step ?? 1;
       const steps =
         e.key === "PageUp" ? 6 : e.key === "PageDown" ? -6 : e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
-      if (!steps || this.capLocked()) return;
+      // Home and End go to the ends of the cap's range, as they do on the plot beside it.
+      const end = e.key === "Home" ? (this.capField()?.min ?? this.p().loDb) : e.key === "End" ? HI_DB : null;
+      if ((!steps && end === null) || this.capLocked()) return;
       e.preventDefault();
       const lo = this.p().loDb;
-      const next = Math.min(HI_DB, Math.max(lo, this.val(this.capKey) + steps * unit));
+      const next = Math.min(HI_DB, Math.max(lo, end ?? this.val(this.capKey) + steps * unit));
       this.setVals({ [this.capKey]: next });
       this.syncCap();
     });

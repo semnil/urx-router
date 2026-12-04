@@ -1223,18 +1223,20 @@ export class LiveSync {
     let finished = (): void => {};
     this.flushDone = new Promise<void>((resolve) => (finished = resolve));
     let edits: PlanWriteWatch | undefined;
+    // Declared ahead of the try so the catch can reach them: a write the shell holds back
+    // under Console Lock is the same stop as one the page held, and leaves the same drift.
+    let sideEffect = false;
+    const refetch = new Set<string>();
+    // The lock stopped this flush: a head it sent left the unit holding values the snapshot
+    // does not describe, so what the flush would have read behind it is left to `unsent`.
+    const stoppedByLock = (): void => {
+      if (sideEffect) this.lockDrift = true;
+      for (const n of refetch) this.lockReread.add(n);
+    };
     try {
       const model = this.hooks.getModel();
       const plan = this.hooks.getPlan();
       let sent = 0;
-      let sideEffect = false;
-      const refetch = new Set<string>();
-      // The lock stopped this flush: a head it sent left the unit holding values the snapshot
-      // does not describe, so what the flush would have read behind it is left to `unsent`.
-      const stoppedByLock = (): void => {
-        if (sideEffect) this.lockDrift = true;
-        for (const n of refetch) this.lockReread.add(n);
-      };
       // Per node, the command names a refetch head written in THIS flush handed to the
       // device (ParamSpec.drives). Only a converge in the same flush reads it: it would
       // otherwise send the plan's pre-write copies of exactly these, undoing what the head
@@ -1866,7 +1868,10 @@ export class LiveSync {
       if (this.sessionGen !== gen) return;
       // A write refused because the unit went into Console Lock under it: the send stops, and
       // the session goes on. What it left unsent is put back from the unit (`unsent`).
-      if (this.held() && stoppedByConsoleLock(e)) return;
+      if (this.held() && stoppedByConsoleLock(e)) {
+        stoppedByLock();
+        return;
+      }
       this.active = false;
       this.hooks.onError(e instanceof Error ? e.message : String(e), (e as { guess?: string } | null)?.guess);
       return;

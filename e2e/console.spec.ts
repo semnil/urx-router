@@ -1466,3 +1466,31 @@ test("the gain knob names the other channel on its jack after a rewire", async (
   await expect(gain("CH 1")).toHaveAttribute("aria-description", "Shared with C H 3");
   await expect(gain("CH 1")).not.toHaveAttribute("title");
 });
+
+// The SENDS header takes the app's amber ring, inside it as its rack neighbours do: the rack clips what
+// is drawn outside it.
+test("the SENDS header takes the amber focus ring inside it", async ({ page }) => {
+  const sh = strip(page, "CH 1").locator(".con-sh");
+  await page.keyboard.press("Shift");
+  await sh.focus();
+  const ring = await sh.evaluate((e) => {
+    const s = getComputedStyle(e);
+    return { fv: e.matches(":focus-visible"), color: s.outlineColor, offset: s.outlineOffset, style: s.outlineStyle };
+  });
+  expect(ring.fv).toBe(true);
+  expect(ring).toMatchObject({ color: await colorToken(page, "--led"), offset: "-2px", style: "solid" });
+});
+
+// The scribble's lines read at the name's own ink: the device-name line under it, and both numbers of
+// a stereo strip, whose shown side is underlined rather than the other faded.
+test("draws the scribble's second line and both stereo numbers at the name's ink", async ({ page }) => {
+  const name = await textContrast(page, strip(page, "CH 1").locator(".con-scribble .name .txt"));
+  expect(await textContrast(page, strip(page, "CH 1").locator(".con-scribble .id"))).toBeCloseTo(name, 2);
+  const side = strip(page, "CH 5/6").locator(".con-side");
+  const digits = side.locator("span");
+  await expect(digits).toHaveCount(2);
+  const stereoName = await textContrast(page, side);
+  for (const d of await digits.all()) expect(await textContrast(page, d)).toBeCloseTo(stereoName, 2);
+  await expect(side.locator(".shown")).toHaveText("5");
+  expect(await side.locator(".shown").evaluate((e) => getComputedStyle(e).textDecorationLine)).toBe("underline");
+});

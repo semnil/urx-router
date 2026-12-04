@@ -224,21 +224,23 @@ jobs:
   # apt path #257 took out of every E2E run, and a platform nothing else here compiles on.
   # Free either way on a public repository. Each platform compiles the code the other's
   # `cfg` leaves out, and runs the cases the other gates off.
-  rust:
+  #
+  # One job per platform rather than a matrix over the two. A matrix job's result, as the
+  # gate reads it in `needs`, does not come out `cancelled` when one platform's entry is
+  # cancelled before any runner takes it and the other passes — GitHub's macOS arm64 queue
+  # does that under capacity limits — so the gate passed runs that compiled nothing on
+  # macOS. A job of its own reports that cancellation as its own result, which the gate
+  # fails on. `pnpm check:gates` refuses a gated job that takes its runner from a matrix.
+  rust-macos:
     needs: preflight
     if: needs.preflight.outputs.code == 'true'
     # macos-26 is the image release.yml packages on. macos-14, which it replaces, is retired
     # on 2026-11-02 and fails during October's brownouts — and the context this job feeds is
     # required, so that failure is every merge rather than this job alone.
-    runs-on: ${{ matrix.os }}
-    strategy:
-      # One platform's failure must not cancel the other's verdict.
-      fail-fast: false
-      matrix:
-        os: [macos-26, windows-latest]
+    runs-on: macos-26
     permissions:
       contents: read
-    # bash on both, so the steps below are one script whichever runner reads them.
+    # bash, as in rust-windows, so the steps below are one script whichever runner reads them.
     defaults:
       run:
         shell: bash
@@ -258,8 +260,54 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     # Sized from post-merge.yml's slowest whole warm-cache run, with the same headroom,
-    # rather than a budget of its own. The Windows entry's cargo test with no cache to
-    # restore runs well inside it.
+    # rather than a budget of its own. rust-windows's cargo test with no cache to restore
+    # runs well inside it.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        timeout-minutes: 10 # hang detector, not a budget — see .github/actions/install-browsers
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        timeout-minutes: 5 # hang detector, not a budget — see .github/actions/install-browsers
+        with:
+          toolchain: stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          # Its own key: the release cache holds a different profile's artifacts, and
+          # sharing it would have each eviction take the other's warm build with it.
+          shared-key: test
+      - run: pnpm install --frozen-lockfile
+        timeout-minutes: 10 # hang detector, not a budget — see .github/actions/install-browsers
+      # tauri-build reads the frontend output and copies bundle.resources at compile time,
+      # so both have to exist before cargo runs. This job never bundles, so the notice is
+      # a placeholder rather than the generated one (same as post-merge.yml's warm build).
+      - run: pnpm build
+      - run: echo "" > src-tauri/THIRD_PARTY_LICENSES.html
+      - run: cargo test
+        working-directory: src-tauri
+        timeout-minutes: 15 # hang detector, not a budget — see .github/actions/install-browsers
+
+  # The same job on the other platform, kept in step with rust-macos: the two differ only in
+  # the runner, and each compiles the code the other's `cfg` leaves out.
+  rust-windows:
+    needs: preflight
+    if: needs.preflight.outputs.code == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -325,7 +373,8 @@ jobs:
     strategy:
       # A red shard must not cancel the others: the point of splitting is that one run
       # still reports on the whole suite, and a cancelled shard is a verdict nobody has —
-      # `ci-required` reads it as a failure with no test behind it.
+      # the part of the suite it held never ran, and the run reports only the failure
+      # that cancelled it.
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
@@ -617,8 +666,12 @@ jobs:
   ci-required:
     # `e2e` is one entry here whatever the matrix does: a matrix job's result is the
     # aggregate, failure if any shard failed, so the gate needs no per-shard knowledge and
-    # a fourth shard does not have to be remembered here.
-    needs: [preflight, frontend, rust, e2e, e2e-webkit, unit-windows, e2e-windows, coverage]
+    # a fourth shard does not have to be remembered here. The aggregate does NOT come out
+    # `cancelled` when one entry is cancelled before any runner takes it while the others
+    # pass: the shards here run on one image each, and a job whose entries are different
+    # platforms is two jobs instead (rust-macos, rust-windows), which `pnpm check:gates`
+    # holds.
+    needs: [preflight, frontend, rust-macos, rust-windows, e2e, e2e-webkit, unit-windows, e2e-windows, coverage]
     if: always()
     runs-on: ubuntu-26.04
     permissions: {}
@@ -632,7 +685,8 @@ jobs:
         env:
           PREFLIGHT: ${{ needs.preflight.result }}
           FRONTEND: ${{ needs.frontend.result }}
-          RUST: ${{ needs.rust.result }}
+          RUST_MACOS: ${{ needs['rust-macos'].result }}
+          RUST_WINDOWS: ${{ needs['rust-windows'].result }}
           E2E: ${{ needs.e2e.result }}
           # Bracketed, not dotted: a hyphen is not a legal character in an expression's
           # property path, and `needs.e2e-webkit.result` parses as a subtraction.
@@ -641,5 +695,5 @@ jobs:
           E2E_WINDOWS: ${{ needs['e2e-windows'].result }}
           COVERAGE: ${{ needs.coverage.result }}
         run: |
-          echo "::error::CI did not pass — preflight=${PREFLIGHT} frontend=${FRONTEND} rust=${RUST} e2e=${E2E} e2e-webkit=${E2E_WEBKIT} unit-windows=${UNIT_WINDOWS} e2e-windows=${E2E_WINDOWS} coverage=${COVERAGE}"
+          echo "::error::CI did not pass — preflight=${PREFLIGHT} frontend=${FRONTEND} rust-macos=${RUST_MACOS} rust-windows=${RUST_WINDOWS} e2e=${E2E} e2e-webkit=${E2E_WEBKIT} unit-windows=${UNIT_WINDOWS} e2e-windows=${E2E_WINDOWS} coverage=${COVERAGE}"
           exit 1

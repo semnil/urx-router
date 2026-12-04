@@ -839,7 +839,10 @@ export class Graph {
     window.addEventListener("blur", () => this.endAllPointers());
     this.svg.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
     this.svg.addEventListener("keydown", (e) => this.onBoardKey(e));
-    this.svg.addEventListener("focusin", (e) => {
+    // On the HTML host rather than the svg: Chromium (and so WebView2) makes an SVG element that
+    // carries a focus listener a stop in the page's Tab order, which put the bare board between the
+    // toolbar and its one node. A node's focus bubbles to the host the same.
+    host.addEventListener("focusin", (e) => {
       const id = this.nodeIdOf(e.target);
       if (id !== null) this.setRovingNode(id);
     });

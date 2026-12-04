@@ -1,4 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { getModel } from "../../models";
+import { defaultPlan } from "../../models/initial-state";
+import { ensureFixedConnections } from "../plan";
+import { bindControl, type ControlRefusal } from "./controls";
 import { MidiEngine } from "./engine";
 import type { MidiAddr, MidiMapping } from "./mapping";
 import { encodeCc, encodeNote, encodePitchBend } from "./message";
@@ -933,5 +937,65 @@ describe("cc14 feedback and a plain-CC binding on the same controller", () => {
     engine.onMessage(encodeCc(0, knobCc, pressed));
     expect(knob.value).not.toBe(0.2);
     expect(applied).toContain(knob.id);
+  });
+});
+
+// `declined` says nothing was edited, so a gang reports a refusal once its retries are done, for a
+// member that never landed — once per press, and not for one another member's write let through.
+describe("a gang's refusal is reported once its retries are done", () => {
+  const engineOver = (plan: ReturnType<typeof defaultPlan>, declined: ControlRefusal[]): MidiEngine => {
+    const model = getModel("URX44V");
+    return new MidiEngine({
+      resolve: (cid) => bindControl(model, plan, cid),
+      gate: () => null,
+      refused: () => {},
+      declined: (_c, why) => void declined.push(why),
+      applied: () => {},
+      send: () => {},
+      learned: () => {},
+      learnPending: () => {},
+      now: () => 0,
+    });
+  };
+  const planWithHiZ = (): ReturnType<typeof defaultPlan> => {
+    const plan = defaultPlan("URX44V");
+    ensureFixedConnections(getModel("URX44V"), plan);
+    bindControl(getModel("URX44V"), plan, "ch3/hiZ")!.set(1);
+    return plan;
+  };
+
+  it("reports no refusal for +48V when the same press turned HI-Z off and +48V went on", () => {
+    const model = getModel("URX44V");
+    const plan = planWithHiZ();
+    expect(bindControl(model, plan, "ch3/phantom")!.refuses!(1), "the premise: +48V is refused under HI-Z").toBe(
+      "phantomUnderHiZ",
+    );
+    const declined: ControlRefusal[] = [];
+    const engine = engineOver(plan, declined);
+    const addr = { type: "cc", channel: 0, controller: 20 } as const;
+    // One button swapping the jack from HI-Z to +48V, +48V learned first.
+    engine.setMappings([
+      { control: "ch3/phantom", addr, mode: "absolute" },
+      { control: "ch3/hiZ", addr, mode: "absolute" },
+    ]);
+    engine.onMessage([0xb0, 20, 127]);
+    expect(bindControl(model, plan, "ch3/hiZ")!.get(), "HI-Z went off").toBe(0);
+    expect(bindControl(model, plan, "ch3/phantom")!.get(), "+48V went on, on the retry").toBe(1);
+    expect(declined).toEqual([]);
+  });
+
+  it("reports a refusal that stands once per press, not once per retry pass", () => {
+    const model = getModel("URX44V");
+    const plan = planWithHiZ();
+    const declined: ControlRefusal[] = [];
+    const engine = engineOver(plan, declined);
+    const addr = { type: "cc", channel: 0, controller: 21 } as const;
+    engine.setMappings([
+      { control: "ch3/phantom", addr, mode: "absolute" },
+      { control: "ch1/chOn", addr, mode: "absolute" },
+    ]);
+    engine.onMessage([0xb0, 21, 127]);
+    expect(bindControl(model, plan, "ch3/phantom")!.get(), "the premise: +48V stayed off").toBe(0);
+    expect(declined).toEqual(["phantomUnderHiZ"]);
   });
 });

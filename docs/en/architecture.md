@@ -554,7 +554,9 @@ carries a one-line map of the same directories and points here.
       first ("the URX22 stereo fader block holds, provided its instance follows stereo-pair position"). The
       private notes hold how each question is measured and what the readings were) / `prepare.ts` audit-prep writer
       (`--prepare-modified` launch flag, no UI exposure): captures the device, spreads every writable plan
-      scalar to a distinctive in-range value, and writes it (tolerant send, no restore) so a scene
+      scalar to a distinctive in-range value, and writes it (tolerant send: a write the unit refused is
+      passed over, any other failure ends the run; no restore; the sample rate stays as captured and is not
+      written, since Follow USB on or a busy recorder stops that write before it is sent) so a scene
       SAVE/RECALL audit can save and diff the result; shares the `floorSilent` silence contract with
       `selftest.ts`. What a device scene stores vs not — and which excluded settings URX Router still
       preserves — is documented in `docs/{en,ja}/known-issues.md`
@@ -667,7 +669,8 @@ carries a one-line map of the same directories and points here.
   of their own, with no imports so the E2E fixture asks the app's own question / `dropzone.ts` drag & drop onto the window (two
   paths: the shell's `tauri://drag-*` events carrying real paths on desktop, taken only for the main window,
   DOM drag events carrying `File` objects in a browser; DOM handlers registered only outside Tauri so a drop
-  is never handled twice) /
+  is never handled twice; a drop behind the first-run consent is not taken) / `toolbar-edge.ts` marks the
+  toolbar (`overflow-end`) while its content runs past the right edge, which the stylesheet fades into the bar /
   `consent.ts` first-launch consent gate (fullscreen inert modal, disclaimer text, persisted in
   `localStorage`, declining exits the app; desktop only) / `load-report.ts` copyable report modal for plan
   load failures (`?plan=` decode failures, routing validation failures) / `rate-choice.ts` three-way modal
@@ -1818,6 +1821,14 @@ the inspector, and the open modal itself.
 > `High` and `Side Chain` stay `dev()`. The marker cannot tell the two kinds apart on its own: it stops
 > a translation at compile time and says nothing about whether the claim it makes is true.
 >
+> **A label of the app's own that stays English in every language is `fixed()`, not `tr()`** — a
+> `tr()` whose Japanese repeats the English says nothing about whether that was meant. They are the
+> terms above where they stand alone as a label (`Pre-fader send` on the CONSOLE hint and in the
+> Inspector legend, the node kinds `Bus` and `Ducker`, the Inspector's `Send`), the MIDI take-in modes
+> `Absolute` / `Pickup` and button types `Momentary` / `Toggle` (the words a controller's own setup
+> uses), and two words that sit among the unit's English labels on the tuning screens: `Display` and
+> the GEQ link's `Off`.
+>
 > So the whole of those seven screens is untranslated: the GATE / COMP / DUCKER rows including
 > `Range` and `Ratio`, the EQ band, filter type, frequency and gain, the input HPF frequency, the level
 > and pan / balance rows, the oscillator block with its bus assigns, the monitor block, the CH SETTING
@@ -2079,8 +2090,9 @@ name** (the monitor buses carry no CH SETTING name, so their second line names t
 node master ON/OFF (see the inactive-dim note below). Its hit area reaches from the strip's own top-left corner across
 to where the name text starts and down to the chip row, so it covers the start of the device-name row; the name text is
 not part of it. On a stereo channel the name is the button that switches the side the strip shows: its hit area is the
-rest of the scribble, under the LED's, and the hidden side's number dims ("CH 5/6" with the 6 dimmed while CH 5 is
-shown). It arms no MIDI control. Below it sit two 2-column chip groups: (1) channel / input (HA) — **MUTE**, only on the strips that
+rest of the scribble, under the LED's, and the shown side's number is underlined, both numbers at the name's full ink
+("CH 5/6" with the 5 underlined while CH 5 is shown) — a faded digit on the channel's own colour falls under every
+contrast floor, and it names the other half of the pair rather than a control out of use. It arms no MIDI control. Below it sit two 2-column chip groups: (1) channel / input (HA) — **MUTE**, only on the strips that
 send to STEREO (channels, FX channels, MIX buses): it drives that fixed → STEREO send's ON/OFF — an **input /
 FX channel's → STEREO assign ON** (firmware V1.3, the post-fader SEND TO STEREO switch) or a **MIX bus's
 MIX → STEREO TO ST switch** (`params.on`, muted = TO ST off) — never the node master (channel ON / FX-channel ON /
@@ -5369,7 +5381,9 @@ in-progress note from the shortcut.
 **The board from the keyboard.** The board's `<svg>` is a `group` named after the GRAPH view, and each node a
 `button` named by its label (the CH SETTING name in device-label mode) whose `aria-pressed` says whether it is
 selected. One node at a time carries `tabindex="0"` (a roving tab stop, `syncRovingNode` in `graph.ts`), so the
-board is one stop in the page's Tab order however many nodes it draws. The focused node wears the amber ring as an
+board is one stop in the page's Tab order however many nodes it draws. No focus listener sits on the `<svg>`
+itself — the one that follows the roving node is on its HTML host — because Chromium, and so WebView2, makes an
+SVG element carrying a focus listener a stop of its own. The focused node wears the amber ring as an
 SVG stroke — a `.focus-ring` rect drawn last in the node, stroked by the stylesheet under `:focus-visible` and
 stroke-less in an export — because an outline on an SVG group is not painted in WebKit; a node dimmed as a whole
 dims its ring with it, while a badged node's ring sits beside its dimmed body. Focus is carried by node id across
@@ -5907,15 +5921,17 @@ mode, so it would pop a dialog mid-auto-update. The `LICENSE.txt` on the agreeme
 Releases are automated by `.github/workflows/release.yml`. Pushing a `vX.Y.Z`
 tag — or, for a prerelease, `vX.Y.Z-` followed by `alpha`, `beta` or `rc` and then
 digits and dots only (`v1.9.0-rc1`, `v1.9.0-rc.2`; **not** `v1.9.0-rc-2`) — runs
-seven jobs: `check-tag` validates the tag and fails the run on one outside those
+nine jobs: `check-tag` validates the tag and fails the run on one outside those
 forms, `create-release` opens a **draft** GitHub Release, `licenses`
-generates the bundled notice once (see "Third-party licenses" below), a
-`compile` matrix (`macos-26` / `windows-latest`) builds each platform's binary, a
-`build` matrix packages that binary with
-[`tauri-action`](https://github.com/tauri-apps/tauri-action) and attaches the
+generates the bundled notice once (see "Third-party licenses" below),
+`compile-macos` (`macos-26`) and `compile-windows` (`windows-latest`) build each platform's binary,
+`build-macos` and `build-windows` package that binary with
+[`tauri-action`](https://github.com/tauri-apps/tauri-action) and attach the
 bundles to the draft, `verify-draft` reads the assembled draft and fails the run
 when its updater manifest is not releasable (below), and `release-gate` fails the
-run when a tag ends without them. The draft is left for manual review before publishing. A
+run when a tag ends without them. One job per platform rather than a matrix, for the reason
+"What a merge waits for" gives: a platform whose job never got a runner is then its own `cancelled`
+result, which `release-gate` fails on. The draft is left for manual review before publishing. A
 manual `workflow_dispatch` run builds without creating a release, uploading the
 bundles as job artifacts only (to verify the packaging pipeline).
 
@@ -5927,8 +5943,8 @@ signature, over the trusted comment that carries the version — with Node's own
 it needs no bundle download; the file signature over each bundle is the client's to check.
 It also refuses a signature that is not structurally what the client parses — a 74-byte file
 signature, a known algorithm, a trusted-comment prefix — so it rejects at the same point the
-client does. It also asks for every entry the build matrix produces (`--platforms`, which the job
-names beside the matrix): two builds that both succeeded can still leave one system's entry out, and
+client does. It also asks for every entry the two build jobs produce (`--platforms`, which the job
+names beside them): two builds that both succeeded can still leave one system's entry out, and
 the updater then offers that system nothing while every entry that is there verifies. A
 draft whose two versions disagree is one every installed client refuses, so this is the
 check a person once did by hand before publishing, now a red run
@@ -5949,8 +5965,8 @@ than taken from the build machine.** A `-platform_version` link argument there s
 `LC_BUILD_VERSION` — the deployment floor and the SDK version — and cargo applies it to the release
 build and to `pnpm tauri dev` alike, so the two agree whatever Xcode each ran under; what the SDK half
 decides is in "Display themes". `RUSTFLAGS` in the environment REPLACES that table rather than adding
-to it, which would drop the argument with no other symptom than a build that succeeds, so the `build`
-job reads the values back off the packaged binary (`scripts/check-macho-platform.mjs`) and fails the
+to it, which would drop the argument with no other symptom than a build that succeeds, so `build-macos`
+reads the values back off the packaged binary (`scripts/check-macho-platform.mjs`) and fails the
 run when they disagree with the file. `pnpm check:platform <binary>` is the same check by hand. On a
 runner whose own SDK equals the declared version that read-back cannot tell a dropped argument from a
 kept one — the binary records the same numbers either way — so the check that can is `pnpm test
@@ -5963,7 +5979,7 @@ took place rather than only what the file asked for. `post-merge.yml`'s `warm-ca
 build it is about to do, the second so a pull request compiles the crate under the release's SDK.
 The workflow headers carry the runner-image retirement behind that choice.
 
-The `compile` matrix restores its Rust cache read-only: a run can restore caches from its own ref or the
+The compile jobs restore their Rust cache read-only: a run can restore caches from its own ref or the
 default branch only, and every tag is its own scope, so a cache saved during a release is unreachable
 from the next one. `post-merge.yml`'s `warm-cache` job fills it — and the platform pnpm caches — by
 building the same targets on `main` instead, which is what keeps a release from recompiling the whole
@@ -5985,15 +6001,16 @@ macOS signing and notarization are optional: when the signing secrets (`MACOS_SI
 (`MACOS_NOTARIZATION_USERNAME` / `MACOS_NOTARIZATION_PASSWORD` / `MACOS_NOTARIZATION_TEAM_ID`) are
 present the workflow forwards them to `tauri-action`; otherwise it ships an unsigned bundle. The
 secret names are shared with the author's other repos for reuse.
-Those secrets and the updater key reach the `build` job's `tauri-action` step alone, and no
-third-party build code runs in that job. The frontend build and the Rust compile — every crate's build
-script and procedural macro among them — run in `compile`, which holds no secret and hands `build`
-nothing but the binary, as an artifact. `build` starts on a VM of its own, so nothing `compile` writes
-to its workspace, its install or its environment reaches it: its checkout leaves no token in the git
+Those secrets reach `build-macos`'s `tauri-action` step alone, and the updater key that step and
+`build-windows`'s, which signs no macOS bundle and so is handed none of the Apple material; no
+third-party build code runs in those jobs. The frontend build and the Rust compile — every crate's build
+script and procedural macro among them — run in the compile jobs, which hold no secret and hand their
+platform's build job nothing but the binary, as an artifact. A build job starts on a VM of its own, so
+nothing a compile job writes to its workspace, its install or its environment reaches it: its checkout leaves no token in the git
 configuration, it restores no cache, it installs the dependencies with their install scripts off, and
 it starts `tauri-action` through `scripts/tauri-bundle.mjs`, which turns the `tauri build` the action
 runs into `tauri bundle` — packaging, signing and notarizing that binary without compiling anything
-or running `beforeBuildCommand`. Only `create-release`, `build` and `verify-draft` can write to the
+or running `beforeBuildCommand`. Only `create-release`, the two build jobs and `verify-draft` can write to the
 repository contents (`verify-draft` holds that permission only to read the draft, which GitHub hides from
 a read-only token; it holds no secret and runs no build code). `pnpm test release-secrets` holds the
 arrangement.
@@ -6092,10 +6109,10 @@ service's defaults fail the `project` status on any decrease at all while the E2
 figure is not reproducible to the line, so the threshold, the readings behind it and why `patch` stays at
 its default are in that file and stated nowhere else.
 
-**The `cargo test` job runs on macOS and Windows**, not the cheaper Ubuntu runner: this crate is only
+**The `cargo test` jobs run on macOS and Windows** (`rust-macos`, `rust-windows`), not the cheaper Ubuntu runner: this crate is only
 ever built on macos-26 and windows-latest, so those are the two it is tested on, and a Linux build would
 need libwebkit2gtk from the Ubuntu mirror — the same sequential apt path every E2E job above avoids, on a
-platform nothing else here compiles on. **It is what compiles `src-tauri` on a pull request**, and
+platform nothing else here compiles on. **They are what compiles `src-tauri` on a pull request**, and
 `cargo check` would not cover it: it does not build `#[cfg(test)]`.
 
 How third-party actions are pinned, and which Dependabot pull requests merge on their own and what those
@@ -6111,7 +6128,11 @@ pull-request workflow triggers unfiltered and every path-dependent skip is a job
 skipped because something it needed failed reports success, so **the two gates are `if: always()` jobs
 that read `needs.*.result` themselves** — wired with a bare `needs:`, a gate would be skipped by its own
 failed dependency and the ruleset would read a red run as green. A gate also has to wait for *every* job
-in its workflow, or a new job's failure blocks nothing. `pnpm check:gates` holds all of that from the
+in its workflow, or a new job's failure blocks nothing. **A job whose entries are different platforms is a
+job per platform, never a matrix**: a matrix job's result in `needs` does not come out `cancelled` when
+one entry is cancelled before any runner takes it while another passes — GitHub's macOS arm64 queue
+does that under capacity limits — so the gate would pass a platform that never ran; shards on one image
+stay a matrix. `pnpm check:gates` holds all of that from the
 workflow side, and runs in both `preflight` and `docs.yml` so a change to either one's trigger is still
 caught by the other. The ruleset itself it can only check with `--ruleset` from an admin's machine:
 `permissions:` has no administration scope, so **no token available to CI can read a ruleset** — and
@@ -6284,6 +6305,9 @@ gate runs only on the desktop (`isTauri()`); the browser/demo never sees it. The
 at any other), a profile that has not accepted it shows the gate,
 logs `[self-test] waiting for first-run consent` (or `[prepare-modified] …`), and runs nothing until the gate is
 accepted — they reach the device layer with nothing on screen to press, so the inert app does not hold them.
+A file dropped on the window while the gate stands is not taken either: the drop target raises no advert and reads
+nothing until the gate is answered (`initDropzone`'s `ready`), so no plan opens and no path joins the recent list
+behind it. The file is dropped again once the gate is accepted.
 
 ### Issue auto-assignment
 

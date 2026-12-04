@@ -34,10 +34,12 @@ const rel = (p) => relative(repo, p).split(sep).join("/");
 // count, so adding a case to the class needs no edit here — and every file above its floor
 // is printed in this map's own shape, so raising one is a paste.
 const FLOOR = {
-  "e2e/chrome.spec.ts": 1,
+  "e2e/chrome.spec.ts": 5,
   "e2e/console-lock.spec.ts": 1,
   "e2e/console.spec.ts": 7,
+  "e2e/device-setup.spec.ts": 1,
   "e2e/fxeffect.spec.ts": 2,
+  "e2e/geq.spec.ts": 2,
   "e2e/midi.spec.ts": 2,
   "e2e/outputlanes.spec.ts": 1,
   "e2e/prefs.spec.ts": 1,

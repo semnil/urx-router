@@ -689,9 +689,10 @@ export function fxRowOwners(type: number, params: Record<string, number> | undef
   const out = new Map<string, FxRowOwner>();
   if (fxFamilyOf(type) !== "delay") return out;
   const descs = fxParams(type);
-  const syncKey = descs.find((d) => d.slot === DELAY_SYNC_SLOT)?.key;
-  const syncDef = descs.find((d) => d.slot === DELAY_SYNC_SLOT)?.def ?? 0;
-  const synced = (params?.[syncKey ?? ""] ?? syncDef) !== 0;
+  const syncDesc = descs.find((d) => d.slot === DELAY_SYNC_SLOT);
+  // Read as the write sends it, so a stored value the send rounds to off is off here too and the
+  // delay time it leaves the unit to hold is sent.
+  const synced = syncDesc !== undefined && fxDescRawToSend(syncDesc, params?.[syncDesc.key]) !== 0;
   const time = descs.find((d) => d.slot === DELAY_TIME_SLOT)?.key;
   if (synced && time) out.set(time, "computed");
   return out;

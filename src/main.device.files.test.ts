@@ -1697,6 +1697,38 @@ describe("a linked MIX's send pans on load", () => {
 // under the modal — a MIDI controller and a drop — so the proceed asks again what the opening
 // flow asked, and a replaced plan takes the report down with it.
 
+// A scene-scoped document keeps the plan on screen's device-wide wires, sorted by kind — and the kind
+// a document stores is restated from the rule table before that sort, so a device-wide wire stored under
+// another kind does not ride in with the scene.
+describe("a scene-scoped document's device-wide wires", () => {
+  const recordWires = (plan: Plan): string[] =>
+    plan.connections
+      .filter((c) => c.to.startsWith("out.sdrec."))
+      .map((c) => `${c.from} ${c.to}`)
+      .sort();
+
+  it.each(["record", "send", "patch"])(
+    "keeps the record assigns on screen against one the document stores as %s",
+    SLOW,
+    async (kind) => {
+      const { serialize } = await import("./core/plan");
+      const doc = JSON.parse(serialize(defaultPlan("URX44V"), { sceneOnly: true }));
+      doc.connections.push({ from: "bus.stereo:out", to: "out.sdrec.t7:in", kind });
+      const shell = await bootDevice({ read_text_file: () => JSON.stringify(doc) });
+      expect(shell.emit("tauri://drag-drop", { paths: ["C:/urx/scene.json"] })).toBe(1);
+      await vi.waitFor(() => expect(statusText()).toContain("scene.json"), { timeout: 10_000 });
+      shell.answer("plugin:dialog|save", "/tmp/scene-saved.json");
+      shell.answer("write_text_file", null);
+      $("btn-save").click();
+      await vi.waitFor(() => expect(shell.count("write_text_file")).toBe(1), { timeout: 10_000 });
+      const saved = JSON.parse(
+        (shell.args[shell.invokes.lastIndexOf("write_text_file")] as { contents: string }).contents,
+      ) as Plan;
+      expect(recordWires(saved)).toEqual(recordWires(defaultPlan("URX44V")));
+    },
+  );
+});
+
 describe("a load report's Load anyway", () => {
   const CC = 24;
   /** A plan two mono channels claim one 1-of insert-FX slot in: it loads only on request. */

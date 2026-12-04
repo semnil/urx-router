@@ -25,6 +25,7 @@ import { planParamZ } from "./plan-param";
 import { chooseOption } from "./choose-option";
 import { insertFxSection, openInsertFxSection } from "./insert-fx-section";
 import { en } from "../src/i18n/en";
+import { ja } from "../src/i18n/ja";
 
 // The SIM view: the unit's LCD (urx-lcd-sim) as a third surface over the same plan,
 // offered at a start with experimental mode on only. Its edits go through the plan's funnels, so the
@@ -197,6 +198,19 @@ test("holds Software Integration shut on the LCD with no session, with the reaso
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
   await patch.click();
   await expect(sim(page).locator('.lcd[data-screen="setup.patch"]:not([inert])')).toHaveCount(1);
+});
+
+// The reason is the app's own words, so it follows a language switch made while the glass is up.
+test("gives the held entry's reason in the language switched to", async ({ page }) => {
+  await openSim(page);
+  const lcd = sim(page).locator(".lcd[data-screen]:not([inert])");
+  await lcd.getByRole("button", { name: "SETUP", exact: true }).click();
+  const integration = lcd.getByRole("button", { name: /Software\s*Integration/ });
+  await expect(integration).toHaveAttribute("title", en.sim.lockIntegrationOff);
+  await page.click("#btn-prefs");
+  await chooseOption(page.locator("#prefs-lang"), "ja");
+  await page.click("#prefs-modal .consent-btn-secondary");
+  await expect(integration).toHaveAttribute("title", ja.sim.lockIntegrationOff);
 });
 
 // A session tells the glass whether a DAW holds the unit, and the glass draws the entry as the unit
@@ -458,7 +472,7 @@ for (const { name, params, values, open } of [
     params: [PARAMS.TIME_ZONE.id] as number[],
     values: {},
     open: async (page: Page): Promise<void> => {
-      await tapInto(page, lcd(page).getByRole("button", { name: "Date/Time", exact: true }), "setup.datetime");
+      await tapInto(page, lcd(page).getByRole("button", { name: "Date slash Time", exact: true }), "setup.datetime");
       await tapInto(page, lcd(page).getByRole("button", { name: /^Time Zone/ }), "setup.datetime.zone");
       await lcd(page).locator('.pick-dialog-row[aria-pressed="false"]').first().click();
     },
@@ -980,7 +994,7 @@ for (const model of ["URX22", "URX44", "URX44V"] as const) {
     await tapInto(
       page,
       lcd(page)
-        .getByRole("button", { name: /^CH 1 / })
+        .getByRole("button", { name: /^C H 1(?: |$)/ })
         .first(),
       "ch.setting",
     );
@@ -1015,7 +1029,7 @@ test("SSMCS on a linked pair leaves the same plan from the LCD as from the Inspe
   await tapInto(
     page,
     lcd(page)
-      .getByRole("button", { name: /^CH 1 / })
+      .getByRole("button", { name: /^C H 1(?: |$)/ })
       .first(),
     "ch.setting",
   );
@@ -1085,7 +1099,7 @@ test("a name, a colour, an output's source and the rate set on the LCD reach the
   await tapInto(
     page,
     lcd(page)
-      .getByRole("button", { name: /^CH 1 / })
+      .getByRole("button", { name: /^C H 1(?: |$)/ })
       .first(),
     "ch.setting",
   );
@@ -1134,7 +1148,7 @@ test("a mono pair chosen for a USB output on the LCD wires both of its channels 
   await lcd(page)
     .getByRole("button", { name: /^USB MAIN A:/ })
     .click();
-  await lcd(page).getByRole("button", { name: "CH 1/2", exact: true }).click();
+  await lcd(page).getByRole("button", { name: "C H 1 slash 2", exact: true }).click();
   const sources = (p: SavedPlan) =>
     p.connections
       .filter((c) => c.to === "out.usbmain_a:in")
