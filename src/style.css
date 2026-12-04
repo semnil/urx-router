@@ -267,6 +267,24 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
+/* While the rack runs past its right edge (`overflow-end`, `watchToolbarEdge`), the edge fades into
+   the bar so the cut reads as more to scroll to. A shade of the bar's own ground, pinned to the
+   visible edge, rather than a mask on the toolbar: a mask on it reaches the menus, which are fixed
+   panels inside it, and hid an open one. Its negative margins take back its width and the gap before
+   it, so it adds nothing to what scrolls, and it reaches over the end padding to the bar's edge. */
+#toolbar.overflow-end::after {
+  content: "";
+  position: sticky;
+  right: -16px;
+  flex: none;
+  align-self: stretch;
+  width: 56px;
+  margin: 0 -16px 0 -66px;
+  pointer-events: none;
+  background: var(--bar);
+  mask-image: linear-gradient(to right, transparent, #000 75%);
+}
+
 /* The view tabs close the rack's left group; what follows them stands at its right end. */
 #view-tabs {
   margin-right: auto;

@@ -111,6 +111,7 @@ import { rateHold, rateHoldReason, simLocks, type SimLockReasons, type SimLockSt
 import { MidiControl } from "./ui/midi";
 import { showConsent } from "./ui/consent";
 import { initDropzone } from "./ui/dropzone";
+import { watchToolbarEdge } from "./ui/toolbar-edge";
 import { initFineMode } from "./ui/fine";
 import { installEditMenu } from "./ui/edit-menu";
 import { PlanHistory } from "./ui/history";
@@ -3735,6 +3736,7 @@ function applyStaticI18n(): void {
   downloadBtn.title = m.toolbar.downloadJsonHint;
 }
 applyStaticI18n();
+watchToolbarEdge($("toolbar"));
 
 // Both build-time hides below set the `hidden` attribute rather than an inline
 // display, because that attribute is what the rest of the app reads to mean

@@ -667,7 +667,8 @@ carries a one-line map of the same directories and points here.
   of their own, with no imports so the E2E fixture asks the app's own question / `dropzone.ts` drag & drop onto the window (two
   paths: the shell's `tauri://drag-*` events carrying real paths on desktop, taken only for the main window,
   DOM drag events carrying `File` objects in a browser; DOM handlers registered only outside Tauri so a drop
-  is never handled twice; a drop behind the first-run consent is not taken) /
+  is never handled twice; a drop behind the first-run consent is not taken) / `toolbar-edge.ts` marks the
+  toolbar (`overflow-end`) while its content runs past the right edge, which the stylesheet fades into the bar /
   `consent.ts` first-launch consent gate (fullscreen inert modal, disclaimer text, persisted in
   `localStorage`, declining exits the app; desktop only) / `load-report.ts` copyable report modal for plan
   load failures (`?plan=` decode failures, routing validation failures) / `rate-choice.ts` three-way modal

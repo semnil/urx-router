@@ -435,6 +435,35 @@ test.describe("toolbar", () => {
     expect(follow.left - picker.right).toBeCloseTo(10, 0);
   });
 
+  // Below its own width the rack scrolls, and its right edge fades into the bar while more lies past
+  // it. The fade is a shade of its own over the edge, not a mask on the toolbar: a menu opened from
+  // the rack is a fixed panel inside it, and stays whole.
+  test("fades its right edge while more lies past it, and leaves an open menu whole @webkit", async ({ page }) => {
+    await page.setViewportSize({ width: 700, height: 640 });
+    await page.goto("/");
+    const bar = page.locator("#toolbar");
+    const shade = () => bar.evaluate((e) => getComputedStyle(e, "::after").content);
+    await expect(bar).toHaveClass(/\boverflow-end\b/);
+    expect(await shade()).not.toBe("none");
+    await page.click("#btn-file");
+    const item = page.locator("#btn-new");
+    await expect(item).toBeVisible();
+    const at = (await item.boundingBox())!;
+    const hit = await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x, y)?.id ?? "",
+      [at.x + at.width / 2, at.y + at.height / 2],
+    );
+    expect(hit, "the open menu is what a press there reaches").toBe("btn-new");
+    expect(await item.evaluate((e) => getComputedStyle(e.closest("#toolbar")!).maskImage)).toBe("none");
+    await page.keyboard.press("Escape");
+    // Scrolled to its end, nothing lies past the edge.
+    await bar.evaluate((e) => void (e.scrollLeft = e.scrollWidth));
+    await expect(bar).not.toHaveClass(/\boverflow-end\b/);
+    await page.setViewportSize({ width: 1400, height: 800 });
+    await bar.evaluate((e) => void (e.scrollLeft = 0));
+    await expect(bar, "at a width the rack fits, no edge is marked").not.toHaveClass(/\boverflow-end\b/);
+  });
+
   test("the device menu groups live sync, transfers, MIDI, and the experimental self-test", async ({ page }) => {
     await gotoWithDeviceMenu(page, true);
     await expect(page.locator("#btn-midi")).toBeVisible();
