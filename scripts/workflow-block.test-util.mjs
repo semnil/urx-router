@@ -5,12 +5,13 @@
 // further than the `run:` key itself, which is how a YAML block scalar ends.
 // A workflow checked out with `core.autocrlf` ends its lines with CRLF; the block comes back
 // with LF either way.
-export function runBlock(text, anchor) {
+// `key` names another block-scalar key the same way — `script` for an actions/github-script step.
+export function runBlock(text, anchor, key = "run") {
   const lines = text.split(/\r?\n/);
   const from = lines.findIndex((line) => line.includes(anchor));
   if (from < 0) throw new Error(`anchor not found: ${anchor}`);
-  const at = lines.findIndex((line, i) => i >= from && /^\s*run: \|\s*$/.test(line));
-  if (at < 0) throw new Error(`no \`run: |\` after: ${anchor}`);
+  const at = lines.findIndex((line, i) => i >= from && new RegExp(`^\\s*${key}: \\|\\s*$`).test(line));
+  if (at < 0) throw new Error(`no \`${key}: |\` after: ${anchor}`);
   const keyIndent = lines[at].search(/\S/);
   const body = [];
   for (const line of lines.slice(at + 1)) {
