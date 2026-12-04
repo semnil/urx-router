@@ -34,7 +34,10 @@ import { geqOffAtRate } from "./geq";
  */
 export function setPlanSampleRate(plan: Plan, rate: number): void {
   plan.sampleRate = rate;
-  const at = trackCountAtRate(plan.nodeParams[SDREC_NODE_ID]?.sdRecTrackCount, rate);
+  // Only a count that is a number moves with the rate: anything else is left as it stands for the
+  // load's kind check to drop and report, which `Math.min` would otherwise turn into 1, 0 or NaN.
+  const count = plan.nodeParams[SDREC_NODE_ID]?.sdRecTrackCount;
+  const at = trackCountAtRate(typeof count === "number" && Number.isFinite(count) ? count : undefined, rate);
   if (at !== undefined) {
     plan.nodeParams[SDREC_NODE_ID] = { ...plan.nodeParams[SDREC_NODE_ID], sdRecTrackCount: at };
   }

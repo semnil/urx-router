@@ -2060,6 +2060,23 @@ describe("prepareLoadedPlan", () => {
     expect(Object.keys(plan.nodeNames).sort()).toEqual(nameable.sort());
   });
 
+  // A Track Count of the wrong kind is dropped, reported and refilled as every other kind mismatch
+  // is, rather than coerced to 1, 0 or NaN by the rate rule the document goes through first.
+  it.each([[true], [false], [[]], [[{}]], [{ a: 1 }]])("drops and reports a Track Count of %j", (value) => {
+    const m = getModel("URX44V");
+    const doc = JSON.parse(serialize(defaultPlan("URX44V")));
+    doc.nodeParams["out.sdrec"] = { sdRecTrackCount: value };
+    const plan = deserialize(JSON.stringify(doc));
+    const problems = planProblems(m, plan);
+    prepareLoadedPlan(m, plan, problems);
+    expect(
+      problems.some((p) => p.reason === "paramRange" && p.node === "out.sdrec" && p.key === "sdRecTrackCount"),
+    ).toBe(true);
+    expect(plan.nodeParams["out.sdrec"]?.sdRecTrackCount).toBe(
+      defaultPlan("URX44V").nodeParams["out.sdrec"]?.sdRecTrackCount,
+    );
+  });
+
   // A colour is one of the unit's ten palette entries or its Off. Anything else is dropped and
   // reported, and a colourable node left without one — dropped or never written — takes its
   // factory colour, recorded as the fill's; Off and a palette hex in any case are the document's.
