@@ -684,8 +684,9 @@ export function deserialize(text: string): Plan {
 export function deserializeDocument(text: string): PlanDocument {
   // One leading byte-order mark is dropped: a desktop read keeps it and a browser read does
   // not, and every entry point reaches this function.
-  const data = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text) as Record<string, unknown>;
-  if (data.format !== PLAN_FORMAT) {
+  const data: unknown = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text);
+  // A JSON `null` is as much "not a plan" as an array or a number, and reading a field off it would throw.
+  if (!isPlainRecord(data) || data.format !== PLAN_FORMAT) {
     throw new PlanError("notPlanFile");
   }
   // Version gate. A document tagged NEWER than this build is refused rather than
