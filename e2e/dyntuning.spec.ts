@@ -945,6 +945,7 @@ test.describe("comp", () => {
     // The strip's second opener is COMP's, in chip order.
     await openFromConsole(page, 1);
     await expect(screenBox(page).locator("h2")).toContainText("Comp");
+    await expect(screenBox(page).locator(".gt-ch")).toHaveText("CH 1");
   });
 
   test("has no launcher where the channel has no compressor, and hands the section over where another bank has one", async ({
