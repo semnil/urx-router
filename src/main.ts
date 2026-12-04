@@ -5065,6 +5065,8 @@ const dropzone = initDropzone({
           : t().status.dropUnsupported(name),
     );
   },
+  // Nothing opens behind the first-run consent: the app is not started until it is given.
+  ready: () => consentSettled,
 });
 dropzone.register("json", (file) => void openPlanFrom(async () => ({ text: await file.text(), path: file.path })));
 

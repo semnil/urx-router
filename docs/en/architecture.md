@@ -667,7 +667,7 @@ carries a one-line map of the same directories and points here.
   of their own, with no imports so the E2E fixture asks the app's own question / `dropzone.ts` drag & drop onto the window (two
   paths: the shell's `tauri://drag-*` events carrying real paths on desktop, taken only for the main window,
   DOM drag events carrying `File` objects in a browser; DOM handlers registered only outside Tauri so a drop
-  is never handled twice) /
+  is never handled twice; a drop behind the first-run consent is not taken) /
   `consent.ts` first-launch consent gate (fullscreen inert modal, disclaimer text, persisted in
   `localStorage`, declining exits the app; desktop only) / `load-report.ts` copyable report modal for plan
   load failures (`?plan=` decode failures, routing validation failures) / `rate-choice.ts` three-way modal
@@ -6279,6 +6279,9 @@ gate runs only on the desktop (`isTauri()`); the browser/demo never sees it. The
 at any other), a profile that has not accepted it shows the gate,
 logs `[self-test] waiting for first-run consent` (or `[prepare-modified] …`), and runs nothing until the gate is
 accepted — they reach the device layer with nothing on screen to press, so the inert app does not hold them.
+A file dropped on the window while the gate stands is not taken either: the drop target raises no advert and reads
+nothing until the gate is answered (`initDropzone`'s `ready`), so no plan opens and no path joins the recent list
+behind it. The file is dropped again once the gate is accepted.
 
 ### Issue auto-assignment
 

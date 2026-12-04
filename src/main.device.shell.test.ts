@@ -283,6 +283,30 @@ describe("the first-run consent gate", () => {
     });
   }
 
+  // A plan dropped on the window while the gate stands is not opened, nor remembered among the
+  // recent files: the app is not started until the gate is accepted. A drop after that opens.
+  it("opens no dropped plan until it is accepted", SLOW, async () => {
+    const plan = JSON.stringify({
+      format: "urx-router-plan",
+      version: 1,
+      modelId: "URX22",
+      connections: [{ from: "bus.stereo:out", to: "bus.stream:in", kind: "source" }],
+    });
+    const shell = await bootUngated({ read_text_file: () => plan });
+    await vi.waitFor(() => expect($("consent").hidden).toBe(false), { timeout: 10_000 });
+    expect(shell.emit("tauri://drag-drop", { paths: ["C:/urx/other.json"] })).toBe(1);
+    expect($("dropzone").hidden).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(shell.count("read_text_file")).toBe(0);
+    expect($<HTMLSelectElement>("model-picker").value).toBe("URX44V");
+    expect(localStorage.getItem("urx-recent") ?? "").not.toContain("other.json");
+
+    $("consent-agree").click();
+    await vi.waitFor(() => expect($("consent").hidden).toBe(true), { timeout: 10_000 });
+    expect(shell.emit("tauri://drag-drop", { paths: ["C:/urx/other.json"] })).toBe(1);
+    await vi.waitFor(() => expect($<HTMLSelectElement>("model-picker").value).toBe("URX22"), { timeout: 10_000 });
+  });
+
   it("blocks the launch until it is accepted, then remembers", SLOW, async () => {
     const shell = await bootUngated();
     await vi.waitFor(() => expect($("consent").hidden).toBe(false), { timeout: 10_000 });
