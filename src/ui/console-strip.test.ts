@@ -952,8 +952,8 @@ describe("the INS FX chip", () => {
     expect(power().getAttribute("aria-pressed")).toBe("false");
   });
 
-  // A stereo channel's name is the switch for the side the strip shows: the hidden side's
-  // number dims, +48 / A.GAIN / Ф read the shown side, learn mode does not arm it, and the
+  // A stereo channel's name is the switch for the side the strip shows: the shown side's
+  // number is marked, +48 / A.GAIN / Ф read the shown side, learn mode does not arm it, and the
   // power LED beside it stays the strip's on/off.
   it("switches a stereo strip's side from its name, and its input stage and Ф with it", () => {
     const plan = defaultPlan("URX44V");
@@ -966,14 +966,15 @@ describe("the INS FX chip", () => {
     expect(side().getAttribute("role")).toBe("button");
     expect(side().getAttribute("aria-label")).toBe("C H 5 slash 6, showing C H 5 (L)");
     expect(side().textContent).toBe("CH 5/6");
-    expect(side().querySelector(".dim")?.textContent).toBe("6");
+    expect(side().querySelector(".shown")?.textContent).toBe("5");
+    expect(side().querySelector(".dim"), "the other side is not faded").toBeNull();
     expect(gain().getAttribute("aria-valuenow")).toBe("30");
     expect(chips(root()).get("+48")!.getAttribute("aria-pressed")).toBe("false");
     expect([...chips(root()).keys()].filter((k) => k.startsWith("Ф"))).toEqual(["Ф"]);
     side().click();
     expect(h.switches).toEqual([{ id: "ch_5_6", side: "R" }]);
     expect(side().getAttribute("aria-label")).toBe("C H 5 slash 6, showing C H 6 (R)");
-    expect(side().querySelector(".dim")?.textContent).toBe("5");
+    expect(side().querySelector(".shown")?.textContent).toBe("6");
     expect(gain().getAttribute("aria-valuenow")).toBe("12");
     expect(chips(root()).get("+48")!.getAttribute("aria-pressed")).toBe("true");
     chips(root()).get("Ф")!.click();

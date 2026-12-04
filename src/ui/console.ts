@@ -1995,12 +1995,13 @@ export class Console {
     const txt = el("span", "txt");
     const sides = this.sideParts(m);
     if (sides) {
-      // A stereo channel's name switches the side the strip shows; the hidden side's number dims.
+      // A stereo channel's name switches the side the strip shows; the shown side's number is
+      // underlined, and both are drawn at the name's full ink.
       const shown = displayedSide(m.id);
       const [l, r] = [el("span", ""), el("span", "")];
       l.textContent = sides.l;
       r.textContent = sides.r;
-      (shown === "L" ? r : l).classList.add("dim");
+      (shown === "L" ? l : r).classList.add("shown");
       txt.append(sides.prefix, l, "/", r);
       txt.classList.add("con-side");
       txt.dataset.ctl = "side";

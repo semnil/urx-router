@@ -2088,8 +2088,9 @@ name** (the monitor buses carry no CH SETTING name, so their second line names t
 node master ON/OFF (see the inactive-dim note below). Its hit area reaches from the strip's own top-left corner across
 to where the name text starts and down to the chip row, so it covers the start of the device-name row; the name text is
 not part of it. On a stereo channel the name is the button that switches the side the strip shows: its hit area is the
-rest of the scribble, under the LED's, and the hidden side's number dims ("CH 5/6" with the 6 dimmed while CH 5 is
-shown). It arms no MIDI control. Below it sit two 2-column chip groups: (1) channel / input (HA) — **MUTE**, only on the strips that
+rest of the scribble, under the LED's, and the shown side's number is underlined, both numbers at the name's full ink
+("CH 5/6" with the 5 underlined while CH 5 is shown) — a faded digit on the channel's own colour falls under every
+contrast floor, and it names the other half of the pair rather than a control out of use. It arms no MIDI control. Below it sit two 2-column chip groups: (1) channel / input (HA) — **MUTE**, only on the strips that
 send to STEREO (channels, FX channels, MIX buses): it drives that fixed → STEREO send's ON/OFF — an **input /
 FX channel's → STEREO assign ON** (firmware V1.3, the post-fader SEND TO STEREO switch) or a **MIX bus's
 MIX → STEREO TO ST switch** (`params.on`, muted = TO ST off) — never the node master (channel ON / FX-channel ON /

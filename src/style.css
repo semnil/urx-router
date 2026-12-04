@@ -2609,8 +2609,13 @@ input[type="range"]:focus-visible,
   position: absolute;
   inset: 0;
 }
-.con-side .dim {
-  opacity: 0.4;
+/* The shown side is marked rather than the hidden one faded: a faded digit on the channel's own
+   colour fell under every contrast floor, and it names the other half of the pair, not a control
+   out of use. */
+.con-side .shown {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
 }
 .con-chips {
   display: flex;
