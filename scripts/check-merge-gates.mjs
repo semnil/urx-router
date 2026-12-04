@@ -642,26 +642,6 @@ function checkJob(workflow, id, job, context) {
       );
     }
   }
-  // 8. A matrix job's result in `needs` is the aggregate of its entries, and it does NOT come
-  //    out `cancelled` when one entry is cancelled before any runner takes it while another
-  //    passes — the gate then reads a platform that never ran as green. GitHub's macOS arm64
-  //    queue does exactly that under capacity limits. Entries that differ only by shard run on
-  //    one image; entries that differ by RUNNER are platforms, and each has to be its own job
-  //    so its cancellation is its own result.
-  for (const dep of needs) {
-    const other = workflow.jobs.get(dep);
-    if (!other || !hasMatrix(workflow.root, other)) continue;
-    const node = other.children.get("runs-on");
-    const runsOn = node ? plainText(workflow.root, node).replace(/^runs-on\s*:\s*/, "") : "";
-    if (matrixRunner(runsOn)) {
-      finding(
-        where,
-        `\`${dep}\` takes its runner from its matrix (\`runs-on: ${runsOn}\`): an entry cancelled before any runner takes ` +
-          `it leaves \`needs.${dep}.result\` passing while another entry passes, so \`${context}\` would pass a platform ` +
-          `that never ran. Make each platform a job of its own`,
-      );
-    }
-  }
   // 7. A gate that waits for everything and then fails on nothing is the worst outcome
   //    here: a required check that is green by construction. The rules above are all
   //    about the job's own keys and cannot see that, because the failing part lives in a
@@ -966,6 +946,38 @@ function checkJobBounds(workflows) {
         "carries no job `timeout-minutes` — a hung runner holds it, and every gate waiting on it, for the " +
           "six-hour default",
       );
+    }
+  }
+}
+
+// --- a gate's platforms -----------------------------------------------------------
+
+// A matrix job's result in `needs` is the aggregate of its entries, and it does NOT come out
+// `cancelled` when one entry is cancelled before any runner takes it while another passes — a
+// gate then reads a platform that never ran as green. GitHub's macOS arm64 queue does exactly
+// that under capacity limits. Entries that differ only by shard run on one image; entries that
+// differ by RUNNER are platforms, and each has to be its own job so its cancellation is its own
+// result. A gate here is any job that runs with `always()` and reads what it waited for — the
+// required contexts, and release.yml's `release-gate`, which says whether a tag got a draft
+// with installers — in every workflow, not only those a required context lives in.
+function checkGateRunners(workflows) {
+  for (const workflow of workflows) {
+    if (!workflow.root) continue;
+    for (const [id, job] of workflow.jobs) {
+      if (!/\balways\(\)/.test(conditionText(workflow.root, job) ?? "")) continue;
+      for (const dep of listOf(job.children.get("needs"))) {
+        const other = workflow.jobs.get(dep);
+        if (!other || !hasMatrix(workflow.root, other)) continue;
+        const node = other.children.get("runs-on");
+        const runsOn = node ? plainText(workflow.root, node).replace(/^runs-on\s*:\s*/, "") : "";
+        if (!matrixRunner(runsOn)) continue;
+        finding(
+          `${workflow.path} (${id})`,
+          `\`${dep}\` takes its runner from its matrix (\`runs-on: ${runsOn}\`): an entry cancelled before any runner ` +
+            `takes it leaves \`needs.${dep}.result\` passing while another entry passes, so \`${id}\` would pass a ` +
+            `platform that never ran. Make each platform a job of its own`,
+        );
+      }
     }
   }
 }
@@ -1554,6 +1566,7 @@ export function inspect({ workflowSources, manifestSource, codecovSource = null,
   checkPullRequestFieldConsumers(workflows);
   checkStepBounds(workflows);
   checkJobBounds(workflows);
+  checkGateRunners(workflows);
   checkAnchors(workflows);
   const uploads = codecovUploads(workflows);
   checkCodecovUploads(uploads, codecovSource);

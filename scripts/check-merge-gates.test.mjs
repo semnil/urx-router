@@ -350,6 +350,50 @@ describe("the arrangement a merge condition needs", () => {
     expect(findingsOf(text)).toEqual([]);
   });
 
+  // A gate outside the required contexts — release.yml's `release-gate`, which says whether a
+  // tag got a draft with installers — is held the same way, in a workflow no pull request runs.
+  const tagged = (gateIf) => `name: R
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  build:
+    runs-on: \${{ matrix.platform }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos-26, windows-latest]
+    steps:
+      - run: echo build
+  release-gate:
+    needs: [build]
+${gateIf}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - if: needs.build.result != 'success'
+        run: exit 1
+`;
+  const withTagged = (gateIf) =>
+    inspect({
+      workflowSources: [
+        { path: ".github/workflows/a.yml", text: HEALTHY },
+        { path: ".github/workflows/r.yml", text: tagged(gateIf) },
+      ],
+      manifestSource: MANIFEST,
+    }).findings;
+
+  it("refuses a platform matrix behind an always() gate in any workflow", () => {
+    expect(withTagged("    if: >-\n      always() && github.ref_type == 'tag'").join("\n")).toContain(
+      "r.yml (release-gate): `build` takes its runner from its matrix",
+    );
+  });
+
+  it("leaves a job that only waits, without always(), to its implicit success()", () => {
+    expect(withTagged("    if: github.ref_type == 'tag'")).toEqual([]);
+  });
+
   it("accepts a gated matrix of shards on one runner", () => {
     const text = HEALTHY.replace(
       "  work:\n    runs-on: ubuntu-latest\n",
