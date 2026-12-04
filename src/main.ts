@@ -6805,6 +6805,7 @@ if (!DEMO) {
   deviceSetup = new DeviceSetupPanel({
     model: () => getModel(modelId),
     confirmDiscard: () => confirmDialog(t().confirm.deviceSetupDiscard),
+    report: (err) => showError(errorText(err)),
     apply: async (writes, changed) => {
       if (liveSessionUp) return applySetupLive(writes, changed);
       let applied = false;

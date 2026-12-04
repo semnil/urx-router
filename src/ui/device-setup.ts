@@ -74,6 +74,9 @@ export interface DeviceSetupHooks {
   apply: (writes: SetupWrite[], changed: number) => Promise<boolean>;
   /** Confirm discarding unapplied edits on close. */
   confirmDiscard: () => Promise<boolean>;
+  /** Say that a hook failed where nothing else would: a confirm that could not be raised, an
+   *  apply that threw. The screen then lands where a "no" or a failed apply leaves it. */
+  report: (err: unknown) => void;
 }
 
 export class DeviceSetupPanel {
@@ -130,8 +133,16 @@ export class DeviceSetupPanel {
     if (this.busy) return;
     if (this.pending().count > 0) {
       this.busy = true;
-      const ok = await this.hooks.confirmDiscard();
-      this.busy = false;
+      // A confirm that could not be raised is not a yes: the edits stay, and the failure is said.
+      // Released whichever way it went, or every dismissal and Apply would wait on it for good.
+      let ok = false;
+      try {
+        ok = await this.hooks.confirmDiscard();
+      } catch (err) {
+        this.hooks.report(err);
+      } finally {
+        this.busy = false;
+      }
       if (!ok) return;
     }
     this.close();
@@ -176,8 +187,15 @@ export class DeviceSetupPanel {
     const sent = structuredClone(this.draft);
     this.busy = true;
     this.render();
-    const ok = await this.hooks.apply(writes, count);
-    this.busy = false;
+    // An apply that throws rather than answering false is a failed apply, said, with the edits kept.
+    let ok = false;
+    try {
+      ok = await this.hooks.apply(writes, count);
+    } catch (err) {
+      this.hooks.report(err);
+    } finally {
+      this.busy = false;
+    }
     // Only a clean apply moves the baseline, and only to what it sent. After a failure
     // the draft still differs from what the device holds, which is exactly what a retry
     // needs.
