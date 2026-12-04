@@ -37,6 +37,7 @@ const FLOOR = {
   "e2e/chrome.spec.ts": 4,
   "e2e/console-lock.spec.ts": 1,
   "e2e/console.spec.ts": 7,
+  "e2e/device-setup.spec.ts": 1,
   "e2e/fxeffect.spec.ts": 2,
   "e2e/midi.spec.ts": 2,
   "e2e/outputlanes.spec.ts": 1,

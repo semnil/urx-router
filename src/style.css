@@ -4559,7 +4559,9 @@ button.consent-btn-primary {
 .prefs-toggle {
   display: flex;
   gap: 6px;
-  width: 220px;
+  /* Set by the longest face a pair carries: Device setup's Multi Channels, which a narrower box
+     leaves with its letters at the button's edges. */
+  width: 240px;
   flex-shrink: 0;
 }
 .prefs-toggle.narrow {
