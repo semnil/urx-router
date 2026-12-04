@@ -11,7 +11,7 @@
 // frequencies and still look plausible, since both halves are plots of something.
 
 import { describe, expect, it } from "vitest";
-import { freqAt, freqGeo, onGainScale, GAIN_TICKS } from "./dyn-freq-plot";
+import { drawBandMarkers, freqAt, freqGeo, pickBandMarker, GAIN_TICKS, type BandMarker } from "./dyn-freq-plot";
 
 const W = 700;
 const H = 320;
@@ -38,30 +38,55 @@ describe("the frequency axis maps both ways", () => {
     expect(decade).toBeGreaterThan(50);
   });
 
-  it("puts the gain axis' ends on the frame and reports what falls outside", () => {
+  it("puts the gain axis' ends on the frame", () => {
     const g = freqGeo(W, H, 0);
-    const top = GAIN_TICKS[0];
-    const bottom = GAIN_TICKS[GAIN_TICKS.length - 1];
-    expect(g.py(top)).toBeCloseTo(g.pad.t, 6);
-    expect(g.py(bottom)).toBeCloseTo(H - g.pad.b, 6);
-    expect(onGainScale(top)).toBe(true);
-    expect(onGainScale(bottom)).toBe(true);
-    expect(onGainScale(top + 0.1)).toBe(false);
-    expect(onGainScale(bottom - 0.1)).toBe(false);
+    expect(g.py(GAIN_TICKS[0])).toBeCloseTo(g.pad.t, 6);
+    expect(g.py(GAIN_TICKS[GAIN_TICKS.length - 1])).toBeCloseTo(H - g.pad.b, 6);
   });
+});
 
-  // A band set to the gain range's own maximum evaluates to the maximum give or take the
-  // last bit of a double, and which side it lands on is arithmetic: the 4-band bell at
-  // +18 dB comes out 17.999999999999986, the morphing strip's 18.000000000000004. Before
-  // the tolerance the second lost its marker outright, which is a band at full boost
-  // drawn with nothing pointing at it.
-  it("keeps a marker whose value is the scale's own edge to within a double's last bit", () => {
-    const top = GAIN_TICKS[0];
-    const bottom = GAIN_TICKS[GAIN_TICKS.length - 1];
-    expect(onGainScale(18.000000000000004)).toBe(true);
-    expect(onGainScale(-18.000000000000004)).toBe(true);
-    // And it is slop, not a widened axis: a value a reader could see is still off scale.
-    expect(onGainScale(top + 0.001)).toBe(false);
-    expect(onGainScale(bottom - 0.001)).toBe(false);
+// A marker is a band's one pointer target on the EQ screens, so a band whose response has left the
+// gain scale keeps one: whole, inside the frame, at the edge the response left by. Drawn and hit
+// through the same rectangle.
+describe("a band off the gain scale", () => {
+  /** The calls a context receives that matter here, with a label's width from its length. */
+  const context = () => {
+    const pills: { x: number; y: number; w: number; h: number }[] = [];
+    const c = {
+      font: "",
+      textAlign: "",
+      textBaseline: "",
+      lineWidth: 0,
+      globalAlpha: 1,
+      fillStyle: "",
+      strokeStyle: "",
+      save() {},
+      restore() {},
+      beginPath() {},
+      fill() {},
+      stroke() {},
+      fillText() {},
+      measureText: (t: string) => ({ width: t.length * 6 }),
+      roundRect: (x: number, y: number, w: number, h: number) => void pills.push({ x, y, w, h }),
+    };
+    return { c: c as unknown as CanvasRenderingContext2D, pills };
+  };
+  const mark = (db: number): BandMarker => ({ label: "LM", hz: 1000, db, on: true, active: false });
+
+  it.each([
+    ["above", 36],
+    ["below", -36],
+  ])("is drawn whole inside the frame, and picked there, %s it", (_side, db) => {
+    const g = freqGeo(W, H, 0);
+    const { c, pills } = context();
+    drawBandMarkers(c, g, {}, [mark(db)]);
+    expect(pills).toHaveLength(1);
+    const [p] = pills;
+    expect(p.y, "inside the top of the frame").toBeGreaterThanOrEqual(g.pad.t);
+    expect(p.y + p.h, "inside the bottom of the frame").toBeLessThanOrEqual(H - g.pad.b);
+    const edge = db > 0 ? g.pad.t : H - g.pad.b;
+    expect(Math.abs(p.y + p.h / 2 - edge), "at the edge it left by").toBeLessThanOrEqual(p.h / 2 + 0.01);
+    expect(pickBandMarker(c, g, [mark(db)], { x: p.x + p.w / 2, y: p.y + p.h / 2 })).toBe(0);
+    expect(pickBandMarker(c, g, [mark(db)], { x: p.x + p.w / 2, y: H / 2 }), "the middle of the plot").toBeNull();
   });
 });

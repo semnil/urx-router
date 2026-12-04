@@ -492,8 +492,9 @@ a pill with its initials — a marker and not a grip: a grip would have to say w
 a drag moved, and four of them on one plot cannot (the reason the COMP screen carries none of its three). The
 sliders stay the editing path; the marker only selects. Off the
 scale is off the frame — see [Off the scale is off the frame](#off-the-scale-is-off-the-frame), which is
-the rule for every plot here; a high-pass passes the -18 dB floor within an octave of its corner, and
-the markers follow the same rule. Each marker sits at its band's own frequency and at the **composite**
+the rule for every plot here; a high-pass passes the -18 dB floor within an octave of its corner. The
+markers are the one exception to it (see there): a band whose response has left the scale keeps its
+marker, whole at the frame's edge, since the marker is the band's only pointer target. Each marker sits at its band's own frequency and at the **composite**
 response there, so it is always on the curve: a pass filter has no gain to place it by, and two
 overlapping bands would otherwise plant their markers off the line being read.
 
@@ -1930,14 +1931,14 @@ processor does not have:
 | --- | --- |
 | EQ | A high-pass passes the -18 dB floor within an octave of its corner, so the curve would lie along the bottom of the frame |
 | GATE | A closed shelf sits at threshold + range, which reaches -144 dB while the range is still finite (threshold -72 … -56 with the deepest ranges). Clamped to the -128 axis, it draws the same picture as a -∞ range: a gate that is not closed, looking closed |
-| Markers | Pinned to the floor, a marker names a frequency at a level the response never reaches there |
+| Markers | Pinned to an edge, a marker names a frequency at a level the response does not have there — which a band off the scale accepts, for its marker is its control (the third exception below) |
 | COMP | Nothing — the -54 … +18 axes contain the whole response (makeup gain only adds, the knee interpolation only subtracts), which `src/ui/dyn-plot.test.ts` checks at the extremes rather than assuming |
 
 The split is structural, not a convention each descriptor has to remember: `drawAxes` is called
 unclipped (its tick labels belong in the gutters `geo.pad` reserves) and `drawCurve` inside the clip.
 A new processor's plot inherits the rule by existing.
 
-Two deliberate exceptions, both stated where they are made:
+Three deliberate exceptions, each stated where it is made:
 
 - **An annotation of a value may be clamped**, because it describes the value rather than being it —
   the gate's range label stays readable at the bottom of the frame while the shelf it names has left
@@ -1945,6 +1946,10 @@ Two deliberate exceptions, both stated where they are made:
 - **The gate's -∞ range is pinned to the axis floor**, since the floor is what stands for -∞ there (it
   is the GR meters' own floor, and the label prints "-∞"). That is a representation, not a clamp, and
   it is what makes the finite case distinguishable, since the finite case leaves the frame.
+- **An EQ band's marker stays in the frame when the response at its frequency has left the scale**,
+  whole at the edge the response left by. On the 4-band EQ and the SSMCS EQ face the markers are the
+  only pointer path to a band, so a band boosted past +18 dB (two bands on one frequency reach it) had
+  no target at all; the curve beside the marker still leaves the frame.
 
 ## Scope
 
