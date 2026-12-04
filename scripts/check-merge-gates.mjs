@@ -163,15 +163,43 @@ const plainText = (root, node) =>
   root.lines.slice(node.from, node.to).map(stripComment).join(" ").replace(/\s+/g, " ").trim();
 
 // Whether a job declares a matrix: `matrix:` under `strategy:`, or written inline
-// (`strategy: { matrix: … }`), which the reader stores as a value with no children.
+// (`strategy: { matrix: … }`, the key quoted or not), which the reader stores as a value with
+// no children.
 const hasMatrix = (root, job) => {
   const strategy = job.children.get("strategy");
   if (!strategy) return false;
-  return strategy.children.has("matrix") || /(?:^|[\s{,])matrix\s*:/.test(plainText(root, strategy));
+  return strategy.children.has("matrix") || /(?:^|[\s{,])(["']?)matrix\1\s*:/.test(plainText(root, strategy));
 };
 
-// A `runs-on` that picks its runner from the matrix, by `matrix.x` or `matrix['x']`.
-const MATRIX_RUNNER = /\$\{\{[^}]*\bmatrix\s*[.[]/;
+// The bodies of the `${{ … }}` expressions in `text`, with their string literals taken out. A
+// literal is single-quoted (`''` escapes a quote) and may hold `}` — `format('{0}-{1}', …)` —
+// which a pattern scanning to the first `}` would take for the expression's end.
+function expressionsOf(text) {
+  const bodies = [];
+  for (let at = text.indexOf("${{"); at !== -1; at = text.indexOf("${{", at)) {
+    let body = "";
+    let i = at + 3;
+    for (; i < text.length && !text.startsWith("}}", i); i++) {
+      if (text[i] !== "'") {
+        body += text[i];
+        continue;
+      }
+      for (i++; i < text.length; i++) {
+        if (text[i] !== "'") continue;
+        if (text[i + 1] === "'") i++;
+        else break;
+      }
+      body += "''";
+    }
+    bodies.push(body);
+    at = i + 2;
+  }
+  return bodies;
+}
+
+// A `runs-on` that picks its runner from the matrix: an expression reading `matrix.x` or
+// `matrix['x']`, alone or inside a function such as `format`.
+const matrixRunner = (runsOn) => expressionsOf(runsOn).some((body) => /\bmatrix\s*[.[]/.test(body));
 
 // Accepts the three shapes these files use: `needs: a`, `needs: [a, b]` and a block list.
 function listOf(node) {
@@ -625,7 +653,7 @@ function checkJob(workflow, id, job, context) {
     if (!other || !hasMatrix(workflow.root, other)) continue;
     const node = other.children.get("runs-on");
     const runsOn = node ? plainText(workflow.root, node).replace(/^runs-on\s*:\s*/, "") : "";
-    if (MATRIX_RUNNER.test(runsOn)) {
+    if (matrixRunner(runsOn)) {
       finding(
         where,
         `\`${dep}\` takes its runner from its matrix (\`runs-on: ${runsOn}\`): an entry cancelled before any runner takes ` +
