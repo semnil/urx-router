@@ -6106,10 +6106,10 @@ service's defaults fail the `project` status on any decrease at all while the E2
 figure is not reproducible to the line, so the threshold, the readings behind it and why `patch` stays at
 its default are in that file and stated nowhere else.
 
-**The `cargo test` job runs on macOS and Windows**, not the cheaper Ubuntu runner: this crate is only
+**The `cargo test` jobs run on macOS and Windows** (`rust-macos`, `rust-windows`), not the cheaper Ubuntu runner: this crate is only
 ever built on macos-26 and windows-latest, so those are the two it is tested on, and a Linux build would
 need libwebkit2gtk from the Ubuntu mirror — the same sequential apt path every E2E job above avoids, on a
-platform nothing else here compiles on. **It is what compiles `src-tauri` on a pull request**, and
+platform nothing else here compiles on. **They are what compiles `src-tauri` on a pull request**, and
 `cargo check` would not cover it: it does not build `#[cfg(test)]`.
 
 How third-party actions are pinned, and which Dependabot pull requests merge on their own and what those
@@ -6125,7 +6125,11 @@ pull-request workflow triggers unfiltered and every path-dependent skip is a job
 skipped because something it needed failed reports success, so **the two gates are `if: always()` jobs
 that read `needs.*.result` themselves** — wired with a bare `needs:`, a gate would be skipped by its own
 failed dependency and the ruleset would read a red run as green. A gate also has to wait for *every* job
-in its workflow, or a new job's failure blocks nothing. `pnpm check:gates` holds all of that from the
+in its workflow, or a new job's failure blocks nothing. **A job whose entries are different platforms is a
+job per platform, never a matrix**: a matrix job's result in `needs` does not come out `cancelled` when
+one entry is cancelled before any runner takes it while another passes — GitHub's macOS arm64 queue
+does that under capacity limits — so the gate would pass a platform that never ran; shards on one image
+stay a matrix. `pnpm check:gates` holds all of that from the
 workflow side, and runs in both `preflight` and `docs.yml` so a change to either one's trigger is still
 caught by the other. The ruleset itself it can only check with `--ruleset` from an admin's machine:
 `permissions:` has no administration scope, so **no token available to CI can read a ruleset** — and
