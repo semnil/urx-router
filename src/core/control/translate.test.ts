@@ -624,6 +624,27 @@ describe("planToCommands", () => {
     expect(pb[0].vdValue).toBe(1);
   });
 
+  // The unit keeps a BAL written to an unlinked pair, but its channel view still reads PAN and the
+  // write centres the pair's pans; the write bounds PAN/BAL the way a load does.
+  it("writes PAN/BAL as PAN while the pair is not linked", () => {
+    for (const [stereoLink, panBal, sent] of [
+      [false, 1, 0],
+      [undefined, 1, 0],
+      [false, 0, 0],
+      [true, 1, 1],
+      [true, 0, 0],
+    ] as const) {
+      const plan = emptyPlan("URX44V");
+      ensureFixedConnections(model, plan);
+      plan.nodeParams["ch1"] = { stereoLink, panBal };
+      const pb = planToCommands(model, plan).filter((c) => c.name === "PAN_BAL");
+      expect(
+        pb.map((c) => [uri(c), c.vdValue]),
+        `stereoLink ${stereoLink}, panBal ${panBal}`,
+      ).toEqual([["/vd/parameters/891:0:0?operation=value", sent]]);
+    }
+  });
+
   it("emits Signal Type / PAN-BAL before every pan the switch slams", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);

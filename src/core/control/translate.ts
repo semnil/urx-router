@@ -1989,6 +1989,13 @@ const menuRule = (options: readonly { value: number }[], def: number): BoundRule
   def,
 });
 
+/** A MONO IN pair's PAN/BAL as the write admits it: either mode while the pair is linked, PAN
+ *  otherwise. The unit takes BAL on an unlinked pair and keeps it, but its channel view still
+ *  reads PAN, and the write centres the pair's CH_PAN and every send pan; so an unlinked pair is
+ *  written PAN, whatever the plan holds. */
+const panBalRule = (stereoLink: boolean | undefined): BoundRule =>
+  stereoLink === true ? menuRule(PAN_BAL_OPTIONS, PAN_BAL_PAN) : { menu: [PAN_BAL_PAN], def: PAN_BAL_PAN };
+
 /** A channel's Rec Point as the write sends it: a stage the channel offers stands; in SSMCS mode
  *  a PRE EQ is PRE COMP, the move the unit makes itself on that switch; anything else is PRE
  *  FADER. */
@@ -2080,7 +2087,9 @@ export function nodeLeafRules(model: DeviceModel, nodeId: string, np: NodeParams
     const compEqType = admitLeaf(menuRule(COMP_EQ_OPTIONS, COMP_EQ_COMP_FIRST), np?.compEqType ?? COMP_EQ_COMP_FIRST);
     out.push(["recPoint", recPointRule(!cc.hasMicStrip, cc.hasMicStrip && compEqType === COMP_EQ_SSMCS)]);
   }
-  // A MIC/LINE node's A.Gain per jack, to its jack's range; a digital source's D.Gain.
+  // A MIC/LINE node's A.Gain per jack, to its jack's range; a digital source's D.Gain. The one rule
+  // tighter than the write: +40 dB at a jack with HI-Z on, where the write sends up to +70 dB (the
+  // input stage in `buildCommands` says why).
   for (const side of ["L", "R"] as const) {
     const gain = jackGainRange(model.id, { node: nodeId, side }, np);
     if (gain) out.push([`gain${side}`, { min: gain.minDb, max: gain.maxDb }]);
@@ -2089,11 +2098,7 @@ export function nodeLeafRules(model: DeviceModel, nodeId: string, np: NodeParams
     out.push(["dGain", { min: D_GAIN_MIN_DB, max: D_GAIN_MAX_DB }]);
   if (cc?.hasHpf) out.push(["hpfFreq", HPF_FREQ_RULE]);
   // PAN/BAL exists only while the pair is linked; an unlinked pair reads PAN.
-  if (model.channelPairs.some(([primary]) => primary === nodeId))
-    out.push([
-      "panBal",
-      np?.stereoLink === true ? menuRule(PAN_BAL_OPTIONS, PAN_BAL_PAN) : { menu: [PAN_BAL_PAN], def: PAN_BAL_PAN },
-    ]);
+  if (model.channelPairs.some(([primary]) => primary === nodeId)) out.push(["panBal", panBalRule(np?.stereoLink)]);
   if (cc?.hasMicStrip) {
     out.push(["compEqType", menuRule(COMP_EQ_OPTIONS, COMP_EQ_COMP_FIRST)]);
     for (const f of GATE_FIELDS) out.push([`gate.${f.key}`, dynRule(f)]);
@@ -2987,6 +2992,16 @@ export interface EmitOptions {
    */
   includeDeviceDriven?: boolean;
   /**
+   * Emit a MONO IN pair's PAN/BAL as the plan holds it, where a write to the unit bounds it to PAN
+   * on an unlinked pair (`panBalRule`). A plan holds BAL there only when it read it off a unit
+   * holding it, since every edit and a load keep PAN, so the two callers that act on what the
+   * unit holds ask for it. Live sync: bounded, a converge set off by any other edit writes PAN
+   * over the unit's value. The self-test's restore: bounded, the BAL goes out only in the
+   * write-back after the restore, behind the pans, and the unit centres the pair's pans when it
+   * takes BAL.
+   */
+  asRead?: boolean;
+  /**
    * Also emit the input stage of every jack and every D.Gain source the model has, whether
    * or not a channel reads it. A write sends only the ones some channel reads; Compare with
    * device, which reads and never writes, compares them all.
@@ -3323,8 +3338,9 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   // held on the pair's primary (odd) channel and written there only, through the control
   // package: Signal Type (23, 1 = STEREO link / 0 = MONO x2) once at the primary, which links
   // or unlinks the whole pair (the unit sets the partner's with it), and PAN/BAL (891,
-  // 0 = PAN / 1 = BAL). Both reset dependent device state, so live must converge. Commands
-  // are attributed to the primary node.
+  // 0 = PAN / 1 = BAL), bounded by `panBalRule` as a load bounds it, so an unlinked pair is written
+  // PAN. Both reset dependent device state, so live must converge. Commands are attributed to the
+  // primary node.
   //
   // Emitted BEFORE the two connection blocks below: switching either selector makes
   // the unit slam the pair's CH_PAN and every bus send's pan (BAL→PAN hard-pans to ±63,
@@ -3348,7 +3364,13 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     if (np.panBal !== undefined)
       out.push(
         viaChannelRaw(
-          command("PAN_BAL", py, boundEnum(np.panBal, PAN_BAL_OPTIONS, PAN_BAL_PAN)),
+          command(
+            "PAN_BAL",
+            py,
+            emit.asRead
+              ? boundEnum(np.panBal, PAN_BAL_OPTIONS, PAN_BAL_PAN)
+              : admitLeaf(panBalRule(np.stereoLink), np.panBal),
+          ),
           model,
           "channel.pan-mode",
           primary,
@@ -3711,7 +3733,11 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
       const hasHiZ = (HI_Z_JACKS[model.id] ?? []).includes(j);
       // Whichever of +48V / HI-Z the plan holds off is sent first, so a write taking the
       // unit from one to the other never has both on in between. HI-Z always goes out
-      // ahead of A.Gain, which the unit bounds to +40 dB while HI-Z is on.
+      // ahead of A.Gain. A.Gain goes out to -8..+70 dB whatever the plan's HI-Z: every edit and a
+      // load keep it at +40 dB there, so a plan holding more has read it off a unit that holds it
+      // (the unit takes such a value over the control link and does not apply it), and Live sync
+      // records the unit's values through this function, so bounding it here would take an edit to
+      // +40 dB as already sent.
       const hiZ = hasHiZ ? np[`hiZ${side}`] : undefined;
       const hiZOffFirst = hiZ === false;
       // The control package numbers the jacks from 1.

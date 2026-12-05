@@ -375,7 +375,7 @@ export interface PendingRestore {
 // the restore NOT send", and asking it of a different set than the restore uses is how
 // a run reports a gap it does not have (such as listing the PEQ as unrestorable in a
 // run that restores it).
-const RESTORE_EMIT = { includeDeviceDriven: true } as const;
+const RESTORE_EMIT = { includeDeviceDriven: true, asRead: true } as const;
 
 // How many times the write-back of the addresses the restore has no command for is tried:
 // each pass after the first writes only what the pass before left different.

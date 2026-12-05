@@ -268,6 +268,38 @@ beforeEach(() => {
 // the run writes it — no pass, and not the restore — and the unit keeps the source it held. The
 // report says so among its issues. Only that selector: the rest of a partial capture is still
 // swept and restored.
+// A unit can hold BAL on an unlinked pair, and taking BAL centres the pair's pans; the write
+// bounds PAN/BAL to PAN there. The restore puts back what it read, so the BAL has to go out
+// ahead of the pans, as the restore's own write does, and not in the write-back behind them.
+describe("runSelfTest on a unit holding BAL on an unlinked pair", () => {
+  it("puts the BAL back ahead of the pans it centres", async () => {
+    const seed = pairPlan({ linked: false, differ: false });
+    const stereo = seed.connections.find((c) => c.from === "ch1:out" && c.to === "bus.stereo:in")!;
+    stereo.params = { ...stereo.params, pan: -30 };
+    const table = installMockDevice(seed);
+    const y = channelControl(model, "ch1")!.y;
+    const partner = channelControl(model, "ch2")!.y;
+    const panAt = planToCommands(model, seed).find((c) => c.name === "CH_PAN" && c.node === "ch1")!;
+    const panKey = `${panAt.paramId}:${panAt.x}:${panAt.y}`;
+    table.set(`${PARAMS.PAN_BAL.id}:0:${y}`, PAN_BAL_BAL);
+    const start = table.get(panKey);
+    expect(start, "the premise: CH 1 is panned off centre").not.toBe(0);
+    // What the unit does on taking BAL while the pair is unlinked: CH_PAN of both members to centre.
+    const write = vi.mocked(vdSet).getMockImplementation()!;
+    vi.mocked(vdSet).mockImplementation(async (id, x, yy, v) => {
+      await write(id, x, yy, v);
+      if (id === PARAMS.PAN_BAL.id && v === PAN_BAL_BAL && (table.get(`${PARAMS.SIGNAL_TYPE.id}:0:${y}`) ?? 0) === 0)
+        for (const at of [y, partner]) table.set(`${PARAMS.CH_PAN.id}:0:${at}`, 0);
+    });
+
+    const report = await runSelfTest(model, 0);
+    expect(report.phase).toBe("done");
+    expect(table.get(`${PARAMS.PAN_BAL.id}:0:${y}`)).toBe(PAN_BAL_BAL);
+    expect(table.get(panKey)).toBe(start);
+    expect(report.restored).toBe(true);
+  });
+});
+
 describe("runSelfTest with STREAMING's source not captured", () => {
   const MIX1 = [(0x80000000 | 288) >>> 0, (0x80000000 | 289) >>> 0];
   const LINE = "bus.stream: source not captured, so no pass and not the restore writes it; the unit keeps its own";

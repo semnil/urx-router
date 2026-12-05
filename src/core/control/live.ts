@@ -83,6 +83,12 @@ for (const [name, spec] of Object.entries(PARAMS as Record<string, ParamSpec>)) 
 // snapshot entry.
 const nameKey = (w: NameWrite): string => `${w.param}:${w.y}`;
 
+/** What Live sync emits. PAN/BAL goes as the plan holds it (`EmitOptions.asRead`): a plan holds BAL
+ *  on an unlinked pair only when it read it off a unit holding it, since every edit and a load keep
+ *  PAN there, so the bound a write to the unit applies would only make a converge elsewhere write
+ *  PAN over the unit's own value. */
+const LIVE_EMIT = { asRead: true } as const;
+
 /** What a read behind a capture says of the names: each as the unit held it, by address, and the
  *  name ordering's tick when the read asked for it (`ReadbackResult`). */
 export interface NamesRead {
@@ -500,7 +506,7 @@ export class LiveSync {
     const drift = this.lockDrift;
     let whole = drift;
     for (const n of this.lockReread) nodes.add(n);
-    for (const c of planToCommands(model, plan, this.scope())) {
+    for (const c of planToCommands(model, plan, this.scope(), LIVE_EMIT)) {
       if (heldAsAsked(c, this.snapshot.get(cmdAddr(c)))) continue;
       if (c.node === undefined) whole = true;
       else nodes.add(c.node);
@@ -890,7 +896,7 @@ export class LiveSync {
   private convergePending(): boolean {
     const model = this.hooks.getModel();
     const plan = this.hooks.getPlan();
-    for (const c of planToCommands(model, plan, this.scope())) {
+    for (const c of planToCommands(model, plan, this.scope(), LIVE_EMIT)) {
       if (CONVERGE.has(c.name) && !heldAsAsked(c, this.snapshot.get(cmdAddr(c)))) return true;
     }
     return false;
@@ -923,7 +929,7 @@ export class LiveSync {
    *  agree: the flush diffs against a snapshot this same function built, and an address
    *  key or a value derived differently on one side would be a silent mismatch. */
   private commandValues(model: DeviceModel, plan: Plan, scope: WriteScope): Map<number, VdCommand> {
-    return new Map(planToCommands(model, plan, scope).map((c) => [cmdAddr(c), c] as const));
+    return new Map(planToCommands(model, plan, scope, LIVE_EMIT).map((c) => [cmdAddr(c), c] as const));
   }
 
   private capture(
@@ -984,7 +990,7 @@ export class LiveSync {
     // An edit whose name the plan no longer holds is over — replaced by a read's merge, the unit's
     // announcement or another edit — and does not come back when the string returns later.
     for (const [node, name] of this.nameEdits) if ((plan.nodeNames[node] ?? "") !== name) this.nameEdits.delete(node);
-    const commands = planToCommands(model, plan, scope);
+    const commands = planToCommands(model, plan, scope, LIVE_EMIT);
     for (const c of commands) {
       const k = cmdAddr(c);
       // An address the view does not carry grew after the read was issued (a structural
@@ -1282,7 +1288,7 @@ export class LiveSync {
       // command that puts a node into `refetch` may come after the ones that wrote it.
       const writes = new Map<number, { mark: number; node?: string; changed: boolean; value: number }>();
       const scope = this.scope();
-      let commands = planToCommands(model, plan, scope);
+      let commands = planToCommands(model, plan, scope, LIVE_EMIT);
       // The set can only be rebuilt by a capture, and a flush reaches one only through a
       // `sideEffect` param's converge or refetch epilogue — so an edit that moves the set
       // with no such head in it would leave the registration behind until something
@@ -1315,7 +1321,7 @@ export class LiveSync {
         await this.hooks.parkSilent?.({ only: outgoing, keepHeads: true });
         if (this.sessionGen !== gen) return;
         // Derived again: the park merged the unit's own values into the plan.
-        commands = planToCommands(model, plan, scope);
+        commands = planToCommands(model, plan, scope, LIVE_EMIT);
       }
       // A source's D.Gain the snapshot holds no entry for is one this session has not sent and
       // no capture holds: the write carries it only while some channel reads the source, so a
@@ -1330,7 +1336,7 @@ export class LiveSync {
       if (reentering.size) {
         await this.hooks.parkSilent?.({ only: reentering });
         if (this.sessionGen !== gen) return;
-        commands = planToCommands(model, plan, scope);
+        commands = planToCommands(model, plan, scope, LIVE_EMIT);
       }
       // A write that provokes a refetch has that read issued only once the flush's writes have
       // returned, and the read covers the whole node — so an edit made after this flush took its
@@ -1651,7 +1657,7 @@ export class LiveSync {
         // capture below keeps what the snapshot says the unit holds there — nothing, for a new
         // address — names included, so the next flush sends it and reads its node back.
         const unsentHeads = new Map<number, number | undefined>();
-        for (const c of planToCommands(model, converged, scope)) {
+        for (const c of planToCommands(model, converged, scope, LIVE_EMIT)) {
           if (!numericHead(c)) continue;
           const k = cmdAddr(c);
           const had = this.snapshot.get(k);
@@ -1669,6 +1675,7 @@ export class LiveSync {
         const marks = new Map<number, number>();
         const r = await sendConverging(model, converged, {
           scope: this.scope(),
+          emit: LIVE_EMIT,
           pending: seedPending,
           exclude,
           signal,
