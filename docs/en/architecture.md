@@ -6029,10 +6029,11 @@ toolchain or the `CARGO*` / `RUST*` environment. Under the key a plain `cargo bu
 run restores that cache with a full match and saves nothing, so a release restoring the same key still
 recompiles those crates on macOS.
 
-A release forwards the macOS signing secrets (`MACOS_SIGNING_CERT` / `MACOS_SIGNING_CERT_PASSWORD` /
-`MACOS_SIGNING_IDENTITY`), the notarization secrets (`MACOS_NOTARIZATION_USERNAME` /
-`MACOS_NOTARIZATION_PASSWORD` / `MACOS_NOTARIZATION_TEAM_ID`) and the updater key to `tauri-action`. The
-secret names are shared with the author's other repos for reuse.
+A release forwards the macOS signing secrets (`MACOS_SIGNING_CERT` / `MACOS_SIGNING_CERT_PASSWORD`), the
+notarization secrets (`MACOS_NOTARIZATION_USERNAME` / `MACOS_NOTARIZATION_PASSWORD` /
+`MACOS_NOTARIZATION_TEAM_ID`) and the updater key to `tauri-action`. No signing identity is passed: the
+Tauri CLI imports the certificate and signs with the identity it carries. The secret names are shared with
+the author's other repos for reuse.
 All of them are kept in the `release` environment, whose deployment rule admits `v*` tags alone, so a
 run on a branch cannot read them whatever its copy of `release.yml` names. The build jobs run on a
 release tag alone and name `release`. A dispatch on a branch is packaged by `package-macos` and

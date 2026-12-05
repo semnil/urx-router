@@ -5231,9 +5231,10 @@ macOS の warm build はリリースと同じ Tauri CLI を通す (`pnpm tauri b
 変わったときだけだから。素の `cargo build` が埋めるキーのままでは、post-merge はそのキャッシュを完全一致で
 復元して何も保存せず、同じキーを復元したリリースは macOS でそれらの crate を再コンパイルし続ける。
 
-リリースでは、macOS の署名 secret (`MACOS_SIGNING_CERT` / `MACOS_SIGNING_CERT_PASSWORD` /
-`MACOS_SIGNING_IDENTITY`)・公証 secret (`MACOS_NOTARIZATION_USERNAME` / `MACOS_NOTARIZATION_PASSWORD` /
-`MACOS_NOTARIZATION_TEAM_ID`)・自動更新の署名鍵を `tauri-action` に渡す (secret 名は他リポジトリと共通化)。
+リリースでは、macOS の署名 secret (`MACOS_SIGNING_CERT` / `MACOS_SIGNING_CERT_PASSWORD`)・公証 secret
+(`MACOS_NOTARIZATION_USERNAME` / `MACOS_NOTARIZATION_PASSWORD` / `MACOS_NOTARIZATION_TEAM_ID`)・自動更新の署名鍵を
+`tauri-action` に渡す (secret 名は他リポジトリと共通化)。署名に使う名前 (signing identity) は渡さない。Tauri CLI が
+証明書を取り込み、その証明書が持つ名前で署名する。
 これらは全て `release` 環境 (environment) に置き、その環境のデプロイ規則は `v*` のタグだけを通すので、
 ブランチ上の走行は、そのブランチの `release.yml` が何を書いていても読めない。ビルドのジョブはリリースのタグでだけ
 走り、`release` を名指す。ブランチでの手動起動は、代わりに `package-macos` と `package-windows` が包む。この 2 つの
