@@ -6070,7 +6070,9 @@ Dependabot moves the pin to that branch's current tip.
 Dependabot groups the dependencies that depend on one another: patch and minor updates of `tauri`,
 `tauri-build` and the `tauri-plugin-*` crates arrive together in one pull request, and so do those of `serde`
 and `serde_json`, and those of `vitest` and the `@vitest/*` packages (the `groups` in `.github/dependabot.yml`,
-which say why). A major update is outside the groups. For a crate it is a pull request of its own; for vitest
+which say why). A major update is outside the groups. `@playwright/test` and the image the Ubuntu E2E jobs run
+in arrive together as well, across the npm and docker ecosystems (the `playwright` group under
+`multi-ecosystem-groups`), since CI fails while the two name different Playwright versions. For a crate it is a pull request of its own; for vitest
 Dependabot reports a major as not possible and opens nothing, and while a newer major exists it offers none of
 the current major's updates either, so vitest moves to a new major by hand.
 
@@ -6226,10 +6228,13 @@ picture entirely. **`e2e-windows` cannot**: GitHub's Windows runners take no `co
 Chromium with `playwright install`, which fetches no system libraries there, and `pnpm check:gates` holds
 that command to a step bound like any other fetch. **No file in this repository writes the package counts
 or the timings down** — they move with the browser build and with the runner image, so a copy drifts;
-that action's header keeps the ratio and the bounds. The tag is derived from the lockfile
-(`.github/actions/playwright-version`) and reaches `container:` as a prior job's output, since
-`container:` is evaluated before any step of its own job; hand-pinning it would drift at the first
-Dependabot bump and the symptom is a browser build the installed Playwright does not drive.
+that action's header keeps the ratio and the bounds. The image is pinned by tag and digest on the
+`FROM` line of `.github/playwright/Dockerfile`, a file no job builds: a tag alone can be moved on the
+registry while every file here stays the same. `.github/actions/playwright-version` reads that line, fails
+when the tag is not `v<version>-noble` for the Playwright the lockfile resolves or the line carries no
+digest — a tag that names another Playwright means a browser build the installed Playwright does not
+drive — and hands it to `container:` as a prior job's output, since `container:` is evaluated before any
+step of its own job. Dependabot moves the `FROM` line and `@playwright/test` in one pull request.
 
 **What makes webkit's install fatal and chromium's survivable is that apt is sequential** — the same
 request count over a parallel client is a different risk, which is why `pnpm install` and cargo — both of

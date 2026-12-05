@@ -5269,7 +5269,9 @@ Dependabot がピンをそのブランチの先頭へ進める。
 Dependabot は互いに依存する crate とパッケージをまとめる。`tauri`・`tauri-build`・`tauri-plugin-*`
 の patch と minor の更新は 1 つのプルリクエストにまとめて届き、`serde` と `serde_json`、`vitest` と
 `@vitest/*` も同じく組ごとに 1 つにまとまる (`.github/dependabot.yml` の `groups`。理由もそこにある)。
-major の更新はグループに入らない。crate ではそれだけのプルリクエストになる。vitest では Dependabot が major を
+major の更新はグループに入らない。`@playwright/test` と、Ubuntu の E2E ジョブが走るイメージも、npm と docker の
+2 つのエコシステムをまたいで 1 つにまとまる (`multi-ecosystem-groups` の `playwright`)。2 つが別の
+Playwright の版を指している間は、CI が失敗するからである。crate ではそれだけのプルリクエストになる。vitest では Dependabot が major を
 更新できないと判定して何も開かず、新しい major が出ている間は今の major の更新も出さないので、vitest の
 major は手で上げる。
 
@@ -5430,10 +5432,13 @@ Ubuntu のミラーから libwebkit2gtk を取ってくる必要があり、そ�
 システムライブラリを取得しない。`pnpm check:gates` は、このコマンドもほかの取得と同じく、ステップの
 上限に掛ける。**パッケージの数と所要時間は、このリポジトリのどのファイルにも書かない** — これらは
 ブラウザのビルドとランナーのイメージで動くので、写しはずれていく。そのアクションのヘッダーが持つのは、
-比と上限である。タグは lockfile から導き (`.github/actions/playwright-version`)、前のジョブの
+比と上限である。イメージは、どのジョブもビルドしない `.github/playwright/Dockerfile` の `FROM` の行で、
+タグとダイジェストの両方で固定する: タグだけでは、このリポジトリのファイルが 1 つも変わらないまま、
+レジストリの側で中身を差し替えられる。`.github/actions/playwright-version` はその行を読み、タグが lockfile の
+解決した Playwright の `v<版>-noble` でないとき、または行にダイジェストが無いときは失敗する — 別の
+Playwright を指すタグは、入っている Playwright が動かせないブラウザのビルドを意味する。読んだ値は、前のジョブの
 出力として `container:` に届く。`container:` はそのジョブのどのステップよりも前に評価されるからである。
-手で固定すると最初の Dependabot の版上げでずれ、その症状は、入っている Playwright が動かせないブラウザの
-ビルドになる。
+Dependabot は、この `FROM` の行と `@playwright/test` を 1 つのプルリクエストで上げる。
 
 **webkit のインストールが致命的で、chromium のものが耐えられるのは、apt が 1 つずつ順に
 取得するからである** — 同じ数の要求でも、並列のクライアントなら別の危険になる。そのため、

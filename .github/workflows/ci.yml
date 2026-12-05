@@ -50,7 +50,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.scope.outputs.code }}
-      version: ${{ steps.pw.outputs.version }}
+      image: ${{ steps.pw.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -59,17 +59,17 @@ jobs:
       # Zero-dep on purpose — this job has no pnpm install. Every context the branch
       # ruleset requires still has a job that reports it on every pull request.
       - run: node scripts/check-merge-gates.mjs
-      # The image tag the E2E job's `container:` needs. It rides here rather than in a job
+      # The image the E2E job's `container:` needs. It rides here rather than in a job
       # of its own because `container:` is evaluated before any step of its own job, so the
       # value has to come from a PRIOR job either way — and this one is already prior to
       # everything, already checked out, and already running node. Its own job cost a
       # second dispatch and about six seconds on the critical path of every pull request,
-      # which is the whole of what it did. See .github/actions/playwright-version for why
-      # the tag is read from the lockfile at all.
+      # which is the whole of what it did. See .github/actions/playwright-version for where
+      # the image comes from and what it is checked against.
       #
       # Unconditional, including on the doc-only pull requests where the WebKit E2E job does
-      # not run: the whole step is one lockfile read, and a step skipped by `if:` publishes an
-      # EMPTY output — which reaches `container:` as a tag that does not exist rather than
+      # not run: the whole step reads two files, and a step skipped by `if:` publishes an
+      # EMPTY output — which reaches `container:` as an image that does not exist rather than
       # as a job that does not run.
       - id: pw
         uses: ./.github/actions/playwright-version
@@ -357,7 +357,7 @@ jobs:
     # costs on a good day — so the change is free in time and takes a whole run of
     # sequential .deb fetches out of every pull request. The rest of the reasoning is in
     # .github/actions/install-browsers and is not restated here.
-    container: mcr.microsoft.com/playwright:v${{ needs.preflight.outputs.version }}-noble
+    container: ${{ needs.preflight.outputs.image }}
     timeout-minutes: 15
     # Split across runners rather than across workers on one. Playwright's default takes
     # half the runner's cores, so raising `workers` is the cheaper-looking move — and it
@@ -440,7 +440,7 @@ jobs:
     # The browsers and their system libraries come from the image rather than from the
     # runner's Ubuntu mirror, for the reasons .github/actions/install-browsers carries.
     # WebKit is the browser those reasons were written about.
-    container: mcr.microsoft.com/playwright:v${{ needs.preflight.outputs.version }}-noble
+    container: ${{ needs.preflight.outputs.image }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

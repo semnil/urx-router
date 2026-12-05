@@ -1,6 +1,6 @@
-name: Resolve the Playwright version
+name: Resolve the Playwright image
 description: >
-  The Playwright version the lockfile resolves, as a step output.
+  The Playwright image the Ubuntu E2E jobs run in, pinned by tag and digest, as a step output.
 
 # Why this is a composite action and not a step in each job that needs it.
 #
@@ -16,16 +16,23 @@ description: >
 # A job of its own is what this replaced: it cost a dispatch and about six seconds on the
 # critical path, and bought nothing the earlier job was not already paying for. Put it in
 # a job that is already checked out and already running node, and the whole cost is the
-# lockfile read below.
+# two file reads below.
 #
-# From the lockfile rather than package.json, where the range is a caret. Loud on a miss:
-# a pnpm lockfile format change breaks the match and fails here, which is a great deal
-# better than resolving to an empty string and pulling a tag that does not exist.
+# The reference comes from the FROM line of `.github/playwright/Dockerfile`, which carries the
+# digest as well as the tag, so a tag moved on the registry cannot change the image a job runs
+# in. Dependabot moves that line and the lockfile in one pull request (dependabot.yml, the
+# `playwright` group). The tag has to be `v<version>-noble` for the version the lockfile
+# resolves — from the lockfile rather than package.json, where the range is a caret — and the
+# step fails when it is not, or when the line carries no digest: a pull request that moves
+# one of the two alone is red rather than testing one Playwright against another's browsers.
+# Loud on a miss as well: a pnpm lockfile format change breaks the match and fails here, which
+# is a great deal better than resolving to an empty string and pulling an image that does not
+# exist.
 
 outputs:
-  version:
-    description: e.g. "1.62.1"
-    value: ${{ steps.read.outputs.version }}
+  image:
+    description: e.g. "mcr.microsoft.com/playwright:v1.62.1-noble@sha256:<64 hex digits>"
+    value: ${{ steps.read.outputs.image }}
 
 runs:
   using: composite
@@ -33,11 +40,19 @@ runs:
     - id: read
       shell: bash
       run: |
-        version=$(node -e "
-          const s = require('fs').readFileSync('pnpm-lock.yaml', 'utf8');
-          const m = s.match(/^  playwright-core@([0-9]+\.[0-9]+\.[0-9]+):/m);
+        image=$(node -e "
+          const fs = require('fs');
+          const lock = fs.readFileSync('pnpm-lock.yaml', 'utf8');
+          const m = lock.match(/^  playwright-core@([0-9]+\.[0-9]+\.[0-9]+):/m);
           if (!m) { console.error('playwright-core not found in pnpm-lock.yaml'); process.exit(1); }
-          console.log(m[1]);
+          const from = fs.readFileSync('.github/playwright/Dockerfile', 'utf8').match(/^FROM\s+(\S+)\s*$/m);
+          if (!from) { console.error('no FROM line in .github/playwright/Dockerfile'); process.exit(1); }
+          const want = 'mcr.microsoft.com/playwright:v' + m[1] + '-noble@sha256:';
+          if (!from[1].startsWith(want) || !/^[0-9a-f]{64}$/.test(from[1].slice(want.length))) {
+            console.error('.github/playwright/Dockerfile names ' + from[1] + ', not ' + want + '<digest> for the lockfile\'s Playwright ' + m[1]);
+            process.exit(1);
+          }
+          console.log(from[1]);
         ")
-        echo "version=${version}" >> "$GITHUB_OUTPUT"
-        echo "playwright ${version}"
+        echo "image=${image}" >> "$GITHUB_OUTPUT"
+        echo "image ${image}"

@@ -1,6 +1,18 @@
 version: 2
 # Every entry runs every day at 00:00 JST on a cron schedule; `interval: daily`
 # runs on weekdays only.
+
+# @playwright/test and the image the Ubuntu E2E jobs run in move in one pull request:
+# `.github/actions/playwright-version` fails CI when the tag in .github/playwright/Dockerfile
+# names another Playwright than the lockfile, so either update alone would be red. The two
+# entries at the end of `updates` assign them to this group.
+multi-ecosystem-groups:
+  playwright:
+    schedule:
+      interval: cron
+      cronjob: "0 0 * * *"
+      timezone: "Asia/Tokyo"
+
 updates:
   # Frontend dev dependencies (pnpm; Dependabot reads pnpm-lock.yaml).
   - package-ecosystem: npm
@@ -23,6 +35,10 @@ updates:
       # Allow 24.x minor bumps; block major jumps ahead of the runtime.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # @playwright/test moves only in the `playwright` group below, with the image. This
+      # entry's patterns are not narrowed by that group, so without this it would also open
+      # a pull request of its own that moves the lockfile alone, which CI fails.
+      - dependency-name: "@playwright/test"
 
   # Tauri shell crates.
   - package-ecosystem: cargo
@@ -69,3 +85,15 @@ updates:
       interval: cron
       cronjob: "0 0 * * *"
       timezone: "Asia/Tokyo"
+
+  # The members of the `playwright` group above. The npm entry covers only the packages its
+  # patterns name; every other npm dependency stays with the npm entry at the top, which
+  # ignores @playwright/test. The docker entry moves the FROM line's tag and digest together.
+  - package-ecosystem: npm
+    directory: /
+    multi-ecosystem-group: playwright
+    patterns: ["@playwright/test"]
+  - package-ecosystem: docker
+    directory: /.github/playwright
+    multi-ecosystem-group: playwright
+    patterns: ["*"]
