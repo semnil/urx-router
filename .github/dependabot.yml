@@ -35,6 +35,10 @@ updates:
       # Allow 24.x minor bumps; block major jumps ahead of the runtime.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # @playwright/test moves only in the `playwright` group below, with the image. This
+      # entry's patterns are not narrowed by that group, so without this it would also open
+      # a pull request of its own that moves the lockfile alone, which CI fails.
+      - dependency-name: "@playwright/test"
 
   # Tauri shell crates.
   - package-ecosystem: cargo
@@ -83,8 +87,8 @@ updates:
       timezone: "Asia/Tokyo"
 
   # The members of the `playwright` group above. The npm entry covers only the packages its
-  # patterns name; every other npm dependency stays with the npm entry at the top. The docker
-  # entry moves the FROM line's tag and digest together.
+  # patterns name; every other npm dependency stays with the npm entry at the top, which
+  # ignores @playwright/test. The docker entry moves the FROM line's tag and digest together.
   - package-ecosystem: npm
     directory: /
     multi-ecosystem-group: playwright
