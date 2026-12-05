@@ -7264,17 +7264,19 @@ if (!DEMO) {
                         ? t().status.selfTestRefusedHpfFreq
                         : report.refusal === "inputGainUnwritable"
                           ? t().status.selfTestRefusedInputGain
-                          : report.refusal === "processingUnwritable"
-                            ? t().status.selfTestRefusedProcessing
-                            : report.refusal === "effectUnwritable"
-                              ? t().status.selfTestRefusedEffect
-                              : report.refusal === "geqUnwritable"
-                                ? t().status.selfTestRefusedGeq
-                                : report.refusal === "geqMoved"
-                                  ? t().status.selfTestRefusedGeqMoved
-                                  : report.refusal === "consoleLock"
-                                    ? t().status.selfTestRefusedLock
-                                    : t().status.selfTestRefused
+                          : report.refusal === "hiZGainUnapplied"
+                            ? t().status.selfTestRefusedHiZGain
+                            : report.refusal === "processingUnwritable"
+                              ? t().status.selfTestRefusedProcessing
+                              : report.refusal === "effectUnwritable"
+                                ? t().status.selfTestRefusedEffect
+                                : report.refusal === "geqUnwritable"
+                                  ? t().status.selfTestRefusedGeq
+                                  : report.refusal === "geqMoved"
+                                    ? t().status.selfTestRefusedGeqMoved
+                                    : report.refusal === "consoleLock"
+                                      ? t().status.selfTestRefusedLock
+                                      : t().status.selfTestRefused
                   : !report.restored
                     ? t().status.selfTestRestoreFail
                     : report.unverified.length

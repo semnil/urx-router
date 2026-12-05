@@ -4128,7 +4128,11 @@ listed here so they are not proposed as gaps:
    the unit, so a gain it would send on another step than it holds (`VdCommand.exact`) is one the unit holds
    between whole dB — the diff before the sweep takes the unit as holding it ("A channel's processing: through the
    control package") — and a gain only the
-   write-back writes is checked at the value read before the sweep. **So does a unit holding a channel
+   write-back writes is checked at the value read before the sweep. **So does a unit holding an A.Gain above
+   +40 dB at a jack with HI-Z on that the run writes** (`refusal: "hiZGainUnapplied"`): the unit takes such a
+   value over the control link and keeps it without applying it, so the gain the jack plays at is one no read
+   shows, and writing the held value back would not put it back. The gain and HI-Z are each taken from the
+   read before the sweep where the run made one, and from the captured plan otherwise. **So does a unit holding a channel
    processing value between the steps the control package writes it on** (`refusal: "processingUnwritable"`),
    checked the same way.
    When an address bound for that write-back is a `sideEffect` param — an insert-FX selector, Signal Type, a

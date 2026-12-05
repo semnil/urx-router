@@ -1098,6 +1098,9 @@ export const en = {
     selfTestRefusedInputGain: tr(
       "Self-test did not start — an input gain on the unit is between whole dB, and the app writes a gain in whole dB, so the run could not restore it. Set it to a whole dB first. The device was not touched.",
     ),
+    selfTestRefusedHiZGain: tr(
+      "Self-test did not start — a jack with HI-Z on holds an A.Gain above +40 dB, which the unit keeps without applying, so the run could not put back the gain the jack plays at. Set that jack's A.Gain to +40 dB or below first. The device was not touched.",
+    ),
     selfTestRefusedProcessing: tr(
       "Self-test did not start — a channel's processing setting on the unit is between the steps the app writes it on, so the run could not restore it. Set it to one of those steps on the unit first. The device was not touched.",
     ),
