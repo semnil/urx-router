@@ -18,7 +18,7 @@ description: >
 # a job that is already checked out and already running node, and the whole cost is the
 # two file reads below.
 #
-# The reference comes from the FROM line of `.github/playwright/Dockerfile`, which carries the
+# The reference comes from the FROM line of `e2e/image/Dockerfile`, which carries the
 # digest as well as the tag, so a tag moved on the registry cannot change the image a job runs
 # in. Dependabot moves that line and the lockfile in one pull request (dependabot.yml, the
 # `playwright` group). The tag has to be `v<version>-noble` for the version the lockfile
@@ -45,11 +45,11 @@ runs:
           const lock = fs.readFileSync('pnpm-lock.yaml', 'utf8');
           const m = lock.match(/^  playwright-core@([0-9]+\.[0-9]+\.[0-9]+):/m);
           if (!m) { console.error('playwright-core not found in pnpm-lock.yaml'); process.exit(1); }
-          const from = fs.readFileSync('.github/playwright/Dockerfile', 'utf8').match(/^FROM\s+(\S+)\s*$/m);
-          if (!from) { console.error('no FROM line in .github/playwright/Dockerfile'); process.exit(1); }
+          const from = fs.readFileSync('e2e/image/Dockerfile', 'utf8').match(/^FROM\s+(\S+)\s*$/m);
+          if (!from) { console.error('no FROM line in e2e/image/Dockerfile'); process.exit(1); }
           const want = 'mcr.microsoft.com/playwright:v' + m[1] + '-noble@sha256:';
           if (!from[1].startsWith(want) || !/^[0-9a-f]{64}$/.test(from[1].slice(want.length))) {
-            console.error('.github/playwright/Dockerfile names ' + from[1] + ', not ' + want + '<digest> for the lockfile\'s Playwright ' + m[1]);
+            console.error('e2e/image/Dockerfile names ' + from[1] + ', not ' + want + '<digest> for the lockfile\'s Playwright ' + m[1]);
             process.exit(1);
           }
           console.log(from[1]);
