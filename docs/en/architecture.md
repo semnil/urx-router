@@ -6276,6 +6276,10 @@ are unaffected. No test runs that branch either — the unit suite sees `DEMO` f
 plain build — so the lines a change touches inside it show as uncovered on `codecov/patch`, which a merge does
 not wait for; how to check the branch by hand is in [local-runs.md](local-runs.md), "Checking the demo
 bundle". `vite.config.ts`'s relative `base: "./"` lets assets resolve under a sub-path.
+The demo build carries the desktop webview's CSP as a `<meta>` element, first in `<head>`, because GitHub Pages
+sets no response headers: `demoCsp` in `vite.config.ts` takes `security.csp` from `tauri.conf.json` and removes
+the Tauri IPC endpoints from `connect-src`, which the demo has none of. A desktop
+CSP with no IPC endpoint to remove stops the demo build (`scripts/demo-csp.test.mjs`).
 
 ### Auto-update
 

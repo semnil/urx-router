@@ -1,6 +1,6 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
 /** The urx-lcd-sim checkout this build bundles: where the install's link resolves, which is this
@@ -28,11 +28,65 @@ export function lcdSimCommit(dir: string): string {
   return git("rev-parse", "--short=7", "HEAD");
 }
 
+/** The Tauri IPC endpoints the desktop CSP lets the webview reach; the browser demo has no such endpoint. */
+const IPC_SOURCES = new Set(["ipc:", "http://ipc.localhost"]);
+
+/**
+ * The browser demo's CSP: the desktop webview's (`app.security.csp` in `tauri.conf.json`) with the
+ * Tauri IPC endpoints taken out of `connect-src`, so the two builds of the same code hold the same
+ * policy and the demo can reach nothing the desktop build cannot. Refuses a desktop CSP that has no
+ * `connect-src`, or one whose `connect-src` names no IPC endpoint, since the demo's policy would then
+ * no longer be the desktop's minus IPC.
+ */
+export function demoCsp(desktopCsp: string): string {
+  let removed = 0;
+  let sawConnect = false;
+  const directives = desktopCsp
+    .split(";")
+    .map((d) => d.trim())
+    .filter((d) => d !== "")
+    .map((d) => {
+      const [name, ...sources] = d.split(/\s+/);
+      if (name !== "connect-src") return d;
+      sawConnect = true;
+      const kept = sources.filter((s) => !IPC_SOURCES.has(s));
+      removed += sources.length - kept.length;
+      return [name, ...kept].join(" ");
+    });
+  if (!sawConnect || removed === 0) {
+    throw new Error(`the desktop CSP has no IPC endpoint in connect-src to remove: ${desktopCsp}`);
+  }
+  return directives.join("; ");
+}
+
+/** The desktop webview's CSP, read from `tauri.conf.json`. */
+export function desktopCsp(): string {
+  const conf = JSON.parse(readFileSync(resolve(import.meta.dirname, "src-tauri", "tauri.conf.json"), "utf8"));
+  return conf.app.security.csp;
+}
+
+/**
+ * Puts the demo's CSP into the built page as a `<meta>` element, first in `<head>` so it governs every
+ * script after it: GitHub Pages, which serves the demo, sets no response headers.
+ */
+export function demoCspPlugin(csp: string): Plugin {
+  return {
+    name: "urx-demo-csp",
+    apply: "build",
+    transformIndexHtml: () => [
+      { tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: csp }, injectTo: "head-prepend" },
+    ],
+  };
+}
+
 // Relative base so the built assets load inside the Tauri webview as well as a browser.
 export default defineConfig(({ mode }) => {
   const e2eCoverage = process.env.E2E_COVERAGE === "1";
+  const demo = mode === "demo" || Boolean(process.env.VITE_DEMO);
   return {
     base: "./",
+    // The desktop build takes its CSP from tauri.conf.json, which Tauri applies to the webview.
+    plugins: demo ? [demoCspPlugin(demoCsp(desktopCsp()))] : [],
     clearScreen: false,
     define: { __URX_LCD_SIM_COMMIT__: JSON.stringify(lcdSimCommit(LCD_SIM_DIR)) },
     server: {
@@ -58,7 +112,7 @@ export default defineConfig(({ mode }) => {
         // desktop-only — so it would ship an orphan page to GitHub Pages.
         input: {
           main: resolve(import.meta.dirname, "index.html"),
-          ...(mode === "demo" || process.env.VITE_DEMO ? {} : { midi: resolve(import.meta.dirname, "midi.html") }),
+          ...(demo ? {} : { midi: resolve(import.meta.dirname, "midi.html") }),
         } as Record<string, string>,
       },
     },
