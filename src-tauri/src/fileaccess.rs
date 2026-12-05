@@ -34,6 +34,9 @@ const RECENT_LIMIT: usize = 64;
 
 const RECENT_FILE: &str = "recent-plans.json";
 
+/// The lock file every process using the data directory takes around a change to the list.
+const LOCK_FILE: &str = "recent-plans.lock";
+
 /// One row of the recent-plans list, in the shape the page renders.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,14 +50,16 @@ pub struct RecentPlan {
 struct Granted {
     read: HashSet<PathBuf>,
     write: HashSet<PathBuf>,
-    /// The recent list, loaded from disk on first use. `None` until then.
-    recent: Option<Vec<RecentPlan>>,
     /// Set once the page has asked for the list or handed one over this run: after
     /// that, `adopt` takes nothing, whatever the disk holds.
     adoption_closed: bool,
 }
 
-/// The paths this run may read and write, and the recent list.
+/// The paths this run may read and write. The recent list itself is not held here: a
+/// second instance of the app, or the dev build beside the installed one, shares the
+/// data directory, so every question about the list is answered from the file as it
+/// stands, and every change reads it, applies the change and writes it back under a
+/// lock those processes share (`edit`).
 #[derive(Default)]
 pub struct FileAccess {
     inner: Mutex<Granted>,
@@ -74,14 +79,18 @@ impl FileAccess {
         self.lock().write.insert(path);
     }
 
-    /// Whether `path` was chosen by the operator this run, or is on the recent list.
+    /// Whether `path` was chosen by the operator this run, or is on the recent list as
+    /// the file holds it now.
     pub fn may_read(&self, dir: Option<&Path>, path: &str) -> bool {
-        let mut g = self.lock();
+        let g = self.lock();
         let p = Path::new(path);
         if g.read.contains(p) || g.write.contains(p) {
             return true;
         }
-        recent_of(&mut g, dir).iter().any(|e| e.path == path)
+        dir.map(load)
+            .unwrap_or_default()
+            .iter()
+            .any(|e| e.path == path)
     }
 
     /// Whether the save dialog returned `path` this run.
@@ -89,8 +98,9 @@ impl FileAccess {
         self.lock().write.contains(Path::new(path))
     }
 
+    #[cfg(test)]
     pub fn recent(&self, dir: Option<&Path>) -> Vec<RecentPlan> {
-        recent_of(&mut self.lock(), dir).clone()
+        dir.map(load).unwrap_or_default()
     }
 
     /// The list as the page asks for it at start-up. Asking closes the hand-over: this
@@ -99,15 +109,17 @@ impl FileAccess {
     /// had a list to hand over would leave `adopt` open, and any script in the page could
     /// grant itself a read of every `.json` path it named.
     pub fn list(&self, dir: Option<&Path>) -> Vec<RecentPlan> {
-        let mut g = self.lock();
-        g.adoption_closed = true;
-        let current = recent_of(&mut g, dir).clone();
-        if let Some(dir) = dir.filter(|d| !d.join(RECENT_FILE).exists()) {
-            if let Err(e) = store(&mut g, dir, current.clone()) {
-                eprintln!("recent plans: {e}");
-            }
-        }
-        current
+        self.lock().adoption_closed = true;
+        let Some(dir) = dir else {
+            return Vec::new();
+        };
+        let written = edit(dir, |current, exists| {
+            Ok(if exists { None } else { Some(current.to_vec()) })
+        });
+        written.unwrap_or_else(|e| {
+            eprintln!("recent plans: {e}");
+            load(dir)
+        })
     }
 
     /// Put `path` at the front of the recent list, at most `max` long. Refused for a
@@ -119,48 +131,46 @@ impl FileAccess {
         model_id: &str,
         max: usize,
     ) -> Result<Vec<RecentPlan>, String> {
-        let mut g = self.lock();
+        let g = self.lock();
         let p = Path::new(path);
-        let on_list = recent_of(&mut g, Some(dir)).iter().any(|e| e.path == path);
-        if !(g.read.contains(p) || g.write.contains(p) || on_list) {
-            return Err(NOT_GRANTED.to_string());
-        }
-        let entry = RecentPlan {
-            path: path.to_string(),
-            name: p
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.to_string()),
-            model_id: model_id.to_string(),
-        };
-        let mut next = vec![entry];
-        next.extend(
-            recent_of(&mut g, Some(dir))
-                .iter()
-                .filter(|e| e.path != path)
-                .cloned(),
-        );
-        next.truncate(max.min(RECENT_LIMIT));
-        store(&mut g, dir, next)
+        let chosen = g.read.contains(p) || g.write.contains(p);
+        edit(dir, |current, _| {
+            if !(chosen || current.iter().any(|e| e.path == path)) {
+                return Err(NOT_GRANTED.to_string());
+            }
+            let entry = RecentPlan {
+                path: path.to_string(),
+                name: p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.to_string()),
+                model_id: model_id.to_string(),
+            };
+            let mut next = vec![entry];
+            next.extend(current.iter().filter(|e| e.path != path).cloned());
+            next.truncate(max.min(RECENT_LIMIT));
+            Ok(Some(next))
+        })
     }
 
     /// Drop `path` from the recent list.
     pub fn forget(&self, dir: &Path, path: &str) -> Result<Vec<RecentPlan>, String> {
-        let mut g = self.lock();
-        let next = recent_of(&mut g, Some(dir))
-            .iter()
-            .filter(|e| e.path != path)
-            .cloned()
-            .collect();
-        store(&mut g, dir, next)
+        let _g = self.lock();
+        edit(dir, |current, _| {
+            Ok(Some(
+                current.iter().filter(|e| e.path != path).cloned().collect(),
+            ))
+        })
     }
 
     /// Cut the recent list to `max` entries (0 clears it).
     pub fn trim(&self, dir: &Path, max: usize) -> Result<Vec<RecentPlan>, String> {
-        let mut g = self.lock();
-        let mut next = recent_of(&mut g, Some(dir)).clone();
-        next.truncate(max.min(RECENT_LIMIT));
-        store(&mut g, dir, next)
+        let _g = self.lock();
+        edit(dir, |current, _| {
+            let mut next = current.to_vec();
+            next.truncate(max.min(RECENT_LIMIT));
+            Ok(Some(next))
+        })
     }
 
     /// Take over the list an earlier version kept in the page's localStorage. Accepted
@@ -170,29 +180,30 @@ impl FileAccess {
     pub fn adopt(&self, dir: &Path, entries: Vec<RecentPlan>) -> Result<Vec<RecentPlan>, String> {
         let mut g = self.lock();
         let closed = std::mem::replace(&mut g.adoption_closed, true);
-        if closed || dir.join(RECENT_FILE).exists() {
-            return Ok(recent_of(&mut g, Some(dir)).clone());
+        if closed {
+            return Ok(load(dir));
         }
-        let mut seen = HashSet::new();
-        let next = entries
-            .into_iter()
-            .filter(|e| super::check_extension(&e.path, &["json"]).is_ok())
-            .filter(|e| seen.insert(e.path.clone()))
-            .take(RECENT_LIMIT)
-            .collect();
-        store(&mut g, dir, next)
+        edit(dir, |_, exists| {
+            if exists {
+                return Ok(None);
+            }
+            let mut seen = HashSet::new();
+            Ok(Some(
+                entries
+                    .iter()
+                    .filter(|e| super::check_extension(&e.path, &["json"]).is_ok())
+                    .filter(|e| seen.insert(e.path.clone()))
+                    .take(RECENT_LIMIT)
+                    .cloned()
+                    .collect(),
+            ))
+        })
     }
 }
 
-/// The recent list, read from `dir` the first time it is asked for. A missing file is
-/// an empty list; so is one that does not parse, which the next change rewrites.
-fn recent_of<'a>(g: &'a mut Granted, dir: Option<&Path>) -> &'a Vec<RecentPlan> {
-    if g.recent.is_none() {
-        g.recent = Some(dir.map(load).unwrap_or_default());
-    }
-    g.recent.as_ref().expect("set above")
-}
-
+/// The recent list as the file holds it. A missing file is an empty list; so is one
+/// that does not parse, which the next change rewrites. A write replaces the file whole
+/// (`write_atomic`), so a read needs no lock to see one complete list.
 fn load(dir: &Path) -> Vec<RecentPlan> {
     fs::read_to_string(dir.join(RECENT_FILE))
         .ok()
@@ -200,17 +211,35 @@ fn load(dir: &Path) -> Vec<RecentPlan> {
         .unwrap_or_default()
 }
 
-/// Write `next` to disk, then hold it. A failed write leaves the held list and the
-/// file as they were.
-fn store(g: &mut Granted, dir: &Path, next: Vec<RecentPlan>) -> Result<Vec<RecentPlan>, String> {
+/// One change to the recent list, made against the list on disk: under an exclusive
+/// lock on `recent-plans.lock`, which every process using this data directory takes,
+/// read the file, let `change` answer the next list (or `None` to keep it), write that
+/// back, and release. A change one process completed is therefore the list the next
+/// change in any process starts from. `change` is also told whether the file exists.
+/// Answers the list as it stands afterwards; a failed write leaves the file as it was.
+fn edit(
+    dir: &Path,
+    change: impl FnOnce(&[RecentPlan], bool) -> Result<Option<Vec<RecentPlan>>, String>,
+) -> Result<Vec<RecentPlan>, String> {
     fs::create_dir_all(dir).map_err(|e| super::io_error(&e))?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(LOCK_FILE))
+        .map_err(|e| super::io_error(&e))?;
+    lock.lock().map_err(|e| super::io_error(&e))?;
+    let exists = dir.join(RECENT_FILE).exists();
+    let current = load(dir);
+    let Some(next) = change(&current, exists)? else {
+        return Ok(current);
+    };
     let json = serde_json::to_vec(&next).map_err(super::file_io)?;
     let path = dir.join(RECENT_FILE);
     let path = path
         .to_str()
         .ok_or_else(|| super::file_io("the data directory's path is not UTF-8"))?;
     super::write_atomic(path, &json, &["json"])?;
-    g.recent = Some(next.clone());
     Ok(next)
 }
 
@@ -352,10 +381,14 @@ pub fn adopt_recent_plans(
 mod tests {
     use super::*;
 
+    /// A directory of its own for each test. The counter keeps two tests apart when
+    /// they start within one tick of the clock, which on macOS is a microsecond.
     fn tmp() -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "urx-fileaccess-{}-{}",
+            "urx-fileaccess-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -363,6 +396,19 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// An entry as `remember` writes it: named after the file.
+    fn named(path: &str) -> RecentPlan {
+        RecentPlan {
+            path: path.into(),
+            name: Path::new(path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into(),
+            model_id: "URX44V".into(),
+        }
     }
 
     fn entry(path: &str) -> RecentPlan {
@@ -507,11 +553,77 @@ mod tests {
         let a = FileAccess::default();
         a.adopt(&dir, vec![entry("/p/a.json")]).unwrap();
         fs::remove_file(dir.join(RECENT_FILE)).unwrap();
-        assert_eq!(
-            a.adopt(&dir, vec![entry("/etc/x.json")]).unwrap(),
-            vec![entry("/p/a.json")]
-        );
+        assert!(a
+            .adopt(&dir, vec![entry("/etc/x.json")])
+            .unwrap()
+            .is_empty());
+        assert!(!dir.join(RECENT_FILE).exists());
         assert!(!a.may_read(Some(&dir), "/etc/x.json"));
+    }
+
+    // Two `FileAccess` values on one directory are two processes of the app sharing its
+    // data directory: each change starts from what the other completed.
+
+    #[test]
+    fn a_path_another_process_remembered_survives_this_ones_change() {
+        let dir = tmp();
+        let (a, b) = (FileAccess::default(), FileAccess::default());
+        a.grant_read(PathBuf::from("/p/y.json"));
+        a.remember(&dir, "/p/y.json", "URX44V", 8).unwrap();
+        assert_eq!(b.list(Some(&dir)), vec![named("/p/y.json")]);
+        a.grant_write(PathBuf::from("/p/n.json"));
+        a.remember(&dir, "/p/n.json", "URX44V", 8).unwrap();
+        b.remember(&dir, "/p/y.json", "URX44V", 8).unwrap();
+        assert_eq!(
+            FileAccess::default().recent(Some(&dir)),
+            vec![named("/p/y.json"), named("/p/n.json")]
+        );
+        b.trim(&dir, 1).unwrap();
+        assert_eq!(b.recent(Some(&dir)), vec![named("/p/y.json")]);
+        a.grant_read(PathBuf::from("/p/x.json"));
+        a.remember(&dir, "/p/x.json", "URX44V", 8).unwrap();
+        b.forget(&dir, "/p/y.json").unwrap();
+        assert_eq!(a.recent(Some(&dir)), vec![named("/p/x.json")]);
+    }
+
+    #[test]
+    fn a_list_another_process_cleared_stays_cleared_and_grants_no_read() {
+        let dir = tmp();
+        let (a, b) = (FileAccess::default(), FileAccess::default());
+        a.grant_read(PathBuf::from("/p/x.json"));
+        a.remember(&dir, "/p/x.json", "URX44V", 8).unwrap();
+        a.grant_read(PathBuf::from("/p/y.json"));
+        a.remember(&dir, "/p/y.json", "URX44V", 8).unwrap();
+        assert!(b.may_read(Some(&dir), "/p/x.json"));
+        a.trim(&dir, 0).unwrap();
+        assert!(!b.may_read(Some(&dir), "/p/x.json"));
+        assert_eq!(
+            b.remember(&dir, "/p/x.json", "URX44V", 8),
+            Err(NOT_GRANTED.to_string())
+        );
+        b.grant_read(PathBuf::from("/p/z.json"));
+        b.remember(&dir, "/p/z.json", "URX44V", 8).unwrap();
+        assert_eq!(a.recent(Some(&dir)), vec![named("/p/z.json")]);
+    }
+
+    #[test]
+    fn changes_from_several_threads_at_once_are_all_kept() {
+        let dir = tmp();
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    let a = FileAccess::default();
+                    let path = format!("/p/{i}.json");
+                    a.grant_read(PathBuf::from(&path));
+                    a.remember(&dir, &path, "URX44V", 16).unwrap();
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(FileAccess::default().recent(Some(&dir)).len(), 8);
     }
 
     #[test]
