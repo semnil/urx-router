@@ -222,13 +222,7 @@ fn edit(
     change: impl FnOnce(&[RecentPlan], bool) -> Result<Option<Vec<RecentPlan>>, String>,
 ) -> Result<Vec<RecentPlan>, String> {
     fs::create_dir_all(dir).map_err(|e| super::io_error(&e))?;
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(dir.join(LOCK_FILE))
-        .map_err(|e| super::io_error(&e))?;
-    lock.lock().map_err(|e| super::io_error(&e))?;
+    let _lock = lock_list(dir)?;
     let exists = dir.join(RECENT_FILE).exists();
     let current = load(dir);
     let Some(next) = change(&current, exists)? else {
@@ -251,13 +245,37 @@ pub fn reset_if_requested<R: Runtime>(app: &AppHandle<R>) {
         return;
     }
     if let Ok(dir) = data_dir(app) {
-        match fs::remove_file(dir.join(RECENT_FILE)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                eprintln!("reset recent plans: {e}")
-            }
-            _ => {}
+        if let Err(e) = remove_list(&dir) {
+            eprintln!("reset recent plans: {e}");
         }
     }
+}
+
+/// Delete the list file under the lock every change takes (`edit`), so a reset cannot
+/// land between another process reading the list and writing it back — which would
+/// put the cleared entries back. A missing directory or file is the ordinary case.
+fn remove_list(dir: &Path) -> Result<(), String> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    let _lock = lock_list(dir)?;
+    match fs::remove_file(dir.join(RECENT_FILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(super::io_error(&e)),
+        _ => Ok(()),
+    }
+}
+
+/// The exclusive lock on `recent-plans.lock` every process using `dir` takes around a
+/// change to the list. Released when the returned file is dropped.
+fn lock_list(dir: &Path) -> Result<fs::File, String> {
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(LOCK_FILE))
+        .map_err(|e| super::io_error(&e))?;
+    lock.lock().map_err(|e| super::io_error(&e))?;
+    Ok(lock)
 }
 
 /// Where the recent list is kept.
@@ -604,6 +622,35 @@ mod tests {
         b.grant_read(PathBuf::from("/p/z.json"));
         b.remember(&dir, "/p/z.json", "URX44V", 8).unwrap();
         assert_eq!(a.recent(Some(&dir)), vec![named("/p/z.json")]);
+    }
+
+    #[test]
+    fn a_reset_waits_for_a_change_another_process_holds_the_lock_for() {
+        let dir = tmp();
+        let a = FileAccess::default();
+        a.grant_read(PathBuf::from("/p/z.json"));
+        a.remember(&dir, "/p/z.json", "URX44V", 8).unwrap();
+        let held = lock_list(&dir).unwrap();
+        let reset = {
+            let dir = dir.clone();
+            std::thread::spawn(move || remove_list(&dir))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(
+            dir.join(RECENT_FILE).exists(),
+            "the reset went ahead while another change held the lock"
+        );
+        drop(held);
+        reset.join().unwrap().unwrap();
+        assert!(!dir.join(RECENT_FILE).exists());
+        assert!(!FileAccess::default().may_read(Some(&dir), "/p/z.json"));
+    }
+
+    #[test]
+    fn a_reset_with_no_data_directory_is_nothing_to_do() {
+        let dir = tmp().join("never-made");
+        assert_eq!(remove_list(&dir), Ok(()));
+        assert!(!dir.exists());
     }
 
     #[test]
