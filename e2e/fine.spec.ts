@@ -67,7 +67,7 @@ test.describe("tuning-screen sliders", () => {
     const threshold = box.locator(".prefs-row", { hasText: "Threshold" });
     await expect(threshold.locator("input[type=range]")).not.toHaveAttribute("data-fine-step", /.+/);
     await box.locator(".consent-btn-secondary").click();
-    // Nor does Q (0.1 native), on the EQ screen where it lives.
+    // Nor does Q (the knob's stops), on the EQ screen where it lives.
     await openScreen(page, /^EQ$/, "#btn-eq-screen");
     await pickBand(page, 1); // a peaking band, so Q is offered
     const q = box.locator(".prefs-row", { hasText: "Q" }).first();

@@ -91,6 +91,13 @@ export const EQ_FREQ_MIN_HZ = 20;
 export const EQ_FREQ_MAX_HZ = 20000;
 export const EQ_Q_MIN = 0.5;
 export const EQ_Q_MAX = 16;
+/** The Q the unit's knob stops on: twelve stops an octave from 0.50 to 16.00, each to two places
+ *  (on a URX44V, CH 1's L-MID Q read 0.56, 0.59, 0.63, 0.67, 0.71, 0.75, 0.79, 0.84, 0.89, 0.94,
+ *  1.00 and 1.06 a detent apart). The wire takes any 0.01 between them and holds it, so a plan can
+ *  hold a Q off these stops. */
+export const EQ_Q_STOPS: readonly number[] = Array.from({ length: 61 }, (_, i) =>
+  Number((EQ_Q_MIN * 2 ** (i / 12)).toFixed(2)),
+);
 export const EQ_GAIN_MIN_DB = -18;
 export const EQ_GAIN_MAX_DB = 18;
 

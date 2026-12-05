@@ -539,6 +539,18 @@ describe("channel tuning screen parameters", () => {
     freq.set(0.5);
     expect(plan.nodeParams.ch1?.eqBands?.[0]?.freq).toBe(632);
     expect(freq.get()).toBeCloseTo(0.5, 3);
+    // A band's Q runs along the knob's stops, twelve an octave from 0.50 to 16.00, so the
+    // middle of the travel is the stop 2.5 octaves up, and a Q held between two stops reads
+    // as the position of the stop nearest it.
+    const q = bindControl(model, plan, "ch1/q@eq.lowMid")!;
+    q.set(0);
+    expect(plan.nodeParams.ch1?.eqBands?.[1]?.q).toBe(0.5);
+    q.set(1);
+    expect(plan.nodeParams.ch1?.eqBands?.[1]?.q).toBe(16);
+    q.set(0.5);
+    expect(plan.nodeParams.ch1?.eqBands?.[1]?.q).toBe(2.83);
+    plan.nodeParams.ch1!.eqBands![1]!.q = 0.7;
+    expect(q.get()).toBeCloseTo(6 / 60, 6);
     // A ducker threshold: -60 … 0 dB in 1 dB steps, a shorter domain than the GATE's
     // above, and stored on the ducker node rather than on the channel it attenuates.
     const duck = bindControl(model, plan, "out.ducker1/threshold@ducker")!;

@@ -1292,6 +1292,21 @@ test.describe("eq", () => {
     await expect(bandRow(page, "Q").locator("input[type=range]")).toBeEnabled();
   });
 
+  // A band's Q turns along the unit's knob stops, twelve an octave, not in 0.1s.
+  test("turns a band's Q one knob stop a key", async ({ page }) => {
+    await openFromInspector(page, "ch1", "eq");
+    await pickBand(page, 1); // a mid band is peaking, so Q is offered
+    const q = bandRow(page, "Q");
+    const readout = q.locator(".param-val");
+    await expect(readout, "the premise: the default Q").toHaveText("0.71");
+    await q.locator("input[type=range]").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(readout).toHaveText("0.75");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    await expect(readout).toHaveText("0.67");
+  });
+
   test("keeps the panel exactly as tall through every band and every type", async ({ page }) => {
     await openFromInspector(page, "ch1", "eq");
     const height = () => panelHeight(page);

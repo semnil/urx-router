@@ -820,6 +820,16 @@ describe("planToCommands", () => {
     expect(mq.every((c) => c.vdValue === 200)).toBe(true); // Q 2.0 × 100
   });
 
+  // The wire takes any 0.01 of Q and holds it, so a Q a scene held between two of the knob's
+  // stops goes out as it is held rather than moved onto the stop nearest it.
+  it("sends a band Q held between the knob's stops as it is held", () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    plan.nodeParams["bus.mix1"] = { eqBands: [{}, {}, { q: 0.7 }] };
+    const mq = planToCommands(model, plan).filter((c) => c.name === "EQ_BAND_Q" && c.paramId === 608);
+    expect(mq.map((c) => c.vdValue)).toEqual([70]);
+  });
+
   it("does not emit a filter type for the fixed-peaking mid bands", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);

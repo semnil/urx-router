@@ -521,6 +521,21 @@ same two bars when its pair's Signal Type is STEREO, built from the two members'
 compressor, whose gain varies with frequency content, so it does not add to this stage's curve in any
 way the plot could honestly show.
 
+### Q stops where the unit's knob stops
+
+A band's Q is a table of stops rather than a range with one step: twelve stops an octave from 0.50 to
+16.00, each to two places (0.50, 0.53, 0.56, 0.59, 0.63, 0.67, 0.71 and on), 61 in all. The unit's knob
+steps through them: on a URX44V, CH 1's L-MID Q read 0.56 to 1.06 one detent apart (unconfirmed on the
+URX22 and the URX44, and on the other bands). `EQ_Q_STOPS` in `vd.ts` holds the table, and the field
+carries it as `steps`, so the slider's position is an index, as on the time values and the Ratio, and
+MIDI resolves the same index ("MIDI assignment").
+
+**A Q between two stops is kept, where a time or a Ratio is moved.** The control link takes a Q to
+0.01 and the unit holds it, so a scene, a document or a device read can hold one off the stops (0.70).
+The load keeps it, the readout prints it, the slider rests on the nearer stop, and a write sends it as
+it is held. An arrow key or a wheel notch turns it onto the stop on the side it turns toward
+(`heldOffStops`).
+
 ### The response model
 
 The unit's filters differ from textbook biquads in three ways, and `src/core/eq-response.ts` models
