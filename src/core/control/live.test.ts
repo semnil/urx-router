@@ -3301,6 +3301,8 @@ describe("LiveSync sideEffect refetch", () => {
     plan.nodeParams.ch1 = {
       ...plan.nodeParams.ch1,
       compEqType: COMP_EQ_SSMCS,
+      // Linked, so the PAN/BAL edit below goes out: an unlinked pair is written PAN either way.
+      stereoLink: true,
       panBal: 0,
       ssmcs: { ...structuredClone(SSMCS_INITIAL), morphing: 0 },
     };
@@ -3442,6 +3444,8 @@ describe("LiveSync sideEffect refetch", () => {
     const plan = basePlan();
     plan.nodeParams.ch1 = {
       ...plan.nodeParams.ch1,
+      // Linked, so the PAN/BAL edit below goes out: an unlinked pair is written PAN either way.
+      stereoLink: true,
       panBal: 0,
       comp: { ...plan.nodeParams.ch1?.comp, oneKnob: true, oneKnobLevel: 20, threshold: -18, ratio: 3, gain: 6 },
     };
