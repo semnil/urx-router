@@ -540,9 +540,40 @@ fn recover_scale(
     size: PhysicalSize<u32>,
     displays: &[Display],
 ) -> Option<f64> {
+    recover_scale_with(position, |_| size, displays)
+}
+
+/// The same trial for a remembered position whose size is known in LOGICAL pixels
+/// only — the size a window is built with, for an entry that recorded no size. The
+/// physical size a hypothesis tests is that logical size at the hypothesis' own
+/// scale: the window would have had it on that display, and the physical size the
+/// window was built with belongs to the display it was built on, not to the one
+/// being tried.
+fn recover_scale_at_logical(
+    position: PhysicalPosition<i32>,
+    (width, height): (f64, f64),
+    displays: &[Display],
+) -> Option<f64> {
+    recover_scale_with(
+        position,
+        |scale| {
+            PhysicalSize::new(
+                (width * scale).round() as u32,
+                (height * scale).round() as u32,
+            )
+        },
+        displays,
+    )
+}
+
+fn recover_scale_with(
+    position: PhysicalPosition<i32>,
+    size_at: impl Fn(f64) -> PhysicalSize<u32>,
+    displays: &[Display],
+) -> Option<f64> {
     let mut found: Option<f64> = None;
     for d in displays {
-        let r = window_to_desk(position, size, d.scale);
+        let r = window_to_desk(position, size_at(d.scale), d.scale);
         // "Inside" said in the module's own vocabulary: a rectangle that needs no
         // fitting is a rectangle already within the work area. Spelling the four
         // comparisons out again would be a second definition of containment to keep in
@@ -567,6 +598,15 @@ pub fn saved_rect_scale<R: Runtime>(
     size: PhysicalSize<u32>,
 ) -> Option<f64> {
     recover_scale(position, size, &displays(win).ok()?)
+}
+
+/// `recover_scale_at_logical` against the displays actually attached.
+pub fn saved_position_scale<R: Runtime>(
+    win: &Window<R>,
+    position: PhysicalPosition<i32>,
+    logical: (f64, f64),
+) -> Option<f64> {
+    recover_scale_at_logical(position, logical, &displays(win).ok()?)
 }
 
 /// Correct where a window already is. Only safe once the window's own reported
@@ -603,7 +643,8 @@ pub fn fit_window<R: Runtime>(win: &Window<R>, min_inner: (f64, f64)) -> tauri::
 mod tests {
     use super::{
         at_least, desk_per_logical, desk_position, desk_size, fit, host_display, on_any_display,
-        physical_per_desk, placement, recover_scale, window_to_desk, work_to_desk, Display, Rect,
+        physical_per_desk, placement, recover_scale, recover_scale_at_logical, window_to_desk,
+        work_to_desk, Display, Rect,
     };
     use tauri::{PhysicalPosition, PhysicalSize};
 
@@ -1061,6 +1102,36 @@ mod tests {
         // more — matches nothing, which is the other way this returns None.
         let (p, s) = phys(4032, 892, 1280, 800);
         assert_eq!(recover_scale(p, s, &desk), None);
+    }
+
+    // A position remembered with no size: the window's built size is a logical one, and
+    // each hypothesis has to test it at its own scale. Taken at the 2.0 the window was
+    // built on, the main window's 1280x800 would be 2560x1600 under every hypothesis,
+    // which as points runs off the external display and leaves no answer.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn the_scale_of_a_position_with_a_logical_size_is_tried_at_each_scale() {
+        let desk = mac_desk();
+        let at = |x, y| tauri::PhysicalPosition::new(x, y);
+        assert_eq!(
+            recover_scale_at_logical(at(2405, -29), (1280.0, 800.0), &desk),
+            Some(1.0)
+        );
+        assert_eq!(
+            recover_scale(at(2405, -29), phys(0, 0, 2560, 1600).1, &desk),
+            None
+        );
+        // On the built-in panel, halved: inside it at 2.0, and as points off the left
+        // of the external display.
+        assert_eq!(
+            recover_scale_at_logical(at(200, 200), (1280.0, 800.0), &desk),
+            Some(2.0)
+        );
+        // On no display any more.
+        assert_eq!(
+            recover_scale_at_logical(at(9000, 9000), (1280.0, 800.0), &desk),
+            None
+        );
     }
 
     #[test]

@@ -49,17 +49,47 @@ impl SavedWindow {
     }
 }
 
+/// What the state file remembers for one window.
+#[cfg(desktop)]
+pub(crate) enum Saved {
+    /// A rectangle the window goes back to.
+    Rect(SavedWindow),
+    /// An entry with no width or no height. The plugin enters a zeroed entry for a
+    /// window when it is created; a move records the position alone, and a close or
+    /// an exit records the size only while the window is neither minimized nor
+    /// maximized. So a window minimized or maximized before its size was ever
+    /// recorded is saved with none — a 0x0 that, restored, would bring it back at its
+    /// minimum size — while the position of a move it made and its maximized flag are
+    /// still in the entry. The size is taken from a first launch, and the rest kept.
+    Unsized {
+        /// `None` for (0, 0), the zeroed entry's own position: no move was recorded.
+        /// A window moved to exactly that corner and never resized reads the same,
+        /// and is placed as on a first launch.
+        position: Option<(i32, i32)>,
+        maximized: bool,
+    },
+}
+
 /// Pull one label's entry out of the state file's text. Pure so it can be tested
 /// without an app, a window or a display — the same reason `winfit`'s arithmetic
 /// is a pure function.
 #[cfg(desktop)]
-fn parse_saved_window(text: &str, label: &str) -> Option<SavedWindow> {
+fn parse_saved_window(text: &str, label: &str) -> Option<Saved> {
     let all: serde_json::Value = serde_json::from_str(text).ok()?;
-    serde_json::from_value(all.get(label)?.clone()).ok()
+    let saved: SavedWindow = serde_json::from_value(all.get(label)?.clone()).ok()?;
+    Some(if saved.width == 0 || saved.height == 0 {
+        let position = saved.position();
+        Saved::Unsized {
+            position: (position != (0, 0)).then_some(position),
+            maximized: saved.maximized,
+        }
+    } else {
+        Saved::Rect(saved)
+    })
 }
 
 #[cfg(desktop)]
-pub(crate) fn saved_window_state(app: &tauri::AppHandle, label: &str) -> Option<SavedWindow> {
+pub(crate) fn saved_window_state(app: &tauri::AppHandle, label: &str) -> Option<Saved> {
     use tauri::Manager;
     let dir = app.path().app_config_dir().ok()?;
     // No file is the ordinary first launch and says nothing. A file that exists
@@ -276,20 +306,68 @@ mod tests {
                     "prev_x": 120, "prev_y": 60, "maximized": true,
                     "visible": true, "decorated": true, "fullscreen": false }
         }"#;
-        let main = super::parse_saved_window(text, "main").unwrap();
+        let rect = |text: &str, label: &str| match super::parse_saved_window(text, label) {
+            Some(super::Saved::Rect(s)) => s,
+            _ => panic!("no rectangle for {label}"),
+        };
+        let main = rect(text, "main");
         assert_eq!(
             (main.position(), main.width, main.height),
             ((2392, -110), 1280, 800)
         );
         // Maximized: the position is the one un-maximizing goes back to, not the
         // maximized frame's own origin.
-        let midi = super::parse_saved_window(text, "midi").unwrap();
+        let midi = rect(text, "midi");
         assert_eq!(midi.position(), (120, 60));
         // An absent label, a label whose entry is missing a required field, and text
         // that is not JSON all read as "nothing saved" rather than as a default.
         assert!(super::parse_saved_window(text, "absent").is_none());
         assert!(super::parse_saved_window(r#"{"main":{"x":1,"y":2}}"#, "main").is_none());
         assert!(super::parse_saved_window("not json", "main").is_none());
+    }
+
+    // Entries with no size, as the plugin leaves them. The first is the main window's
+    // as the app wrote it after a first launch that was minimized without being moved
+    // and quit: restored as a rectangle, it brought the window back at its minimum
+    // size in the top-left corner. A move before the minimize records a position
+    // alone, and a window maximized before its size was recorded keeps the flag; both
+    // are kept while the size is left to a first launch. A zero in only one of the two
+    // is the same.
+    #[test]
+    fn an_entry_with_no_size_keeps_only_what_it_recorded() {
+        let text = r#"{
+          "main": { "width": 0, "height": 0, "x": 0, "y": 0, "prev_x": 0, "prev_y": 0,
+                    "maximized": false, "visible": true, "decorated": true,
+                    "fullscreen": false },
+          "moved": { "width": 0, "height": 0, "x": 240, "y": 180, "prev_x": 0, "prev_y": 0,
+                     "maximized": false },
+          "maximized": { "width": 0, "height": 0, "x": 0, "y": 0, "prev_x": 0, "prev_y": 0,
+                         "maximized": true },
+          "moved_then_maximized": { "width": 0, "height": 0, "x": 0, "y": 25,
+                                    "prev_x": 240, "prev_y": 180, "maximized": true },
+          "wide": { "width": 1280, "height": 0, "x": 10, "y": 20 },
+          "tall": { "width": 0, "height": 800, "x": 10, "y": 20 },
+          "one": { "width": 1, "height": 1, "x": 0, "y": 0 }
+        }"#;
+        let no_size = |label: &str| match super::parse_saved_window(text, label) {
+            Some(super::Saved::Unsized {
+                position,
+                maximized,
+            }) => (position, maximized),
+            _ => panic!("{label} did not read as an entry with no size"),
+        };
+        assert_eq!(no_size("main"), (None, false));
+        assert_eq!(no_size("moved"), (Some((240, 180)), false));
+        assert_eq!(no_size("maximized"), (None, true));
+        // Maximized: the position is the one un-maximizing goes back to.
+        assert_eq!(no_size("moved_then_maximized"), (Some((240, 180)), true));
+        assert_eq!(no_size("wide"), (Some((10, 20)), false));
+        assert_eq!(no_size("tall"), (Some((10, 20)), false));
+        // The control: any size at all is a rectangle to go back to.
+        assert!(matches!(
+            super::parse_saved_window(text, "one"),
+            Some(super::Saved::Rect(_))
+        ));
     }
 
     // The scale file is this app's own schema, unlike the one above, and it is the

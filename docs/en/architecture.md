@@ -4660,7 +4660,13 @@ maximized flag per window label in `<app config dir>/.window-state.json`, writte
 when the app exits. `VISIBLE` and `FULLSCREEN` are deliberately outside the saved set: restoring a window
 that was hidden at quit as hidden is an app with no window and no way to ask for one, and fullscreen is a
 mode entered for a session rather than a place a window sits. Both windows are remembered the same way,
-in one place.
+in one place. **An entry with no width or no height keeps its position and its maximized flag, and takes its
+size from a first launch.** The plugin enters a zeroed entry for a window when it is created; a move records
+the position alone, and a close or an exit records the size only while the window is neither minimized nor
+maximized. So a window minimized or maximized before its size was ever recorded is saved 0x0, which,
+restored as it stands, brings the window back at its minimum size. It opens at the size it is built with,
+at the position a move recorded — where it would open on a first launch when none was, which is how
+(0, 0) reads — and maximized if it was.
 
 **A window is never placed outside a display.** `winfit.rs` corrects a remembered rectangle against the
 work areas of the attached displays — each monitor minus its menu bar / taskbar. The whole window is
@@ -4715,7 +4721,8 @@ was saved at, which is the reason the value is recorded rather than only derived
 displays' desk rectangles cover is consistent either way. One that does not fit its own display's work area —
 overlapping the Dock, or on a display that has since moved or gone — can match nothing, or can fit another display
 under that display's scale factor and take that scale. The ambiguous case and the no-match case fall back to the
-window's own scale factor.
+window's own scale factor. An entry with a position and no size is tried the same way with the size the window is
+built with, taken at each display's own scale factor, since that is the size it would have on that display.
 
 **The correction is applied to numbers, not to a window.** At startup a window cannot be read back: a
 `set_position` issued from the setup hook is queued, and both that hook and `RunEvent::Ready` still report
