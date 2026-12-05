@@ -73,7 +73,7 @@ jobs:
       contents: read
     outputs:
       run: ${{ steps.check.outputs.run }}
-      playwright: ${{ steps.pw.outputs.version }}
+      image: ${{ steps.pw.outputs.image }}
       weights: ${{ steps.weights.outputs.value }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -187,8 +187,8 @@ jobs:
             echo 'run=false' >> "$GITHUB_OUTPUT"
             echo 'documentation only and the version did not move — the harness is skipped'
           fi
-      # Both harness jobs run inside the official Playwright image; the tag comes from
-      # here. See .github/actions/playwright-version for why it is a job's output.
+      # Both harness jobs run inside the official Playwright image; the pinned reference comes
+      # from here. See .github/actions/playwright-version for why it is a job's output.
       - id: pw
         uses: ./.github/actions/playwright-version
       # How the shards are sized, read from the one file that holds it — the same ledger
@@ -230,7 +230,7 @@ jobs:
     # this workflow sits in front of a merge — and on the version-bump PR, in front of a
     # release. One environment for all four jobs also means the workflow states one rule
     # rather than two.
-    container: mcr.microsoft.com/playwright:v${{ needs.detect.outputs.playwright }}-noble
+    container: ${{ needs.detect.outputs.image }}
     # Several times what the slowest shard takes — and it is the SLOWEST that has to fit,
     # which the weights below level out rather than remove (docs/{en,ja}/live-race-harness.md,
     # "How the shards are sized", carries that reading). Left where it was when
@@ -338,7 +338,7 @@ jobs:
     # The tag comes from `detect`, which reads the version the lockfile resolves. Pinning
     # it here by hand would drift the first time Dependabot bumps Playwright, and the
     # symptom of that drift is a browser build the installed Playwright does not drive.
-    container: mcr.microsoft.com/playwright:v${{ needs.detect.outputs.playwright }}-noble
+    container: ${{ needs.detect.outputs.image }}
     timeout-minutes: 15
     permissions:
       contents: read
