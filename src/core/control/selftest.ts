@@ -95,7 +95,7 @@ import {
 import type { NameOutcome, SendOutcome } from "./client";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import { A_GAIN_MIN_DB, D_GAIN_MIN_DB, HI_Z_A_GAIN_MAX_DB } from "./vd";
-import { hiZOn } from "../input-lock";
+import { hiZOn, jackHasHiZ } from "../input-lock";
 import type { ConvergeRound } from "./client";
 import { ENGINE_GUITAR, insertFxEngine, insertFxFamilyOf } from "./insert-fx-effect";
 import { stoppedByConsoleLock, watchRun, type RunWatch } from "./console-lock";
@@ -1785,8 +1785,9 @@ const isGeqValue = (c: VdCommand): boolean =>
 
 /** An input gain, A.Gain or D.Gain, which the control package writes in whole dB. */
 /** The jacks whose A.Gain the run writes — in the captured plan's restore or in the write-back —
- *  that the unit holds above +40 dB with HI-Z on, each named with its address and the value it
- *  holds: the value read before the sweep where there is one, the captured plan's otherwise. */
+ *  that the unit holds above +40 dB with HI-Z on, each named with its address and the gain it
+ *  holds. Both the gain and HI-Z are taken from the read before the sweep where the run made one
+ *  (the unit moved them after the capture), and from the captured plan otherwise. */
 function hiZGainUnapplied(
   model: DeviceModel,
   original: Plan,
@@ -1797,8 +1798,11 @@ function hiZGainUnapplied(
   const out: string[] = [];
   for (const [node, base] of Object.entries(MIC_LINE_JACK_BASE)) {
     for (const side of ["L", "R"] as const) {
-      if (!hiZOn(model.id, { node, side }, original.nodeParams[node])) continue;
-      const addr = addrKey(PARAMS.HA_GAIN.id, 0, base + (side === "R" ? 1 : 0));
+      const jack = base + (side === "R" ? 1 : 0);
+      if (!jackHasHiZ(model.id, { node, side })) continue;
+      const hiZRaw = preSweep.get(addrKey(PARAMS.HI_Z.id, 0, jack));
+      if (!(hiZRaw !== undefined ? hiZRaw !== 0 : hiZOn(model.id, { node, side }, original.nodeParams[node]))) continue;
+      const addr = addrKey(PARAMS.HA_GAIN.id, 0, jack);
       const restored = restore.find((c) => cmdAddr(c) === addr);
       if (!restored && !writeBack.has(addr)) continue;
       const raw = preSweep.get(addr);

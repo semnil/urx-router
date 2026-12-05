@@ -1257,35 +1257,45 @@ describe("runSelfTest", () => {
 
   // A jack with HI-Z on whose A.Gain the unit holds above +40 dB — a value the control link takes
   // and the unit keeps without applying. A pass moves that gain, and writing the held value back
-  // would not apply it, so the run declines before its first write, whether the value comes from
-  // the captured plan or from the read before the sweep (another writer moved it after the capture).
+  // would not apply it, so the run declines before its first write. Another writer can move HI-Z
+  // and the gain after the capture, so the pair the run judges is the one read before the sweep
+  // where it read one: `captured` is what the capture's first read of each address answers.
   const jack3Gain = `${PARAMS.HA_GAIN.id}:0:2`;
+  const jack3HiZ = `${PARAMS.HI_Z.id}:0:2`;
   const hiZSeed = (gain: number, hiZ: boolean): Plan => {
     const seed = defaultPlan("URX44V");
     const np = seed.nodeParams["in.micline_3_4"];
     seed.nodeParams["in.micline_3_4"] = { ...np, phantomL: false, hiZL: hiZ, gainL: gain };
     return seed;
   };
+  const answerCaptureWith = (captured: Record<string, number>): (() => boolean) => {
+    const answer = vi.mocked(vdGet).getMockImplementation()!;
+    const pending = new Map(Object.entries(captured));
+    vi.mocked(vdGet).mockImplementation((id, x, y) => {
+      const k = `${id}:${x}:${y}`;
+      const v = pending.get(k);
+      if (v === undefined) return answer(id, x, y);
+      pending.delete(k);
+      return Promise.resolve(v);
+    });
+    return () => pending.size === 0;
+  };
   it.each([
-    ["+60 dB", 60, undefined],
-    ["+70 dB", 70, undefined],
-    ["+60 dB, moved there after the capture read +40 dB", 60, 4000],
+    ["+60 dB", 60, {}],
+    ["+70 dB", 70, {}],
+    ["+60 dB, moved there after the capture read +40 dB", 60, { [jack3Gain]: 4000 }],
+    ["+60 dB, after the capture read HI-Z off at +20 dB", 60, { [jack3HiZ]: 0, [jack3Gain]: 2000 }],
+    ["+60 dB, after the capture read HI-Z off at the same gain", 60, { [jack3HiZ]: 0 }],
   ])("does not start on a unit holding A.Gain %s at a jack with HI-Z on", async (_, db, captured) => {
     const table = installMockDevice(hiZSeed(db, true));
     expect(table.get(jack3Gain), "the premise: the unit holds the gain").toBe(db * 100);
-    const answer = vi.mocked(vdGet).getMockImplementation()!;
-    let firstRead = captured !== undefined;
-    vi.mocked(vdGet).mockImplementation((id, x, y) => {
-      if (!firstRead || `${id}:${x}:${y}` !== jack3Gain) return answer(id, x, y);
-      firstRead = false;
-      return Promise.resolve(captured!);
-    });
+    const captureRead = answerCaptureWith(captured);
     const before = new Map(table);
     vi.mocked(deviceWrite).mockClear();
 
     const report = await runSelfTest(model, 0);
 
-    expect(firstRead, "the premise: the capture took its read").toBe(false);
+    expect(captureRead(), "the premise: the capture took its reads").toBe(true);
     expect(report.phase).toBe("refused");
     expect(report.refusal).toBe("hiZGainUnapplied");
     expect(report.errors.join("\n")).toContain(`HA_GAIN ${jack3Gain} (${db} dB, HI-Z on)`);
@@ -1295,16 +1305,21 @@ describe("runSelfTest", () => {
   });
 
   // The controls: +40 dB with HI-Z on is a gain the unit applies, and above +40 dB with HI-Z off
-  // the jack's range runs to +70 dB, so the restore puts either back and the run goes ahead.
+  // the jack's range runs to +70 dB, so the restore puts either back and the run goes ahead —
+  // including when the capture read the other state before another writer moved the jack.
   it.each([
-    ["+40 dB with HI-Z on", 40, true],
-    ["+60 dB with HI-Z off", 60, false],
-  ])("starts on a unit holding A.Gain %s", async (_, db, hiZ) => {
+    ["+40 dB with HI-Z on", 40, true, {}],
+    ["+60 dB with HI-Z off", 60, false, {}],
+    ["+60 dB with HI-Z off, after the capture read HI-Z on at +20 dB", 60, false, { [jack3HiZ]: 1, [jack3Gain]: 2000 }],
+    ["+40 dB with HI-Z on, after the capture read HI-Z off at +60 dB", 40, true, { [jack3HiZ]: 0, [jack3Gain]: 6000 }],
+  ])("starts on a unit holding A.Gain %s", async (_, db, hiZ, captured) => {
     const table = installMockDevice(hiZSeed(db, hiZ));
     expect(table.get(jack3Gain), "the premise: the unit holds the gain").toBe(db * 100);
+    const captureRead = answerCaptureWith(captured);
 
     const report = await runSelfTest(model, 0);
 
+    expect(captureRead(), "the premise: the capture took its reads").toBe(true);
     expect(report.refusal).toBeUndefined();
     expect(report.phase).not.toBe("refused");
   });
