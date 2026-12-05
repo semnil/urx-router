@@ -6230,7 +6230,7 @@ Chromium with `playwright install`, which fetches no system libraries there, and
 that command to a step bound like any other fetch. **No file in this repository writes the package counts
 or the timings down** — they move with the browser build and with the runner image, so a copy drifts;
 that action's header keeps the ratio and the bounds. The image is pinned by tag and digest on the
-`FROM` line of `e2e/image/Dockerfile`, a file no job builds and that sits outside `.github/`, where Dependabot opens pull requests for `github-actions` alone: a tag alone can be moved on the
+`FROM` line of `e2e/image/Dockerfile`, a file no job builds and that sits outside `.github/`, where Dependabot's docker update could not open its pull request: a tag alone can be moved on the
 registry while every file here stays the same. `.github/actions/playwright-version` reads that line, fails
 when the tag is not `v<version>-noble` for the Playwright the lockfile resolves or the line carries no
 digest — a tag that names another Playwright means a browser build the installed Playwright does not
