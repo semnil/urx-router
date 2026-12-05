@@ -2992,6 +2992,14 @@ export interface EmitOptions {
    */
   includeDeviceDriven?: boolean;
   /**
+   * Emit a MONO IN pair's PAN/BAL as the plan holds it, where a write otherwise bounds it to PAN
+   * on an unlinked pair (`panBalRule`). The self-test's restore is the one caller: it puts back
+   * what it read, and a unit can hold BAL on an unlinked pair. Bounded there, the BAL would go out
+   * only in the write-back after the restore, behind the pans — and the unit centres the pair's
+   * pans when it takes BAL.
+   */
+  asRead?: boolean;
+  /**
    * Also emit the input stage of every jack and every D.Gain source the model has, whether
    * or not a channel reads it. A write sends only the ones some channel reads; Compare with
    * device, which reads and never writes, compares them all.
@@ -3354,7 +3362,13 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     if (np.panBal !== undefined)
       out.push(
         viaChannelRaw(
-          command("PAN_BAL", py, admitLeaf(panBalRule(np.stereoLink), np.panBal)),
+          command(
+            "PAN_BAL",
+            py,
+            emit.asRead
+              ? boundEnum(np.panBal, PAN_BAL_OPTIONS, PAN_BAL_PAN)
+              : admitLeaf(panBalRule(np.stereoLink), np.panBal),
+          ),
           model,
           "channel.pan-mode",
           primary,

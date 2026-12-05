@@ -4101,7 +4101,9 @@ listed here so they are not proposed as gaps:
    input stage sits on the jacks and sources, outside the pair's node params. A capture
    taken while the pair was UNLINKED is free to disagree about any of the rest, and that is exactly the capture
    this block has to be able to write. The capture carries the unit's own Signal Type and
-   PAN/BAL and the restore writes them back, so a run that finishes ends where it started. A run that does
+   PAN/BAL and the restore writes them back, so a run that finishes ends where it started — PAN/BAL as read
+   (`EmitOptions.asRead`), BAL on an unlinked pair included, which a write otherwise sends as PAN: put back
+   after the pans instead, it would centre them. A run that does
    not finish leaves the pairs in the block it died in, with the pans the unit slams at either
    transition — a perturbed pair structure, not only perturbed values.
 
