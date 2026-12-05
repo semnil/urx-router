@@ -3,7 +3,7 @@ version: 2
 # runs on weekdays only.
 
 # @playwright/test and the image the Ubuntu E2E jobs run in move in one pull request:
-# `.github/actions/playwright-version` fails CI when the tag in .github/playwright/Dockerfile
+# `.github/actions/playwright-version` fails CI when the tag in e2e/image/Dockerfile
 # names another Playwright than the lockfile, so either update alone would be red. The two
 # entries at the end of `updates` assign them to this group.
 multi-ecosystem-groups:
@@ -88,12 +88,13 @@ updates:
 
   # The members of the `playwright` group above. The npm entry covers only the packages its
   # patterns name; every other npm dependency stays with the npm entry at the top, which
-  # ignores @playwright/test. The docker entry moves the FROM line's tag and digest together.
+  # ignores @playwright/test. The docker entry moves the FROM line's tag and digest together; its
+  # directory is outside .github/, where Dependabot's docker update could not open its pull request.
   - package-ecosystem: npm
     directory: /
     multi-ecosystem-group: playwright
     patterns: ["@playwright/test"]
   - package-ecosystem: docker
-    directory: /.github/playwright
+    directory: /e2e/image
     multi-ecosystem-group: playwright
     patterns: ["*"]

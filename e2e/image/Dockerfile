@@ -2,5 +2,7 @@
 # `.github/actions/playwright-version` reads the reference off the FROM line, checks that the
 # tag names the Playwright the lockfile resolves, and hands it to `container:`. The file exists
 # so that Dependabot's docker updates move the tag and the digest together, in the same pull
-# request as the npm update of @playwright/test (the `playwright` group in dependabot.yml).
+# request as the npm update of @playwright/test (the `playwright` group in dependabot.yml). It sits
+# outside `.github/`: while it was under `.github/`, Dependabot's docker update could not open its
+# pull request.
 FROM mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
