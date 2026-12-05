@@ -249,7 +249,7 @@ describe("the desktop-only surfaces", () => {
     // the answer as missing.
     const param = /addInitScript\(\s*\(\[[^\]]*,\s*([A-Za-z_$][\w$]*)\s*\]/.exec(body)?.[1];
     expect(param, "the init script's last parameter is not a plain binding").toBeTruthy();
-    const name = String(param).replace(/[$]/g, "\\$&");
+    const name = String(param).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     expect(body).toMatch(new RegExp(`(?<![\\w$])${name}\\.includes\\(cmd\\)[\\s\\S]{0,80}?return false;`));
   });
 });
