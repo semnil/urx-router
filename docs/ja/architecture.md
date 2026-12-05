@@ -5223,11 +5223,12 @@ macOS の warm build はリリースと同じ Tauri CLI を通す (`pnpm tauri b
 `MACOS_SIGNING_IDENTITY`)・公証 secret (`MACOS_NOTARIZATION_USERNAME` / `MACOS_NOTARIZATION_PASSWORD` /
 `MACOS_NOTARIZATION_TEAM_ID`)・自動更新の署名鍵を `tauri-action` に渡す (secret 名は他リポジトリと共通化)。
 これらは全て `release` 環境 (environment) に置き、その環境のデプロイ規則は `v*` のタグだけを通すので、
-ブランチ上の走行は、そのブランチの `release.yml` が何を書いていても読めない。ビルドのジョブは、リリースのタグでは
-`release` を、それ以外では何も持たない `packaging-check` を名指す。パッケージングの確認では、secret を受け取る
-ステップは走らず、2 つ目の `tauri-action` のステップが secret なしで包む。このバンドルは未署名で、
+ブランチ上の走行は、そのブランチの `release.yml` が何を書いていても読めない。ビルドのジョブはリリースのタグでだけ
+走り、`release` を名指す。ブランチでの手動起動は、代わりに `package-macos` と `package-windows` が包む。この 2 つの
+ジョブのトークンはリポジトリを読めるだけで (アクションは、ステップが渡さなくても `github.token` でジョブのトークンに
+届く)、environment を名指さず、secret も持たない。コンパイルのジョブのバイナリを未署名で包み、
 `bundle.createUpdaterArtifacts` はマージパッチ `src-tauri/tauri.packaging-check.conf.json` が切る
-(Tauri CLI は自動更新の鍵なしでは更新用の成果物を包まない)。このステップは Apple の変数を 1 つも設定しない
+(Tauri CLI は自動更新の鍵なしでは更新用の成果物を包まない)。Apple の変数は 1 つも設定しない
 (空の値を設定すると、CLI が空の証明書を読み込もうとする)。
 これらの secret が届くのは `build-macos` の `tauri-action` のステップだけで、自動更新の署名鍵は
 そのステップと `build-windows` の `tauri-action` のステップに届く。`build-windows` は macOS のバンドルに

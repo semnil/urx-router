@@ -6021,13 +6021,14 @@ A release forwards the macOS signing secrets (`MACOS_SIGNING_CERT` / `MACOS_SIGN
 `MACOS_NOTARIZATION_PASSWORD` / `MACOS_NOTARIZATION_TEAM_ID`) and the updater key to `tauri-action`. The
 secret names are shared with the author's other repos for reuse.
 All of them are kept in the `release` environment, whose deployment rule admits `v*` tags alone, so a
-run on a branch cannot read them whatever its copy of `release.yml` names. The build jobs name
-`release` on a release tag and `packaging-check`, which holds nothing, otherwise. On a packaging check
-the step that takes the secrets does not run; a second `tauri-action` step bundles with none, unsigned,
-and with `bundle.createUpdaterArtifacts` turned off by the merge patch
-`src-tauri/tauri.packaging-check.conf.json`, since the Tauri CLI refuses to bundle the updater artifacts
-without the updater key. It sets no Apple variable at all: one set to an empty value makes the CLI
-import an empty certificate.
+run on a branch cannot read them whatever its copy of `release.yml` names. The build jobs run on a
+release tag alone and name `release`. A dispatch on a branch is packaged by `package-macos` and
+`package-windows` instead: jobs whose token can read the repository and nothing more (an action reaches
+its job's token through `github.token` whether or not a step hands it over), which name no environment
+and hold no secret. They bundle the compile jobs' binaries unsigned, with `bundle.createUpdaterArtifacts`
+turned off by the merge patch `src-tauri/tauri.packaging-check.conf.json`, since the Tauri CLI refuses to
+bundle the updater artifacts without the updater key. They set no Apple variable at all: one set to an
+empty value makes the CLI import an empty certificate.
 Those secrets reach `build-macos`'s `tauri-action` step alone, and the updater key that step and
 `build-windows`'s, which signs no macOS bundle and so is handed none of the Apple material; no
 third-party build code runs in those jobs. The frontend build and the Rust compile — every crate's build
