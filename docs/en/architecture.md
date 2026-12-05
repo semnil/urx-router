@@ -4721,7 +4721,8 @@ was saved at, which is the reason the value is recorded rather than only derived
 displays' desk rectangles cover is consistent either way. One that does not fit its own display's work area —
 overlapping the Dock, or on a display that has since moved or gone — can match nothing, or can fit another display
 under that display's scale factor and take that scale. The ambiguous case and the no-match case fall back to the
-window's own scale factor.
+window's own scale factor. An entry with a position and no size is tried the same way with the size the window is
+built with, taken at each display's own scale factor, since that is the size it would have on that display.
 
 **The correction is applied to numbers, not to a window.** At startup a window cannot be read back: a
 `set_position` issued from the setup hook is queued, and both that hook and `RunEvent::Ready` still report

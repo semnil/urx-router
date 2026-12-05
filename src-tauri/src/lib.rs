@@ -700,10 +700,11 @@ pub(crate) fn restore_window(
 }
 
 /// Put a window at a remembered outer position with the inner size it was built with.
-/// The position is physical at the scale recorded beside it (derived, or the window's
-/// own, as for a whole rectangle), and the built size is physical at the window's own
-/// scale, so the size is carried over to the position's scale before `place_saved`
-/// reads the two as one rectangle.
+/// The position is physical at the scale recorded beside it, else derived, else the
+/// window's own, as for a whole rectangle. The built size is logical — physical at the
+/// window's own scale, which belongs to the display the window was built on — so the
+/// derivation tries it at each display's scale, and the size is carried over to the
+/// position's scale before `place_saved` reads the two as one rectangle.
 #[cfg(desktop)]
 fn place_at_built_size(
     win: &tauri::Window,
@@ -715,12 +716,13 @@ fn place_at_built_size(
     use tauri::Manager;
     let position = tauri::PhysicalPosition::new(x, y);
     let own = win.scale_factor()?;
-    let built = win.inner_size()?;
+    let built = win.inner_size()?.to_logical::<f64>(own);
+    let logical = (built.width, built.height);
     let scale = saved_window_scale(win.app_handle(), label)
-        .or_else(|| winfit::saved_rect_scale(win, position, built))
+        .or_else(|| winfit::saved_position_scale(win, position, logical))
         .unwrap_or(own);
-    let at = |v: u32| (f64::from(v) * scale / own).round() as u32;
-    let size = tauri::PhysicalSize::new(at(built.width), at(built.height));
+    let at = |v: f64| (v * scale).round() as u32;
+    let size = tauri::PhysicalSize::new(at(logical.0), at(logical.1));
     winfit::place_saved(win, position, size, Some(scale), min_inner, host_of)
 }
 
