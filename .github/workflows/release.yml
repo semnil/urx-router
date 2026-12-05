@@ -398,12 +398,12 @@ jobs:
           # artifacts without the key, so a release without it fails here.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # macOS signing + notarization. A release expects all six: the CLI imports
+          # macOS signing + notarization. A release expects all five: the CLI imports
           # APPLE_CERTIFICATE whenever it and its password variable are present, empty
-          # or not. The packaging check, package-macos, sets none.
+          # or not, and signs with the identity that certificate carries, so no
+          # APPLE_SIGNING_IDENTITY is set. The packaging check, package-macos, sets none.
           APPLE_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERT }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
           APPLE_PASSWORD: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.MACOS_NOTARIZATION_TEAM_ID }}
