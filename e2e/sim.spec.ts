@@ -536,7 +536,7 @@ for (const { name, params, values, open } of [
 // A change the unit makes beside the one asked for — a BUS Type resetting its bank, an EFFECT TYPE
 // refilling its effect — reaches the plan the same from the LCD as from the Inspector.
 
-const SAVE = { "plugin:dialog|save": "/tmp/urx-e2e-plan.urxr", write_text_file: null };
+const SAVE = { pick_save_path: "/tmp/urx-e2e-plan.urxr", write_text_file: null };
 /** The LCD's screen on top. */
 const lcd = (page: Page) => sim(page).locator(".lcd[data-screen]:not([inert])");
 const onScreen = (page: Page, id: string) => sim(page).locator(`.lcd[data-screen="${id}"]:not([inert])`);

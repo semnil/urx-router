@@ -315,7 +315,7 @@ describe("the first-run consent gate", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(shell.count("read_text_file")).toBe(0);
     expect($<HTMLSelectElement>("model-picker").value).toBe("URX44V");
-    expect(localStorage.getItem("urx-recent") ?? "").not.toContain("other.json");
+    expect(shell.count("remember_recent_plan")).toBe(0);
 
     $("consent-agree").click();
     await vi.waitFor(() => expect($("consent").hidden).toBe(true), { timeout: 10_000 });

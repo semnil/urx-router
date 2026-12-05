@@ -250,7 +250,7 @@ test.describe("T6 teardown", () => {
     const duringStatus = await statusText(page);
     const duringDialogs = (await dialogsOf(page)).length;
     const pickerDuring = await page.locator("#model-picker").inputValue();
-    const openDialogsDuring = spans(await traceOf(page)).filter((s) => s.cmd === "plugin:dialog|open").length;
+    const openDialogsDuring = spans(await traceOf(page)).filter((s) => s.cmd === "pick_open_path").length;
 
     await expect(page.locator("#statusbar")).toContainText("Fetched", { timeout: 40_000 });
     await mark(page, "fetch-done");
@@ -261,7 +261,7 @@ test.describe("T6 teardown", () => {
     await fileMenu(page, "btn-open");
     await fileMenu(page, "btn-new");
     await expect(page.locator("#statusbar")).toContainText("Created a new plan");
-    const openDialogsAfter = spans(await traceOf(page)).filter((s) => s.cmd === "plugin:dialog|open").length;
+    const openDialogsAfter = spans(await traceOf(page)).filter((s) => s.cmd === "pick_open_path").length;
 
     await waitQuiet(page);
     const trace = await traceOf(page);
@@ -322,7 +322,7 @@ test.describe("T6 teardown", () => {
 
     const dialogsBefore = (await dialogsOf(page)).length;
     const openDialogCount = async (): Promise<number> =>
-      spans(await traceOf(page)).filter((s) => s.cmd === "plugin:dialog|open").length;
+      spans(await traceOf(page)).filter((s) => s.cmd === "pick_open_path").length;
     // Each flow goes on once its confirm's answer reaches it, a task after the click, and the
     // held read is still holding when it does: waited on rather than read at the click.
     await fileMenu(page, "btn-open"); // cancels (the fake answers the open dialog null)
@@ -371,12 +371,12 @@ test.describe("T6 teardown", () => {
   // file entry point, so a second Save while the first is still holding a native dialog
   // must be dropped rather than stack a second one on the operator's screen.
   test("a second Save while the first holds a native dialog is dropped, not stacked", async ({ page }) => {
-    await blockAt(page, "plugin:dialog|save", 1);
+    await blockAt(page, "pick_save_path", 1);
     await fileMenu(page, "btn-save");
     await page.waitForFunction(() => window.__urxFake.blocked(), null, { timeout: 15_000 });
     await mark(page, "save-pending");
     await fileMenu(page, "btn-save");
-    const saveDialogs = spans(await traceOf(page)).filter((s) => s.cmd === "plugin:dialog|save").length;
+    const saveDialogs = spans(await traceOf(page)).filter((s) => s.cmd === "pick_save_path").length;
     await releaseBarrier(page);
     await expect(page.locator("#statusbar")).toContainText("Canceled");
 

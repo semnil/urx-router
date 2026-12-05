@@ -62,7 +62,7 @@ export interface PrefsHooks {
    *  holds still until it is up or has failed. */
   isDeviceScopeHeld: () => boolean;
   /** The recent-plans store changed (trim / clear); the shell re-renders. */
-  onRecentChanged: (list: RecentEntry[]) => void;
+  onRecentChanged: (list: Promise<RecentEntry[]>) => void;
   /** A warning-visibility toggle changed; the shell re-renders the warning cards. */
   onWarningsChanged: () => void;
   /** The fine-tuning entry style changed; the shell rebuilds both views so the

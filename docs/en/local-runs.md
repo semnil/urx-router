@@ -231,10 +231,11 @@ The hook that refuses the other two forms is described in
 
 ## Resetting the dev app's stored state
 
-How to reset the dev app's localStorage (theme/model/meter point/consent gate/recent files/inspector
-open state/user preferences) **and the remembered window geometry** (the state that lives in files
-rather than in `localStorage` — `.window-state.json` and the `.window-scale.json` beside it, both
-deleted by the reset; [architecture.md](architecture.md) "Window geometry" has the mechanism): in
+How to reset the dev app's localStorage (theme/model/meter point/consent gate/inspector
+open state/user preferences) **and the state that lives in files** rather than in `localStorage` — the
+remembered window geometry (`.window-state.json` and the `.window-scale.json` beside it;
+[architecture.md](architecture.md) "Window geometry" has the mechanism) and the desktop build's recent-plans
+list (`<app data dir>/recent-plans.json`), all deleted by the desktop reset: in
 the browser, open `http://localhost:5173/?reset` (or `#reset`) (`pnpm reset:storage` opens it;
 cleared synchronously at startup, then the flag is stripped from the URL); on desktop, launch with
 `pnpm tauri dev -- -- --reset-storage` (Rust reads `--reset-storage` and the frontend clears +

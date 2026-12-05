@@ -23,7 +23,7 @@ async function stubFailingWrites(page: Page): Promise<void> {
       prepare_modified_requested: false,
       reset_storage_requested: false,
       "plugin:updater|check": null,
-      "plugin:dialog|save": "/tmp/urx-e2e-out",
+      pick_save_path: "/tmp/urx-e2e-out",
     };
     const dialogs: string[] = [];
     (window as unknown as { __urxDialogs: string[] }).__urxDialogs = dialogs;

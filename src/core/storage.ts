@@ -15,8 +15,9 @@ import {
   nativeSavePath,
   nativeWriteBinary,
   nativeWriteText,
+  recentPlans,
 } from "./platform";
-import type { FileFilter } from "./platform";
+import type { FileFilter, RecentPlan } from "./platform";
 import { pipeBytes, stripXmlInvalid } from "./plan";
 
 /** Outcome of a save: not saved means the user canceled the native dialog. */
@@ -310,49 +311,60 @@ export function saveJson(key: string, value: unknown): void {
 }
 
 // --- recent plans (Tauri only: needs real file paths) ----------------------
+//
+// The shell keeps the list (src-tauri/src/fileaccess.rs): a path on it is one the file
+// IO commands may read, so the page must not be able to write it. Every call answers the
+// whole list as it stands afterwards; outside Tauri there is no list.
 
-export interface RecentEntry {
-  path: string;
-  name: string;
-  modelId: string;
-}
+export type RecentEntry = RecentPlan;
 
+/** Where an earlier version kept the list, read once to hand it over to the shell. */
 const RECENT_KEY = "urx-recent";
-const RECENT_MAX = 8;
 
 /** Final path segment, handling both POSIX and Windows separators. */
 export function baseName(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
 
-export function loadRecent(): RecentEntry[] {
-  const list = loadJson<unknown>(RECENT_KEY, []);
-  if (!Array.isArray(list)) return [];
-  return list.filter(
+/** The list, after handing over the one an earlier version kept in localStorage. The
+ *  shell takes that list only while it holds none of its own; the stored copy is
+ *  removed once the shell has answered. */
+export async function loadRecent(): Promise<RecentEntry[]> {
+  if (!isTauri()) return [];
+  let held = false;
+  try {
+    held = localStorage.getItem(RECENT_KEY) !== null;
+  } catch {
+    // storage unavailable: nothing to hand over
+  }
+  if (!held) return recentPlans.list();
+  const stored = loadJson<unknown>(RECENT_KEY, []);
+  const entries = (Array.isArray(stored) ? stored : []).filter(
     (e): e is RecentEntry =>
       !!e && typeof e.path === "string" && typeof e.name === "string" && typeof e.modelId === "string",
   );
+  const list = await recentPlans.adopt(entries);
+  try {
+    localStorage.removeItem(RECENT_KEY);
+  } catch {
+    // storage unavailable: the shell refuses a second hand-over anyway
+  }
+  return list;
 }
 
-/** Record a just-used path at the front, de-duplicated and capped. */
-export function rememberRecent(entry: RecentEntry, max = RECENT_MAX): RecentEntry[] {
-  const next = [entry, ...loadRecent().filter((e) => e.path !== entry.path)].slice(0, max);
-  saveJson(RECENT_KEY, next);
-  return next;
+/** Record a just-opened or just-saved path at the front, de-duplicated and capped. */
+export function rememberRecent(path: string, modelId: string, max: number): Promise<RecentEntry[]> {
+  return isTauri() ? recentPlans.remember(path, modelId, max) : Promise.resolve([]);
 }
 
-/** Re-cap the stored list (the recent-length preference changed; 0 = the
- *  Preferences clear action). */
-export function trimRecent(max: number): RecentEntry[] {
-  const next = loadRecent().slice(0, max);
-  saveJson(RECENT_KEY, next);
-  return next;
+/** Re-cap the list (the recent-length preference changed; 0 = the Preferences clear
+ *  action). */
+export function trimRecent(max: number): Promise<RecentEntry[]> {
+  return isTauri() ? recentPlans.trim(max) : Promise.resolve([]);
 }
 
 /** Drop one path from the list — a recent entry whose file failed to load
  *  (moved / deleted / corrupted) would only reproduce the same error. */
-export function removeRecent(path: string): RecentEntry[] {
-  const next = loadRecent().filter((e) => e.path !== path);
-  saveJson(RECENT_KEY, next);
-  return next;
+export function removeRecent(path: string): Promise<RecentEntry[]> {
+  return isTauri() ? recentPlans.forget(path) : Promise.resolve([]);
 }

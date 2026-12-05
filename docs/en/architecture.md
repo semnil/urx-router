@@ -5552,6 +5552,17 @@ app commands (`read_text_file` / `read_binary_file` / `write_text_file` / `write
 enforcing an extension allowlist (read text: `json`; read binary: `urxf`; write text: `json` / `md`;
 write binary: `png` / `pdf`), asked of the name the dialog returned and again of the file it resolves to — a
 link named like a plan does not make the file it points at one to read or write.
+The shell also decides which paths those commands take at all (`src-tauri/src/fileaccess.rs`). It opens the
+open and save dialogs itself (`pick_open_path` / `pick_save_path`) and remembers the path the operator picks; a
+file dropped on the main window is remembered the same way; and the recent-plans list is kept by the shell, in
+`<app data dir>/recent-plans.json`, rather than in the page's localStorage. A read takes a path
+picked or dropped in this run, or one on the recent list. A write takes only a path the save dialog returned in
+this run. Any other path is refused with `file-not-granted`, so a script in the page cannot name a file the
+operator did not choose. The page may put a path on the recent list only once that path is granted, and may drop
+or trim entries freely. The list an earlier version kept in localStorage is handed over once, as the page's
+first request at the first start on this version: asking for the list writes the shell's file, so neither a later
+request in the same run nor a later start hands anything over. `--reset-storage` removes the shell's list with
+the rest. Of the dialog plugin, the webview holds only the message dialog.
 A write fills a temp file and renames it into place, so a failure leaves the previous file whole. Over an
 existing file it goes through to the file the path resolves to — a symlink keeps naming it — and keeps what
 was set on it: the mode, on macOS the extended attributes (Finder tags) and the ACL, on Windows the ACL,

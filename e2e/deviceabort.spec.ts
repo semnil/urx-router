@@ -375,7 +375,7 @@ for (const flow of ["fetch", "live start"] as const) {
         model: "URX22",
         confirm: "Ok",
         values: { 766: 48000, 848: 0 },
-        commands: { ...LIVE_COMMANDS, "plugin:dialog|save": "/tmp/urx-e2e-plan.urxr", write_text_file: null },
+        commands: { ...LIVE_COMMANDS, pick_save_path: "/tmp/urx-e2e-plan.urxr", write_text_file: null },
       });
       // The unit is a URX22 and the plan on screen a URX44V (see DeviceStubOptions.model).
       await page.addInitScript(() => localStorage.setItem("urx-model", "URX44V"));

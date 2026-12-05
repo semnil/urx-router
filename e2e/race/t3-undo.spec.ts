@@ -986,7 +986,7 @@ test.describe("T3 undo", () => {
     // is dirty by now, so the flow asks to discard first — agreeing is what lets it
     // reach the picker at all.
     await setDialogAnswer(page, "Ok");
-    await blockAt(page, "plugin:dialog|open", 1);
+    await blockAt(page, "pick_open_path", 1);
     await page.click("#btn-file");
     await page.click("#btn-open");
     await page.waitForFunction(() => window.__urxFake.blocked(), null, { timeout: 15_000 });

@@ -31,9 +31,9 @@ const liveWith = async (page: Page, file: number[], followUsb: 0 | 1): Promise<v
     experimental: true,
     commands: {
       ...LIVE_COMMANDS,
-      "plugin:dialog|open": "/urx/backup.urxf",
+      pick_open_path: "/urx/backup.urxf",
       read_binary_file: file,
-      "plugin:dialog|save": null,
+      pick_save_path: null,
     },
   });
   await page.goto("/");

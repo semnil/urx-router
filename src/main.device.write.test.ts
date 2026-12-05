@@ -1160,7 +1160,7 @@ describe("the failure report a device action offers", () => {
     // Waited for rather than slept past: the offer is raised after the disconnect this
     // returned on, and once its confirm resolves the decline is decided synchronously.
     await vi.waitFor(() => expect(confirms(shell)).toContain(t().confirm.deviceErrorExport), { timeout: 10_000 });
-    expect(shell.count("plugin:dialog|save")).toBe(0);
+    expect(shell.count("pick_save_path")).toBe(0);
     expect(shell.count("write_text_file")).toBe(0);
     expect(statusText()).toBe(t().status.writeReadFailed(1)); // the write's own verdict stands
   });
@@ -1169,7 +1169,7 @@ describe("the failure report a device action offers", () => {
   // saved report — the status line still shows the write's verdict and no file exists.
   it("surfaces a save that fails, rather than leaving it read as saved", SLOW, async () => {
     const shell = await failingWrite({
-      "plugin:dialog|save": () => {
+      pick_save_path: () => {
         throw new Error("disk-full");
       },
     });

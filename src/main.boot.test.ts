@@ -21,10 +21,15 @@ vi.mock("./core/storage", async (importOriginal) => {
     downloadText: vi.fn(),
     exportSvgToPng: vi.fn(async () => ({ saved: true, path: "/tmp/board.png" })),
     exportSvgToPdf: vi.fn(async () => ({ saved: true, path: "/tmp/board.pdf" })),
+    // The recent list is the shell's (src-tauri/src/fileaccess.rs), and a browser has none;
+    // a case that needs one answers it here.
+    loadRecent: vi.fn(async () => []),
+    rememberRecent: vi.fn(async () => []),
+    removeRecent: vi.fn(async () => []),
   };
 });
 
-import { openTextDocument, readTextByPath, saveTextDocument } from "./core/storage";
+import { loadRecent, openTextDocument, readTextByPath, removeRecent, saveTextDocument } from "./core/storage";
 import { t } from "./i18n";
 import { $, APP_SETTLE, bootApp, installAppGlobals, restoreAppGlobals, statusText } from "./main.test-util";
 
@@ -347,14 +352,18 @@ describe("a document the loader will not simply open", () => {
   });
 
   // A recent entry whose file no longer opens is dropped without a prompt, so the status
-  // line has to say so — the list mutated under the operator. Seeded through the stored
-  // list rather than by saving first: what is under test is the removal, and a save would
-  // put this case's outcome behind the save path's own behaviour.
+  // line has to say so — the list mutated under the operator. Seeded through the list the
+  // shell answers at boot rather than by saving first: what is under test is the removal,
+  // and a save would put this case's outcome behind the save path's own behaviour.
   it("drops a recent entry whose file no longer reads, and says so", async () => {
     const entry = { path: "/x/gone.json", name: "gone.json", modelId: "URX44V" };
-    await boot({ "urx-recent": JSON.stringify([entry]) });
+    vi.mocked(loadRecent).mockResolvedValueOnce([entry]);
+    await boot();
+    await vi.waitFor(
+      () => expect($("inspector").querySelector(".recent-row"), "the seeded recent entry is on screen").not.toBeNull(),
+      APP_SETTLE,
+    );
     const row = $("inspector").querySelector<HTMLButtonElement>(".recent-row");
-    expect(row, "the seeded recent entry is on screen").not.toBeNull();
 
     vi.mocked(readTextByPath).mockRejectedValueOnce(new Error("ENOENT"));
     row!.click();
@@ -367,7 +376,7 @@ describe("a document the loader will not simply open", () => {
     // Removed from the list as well as reported — keeping it would only reproduce the
     // same error on the next press.
     expect($("inspector").querySelector(".recent-row")).toBeNull();
-    expect(localStorage.getItem("urx-recent")).not.toContain("gone.json");
+    expect(vi.mocked(removeRecent)).toHaveBeenCalledWith("/x/gone.json");
   });
 });
 
