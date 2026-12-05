@@ -11,10 +11,16 @@
 //   - the workflow-level `permissions` grant nothing beyond read, and only `create-release`,
 //     the build jobs and `verify-draft` grant `contents: write` — `verify-draft` holds it only to
 //     read the draft Release, which GitHub hides from a read-only token, and it names no
-//     secret and runs no build code, so it joins the write-holders rather than being refused;
-//   - no job but a build job names a secret, and in one only the tauri-action step does; the
-//     Apple signing and notarization secrets (`secrets.MACOS_*`) only build-macos's, since
-//     nothing else signs or notarizes for macOS;
+//     secret and runs no build code, so it joins the write-holders rather than being refused —
+//     and a checkout in any of them leaves no token in the git configuration;
+//   - no job but a build job names a secret, and in one only the tauri-action step that runs on
+//     a release tag alone does; the Apple signing and notarization secrets (`secrets.MACOS_*`)
+//     only build-macos's, since nothing else signs or notarizes for macOS;
+//   - a build job names the `release` environment, which holds the signing material and admits
+//     `v*` tags alone, on a release tag and `packaging-check` otherwise; its other tauri-action
+//     step, the packaging check, runs off a tag and turns the updater artifacts off with
+//     src-tauri/tauri.packaging-check.conf.json, since the Tauri CLI refuses to bundle them
+//     without the updater key;
 //   - each platform's compile job builds the binary — `tauri build --no-bundle` — and hands it
 //     to the same platform's build job as an artifact that job downloads; on macOS the build
 //     job restores the executable bit an artifact drops before the bundle copies the binary
@@ -52,6 +58,11 @@ const BUILD_JOBS = new Set(PAIRS.map((p) => p.build));
 const APPLE_SIGNER = "build-macos";
 const APPLE_SECRET = /\bsecrets\.MACOS_/;
 const WRITERS = new Set(["create-release", ...BUILD_JOBS, "verify-draft"]);
+// A build job takes the signing material from the `release` environment on a release tag alone.
+const ON_TAG = "needs.check-tag.outputs.validTag == 'true'";
+const OFF_TAG = "needs.check-tag.outputs.validTag != 'true'";
+const ENVIRONMENT = `\${{ ${ON_TAG} && 'release' || 'packaging-check' }}`;
+const PACKAGING_CONFIG = "src-tauri/tauri.packaging-check.conf.json";
 
 // --- reading the workflow ----------------------------------------------------------------
 
@@ -112,7 +123,14 @@ function steps(jobLines) {
       return hit ? value(hit.line) : null;
     };
     const runText = run ? [value(run.line), ...run.body.map((l) => l.trim())].join("\n").replace(/^[|>]\n/, "") : null;
-    return { uses: uses ? value(uses.line) : null, run: runText, secrets: namesSecret(lines), input };
+    const cond = section(lines, "if", 8);
+    return {
+      uses: uses ? value(uses.line) : null,
+      run: runText,
+      cond: cond ? value(cond.line) : null,
+      secrets: namesSecret(lines),
+      input,
+    };
   });
 }
 
@@ -149,8 +167,12 @@ function exposures(text) {
     if (value(line) === "write") found.push(`the workflow grants ${line.trim()} to every job`);
   }
   for (const [job, lines] of jobs) {
-    if (grantsWrite(section(lines, "permissions", 4)) && !WRITERS.has(job)) {
-      found.push(`job ${job} grants contents: write`);
+    const writes = grantsWrite(section(lines, "permissions", 4));
+    if (writes && !WRITERS.has(job)) found.push(`job ${job} grants contents: write`);
+    // Nothing in this workflow pushes, so a token that can write has no use in the git configuration.
+    const checkouts = steps(lines).filter((s) => s.uses?.startsWith("actions/checkout@"));
+    if (writes && checkouts.some((s) => s.input("persist-credentials") !== "false")) {
+      found.push(`job ${job}'s checkout leaves a token that can write in the git configuration`);
     }
     if (!BUILD_JOBS.has(job) && namesSecret(lines)) found.push(`job ${job} names a secret`);
     if (job !== APPLE_SIGNER && lines.some((l) => APPLE_SECRET.test(l))) found.push(`job ${job} names an Apple secret`);
@@ -185,10 +207,17 @@ function pairExposures(jobs, { compile: compileName, build: buildName, app }) {
   if (checkout?.input("persist-credentials") !== "false") {
     found.push(`the ${buildName} job's checkout leaves the token in the git configuration`);
   }
-  const bundleAt = all.findIndex((s) => s.uses?.startsWith("tauri-apps/tauri-action@"));
+  if (value(section(build, "environment", 4)?.line ?? ":") !== ENVIRONMENT) {
+    found.push(`${buildName} does not name the release environment on a release tag alone`);
+  }
+  const isBundle = (s) => s.uses?.startsWith("tauri-apps/tauri-action@");
+  const bundleAt = all.findIndex(isBundle);
+  // The release's step, the only one that may name a secret, and the packaging check's.
+  const releaseAt = all.findIndex((s) => isBundle(s) && s.cond === ON_TAG);
+  const packageAt = all.findIndex((s) => isBundle(s) && s.cond === OFF_TAG);
   for (const [i, step] of all.entries()) {
     const label = `${buildName} step ${i + 1} (${step.uses ?? step.run})`;
-    if (step.secrets && i !== bundleAt) found.push(`${label} holds a secret`);
+    if (step.secrets && i !== releaseAt) found.push(`${label} holds a secret`);
     if (BUILDS.test(step.run ?? "")) found.push(`${label} runs a build`);
     if (INSTALLS.test(step.run ?? "") && !/--ignore-scripts\b/.test(step.run)) {
       found.push(`${label} installs with install scripts on`);
@@ -198,8 +227,18 @@ function pairExposures(jobs, { compile: compileName, build: buildName, app }) {
     }
   }
   if (bundleAt < 0) return [...found, `no tauri-action step in ${buildName}`];
-  if (all[bundleAt].input("tauriScript") !== `node ${SHIM}`) {
-    found.push(`the ${buildName} tauri-action step does not run the Tauri CLI through ${SHIM}`);
+  for (const [i, step] of all.entries()) {
+    if (isBundle(step) && step.input("tauriScript") !== `node ${SHIM}`) {
+      found.push(`${buildName} step ${i + 1}, a tauri-action, does not run the Tauri CLI through ${SHIM}`);
+    }
+    if (isBundle(step) && i !== releaseAt && i !== packageAt) {
+      found.push(`${buildName} step ${i + 1}, a tauri-action, runs on neither a release tag alone nor off one`);
+    }
+  }
+  if (releaseAt < 0) found.push(`${buildName} has no tauri-action step that runs on a release tag alone`);
+  if (packageAt < 0) found.push(`${buildName} has no tauri-action step for the packaging check`);
+  else if (!(all[packageAt].input("args") ?? "").split(/\s+/).join(" ").includes(`--config ${PACKAGING_CONFIG}`)) {
+    found.push(`${buildName}'s packaging check does not turn the updater artifacts off with ${PACKAGING_CONFIG}`);
   }
   // An artifact's files arrive with mode 644, so the macOS binary needs its executable bit
   // back before the bundle copies it into the .app.
@@ -226,6 +265,8 @@ function mutate(text, from, to) {
   return out;
 }
 
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 // One job's lines in the raw text, from its header to the next job's.
 const jobText = (text, name) => new RegExp(`^ {2}${name}:\\n[\\s\\S]*?(?=^ {2}[\\w-]+:\\n)`, "m").exec(text)[0];
 const inJob = (name, from, to) => (text) => {
@@ -249,6 +290,11 @@ describe("release.yml keeps third-party build code away from the signing materia
     }
     const gate = mutate(WORKFLOW, /^ {2}release-gate:\n/m, "  release-gate:\n    permissions: write-all\n");
     expect(exposures(gate)).toContain("job release-gate grants contents: write");
+  });
+
+  it.each([...WRITERS].map((job) => [job]))("refuses a %s checkout that persists a token that can write", (job) => {
+    const text = inJob(job, /\n\s*persist-credentials: false/, "")(WORKFLOW);
+    expect(exposures(text)).toContain(`job ${job}'s checkout leaves a token that can write in the git configuration`);
   });
 
   it("refuses a secret anywhere but a build job's tauri-action step", () => {
@@ -322,10 +368,57 @@ describe("release.yml keeps third-party build code away from the signing materia
   it.each(PAIRS.map((p) => [p.build]))(
     "refuses a tauri-action in %s not started through the bundle script",
     (build) => {
-      const text = inJob(build, /^ {10}tauriScript: .*\n/m, "")(WORKFLOW);
-      expect(exposures(text)).toContain(`the ${build} tauri-action step does not run the Tauri CLI through ${SHIM}`);
+      const notThrough = (text) =>
+        exposures(text).some(
+          (f) => f.startsWith(`${build} step`) && f.endsWith(`does not run the Tauri CLI through ${SHIM}`),
+        );
+      // The release's step comes first, the packaging check's second.
+      expect(notThrough(inJob(build, /^ {10}tauriScript: .*\n/m, "")(WORKFLOW))).toBe(true);
+      const second = (text) => {
+        const job = jobText(text, build);
+        const at = job.lastIndexOf("          tauriScript: ");
+        expect(at, "no second tauriScript").toBeGreaterThan(job.indexOf("          tauriScript: "));
+        const end = job.indexOf("\n", at) + 1;
+        return text.replace(job, job.slice(0, at) + job.slice(end));
+      };
+      expect(notThrough(second(WORKFLOW))).toBe(true);
     },
   );
+
+  it.each(PAIRS.map((p) => [p.build]))(
+    "refuses %s taking the signing material anywhere but the release environment on a tag",
+    (build) => {
+      const missing = `${build} does not name the release environment on a release tag alone`;
+      expect(exposures(inJob(build, /^ {4}environment: .*\n/m, "")(WORKFLOW))).toContain(missing);
+      expect(exposures(inJob(build, /^( {4}environment: ).*$/m, "$1release")(WORKFLOW))).toContain(missing);
+      // The release's step run off a tag as well: it holds the secrets and is gated on nothing.
+      const ungated = exposures(inJob(build, new RegExp(`^ {8}if: ${escape(ON_TAG)}\\n`, "m"), "")(WORKFLOW));
+      expect(ungated).toContain(`${build} has no tauri-action step that runs on a release tag alone`);
+      expect(ungated.some((f) => f.startsWith(`${build} step`) && f.endsWith(" holds a secret"))).toBe(true);
+      // The packaging check handed a secret.
+      const handed = inJob(
+        build,
+        /^( {6}- id: package\n)/m,
+        "$1        env:\n          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}\n",
+      )(WORKFLOW);
+      expect(exposures(handed).some((f) => f.startsWith(`${build} step`) && f.endsWith(" holds a secret"))).toBe(true);
+    },
+  );
+
+  it.each(PAIRS.map((p) => [p.build]))("refuses a %s packaging check that keeps the updater artifacts on", (build) => {
+    const text = inJob(build, new RegExp(` ?--config ${escape(PACKAGING_CONFIG)}`), "")(WORKFLOW);
+    expect(exposures(text)).toContain(
+      `${build}'s packaging check does not turn the updater artifacts off with ${PACKAGING_CONFIG}`,
+    );
+    const gone = inJob(build, new RegExp(`^ {8}if: ${escape(OFF_TAG)}\\n`, "m"), "")(WORKFLOW);
+    expect(exposures(gone)).toContain(`${build} has no tauri-action step for the packaging check`);
+  });
+
+  // What the packaging check's merge patch says. The Tauri CLI refuses to bundle with the
+  // updater artifacts on and no updater key, which is what a run off a tag holds.
+  it("turns the updater artifacts off in the packaging check's merge patch", () => {
+    expect(JSON.parse(read(PACKAGING_CONFIG))).toEqual({ bundle: { createUpdaterArtifacts: false } });
+  });
 
   it.each(PAIRS.map((p) => [p.compile, p.build]))(
     "refuses a binary that %s does not build or %s does not take",

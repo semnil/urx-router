@@ -147,7 +147,12 @@ jobs:
     outputs:
       releaseId: ${{ steps.release.outputs.result }}
     steps:
+      # This job's token can write the repository, and the step below takes it from
+      # `github-script`'s own input rather than from the git configuration. So the checkout
+      # leaves no token there.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: release
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
@@ -355,6 +360,11 @@ jobs:
       && needs['compile-macos'].result == 'success' && needs['compile-windows'].result == 'success'
       && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
     runs-on: macos-26
+    # The signing material is kept in the `release` environment, whose deployment rule admits
+    # `v*` tags alone, so a run on any other ref cannot read it whatever a branch's copy of this
+    # file names. A release takes it from there. A packaging check names `packaging-check`, which
+    # holds nothing: naming `release` from a branch would fail the job instead of packaging.
+    environment: ${{ needs.check-tag.outputs.validTag == 'true' && 'release' || 'packaging-check' }}
     permissions:
       contents: write # upload the bundles to the draft release
     # The most generous bound in the repository, and deliberately so: this job signs,
@@ -389,7 +399,9 @@ jobs:
       # An artifact's files arrive with mode 644, and the bundle copies the binary into the
       # .app as it finds it.
       - run: chmod +x "src-tauri/target/aarch64-apple-darwin/release/urx-router"
+      # A release: signed, notarized, with the updater artifacts, uploaded to the draft.
       - id: tauri
+        if: needs.check-tag.outputs.validTag == 'true'
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         timeout-minutes: 30 # hang detector, not a budget — see .github/actions/install-browsers
         env:
@@ -409,9 +421,20 @@ jobs:
         with:
           # tauri-action runs `<tauriScript> build <args>`; the script runs `tauri bundle`.
           tauriScript: node scripts/tauri-bundle.mjs
-          # Empty on a manual run, so tauri-action builds without uploading.
           releaseId: ${{ needs.create-release.outputs.releaseId }}
           args: --target aarch64-apple-darwin
+      # A packaging check: the same bundle, handed no secret. The Tauri CLI refuses to bundle
+      # with `createUpdaterArtifacts` on and no updater key, so the merge patch in
+      # src-tauri/tauri.packaging-check.conf.json turns it off. An Apple variable set to an
+      # empty value would make the CLI import an empty certificate, so this step sets none and
+      # the bundle is left unsigned. No releaseId, so tauri-action uploads nothing.
+      - id: package
+        if: needs.check-tag.outputs.validTag != 'true'
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+        timeout-minutes: 30 # hang detector, not a budget — see .github/actions/install-browsers
+        with:
+          tauriScript: node scripts/tauri-bundle.mjs
+          args: --target aarch64-apple-darwin --config src-tauri/tauri.packaging-check.conf.json
       # The one reading that says the link argument in src-tauri/.cargo/config.toml reached
       # the binary this run is shipping. It is checked here rather than at build time because
       # a RUSTFLAGS in the environment REPLACES that table rather than adding to it, and a
@@ -449,6 +472,8 @@ jobs:
       && needs['compile-macos'].result == 'success' && needs['compile-windows'].result == 'success'
       && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
     runs-on: windows-latest
+    # The same environment as build-macos's, for the same reasons.
+    environment: ${{ needs.check-tag.outputs.validTag == 'true' && 'release' || 'packaging-check' }}
     permissions:
       contents: write # upload the bundles to the draft release
     # bash, as every Windows job in these workflows declares: the steps are the macOS job's, and
@@ -482,7 +507,9 @@ jobs:
         with:
           name: app-binary-windows-latest
           path: src-tauri/target/release
+      # A release, as build-macos's step of the same id.
       - id: tauri
+        if: needs.check-tag.outputs.validTag == 'true'
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         timeout-minutes: 30 # hang detector, not a budget — see .github/actions/install-browsers
         env:
@@ -497,8 +524,15 @@ jobs:
         with:
           # tauri-action runs `<tauriScript> build <args>`; the script runs `tauri bundle`.
           tauriScript: node scripts/tauri-bundle.mjs
-          # Empty on a manual run, so tauri-action builds without uploading.
           releaseId: ${{ needs.create-release.outputs.releaseId }}
+      # A packaging check, as build-macos's step of the same id.
+      - id: package
+        if: needs.check-tag.outputs.validTag != 'true'
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+        timeout-minutes: 30 # hang detector, not a budget — see .github/actions/install-browsers
+        with:
+          tauriScript: node scripts/tauri-bundle.mjs
+          args: --config src-tauri/tauri.packaging-check.conf.json
       # On a manual dispatch there is no release to attach to, so surface the
       # bundles as downloadable job artifacts instead.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
