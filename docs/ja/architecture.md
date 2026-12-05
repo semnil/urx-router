@@ -5274,7 +5274,10 @@ major の更新はグループに入らない。`@playwright/test` と、Ubuntu 
 2 つのエコシステムをまたいで 1 つにまとまる (`multi-ecosystem-groups` の `playwright`)。2 つが別の
 Playwright の版を指している間は、CI が失敗するからである。crate ではそれだけのプルリクエストになる。vitest では Dependabot が major を
 更新できないと判定して何も開かず、新しい major が出ている間は今の major の更新も出さないので、vitest の
-major は手で上げる。
+major は手で上げる。`playwright` のまとまりのうち docker の側には cooldown を掛けない。Dependabot はイメージの
+公開日を Docker Hub からしか読まず、このイメージは `mcr.microsoft.com` にあるからである。Playwright の新しい版は、
+それでも npm の側の cooldown を待つ。2 つがそろって動くまで CI が失敗するからである。同じタグのまま digest
+だけが新しくなったときは、次の日次の走行で出る。
 
 更新する依存がすべて semver の patch か minor である Dependabot のプルリクエストは自動でマージされる。
 ただし 1.0 未満の cargo crate の minor 更新は除く。Cargo は 0.x の minor を非互換として扱うが、

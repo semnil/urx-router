@@ -90,6 +90,11 @@ updates:
   # patterns name; every other npm dependency stays with the npm entry at the top, which
   # ignores @playwright/test. The docker entry moves the FROM line's tag and digest together; its
   # directory is outside .github/, where Dependabot's docker update could not open its pull request.
+  # The docker entry is excluded from Dependabot's default cooldown: Dependabot reads an image's
+  # publication date from Docker Hub alone, and this image is on mcr.microsoft.com, so a cooldown
+  # cannot be applied to it and a run that tries records a warning saying so. A new Playwright still
+  # waits out the npm entry's cooldown, since CI fails while the tag and the lockfile name different
+  # versions; a new digest under the same tag is offered on the next daily run.
   - package-ecosystem: npm
     directory: /
     multi-ecosystem-group: playwright
@@ -98,3 +103,6 @@ updates:
     directory: /e2e/image
     multi-ecosystem-group: playwright
     patterns: ["*"]
+    cooldown:
+      exclude:
+        - "*"
