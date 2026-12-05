@@ -2992,11 +2992,13 @@ export interface EmitOptions {
    */
   includeDeviceDriven?: boolean;
   /**
-   * Emit a MONO IN pair's PAN/BAL as the plan holds it, where a write otherwise bounds it to PAN
-   * on an unlinked pair (`panBalRule`). The self-test's restore is the one caller: it puts back
-   * what it read, and a unit can hold BAL on an unlinked pair. Bounded there, the BAL would go out
-   * only in the write-back after the restore, behind the pans — and the unit centres the pair's
-   * pans when it takes BAL.
+   * Emit a MONO IN pair's PAN/BAL as the plan holds it, where a write to the unit bounds it to PAN
+   * on an unlinked pair (`panBalRule`). A plan holds BAL there only when it read it off a unit
+   * holding it, since every edit and a load keep PAN, so the two callers that act on what the
+   * unit holds ask for it. Live sync: bounded, a converge set off by any other edit writes PAN
+   * over the unit's value. The self-test's restore: bounded, the BAL goes out only in the
+   * write-back after the restore, behind the pans, and the unit centres the pair's pans when it
+   * takes BAL.
    */
   asRead?: boolean;
   /**

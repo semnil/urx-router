@@ -209,6 +209,32 @@ describe("LiveSync on a unit holding a value between the package's steps", () =>
 
   // A unit can hold an A.Gain above +40 dB at a jack with HI-Z on, which it takes from the control
   // link and does not apply. Left alone by an edit elsewhere; sent once it is set, +40 dB included.
+  // A unit can hold BAL on an unlinked pair, and a plan reads it as it is. A converge set off by
+  // another channel re-sends what differs across the whole scope; it leaves that pair's BAL alone.
+  it("leaves BAL on an unlinked pair alone through a converge set off elsewhere", async () => {
+    const plan = basePlan();
+    plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, stereoLink: false, panBal: 1 };
+    const addr = (id: number, x: number, y: number): string => `${id}:${x}:${y}`;
+    const table = new Map(planToCommands(model, plan).map((c) => [addr(c.paramId, c.x, c.y), c.vdValue]));
+    const panBal = planToCommands(model, plan).find((c) => c.name === "PAN_BAL")!;
+    table.set(addr(panBal.paramId, panBal.x, panBal.y), 1);
+    vi.mocked(vdSet).mockImplementation((id, x, y, v) => (table.set(addr(id, x, y), v), Promise.resolve()));
+    vi.mocked(vdGet).mockImplementation((id, x, y) => Promise.resolve(table.get(addr(id, x, y)) ?? unwrittenRaw(id)));
+    const live = liveFor(plan);
+    live.begin();
+    plan.nodeParams.ch3 = { ...plan.nodeParams.ch3, compEqType: COMP_EQ_SSMCS };
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    await vi.advanceTimersByTimeAsync(CONVERGE_TO_CAP_MS);
+    expect(
+      vi.mocked(vdSet).mock.calls.some(([id]) => id === PARAMS.COMP_EQ_TYPE.id),
+      "the premise: the converge ran",
+    ).toBe(true);
+    expect(vi.mocked(vdSet).mock.calls.filter(([id]) => id === PARAMS.PAN_BAL.id)).toEqual([]);
+    expect(table.get(addr(panBal.paramId, panBal.x, panBal.y))).toBe(1);
+    live.end();
+  });
+
   it("sends an A.Gain the unit holds above +40 dB under HI-Z only once it is edited", async () => {
     const plan = basePlan();
     setExclusiveConnection(plan, "in.micline_3_4:out", "ch1:in", "source");

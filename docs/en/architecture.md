@@ -148,7 +148,10 @@ carries a one-line map of the same directories and points here.
   a jack with HI-Z on, to +40 dB here as on every edit, where the write sends up to +70 dB at any HI-Z. A plan
   holding more has read it off a unit that holds it — the unit takes such a value over the control link and
   does not apply it — and Live sync records the unit's values through the write, so a write bounding it would
-  take an edit to +40 dB as already sent. A bounded value is recorded as the fill's rather than the
+  take an edit to +40 dB as already sent. PAN/BAL on an unlinked pair is bounded to PAN here and by a write to
+  the unit, while Live sync sends it as the plan holds it (`EmitOptions.asRead`): a plan holds BAL there only
+  when it read it off a unit holding it, and a converge set off by another edit would otherwise write PAN over
+  the unit's value. A bounded value is recorded as the fill's rather than the
   document's, so the write confirm names its strip when that value would move the unit, as it does for a
   value the fill supplied; a linked pair's copy below carries the record along with the value, so the
   record is the one of the value the write sends. A dropped parameter of an FX effect the channel does
