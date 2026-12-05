@@ -364,8 +364,8 @@ import {
 import { SCENE_CURSOR_PATH, SCENE_TAB_PATH, sceneGlassValues, sceneTab, type SceneTab } from "./core/sim-map-scene";
 import type { DeviceSetup, SetupWrite } from "./core/control/device-setup";
 
-// Clear persisted UI state (theme / model / meter points / consent gate / recent
-// files / inspector sections / user preferences) when the browser dev app is opened with ?reset (or
+// Clear persisted UI state (theme / model / meter points / consent gate / inspector
+// sections / user preferences) when the browser dev app is opened with ?reset (or
 // #reset) — done synchronously here, before anything below reads localStorage, and
 // the flag is stripped so a later manual reload doesn't clear again. The desktop
 // app uses the --reset-storage launch flag instead, whose answer arrives async.
@@ -484,7 +484,21 @@ let dirty = false;
 // costs a null check.
 const planWrites = new PlanWriteWitness(() => plan);
 let selection: Selection = null;
-let recent: RecentEntry[] = loadRecent();
+// The shell holds the list (core/storage.ts); boot() asks for it once storage is settled.
+let recent: RecentEntry[] = [];
+
+/** Take the recent list the shell answers. A failure leaves the shown list as it was and
+ *  goes to the console: the action that changed the list has already happened, and its
+ *  own status line is the one the operator needs. */
+function updateRecent(next: Promise<RecentEntry[]>): Promise<void> {
+  return next.then(
+    (list) => {
+      recent = list;
+      refreshInspector();
+    },
+    (e: unknown) => console.warn("recent plans:", e),
+  );
+}
 let themeMode: ThemeMode = detectThemeMode();
 let theme: ThemeName = resolveTheme(themeMode);
 document.documentElement.dataset.theme = theme;
@@ -4494,8 +4508,7 @@ function loadFromText(text: string, path?: string): boolean | null {
       ];
       const line = (what: string): string => [...notes, what].join(" — ");
       if (path) {
-        recent = rememberRecent({ path, name: baseName(path), modelId }, getSettings().recentMax);
-        refreshInspector();
+        void updateRecent(rememberRecent(path, modelId, getSettings().recentMax));
         setStatus(line(t().status.openedFrom(baseName(path))));
       } else {
         setStatus(line(t().status.planLoaded));
@@ -4584,8 +4597,7 @@ async function openRecent(path: string): Promise<void> {
   // dropped automatically — keeping it would only reproduce the same error —
   // and the status line says so, since the mutation happened without a prompt.
   if (outcome === false) {
-    recent = removeRecent(path);
-    refreshInspector();
+    void updateRecent(removeRecent(path));
     setStatus(t().status.recentRemoved(baseName(path)));
   }
 }
@@ -5105,8 +5117,7 @@ $("btn-save").addEventListener(
         }
         dirty = false;
         if (res.path) {
-          recent = rememberRecent({ path: res.path, name: baseName(res.path), modelId }, getSettings().recentMax);
-          refreshInspector();
+          void updateRecent(rememberRecent(res.path, modelId, getSettings().recentMax));
           setStatus(t().status.savedTo(baseName(res.path)));
         } else {
           setStatus(t().status.planSaved);
@@ -5200,10 +5211,7 @@ const prefs = new PrefsPanel({
   // during one ends it and starts it again, which reads the unit for the new scope.
   onDeviceScopeChanged: () => restartLiveForScope?.(),
   isDeviceScopeHeld: deviceScopeHeld,
-  onRecentChanged: (list) => {
-    recent = list;
-    refreshInspector();
-  },
+  onRecentChanged: (list) => void updateRecent(list),
   onWarningsChanged: () => refreshInspector(),
   // The FINE tag hint names the entry style at build time; rebuild both views so
   // the hint follows a style change.
@@ -7702,6 +7710,7 @@ void loadPlanFromUrl();
 // module so CONSENT_KEY (a const requireConsent reads) is already initialized.
 async function boot(): Promise<void> {
   await resetGate;
+  void updateRecent(loadRecent());
   await requireConsent();
   if (!DEMO) {
     if (getSettings().updateCheck) await checkForUpdates();

@@ -1167,7 +1167,7 @@ describe("Console Lock and the self-test", () => {
   it("keeps a run the lock stopped for Restore after self-test until a restore puts the unit back", SLOW, async () => {
     const table = deviceCommands({
       "plugin:dialog|message": "Ok",
-      "plugin:dialog|save": null,
+      pick_save_path: null,
     });
     const set = table.vd_set as (a: Record<string, unknown>) => unknown;
     const connect = table.vd_connect as (a: Record<string, unknown>) => unknown;

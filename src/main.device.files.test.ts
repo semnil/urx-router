@@ -66,7 +66,7 @@ describe("a settings file dropped while a device action holds the link", () => {
   const boot = (over: Record<string, unknown> = {}): Promise<TauriShell> =>
     bootExperimental({
       read_binary_file: () => sampleUrxf().buffer,
-      "plugin:dialog|save": null,
+      pick_save_path: null,
       ...over,
     });
 
@@ -140,7 +140,7 @@ describe("importing a settings file", () => {
   const bootImport = async (bytes: Uint8Array, agree = true): Promise<TauriShell> => {
     const shell = await bootExperimental(
       {
-        "plugin:dialog|open": PATH,
+        pick_open_path: PATH,
         // The bytes come back as the raw IPC response body, which platform.ts wraps in a
         // Uint8Array — so what this hands over is the buffer, not a number array.
         read_binary_file: () => bytes.buffer,
@@ -148,7 +148,7 @@ describe("importing a settings file", () => {
         // dismissed save dialog keeps that offer from becoming the outcome under test: left
         // unanswered the save rejects, and `showError` then blanks the very status line
         // these cases are reading.
-        "plugin:dialog|save": null,
+        pick_save_path: null,
       },
       agree,
     );
@@ -240,7 +240,7 @@ describe("importing a settings file", () => {
 
     // The plan holds the file's values, read back through a save: both on for jack 3, which CH 3
     // reads, both off for jack 4, the other HI-Z jack.
-    shell.answer("plugin:dialog|save", "/tmp/imported.json");
+    shell.answer("pick_save_path", "/tmp/imported.json");
     shell.answer("write_text_file", null);
     $("btn-save").click();
     await vi.waitFor(() => expect(shell.count("write_text_file")).toBe(1), { timeout: 10_000 });
@@ -292,7 +292,7 @@ describe("importing a settings file", () => {
       timeout: 15_000,
     });
 
-    shell.answer("plugin:dialog|save", "/tmp/imported.json");
+    shell.answer("pick_save_path", "/tmp/imported.json");
     shell.answer("write_text_file", null);
     $("btn-save").click();
     await vi.waitFor(() => expect(shell.count("write_text_file")).toBe(1), { timeout: 10_000 });
@@ -356,10 +356,10 @@ describe("importing a settings file", () => {
   // asked and nothing happened, so the status line must not move at all.
   it("does nothing when the file dialog is dismissed", SLOW, async () => {
     const shell = await bootImport(sampleUrxf());
-    shell.answer("plugin:dialog|open", null);
+    shell.answer("pick_open_path", null);
     const before = statusText();
     $("btn-open-settings").click();
-    await invoked(shell, "plugin:dialog|open");
+    await invoked(shell, "pick_open_path");
     await new Promise((r) => setTimeout(r, 100));
     expect(statusText()).toBe(before);
     expect(shell.count("read_binary_file")).toBe(0);
@@ -435,7 +435,7 @@ describe("importing a settings file", () => {
       ]);
     /** The recorder's Track Count and the rate the plan on screen holds, read back through a save. */
     const savedRecorder = async (shell: TauriShell): Promise<{ tracks: number | undefined; rate: number }> => {
-      shell.answer("plugin:dialog|save", "/tmp/imported.json");
+      shell.answer("pick_save_path", "/tmp/imported.json");
       shell.answer("write_text_file", null);
       const before = shell.count("write_text_file");
       $("btn-save").click();
@@ -460,9 +460,9 @@ describe("importing a settings file", () => {
     ): Promise<TauriShell> => {
       const commands = deviceCommands(
         {
-          "plugin:dialog|open": PATH,
+          pick_open_path: PATH,
           read_binary_file: () => bytes.buffer,
-          "plugin:dialog|save": null,
+          pick_save_path: null,
           "plugin:dialog|message": (a: Record<string, unknown>) =>
             a.buttons === "OkCancel" ? answer(String(a.message ?? "")) : "Ok",
         },
@@ -962,7 +962,7 @@ describe("importing a settings file", () => {
       ["no Track Count", () => file(false, 48_000), false, "SD Rec track count:"],
     ])("reports a file with %s", SLOW, async (_, bytes, scene, reported) => {
       const shell = await liveImport(bytes(), unit(false, 48_000, 0, 16), () => "Ok", scene);
-      shell.answer("plugin:dialog|save", "/tmp/import-errors.md");
+      shell.answer("pick_save_path", "/tmp/import-errors.md");
       shell.answer("write_text_file", null);
       const before = shell.count("write_text_file");
       const from = await importNow(shell);
@@ -993,7 +993,7 @@ describe("importing a settings file", () => {
       vi.waitFor(() => expect(syncCountFor(statusText(), t().status.liveSynced)).not.toBeNaN(), { timeout: 15_000 });
     /** The import has run to its end: its last step offers to save the report of what the file
      *  did not carry. */
-    const importDone = (shell: TauriShell): Promise<void> => invoked(shell, "plugin:dialog|save");
+    const importDone = (shell: TauriShell): Promise<void> => invoked(shell, "pick_save_path");
     // The file moves CH 1's input source off the jack the unit holds, and carries nothing else.
     const SOURCE = PARAMS.INPUT_SOURCE.id;
     const OSC = PARAMS.OSC_ON.id;
@@ -1161,9 +1161,9 @@ describe("importing a settings file", () => {
       ]);
       const table = deviceCommands(
         {
-          "plugin:dialog|open": PATH,
+          pick_open_path: PATH,
           read_binary_file: () => bytes.buffer,
-          "plugin:dialog|save": null,
+          pick_save_path: null,
           "plugin:dialog|message": "Ok",
         },
         unit(false),
@@ -1527,9 +1527,10 @@ describe("dropping a file onto the window", () => {
     // The dropped document is what is on screen, not just what the status line names.
     expect(rate()).toBe("96000");
 
-    const rows = [...$("inspector").querySelectorAll(".recent-row")].map((row) => row.textContent ?? "");
-    expect(rows.some((text) => text.includes("dropped.json"))).toBe(true);
-    expect(localStorage.getItem("urx-recent")).toContain(PLAN_PATH);
+    const rows = (): string[] =>
+      [...$("inspector").querySelectorAll(".recent-row")].map((row) => row.textContent ?? "");
+    await vi.waitFor(() => expect(rows().some((text) => text.includes("dropped.json"))).toBe(true));
+    expect(shell.args[shell.invokes.indexOf("remember_recent_plan")]).toMatchObject({ path: PLAN_PATH });
   });
 
   // A file dragged onto the MIDI control window is raised by the shell for THAT window, and
@@ -1572,7 +1573,7 @@ describe("dropping a file onto the window", () => {
     expect(shell.emit("tauri://drag-drop", { paths: [PLAN_PATH] })).toBe(1);
     await vi.waitFor(() => expect(errors(shell).length).toBeGreaterThan(0), { timeout: 10_000 });
 
-    expect(localStorage.getItem("urx-recent") ?? "").not.toContain(PLAN_PATH);
+    expect(shell.count("remember_recent_plan")).toBe(0);
     expect($("inspector").querySelector(".recent-row")).toBeNull();
   });
 
@@ -1621,7 +1622,7 @@ describe("a linked MIX's send pans on load", () => {
   };
   /** The plan on screen, read back through a save. */
   const savedPlan = async (shell: TauriShell): Promise<Plan> => {
-    shell.answer("plugin:dialog|save", "/tmp/linked-saved.json");
+    shell.answer("pick_save_path", "/tmp/linked-saved.json");
     shell.answer("write_text_file", null);
     const before = shell.count("write_text_file");
     $("btn-save").click();
@@ -1642,7 +1643,7 @@ describe("a linked MIX's send pans on load", () => {
 
   it("sets them on a plan opened from the Open dialog", SLOW, async () => {
     const text = await document();
-    const shell = await bootDevice({ "plugin:dialog|open": "C:/urx/linked.json", read_text_file: () => text });
+    const shell = await bootDevice({ pick_open_path: "C:/urx/linked.json", read_text_file: () => text });
     $("btn-open").click();
     await vi.waitFor(() => expect(statusText()).toBe(aligned("linked.json")), { timeout: 10_000 });
     expect(await savedSendPans(shell)).toEqual({ "ch1:out": 20, "ch2:out": -13 });
@@ -1717,7 +1718,7 @@ describe("a scene-scoped document's device-wide wires", () => {
       const shell = await bootDevice({ read_text_file: () => JSON.stringify(doc) });
       expect(shell.emit("tauri://drag-drop", { paths: ["C:/urx/scene.json"] })).toBe(1);
       await vi.waitFor(() => expect(statusText()).toContain("scene.json"), { timeout: 10_000 });
-      shell.answer("plugin:dialog|save", "/tmp/scene-saved.json");
+      shell.answer("pick_save_path", "/tmp/scene-saved.json");
       shell.answer("write_text_file", null);
       $("btn-save").click();
       await vi.waitFor(() => expect(shell.count("write_text_file")).toBe(1), { timeout: 10_000 });

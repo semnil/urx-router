@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::State;
 
+mod fileaccess;
 mod keepawake;
 mod midi;
 mod midiwin;
@@ -28,7 +29,8 @@ use winstate::{
 pub const MAIN_WINDOW: &str = "main";
 
 /// The launch flag that clears remembered state. Spelled once because it is now
-/// answered in two halves — the frontend's localStorage and the geometry file —
+/// answered in three parts — the frontend's localStorage, the geometry file and the
+/// recent-plans list (`fileaccess.rs`) —
 /// and a rename that reached only one would leave a half-reset that nothing fails
 /// on.
 #[cfg(desktop)]
@@ -38,7 +40,8 @@ const RESET_STORAGE_FLAG: &str = "--reset-storage";
 // by ": " and a technical detail (an OS message, a path, an address). The frontend
 // localizes the code and shows the detail as-is (src/i18n error.shell) — a raw
 // message would reach a Japanese dialog in English. Codes here: file-not-found,
-// file-denied, file-io, file-bad-extension, file-no-temp; vd.rs and midi.rs carry
+// file-denied, file-io, file-bad-extension, file-no-temp, file-not-granted
+// (fileaccess.rs); vd.rs and midi.rs carry
 // their own.
 // menu-absent / menu-io are the exception: the Edit menu is a nicety, so its caller
 // logs them and they are deliberately absent from the localized set.
@@ -79,8 +82,41 @@ fn check_extension(path: impl AsRef<Path>, allowed: &[&str]) -> Result<(), Strin
 // File IO runs on a worker thread (spawn_blocking), like the vd commands below:
 // a synchronous command would run on the main thread and stall the webview while
 // the disk IO completes.
+/// Refuse a read of a path the operator did not choose (`fileaccess.rs`).
+fn check_read<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    access: &fileaccess::FileAccess,
+    path: &str,
+) -> Result<(), String> {
+    if access.may_read(fileaccess::data_dir(app).ok().as_deref(), path) {
+        Ok(())
+    } else {
+        Err(fileaccess::NOT_GRANTED.to_string())
+    }
+}
+
+/// Refuse a write to a path the save dialog did not return this run (`fileaccess.rs`).
+fn check_write(access: &fileaccess::FileAccess, path: &str) -> Result<(), String> {
+    if access.may_write(path) {
+        Ok(())
+    } else {
+        Err(fileaccess::NOT_GRANTED.to_string())
+    }
+}
+
 #[tauri::command]
-async fn read_text_file(path: String) -> Result<String, String> {
+async fn read_text_file(
+    app: tauri::AppHandle,
+    access: State<'_, fileaccess::FileAccess>,
+    path: String,
+) -> Result<String, String> {
+    check_extension(&path, &["json"])?;
+    check_read(&app, &access, &path)?;
+    read_text(path).await
+}
+
+/// `read_text_file` past its grant check.
+async fn read_text(path: String) -> Result<String, String> {
     check_extension(&path, &["json"])?;
     tauri::async_runtime::spawn_blocking(move || {
         fs::read_to_string(read_source(&path, &["json"])?).map_err(|e| io_error(&e))
@@ -102,7 +138,18 @@ fn read_source(path: &str, allowed: &[&str]) -> Result<PathBuf, String> {
 // response body — a JSON result would serialize the whole file byte-by-byte as a
 // number array. Read-only: the app never writes a settings file back.
 #[tauri::command]
-async fn read_binary_file(path: String) -> Result<tauri::ipc::Response, String> {
+async fn read_binary_file(
+    app: tauri::AppHandle,
+    access: State<'_, fileaccess::FileAccess>,
+    path: String,
+) -> Result<tauri::ipc::Response, String> {
+    check_extension(&path, &["urxf"])?;
+    check_read(&app, &access, &path)?;
+    read_binary(path).await
+}
+
+/// `read_binary_file` past its grant check.
+async fn read_binary(path: String) -> Result<tauri::ipc::Response, String> {
     check_extension(&path, &["urxf"])?;
     let bytes = tauri::async_runtime::spawn_blocking(move || {
         fs::read(read_source(&path, &["urxf"])?).map_err(|e| io_error(&e))
@@ -336,9 +383,14 @@ fn replace_existing(target: &Path, tmp: &Path) -> std::io::Result<()> {
 }
 
 #[tauri::command]
-async fn write_text_file(path: String, contents: String) -> Result<(), String> {
+async fn write_text_file(
+    access: State<'_, fileaccess::FileAccess>,
+    path: String,
+    contents: String,
+) -> Result<(), String> {
     const ALLOWED: &[&str] = &["json", "md"];
     check_extension(&path, ALLOWED)?;
+    check_write(&access, &path)?;
     tauri::async_runtime::spawn_blocking(move || write_atomic(&path, contents.as_bytes(), ALLOWED))
         .await
         .map_err(file_io)?
@@ -348,7 +400,10 @@ async fn write_text_file(path: String, contents: String) -> Result<(), String> {
 // JSON argument would serialize a multi-MB image byte-by-byte as a number array —
 // and the destination path rides in the percent-encoded x-file-path header.
 #[tauri::command]
-async fn write_binary_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+async fn write_binary_file(
+    access: State<'_, fileaccess::FileAccess>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("file-io: expected a raw request body".to_string());
     };
@@ -367,6 +422,7 @@ async fn write_binary_file(request: tauri::ipc::Request<'_>) -> Result<(), Strin
     .into_owned();
     const ALLOWED: &[&str] = &["png", "pdf"];
     check_extension(&path, ALLOWED)?;
+    check_write(&access, &path)?;
     let bytes = bytes.clone();
     tauri::async_runtime::spawn_blocking(move || write_atomic(&path, &bytes, ALLOWED))
         .await
@@ -1355,11 +1411,23 @@ pub fn run() {
         .manage(midi::MidiState::default())
         .manage(midiwin::MidiUiState::default())
         .manage(keepawake::KeepAwakeState::default())
+        .manage(fileaccess::FileAccess::default())
         // The MIDI window is a second view of the main window's state, not a second
         // app: it goes away with the main window, and its own closing has to reach
         // the main window so learn mode does not stay armed with nothing to show it.
         .on_window_event(|window, event| {
             use tauri::Manager;
+            // A file dropped on the main window is one the operator chose: the page
+            // hears the drop after this handler has run, and reads the paths it names.
+            // The MIDI window has no file access, so a drop there grants nothing.
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                if window.label() == MAIN_WINDOW {
+                    let access = window.state::<fileaccess::FileAccess>();
+                    for path in paths {
+                        access.grant_read(path.clone());
+                    }
+                }
+            }
             // The moment the window-state plugin captures this window's rectangle is
             // also the moment to capture the scale it was measured at — the window is
             // still alive here, which by `Destroyed` it is not.
@@ -1406,6 +1474,7 @@ pub fn run() {
         .plugin(reset_window_state_plugin())
         .plugin(window_state_plugin())
         .setup(|app| {
+            fileaccess::reset_if_requested(app.handle());
             restore_main_window(app.handle());
             Ok(())
         });
@@ -1491,6 +1560,13 @@ pub fn run() {
             read_binary_file,
             write_text_file,
             write_binary_file,
+            fileaccess::pick_open_path,
+            fileaccess::pick_save_path,
+            fileaccess::recent_plans,
+            fileaccess::remember_recent_plan,
+            fileaccess::forget_recent_plan,
+            fileaccess::trim_recent_plans,
+            fileaccess::adopt_recent_plans,
             self_test_requested,
             prepare_modified_requested,
             reset_storage_requested,
@@ -1970,16 +2046,16 @@ mod tests {
             at.to_str().unwrap().to_string()
         };
 
-        let e = block_on(super::read_text_file(link("plan.json", "notes.txt"))).unwrap_err();
+        let e = block_on(super::read_text(link("plan.json", "notes.txt"))).unwrap_err();
         assert!(e.starts_with("file-bad-extension"), "{e}");
-        let e = match block_on(super::read_binary_file(link("backup.urxf", "notes.txt"))) {
+        let e = match block_on(super::read_binary(link("backup.urxf", "notes.txt"))) {
             Ok(_) => panic!("a .txt file was read as a settings file"),
             Err(e) => e,
         };
         assert!(e.starts_with("file-bad-extension"), "{e}");
 
         assert_eq!(
-            block_on(super::read_text_file(link("open.json", "real.json"))),
+            block_on(super::read_text(link("open.json", "real.json"))),
             Ok("{}".to_string())
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -2174,6 +2250,32 @@ mod tests {
     // MIDI window came to reach every app command while its own capability said it
     // reached none.
     #[test]
+    fn every_file_io_command_asks_for_its_grant_before_it_touches_the_disk() {
+        // The grant check lives in the command, so a command that dropped it would still
+        // pass every test of fileaccess.rs. Read each body from the source instead: the
+        // check comes before the first disk access.
+        let lib = include_str!("lib.rs");
+        for (cmd, check, disk) in [
+            ("read_text_file", "check_read(", "read_text(path)"),
+            ("read_binary_file", "check_read(", "read_binary(path)"),
+            ("write_text_file", "check_write(", "spawn_blocking("),
+            ("write_binary_file", "check_write(", "spawn_blocking("),
+        ] {
+            let body = lib
+                .split(&format!("async fn {cmd}("))
+                .nth(1)
+                .and_then(|s| s.split("\n}\n").next())
+                .unwrap_or_else(|| panic!("the body of {cmd}"));
+            let at_check = body.find(check);
+            let at_disk = body.find(disk);
+            assert!(
+                matches!((at_check, at_disk), (Some(c), Some(d)) if c < d),
+                "{cmd} must call {check}..) before {disk}"
+            );
+        }
+    }
+
+    #[test]
     fn every_app_command_is_declared_and_granted_to_the_window_that_may_call_it() {
         let build = include_str!("../build.rs");
         let lib = include_str!("lib.rs");
@@ -2184,7 +2286,7 @@ mod tests {
             .expect("the invoke handler list");
         let commands: Vec<String> = handler
             .split(',')
-            .map(|s| s.trim().trim_start_matches("midiwin::").to_string())
+            .map(|s| s.trim().rsplit("::").next().unwrap_or_default().to_string())
             .filter(|s| !s.is_empty())
             .collect();
         assert!(commands.len() > 30, "read {} commands", commands.len());

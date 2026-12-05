@@ -536,7 +536,7 @@ export const heldCountFor = (line: string, unrunnable: number, source: number): 
 /** The two commands a report save travels. Deliberately absent from `deviceCommands`: a
  *  device action that saves a file unasked is a defect, so a case that expects a save has
  *  to opt in, and one that does not gets the stub's refusal. */
-export const SAVES: Record<string, unknown> = { "plugin:dialog|save": "/tmp/report.md", write_text_file: null };
+export const SAVES: Record<string, unknown> = { pick_save_path: "/tmp/report.md", write_text_file: null };
 
 /** A connected unit that is not the model on screen. */
 export const connectAs = (model: string): Record<string, unknown> => ({

@@ -192,8 +192,8 @@ describe("invoke resolution and file/dialog primitives", () => {
     const harness = installInternals();
     harness.invoke.mockImplementation(async (cmd): Promise<unknown> => {
       if (cmd === "plugin:dialog|message") return "Ok";
-      if (cmd === "plugin:dialog|save") return "/tmp/plan.json";
-      if (cmd === "plugin:dialog|open") return "/tmp/open.json";
+      if (cmd === "pick_save_path") return "/tmp/plan.json";
+      if (cmd === "pick_open_path") return "/tmp/open.json";
       if (cmd === "read_binary_file") return bytes.buffer;
       return undefined;
     });
@@ -202,6 +202,12 @@ describe("invoke resolution and file/dialog primitives", () => {
     await platform.errorDialog("failed");
     await expect(platform.nativeSavePath("plan.json", { ext: "json", label: "Plan" })).resolves.toBe("/tmp/plan.json");
     await expect(platform.nativeOpenPath({ ext: "json", label: "Plan" })).resolves.toBe("/tmp/open.json");
+    expect(harness.invoke).toHaveBeenCalledWith(
+      "pick_save_path",
+      { defaultName: "plan.json", ext: "json", label: "Plan" },
+      undefined,
+    );
+    expect(harness.invoke).toHaveBeenCalledWith("pick_open_path", { ext: "json", label: "Plan" }, undefined);
     await expect(platform.nativeReadBinary("/tmp/raw.bin")).resolves.toEqual(bytes);
 
     await platform.nativeWriteBinary("/tmp/日本語.bin", bytes);

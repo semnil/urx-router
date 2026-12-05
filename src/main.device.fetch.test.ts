@@ -1356,12 +1356,12 @@ describe("a Fetch that connects while a file flow runs", () => {
   it("does not read under a Save whose dialog is open", SLOW, async () => {
     let save!: (path: string) => void;
     const saving = new Promise<string>((r) => (save = r));
-    const unit = held({ "plugin:dialog|save": () => saving, write_text_file: null });
+    const unit = held({ pick_save_path: () => saving, write_text_file: null });
     const shell = (await bootApp({ tauri: unit.tauri }))!;
     $("btn-fetch").click();
     await invoked(shell, "vd_connect");
     $("btn-save").click();
-    await invoked(shell, "plugin:dialog|save");
+    await invoked(shell, "pick_save_path");
     unit.connect();
     await fetchDecided(shell);
     unit.read();
@@ -1422,7 +1422,7 @@ describe("a Fetch that connects while a file flow runs", () => {
     await vi.waitFor(() => expect(statusText()).not.toBe(t().status.fetchConnecting), { timeout: 10_000 });
     unit.read();
     await fetchEnded();
-    expect(localStorage.getItem("urx-recent")).toContain("recent.json");
+    expect(shell.count("forget_recent_plan")).toBe(0);
     expect($("inspector").querySelector(".recent-row")).not.toBeNull();
   });
 });

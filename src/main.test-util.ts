@@ -122,6 +122,35 @@ const BASE_COMMANDS: Record<string, unknown> = {
   append_watch_log: "",
 };
 
+/** The recent-plans list the shell keeps (src-tauri/src/fileaccess.rs), one per shell: front
+ *  insertion, de-duplication and the cap as the shell applies them. It grants no path, since a
+ *  unit case reaches the file commands through its own table. */
+export function recentCommands(): Record<string, (a: Record<string, unknown>) => unknown> {
+  let list: Array<{ path: string; name: string; modelId: string }> = [];
+  const answer = () => list.map((e) => ({ ...e }));
+  return {
+    recent_plans: answer,
+    remember_recent_plan: (a) => {
+      const path = String(a.path);
+      const entry = { path, name: path.split(/[\\/]/).pop() || path, modelId: String(a.modelId) };
+      list = [entry, ...list.filter((e) => e.path !== path)].slice(0, Number(a.max));
+      return answer();
+    },
+    forget_recent_plan: (a) => {
+      list = list.filter((e) => e.path !== a.path);
+      return answer();
+    },
+    trim_recent_plans: (a) => {
+      list = list.slice(0, Number(a.max));
+      return answer();
+    },
+    adopt_recent_plans: (a) => {
+      if (list.length === 0) list = (a.entries as typeof list).slice();
+      return answer();
+    },
+  };
+}
+
 /** One parameter instance's address, as the key of the store below. */
 const addr = (a: Record<string, unknown>): string => `${a.paramId}/${a.x}/${a.y}`;
 
@@ -417,7 +446,7 @@ let epoch = 0;
  * asserting on a half-run flow.
  */
 export function tauriShell(commands: Record<string, unknown> = {}): TauriShell {
-  const table: Record<string, unknown> = { ...BASE_COMMANDS, ...commands };
+  const table: Record<string, unknown> = { ...BASE_COMMANDS, ...recentCommands(), ...commands };
   // The control package's requests answer from this shell's own vd_get / vd_set, so an answer a
   // case sets while it runs (`answer`) reaches a package read or write as it reaches a direct one.
   const request = table.vd_package_request as Record<symbol, unknown> | undefined;

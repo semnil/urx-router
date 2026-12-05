@@ -5,9 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   desktop: true,
   resetFine: vi.fn(),
+  // The shell's answer to a trim of the recent-plans list: the list it keeps after it.
+  trimRecent: vi.fn(async (_max: number) => [] as unknown[]),
 }));
 
-vi.mock("../core/platform", () => ({ isTauri: () => mocks.desktop }));
+vi.mock("../core/platform", () => ({ isTauri: () => mocks.desktop, recentPlans: { trim: mocks.trimRecent } }));
 vi.mock("../core/env", () => ({ DEMO: false }));
 vi.mock("./fine", () => ({ resetFine: mocks.resetFine }));
 
@@ -95,7 +97,7 @@ describe("PrefsPanel", () => {
     expect(panel.isOpen()).toBe(false);
   });
 
-  it("applies immediate settings and notifies each owning surface", () => {
+  it("applies immediate settings and notifies each owning surface", async () => {
     const { panel, hooks } = install();
     panel.open();
 
@@ -156,9 +158,11 @@ describe("PrefsPanel", () => {
 
     change(row(t().prefs.recent).querySelector("select")!, "12");
     expect(getSettings().recentMax).toBe(12);
-    expect(hooks.onRecentChanged).toHaveBeenLastCalledWith([]);
+    expect(mocks.trimRecent).toHaveBeenLastCalledWith(12);
+    await expect(vi.mocked(hooks.onRecentChanged).mock.lastCall![0]).resolves.toEqual([]);
     row(t().prefs.recent).querySelector<HTMLButtonElement>(".prefs-btn")!.click();
-    expect(hooks.onRecentChanged).toHaveBeenLastCalledWith([]);
+    expect(mocks.trimRecent).toHaveBeenLastCalledWith(0);
+    await expect(vi.mocked(hooks.onRecentChanged).mock.lastCall![0]).resolves.toEqual([]);
 
     row(t().prefs.updateLaunch).querySelectorAll<HTMLButtonElement>("button")[1].click();
     expect(getSettings().updateCheck).toBe(false);

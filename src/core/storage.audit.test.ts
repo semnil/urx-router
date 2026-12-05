@@ -1,11 +1,13 @@
 // QA audit (core/storage.ts): the localStorage-backed helpers and the pure path
 // utility. These run in the node env with an in-memory localStorage stub (the
 // module only touches storage inside functions, never at import), pinning the
-// defensive contract — every storage write swallows disabled/quota errors,
-// rememberRecent included (it now routes through saveJson). Comments tagged "AUDIT"
-// flag a divergence from the ideal contract (see the QA report).
+// defensive contract — every storage write swallows disabled/quota errors. The
+// recent-plans list is the shell's now (src-tauri/src/fileaccess.rs), so its pins
+// below hold what this side still decides: which stored entries the one hand-over
+// passes on, and that a failure the shell reports reaches the caller. Comments
+// tagged "AUDIT" flag a divergence from the ideal contract (see the QA report).
 
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { baseName, loadJson, saveJson, loadRecent, rememberRecent, type RecentEntry } from "./storage";
 import { installMemoryStorage } from "./memory-storage.test-util";
 
@@ -54,9 +56,23 @@ describe("loadJson / saveJson round-trip and fallbacks", () => {
   });
 });
 
-describe("loadRecent entry validation", () => {
-  it("drops malformed entries, keeping only well-typed ones", () => {
-    const good: RecentEntry = { path: "/p/a.urxplan", name: "a", modelId: "URX44" };
+/** A shell whose adoption answers what it was handed and whose remember fails. */
+function shell(): Array<[string, Record<string, unknown>]> {
+  const calls: Array<[string, Record<string, unknown>]> = [];
+  const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
+    calls.push([cmd, args]);
+    if (cmd === "adopt_recent_plans") return args.entries;
+    throw new Error("file-io: disk full");
+  });
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
+  return calls;
+}
+
+describe("the hand-over of a stored recent list: entry validation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("drops malformed entries, passing on only well-typed ones", async () => {
+    const good: RecentEntry = { path: "/p/a.json", name: "a", modelId: "URX44" };
     store().setItem(
       "urx-recent",
       JSON.stringify([
@@ -67,46 +83,27 @@ describe("loadRecent entry validation", () => {
         "nope",
       ]),
     );
-    expect(loadRecent()).toEqual([good]);
+    const calls = shell();
+    expect(await loadRecent()).toEqual([good]);
+    expect(calls).toEqual([["adopt_recent_plans", { entries: [good] }]]);
   });
 
-  it("returns [] when the stored value is not an array or is corrupt", () => {
+  it("passes on [] when the stored value is not an array or is corrupt", async () => {
     store().setItem("urx-recent", JSON.stringify({ not: "an array" }));
-    expect(loadRecent()).toEqual([]);
+    shell();
+    expect(await loadRecent()).toEqual([]);
     store().setItem("urx-recent", "{ broken");
-    expect(loadRecent()).toEqual([]);
+    expect(await loadRecent()).toEqual([]);
   });
 });
 
-describe("rememberRecent de-dup, order and cap", () => {
-  const entry = (n: number): RecentEntry => ({ path: `/p/${n}.urxplan`, name: `p${n}`, modelId: "URX44" });
+describe("rememberRecent: what the shell refuses", () => {
+  afterEach(() => vi.unstubAllGlobals());
 
-  it("prepends the newest and de-duplicates by path", () => {
-    rememberRecent(entry(1));
-    rememberRecent(entry(2));
-    const list = rememberRecent(entry(1)); // re-open #1 -> moves to front, no dup
-    expect(list.map((e) => e.path)).toEqual(["/p/1.urxplan", "/p/2.urxplan"]);
-  });
-
-  it("caps the list at RECENT_MAX (8) most-recent entries", () => {
-    let list: RecentEntry[] = [];
-    for (let i = 1; i <= 12; i++) list = rememberRecent(entry(i));
-    expect(list).toHaveLength(8);
-    // Newest first, oldest four (1..4) evicted.
-    expect(list[0].path).toBe("/p/12.urxplan");
-    expect(list.some((e) => e.path === "/p/4.urxplan")).toBe(false);
-  });
-
-  it("swallows a failing storage.setItem like every other write helper", () => {
-    // rememberRecent now routes its write through saveJson, so a disabled-storage /
-    // quota failure is absorbed instead of surfacing as an unhandled throw (matching
-    // saveJson / loadJson / loadRecent). It still returns the computed in-memory
-    // list; only the persistence is skipped.
-    store().throwOnWrite = true;
-    let list: RecentEntry[] = [];
-    expect(() => {
-      list = rememberRecent(entry(1));
-    }).not.toThrow();
-    expect(list.map((e) => e.path)).toEqual(["/p/1.urxplan"]);
+  it("a failing write in the shell reaches the caller instead of being swallowed", async () => {
+    // AUDIT: unlike saveJson, which drops a failed localStorage write, a failed write of
+    // the shell's list rejects; main.ts's updateRecent keeps the shown list and logs it.
+    shell();
+    await expect(rememberRecent("/p/1.json", "URX44", 8)).rejects.toThrow("file-io: disk full");
   });
 });

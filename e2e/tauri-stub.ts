@@ -19,6 +19,11 @@ declare global {
     __urxAnswered: string[];
     /** Answers one of the control package's calls (`installPackageCalls`). */
     __urxPackageCall: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+    /** Answers the recent-plans commands, undefined for any other (`installRecentPlans`). */
+    __urxRecentPlans: (
+      cmd: string,
+      args?: Record<string, unknown>,
+    ) => Array<{ path: string; name: string; modelId: string }> | undefined;
   }
 }
 
@@ -34,6 +39,53 @@ declare global {
  * answers; `answerTimingOf` pins that it does. Each answer handed over is recorded in
  * `window.__urxAnswered`, which is what `untilAnswered` waits on.
  */
+/**
+ * The recent-plans list the shell keeps (src-tauri/src/fileaccess.rs), as an init script beside
+ * each stub: `window.__urxRecentPlans(cmd, args)` answers the five list commands — front
+ * insertion, de-duplication, the cap and the one hand-over — and is undefined for any other
+ * command. The list is kept in localStorage under `urx-stub-recent`, so it outlives a reload as
+ * the shell's file does. It grants no path; a spec answers the file commands itself.
+ */
+export function installRecentPlans(): void {
+  type Entry = { path: string; name: string; modelId: string };
+  const KEY = "urx-stub-recent";
+  const w = window as unknown as { __urxRecentPlans?: Window["__urxRecentPlans"] };
+  if (w.__urxRecentPlans) return;
+  const held = (): Entry[] | null => {
+    const raw = localStorage.getItem(KEY);
+    return raw === null ? null : (JSON.parse(raw) as Entry[]);
+  };
+  const keep = (list: Entry[]): Entry[] => {
+    localStorage.setItem(KEY, JSON.stringify(list));
+    return list;
+  };
+  w.__urxRecentPlans = (cmd, args = {}) => {
+    const list = held() ?? [];
+    switch (cmd) {
+      case "recent_plans":
+        return list;
+      case "remember_recent_plan": {
+        const path = String(args.path);
+        const entry = { path, name: path.split(/[\\/]/).pop() || path, modelId: String(args.modelId) };
+        return keep([entry, ...list.filter((e) => e.path !== path)].slice(0, Number(args.max)));
+      }
+      case "forget_recent_plan":
+        return keep(list.filter((e) => e.path !== args.path));
+      case "trim_recent_plans":
+        return keep(list.slice(0, Number(args.max)));
+      case "adopt_recent_plans":
+        return held() === null ? keep(args.entries as Entry[]) : list;
+      default:
+        return undefined;
+    }
+  };
+}
+
+/** The stub's recent-plans list, as the page's last change left it (`installRecentPlans`). */
+export function recentPlansOf(page: Page): Promise<Array<{ path: string; name: string; modelId: string }>> {
+  return page.evaluate(() => JSON.parse(localStorage.getItem("urx-stub-recent") ?? "[]"));
+}
+
 export function installAnswerQueue(): void {
   const w = window as unknown as { __urxAnswerLater?: AnswerLater; __urxAnswered?: string[] };
   if (w.__urxAnswerLater) return;
@@ -142,6 +194,7 @@ export async function seedExperimental(page: Page): Promise<void> {
  */
 export async function stubTauriBoot(page: Page, commands: Record<string, unknown> = {}): Promise<void> {
   await page.addInitScript(installAnswerQueue);
+  await page.addInitScript(installRecentPlans);
   await page.addInitScript((extra) => {
     localStorage.setItem("urx-lang", "en");
     localStorage.setItem("urx-model", "URX44V");
@@ -163,13 +216,16 @@ export async function stubTauriBoot(page: Page, commands: Record<string, unknown
       Channel: class {
         onmessage: (data: unknown) => void = () => {};
       },
-      invoke: (cmd: string) => {
+      invoke: (cmd: string, args?: Record<string, unknown>) => {
         invokes.push(cmd);
+        const recent = cmd in responses ? undefined : window.__urxRecentPlans(cmd, args);
         return window.__urxAnswerLater(
           cmd,
-          cmd in responses
-            ? Promise.resolve(responses[cmd])
-            : Promise.reject(new Error(`stub: unhandled command ${cmd}`)),
+          recent !== undefined
+            ? Promise.resolve(recent)
+            : cmd in responses
+              ? Promise.resolve(responses[cmd])
+              : Promise.reject(new Error(`stub: unhandled command ${cmd}`)),
         );
       },
     };
@@ -253,6 +309,7 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
   const firmware = opts.firmware === undefined ? SUPPORTED_SYSTEM_FIRMWARE : opts.firmware;
   if (opts.experimental) await seedExperimental(page);
   await page.addInitScript(installAnswerQueue);
+  await page.addInitScript(installRecentPlans);
   await page.addInitScript(installPackageCalls);
   await page.addInitScript(
     (
@@ -525,6 +582,8 @@ export async function stubTauriDevice(page: Page, opts: DeviceStubOptions = {}):
           // Recorded beside the constant answer, so a spec that answers a save can read back
           // the document it wrote. Without an answer in `commands` the save is refused as before.
           if (cmd === "write_text_file") saved.push(String(args?.contents ?? ""));
+          const recent = cmd in constants ? undefined : window.__urxRecentPlans(cmd, args);
+          if (recent !== undefined) return Promise.resolve(recent);
           return cmd in constants
             ? Promise.resolve(constants[cmd])
             : Promise.reject(new Error(`stub: unhandled command ${cmd}`));
@@ -761,7 +820,7 @@ export const dropLink = (page: Page, reason: string): Promise<void> =>
   }, reason);
 
 /** The contents of every text file the stub was asked to write, in order — a saved plan is
- *  its JSON document. Recorded only; pass `write_text_file` (and `plugin:dialog|save`) in
+ *  its JSON document. Recorded only; pass `write_text_file` (and `pick_save_path`) in
  *  `commands` for the save to be answered. */
 export const savedFilesOf = (page: Page): Promise<string[]> =>
   page.evaluate(() => (window as unknown as { __urxSaved: string[] }).__urxSaved);

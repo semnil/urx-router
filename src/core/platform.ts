@@ -143,30 +143,42 @@ export async function errorDialog(message: string): Promise<void> {
   await invoke("plugin:dialog|message", { message, kind: "error", buttons: "Ok" });
 }
 
-/** Native save dialog (dialog plugin) → chosen path, or null if canceled / not in Tauri. */
+/** Native save dialog → chosen path, or null if canceled / not in Tauri. The shell opens
+ *  it and remembers the path, which is then the only kind of path `nativeWriteText` /
+ *  `nativeWriteBinary` may write (src-tauri/src/fileaccess.rs). */
 export async function nativeSavePath(defaultName: string, filter: FileFilter): Promise<string | null> {
   if (!isTauri()) return null;
-  const path = await invoke<string | null>("plugin:dialog|save", {
-    options: {
-      defaultPath: defaultName,
-      filters: [{ name: filter.label, extensions: [filter.ext] }],
-    },
-  });
+  const path = await invoke<string | null>("pick_save_path", { defaultName, ext: filter.ext, label: filter.label });
   return typeof path === "string" ? path : null;
 }
 
-/** Native open dialog (dialog plugin) → chosen path, or null if canceled / not in Tauri. */
+/** Native open dialog → chosen path, or null if canceled / not in Tauri. The shell opens
+ *  it and remembers the path, so the read that follows is allowed. */
 export async function nativeOpenPath(filter: FileFilter): Promise<string | null> {
   if (!isTauri()) return null;
-  const res = await invoke<string | string[] | null>("plugin:dialog|open", {
-    options: {
-      multiple: false,
-      directory: false,
-      filters: [{ name: filter.label, extensions: [filter.ext] }],
-    },
-  });
-  return typeof res === "string" ? res : null;
+  const path = await invoke<string | null>("pick_open_path", { ext: filter.ext, label: filter.label });
+  return typeof path === "string" ? path : null;
 }
+
+/** One row of the recent-plans list the shell keeps. */
+export interface RecentPlan {
+  path: string;
+  name: string;
+  modelId: string;
+}
+
+/** The recent-plans list (src-tauri/src/fileaccess.rs). Each call answers the whole list
+ *  as it stands after it. */
+export const recentPlans = {
+  list: (): Promise<RecentPlan[]> => invoke<RecentPlan[]>("recent_plans"),
+  /** Refused (`file-not-granted`) for a path the operator did not choose. */
+  remember: (path: string, modelId: string, max: number): Promise<RecentPlan[]> =>
+    invoke<RecentPlan[]>("remember_recent_plan", { path, modelId, max }),
+  forget: (path: string): Promise<RecentPlan[]> => invoke<RecentPlan[]>("forget_recent_plan", { path }),
+  trim: (max: number): Promise<RecentPlan[]> => invoke<RecentPlan[]>("trim_recent_plans", { max }),
+  /** Hand over a list an earlier version kept in localStorage; taken once only. */
+  adopt: (entries: RecentPlan[]): Promise<RecentPlan[]> => invoke<RecentPlan[]>("adopt_recent_plans", { entries }),
+};
 
 export function nativeReadText(path: string): Promise<string> {
   return invoke<string>("read_text_file", { path });

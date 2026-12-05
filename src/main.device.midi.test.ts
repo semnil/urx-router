@@ -319,9 +319,9 @@ describe("MIDI feedback and the live session", () => {
             ...connectAs("URX44V"),
             ...(file
               ? {
-                  "plugin:dialog|open": "C:/urx/backup.urxf",
+                  pick_open_path: "C:/urx/backup.urxf",
                   read_binary_file: () => file!.buffer,
-                  "plugin:dialog|save": null,
+                  pick_save_path: null,
                 }
               : {}),
           },

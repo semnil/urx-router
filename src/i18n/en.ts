@@ -1583,6 +1583,7 @@ export const en = {
       fileIo: (detail: string): string => `the file could not be read or written (${detail})`,
       fileBadExtension: (detail: string): string => `unsupported file extension (this action takes: ${detail})`,
       fileNoTemp: tr("no temporary file could be created beside the file, as every name for one is already taken"),
+      fileNotGranted: tr("the file was not chosen in a dialog, dropped on the window or taken from the recent plans"),
       pngEncode: tr("the image could not be encoded as PNG"),
       canvasUnavailable: tr("the drawing canvas is unavailable, so the image could not be rendered"),
       svgRasterize: tr("the board could not be drawn as an image"),

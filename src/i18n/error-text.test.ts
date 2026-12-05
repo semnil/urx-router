@@ -194,6 +194,8 @@ describe("errorText", () => {
       "file-io: No space left on device (os error 28)",
       "file-bad-extension: json, md",
       "file-no-temp",
+      // A path the shell was never handed: not picked in its dialog, dropped, nor on the recent list (fileaccess.rs).
+      "file-not-granted",
       "png-encode",
       "svg-rasterize",
       "converge-failed",

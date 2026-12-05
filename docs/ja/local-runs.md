@@ -218,10 +218,10 @@ process, not a log line」にある。ここに書くのは、なぜログと `p
 
 ## dev アプリが保存した状態を消す
 
-dev アプリの localStorage (テーマ・機種・メーターポイント・同意ゲート・最近のファイル・インスペクターの開閉・
-ユーザーの設定) **と、覚えているウィンドウの配置** (`localStorage` ではなくファイルにある状態 —
-`.window-state.json` と、その横の `.window-scale.json`。どちらも消去で消える。
-仕組みは [architecture.md](architecture.md)「ウィンドウの配置」にある) を消す方法: ブラウザでは
+dev アプリの localStorage (テーマ・機種・メーターポイント・同意ゲート・インスペクターの開閉・
+ユーザーの設定) **と、`localStorage` ではなくファイルにある状態** — 覚えているウィンドウの配置
+(`.window-state.json` と、その横の `.window-scale.json`。仕組みは [architecture.md](architecture.md)「ウィンドウの配置」
+にある) と、デスクトップ版の最近使った計画の一覧 (`<app data dir>/recent-plans.json`)。どれもデスクトップの消去で消える — を消す方法: ブラウザでは
 `http://localhost:5173/?reset` (か `#reset`) を開く (`pnpm reset:storage` がこれを開く。
 起動のときに同期して消し、その後で URL から印を外す)。
 デスクトップでは `pnpm tauri dev -- -- --reset-storage` で起動する (Rust が `--reset-storage` を読み、

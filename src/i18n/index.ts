@@ -110,6 +110,7 @@ export const SHELL_CODES: Record<string, keyof Messages["error"]["shell"]> = {
   "file-io": "fileIo",
   "file-bad-extension": "fileBadExtension",
   "file-no-temp": "fileNoTemp",
+  "file-not-granted": "fileNotGranted",
   "png-encode": "pngEncode",
   "canvas-unavailable": "canvasUnavailable",
   "svg-rasterize": "svgRasterize",

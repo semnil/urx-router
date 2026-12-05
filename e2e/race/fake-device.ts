@@ -1086,12 +1086,21 @@ export async function installFake(page: Page, opts: InstallOptions = {}): Promis
             fake.dialogs.push(String(args.message ?? ""));
             done(String(args.message ?? ""));
             return fake.dialogAnswer;
-          case "plugin:dialog|open":
+          case "pick_open_path":
             done(fake.openFile?.path);
             return fake.openFile?.path ?? null;
-          case "plugin:dialog|save":
+          case "pick_save_path":
             done();
             return null;
+          // The recent-plans list the shell keeps (src-tauri/src/fileaccess.rs): none here, since
+          // no race case opens a plan from it.
+          case "recent_plans":
+          case "adopt_recent_plans":
+          case "remember_recent_plan":
+          case "forget_recent_plan":
+          case "trim_recent_plans":
+            done();
+            return [];
           // The shell answers the raw IPC body, an ArrayBuffer, rather than a JSON number array
           // (core/platform.ts nativeReadBinary), and only for a path the open dialog picked.
           case "read_binary_file":

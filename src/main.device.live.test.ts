@@ -1934,7 +1934,7 @@ describe("the status line during Live sync", () => {
     const shell = await bootExperimental(
       {
         read_binary_file: () => bytes.buffer,
-        "plugin:dialog|save": () => save,
+        pick_save_path: () => save,
         write_text_file: () => {
           throw new Error("permission denied");
         },
@@ -1948,7 +1948,7 @@ describe("the status line during Live sync", () => {
     // A partial import offers its report; the save dialog is held open while the session's send
     // and read report behind the import's line.
     expect(shell.emit("tauri://drag-drop", { paths: ["/tmp/backup.urxf"] })).toBe(1);
-    await vi.waitFor(() => expect(shell.count("plugin:dialog|save")).toBe(1), { timeout: 15_000 });
+    await vi.waitFor(() => expect(shell.count("pick_save_path")).toBe(1), { timeout: 15_000 });
     await vi.waitFor(() => expect(syncCountFor(statusText(), t().status.liveSynced)).toBeGreaterThan(0), {
       timeout: 15_000,
     });

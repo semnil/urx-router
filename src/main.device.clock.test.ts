@@ -499,7 +499,7 @@ describe("the Follow USB badge", () => {
 
     expect(errors(shell)).toEqual([]);
     expect(confirms(shell)).toEqual([t().confirm.deviceUnappliedExport]);
-    expect(JSON.stringify(shell.args[shell.invokes.indexOf("plugin:dialog|save")])).toContain("URX44V-fetch-report.md");
+    expect(JSON.stringify(shell.args[shell.invokes.indexOf("pick_save_path")])).toContain("URX44V-fetch-report.md");
     const lines = String((shell.args[shell.invokes.indexOf("write_text_file")] as { contents: string }).contents).split(
       "\n",
     );
