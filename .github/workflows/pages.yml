@@ -27,10 +27,11 @@ on:
     types: [published]
   workflow_dispatch:
 
+# Read by default. Publishing needs `pages: write` and `id-token: write`, and only `deploy`
+# publishes: `build` runs `pnpm install` and the demo build, and holds nothing it could
+# publish with. What `deploy` publishes is still the artifact `build` uploaded.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -66,6 +67,9 @@ jobs:
     needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

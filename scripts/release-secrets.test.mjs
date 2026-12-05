@@ -11,10 +11,19 @@
 //   - the workflow-level `permissions` grant nothing beyond read, and only `create-release`,
 //     the build jobs and `verify-draft` grant `contents: write` — `verify-draft` holds it only to
 //     read the draft Release, which GitHub hides from a read-only token, and it names no
-//     secret and runs no build code, so it joins the write-holders rather than being refused;
+//     secret and runs no build code, so it joins the write-holders rather than being refused —
+//     and a checkout in any of them leaves no token in the git configuration;
 //   - no job but a build job names a secret, and in one only the tauri-action step does; the
 //     Apple signing and notarization secrets (`secrets.MACOS_*`) only build-macos's, since
 //     nothing else signs or notarizes for macOS;
+//   - a build job runs on a release tag alone and names the `release` environment, which holds
+//     the signing material and admits `v*` tags alone;
+//   - each platform's package job is the packaging check: it runs off a tag, names no
+//     environment, grants no write (an action reaches its job's token through `github.token`
+//     whether or not a step hands it over), takes the compile job's binary, and starts
+//     tauri-action through the bundle script with src-tauri/tauri.packaging-check.conf.json,
+//     which turns the updater artifacts off, since the Tauri CLI refuses to bundle them without
+//     the updater key;
 //   - each platform's compile job builds the binary — `tauri build --no-bundle` — and hands it
 //     to the same platform's build job as an artifact that job downloads; on macOS the build
 //     job restores the executable bit an artifact drops before the bundle copies the binary
@@ -44,14 +53,20 @@ const read = (path) => readFileSync(join(ROOT, path), "utf8").replace(/\r\n/g, "
 
 // Each platform's compile job and the build job that packages its binary.
 const PAIRS = [
-  { compile: "compile-macos", build: "build-macos", app: true },
-  { compile: "compile-windows", build: "build-windows", app: false },
+  { compile: "compile-macos", build: "build-macos", pack: "package-macos", app: true },
+  { compile: "compile-windows", build: "build-windows", pack: "package-windows", app: false },
 ];
 const BUILD_JOBS = new Set(PAIRS.map((p) => p.build));
 // The one job that signs and notarizes for macOS, and the secrets only it may name.
 const APPLE_SIGNER = "build-macos";
 const APPLE_SECRET = /\bsecrets\.MACOS_/;
 const WRITERS = new Set(["create-release", ...BUILD_JOBS, "verify-draft"]);
+// A build job runs on a release tag alone and takes the signing material from `release`; a
+// package job runs off a tag.
+const ON_TAG = "needs.check-tag.outputs.validTag == 'true'";
+const OFF_TAG = "needs.check-tag.outputs.validTag != 'true'";
+const ENVIRONMENT = "release";
+const PACKAGING_CONFIG = "src-tauri/tauri.packaging-check.conf.json";
 
 // --- reading the workflow ----------------------------------------------------------------
 
@@ -112,7 +127,14 @@ function steps(jobLines) {
       return hit ? value(hit.line) : null;
     };
     const runText = run ? [value(run.line), ...run.body.map((l) => l.trim())].join("\n").replace(/^[|>]\n/, "") : null;
-    return { uses: uses ? value(uses.line) : null, run: runText, secrets: namesSecret(lines), input };
+    const cond = section(lines, "if", 8);
+    return {
+      uses: uses ? value(uses.line) : null,
+      run: runText,
+      cond: cond ? value(cond.line) : null,
+      secrets: namesSecret(lines),
+      input,
+    };
   });
 }
 
@@ -149,13 +171,17 @@ function exposures(text) {
     if (value(line) === "write") found.push(`the workflow grants ${line.trim()} to every job`);
   }
   for (const [job, lines] of jobs) {
-    if (grantsWrite(section(lines, "permissions", 4)) && !WRITERS.has(job)) {
-      found.push(`job ${job} grants contents: write`);
+    const writes = grantsWrite(section(lines, "permissions", 4));
+    if (writes && !WRITERS.has(job)) found.push(`job ${job} grants contents: write`);
+    // Nothing in this workflow pushes, so a token that can write has no use in the git configuration.
+    const checkouts = steps(lines).filter((s) => s.uses?.startsWith("actions/checkout@"));
+    if (writes && checkouts.some((s) => s.input("persist-credentials") !== "false")) {
+      found.push(`job ${job}'s checkout leaves a token that can write in the git configuration`);
     }
     if (!BUILD_JOBS.has(job) && namesSecret(lines)) found.push(`job ${job} names a secret`);
     if (job !== APPLE_SIGNER && lines.some((l) => APPLE_SECRET.test(l))) found.push(`job ${job} names an Apple secret`);
   }
-  for (const pair of PAIRS) found.push(...pairExposures(jobs, pair));
+  for (const pair of PAIRS) found.push(...pairExposures(jobs, pair), ...packageExposures(jobs, pair));
   return found;
 }
 
@@ -185,7 +211,13 @@ function pairExposures(jobs, { compile: compileName, build: buildName, app }) {
   if (checkout?.input("persist-credentials") !== "false") {
     found.push(`the ${buildName} job's checkout leaves the token in the git configuration`);
   }
-  const bundleAt = all.findIndex((s) => s.uses?.startsWith("tauri-apps/tauri-action@"));
+  if (value(section(build, "if", 4)?.line ?? ":") !== ON_TAG) {
+    found.push(`${buildName} does not run on a release tag alone`);
+  }
+  if (value(section(build, "environment", 4)?.line ?? ":") !== ENVIRONMENT) {
+    found.push(`${buildName} does not take the signing material from the release environment`);
+  }
+  const bundleAt = all.findIndex(isBundle);
   for (const [i, step] of all.entries()) {
     const label = `${buildName} step ${i + 1} (${step.uses ?? step.run})`;
     if (step.secrets && i !== bundleAt) found.push(`${label} holds a secret`);
@@ -215,6 +247,36 @@ function pairExposures(jobs, { compile: compileName, build: buildName, app }) {
   return found;
 }
 
+const isBundle = (s) => s.uses?.startsWith("tauri-apps/tauri-action@");
+
+/** What one platform's package job, the packaging check, lets through. */
+function packageExposures(jobs, { compile: compileName, pack: packName }) {
+  const pack = jobs.get(packName);
+  if (!pack) return [`no ${packName} job`];
+  const found = [];
+  if (value(section(pack, "if", 4)?.line ?? ":") !== OFF_TAG) found.push(`${packName} does not run off a tag alone`);
+  if (section(pack, "environment", 4)) found.push(`${packName} names an environment`);
+  if (!needsOf(pack).includes(compileName)) found.push(`${packName} does not need ${compileName}`);
+  const handed = steps(jobs.get(compileName) ?? [])
+    .find((s) => s.uses?.startsWith("actions/upload-artifact@"))
+    ?.input("name");
+  const all = steps(pack);
+  if (handed && !all.some((s) => s.uses?.startsWith("actions/download-artifact@") && s.input("name") === handed)) {
+    found.push(`${packName} does not download ${handed}`);
+  }
+  const bundles = all.filter(isBundle);
+  if (bundles.length === 0) return [...found, `no tauri-action step in ${packName}`];
+  for (const step of bundles) {
+    if (step.input("tauriScript") !== `node ${SHIM}`) {
+      found.push(`the ${packName} tauri-action step does not run the Tauri CLI through ${SHIM}`);
+    }
+    if (!(step.input("args") ?? "").split(/\s+/).join(" ").includes(`--config ${PACKAGING_CONFIG}`)) {
+      found.push(`${packName} does not turn the updater artifacts off with ${PACKAGING_CONFIG}`);
+    }
+  }
+  return found;
+}
+
 // --- cases -------------------------------------------------------------------------------
 
 const WORKFLOW = read(RELEASE);
@@ -225,6 +287,8 @@ function mutate(text, from, to) {
   expect(out, `mutation did not apply: ${from}`).not.toBe(text);
   return out;
 }
+
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // One job's lines in the raw text, from its header to the next job's.
 const jobText = (text, name) => new RegExp(`^ {2}${name}:\\n[\\s\\S]*?(?=^ {2}[\\w-]+:\\n)`, "m").exec(text)[0];
@@ -249,6 +313,11 @@ describe("release.yml keeps third-party build code away from the signing materia
     }
     const gate = mutate(WORKFLOW, /^ {2}release-gate:\n/m, "  release-gate:\n    permissions: write-all\n");
     expect(exposures(gate)).toContain("job release-gate grants contents: write");
+  });
+
+  it.each([...WRITERS].map((job) => [job]))("refuses a %s checkout that persists a token that can write", (job) => {
+    const text = inJob(job, /\n\s*persist-credentials: false/, "")(WORKFLOW);
+    expect(exposures(text)).toContain(`job ${job}'s checkout leaves a token that can write in the git configuration`);
   });
 
   it("refuses a secret anywhere but a build job's tauri-action step", () => {
@@ -319,13 +388,55 @@ describe("release.yml keeps third-party build code away from the signing materia
     expect(exposures(text)).toContain(`the ${build} job's checkout leaves the token in the git configuration`);
   });
 
-  it.each(PAIRS.map((p) => [p.build]))(
+  it.each(PAIRS.flatMap((p) => [[p.build], [p.pack]]))(
     "refuses a tauri-action in %s not started through the bundle script",
-    (build) => {
-      const text = inJob(build, /^ {10}tauriScript: .*\n/m, "")(WORKFLOW);
-      expect(exposures(text)).toContain(`the ${build} tauri-action step does not run the Tauri CLI through ${SHIM}`);
+    (job) => {
+      const text = inJob(job, /^ {10}tauriScript: .*\n/m, "")(WORKFLOW);
+      expect(exposures(text)).toContain(`the ${job} tauri-action step does not run the Tauri CLI through ${SHIM}`);
     },
   );
+
+  it.each(PAIRS.map((p) => [p.build]))(
+    "refuses %s taking the signing material anywhere but the release environment on a tag",
+    (build) => {
+      const noEnvironment = `${build} does not take the signing material from the release environment`;
+      expect(exposures(inJob(build, /^ {4}environment: .*\n/m, "")(WORKFLOW))).toContain(noEnvironment);
+      const either = `\${{ ${ON_TAG} && 'release' || 'packaging-check' }}`;
+      expect(exposures(inJob(build, /^( {4}environment: ).*$/m, `$1${either}`)(WORKFLOW))).toContain(noEnvironment);
+      const anyRef = `${build} does not run on a release tag alone`;
+      expect(exposures(inJob(build, /^ {4}if: .*\n/m, "")(WORKFLOW))).toContain(anyRef);
+      expect(exposures(inJob(build, /^( {4}if: ).*$/m, "$1always()")(WORKFLOW))).toContain(anyRef);
+    },
+  );
+
+  it.each(PAIRS.map((p) => [p.pack, p.compile]))(
+    "refuses a %s packaging check that can write, takes the signing material or keeps the updater artifacts on",
+    (pack, compile) => {
+      const write = inJob(pack, /^( {4}permissions:\n {6}contents: )read$/m, "$1write")(WORKFLOW);
+      expect(exposures(write)).toContain(`job ${pack} grants contents: write`);
+      const environment = inJob(pack, /^( {4}runs-on: .*\n)/m, "$1    environment: release\n")(WORKFLOW);
+      expect(exposures(environment)).toContain(`${pack} names an environment`);
+      const secret = inJob(
+        pack,
+        /^( {10}tauriScript: .*\n)/m,
+        "$1        env:\n          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}\n",
+      )(WORKFLOW);
+      expect(exposures(secret)).toContain(`job ${pack} names a secret`);
+      const onTag = inJob(pack, /^( {4}if: ).*$/m, `$1${ON_TAG}`)(WORKFLOW);
+      expect(exposures(onTag)).toContain(`${pack} does not run off a tag alone`);
+      const updater = inJob(pack, new RegExp(` ?--config ${escape(PACKAGING_CONFIG)}`), "")(WORKFLOW);
+      expect(exposures(updater)).toContain(`${pack} does not turn the updater artifacts off with ${PACKAGING_CONFIG}`);
+      const handed = /name: (app-binary-\S+)/.exec(jobText(WORKFLOW, compile))[1];
+      const otherBinary = inJob(pack, /name: app-binary-/, "name: other-binary-")(WORKFLOW);
+      expect(exposures(otherBinary)).toContain(`${pack} does not download ${handed}`);
+    },
+  );
+
+  // What the packaging check's merge patch says. The Tauri CLI refuses to bundle with the
+  // updater artifacts on and no updater key, which is what a run off a tag holds.
+  it("turns the updater artifacts off in the packaging check's merge patch", () => {
+    expect(JSON.parse(read(PACKAGING_CONFIG))).toEqual({ bundle: { createUpdaterArtifacts: false } });
+  });
 
   it.each(PAIRS.map((p) => [p.compile, p.build]))(
     "refuses a binary that %s does not build or %s does not take",

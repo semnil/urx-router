@@ -5219,10 +5219,18 @@ macOS の warm build はリリースと同じ Tauri CLI を通す (`pnpm tauri b
 変わったときだけだから。素の `cargo build` が埋めるキーのままでは、post-merge はそのキャッシュを完全一致で
 復元して何も保存せず、同じキーを復元したリリースは macOS でそれらの crate を再コンパイルし続ける。
 
-macOS の署名・公証は任意で、署名 secret (`MACOS_SIGNING_CERT` / `MACOS_SIGNING_CERT_PASSWORD` /
-`MACOS_SIGNING_IDENTITY`) と公証 secret (`MACOS_NOTARIZATION_USERNAME` / `MACOS_NOTARIZATION_PASSWORD` /
-`MACOS_NOTARIZATION_TEAM_ID`) があれば `tauri-action` に渡し、無ければ未署名で配布する
-(secret 名は他リポジトリと共通化)。これらの secret が届くのは `build-macos` の `tauri-action` のステップだけで、自動更新の署名鍵は
+リリースでは、macOS の署名 secret (`MACOS_SIGNING_CERT` / `MACOS_SIGNING_CERT_PASSWORD` /
+`MACOS_SIGNING_IDENTITY`)・公証 secret (`MACOS_NOTARIZATION_USERNAME` / `MACOS_NOTARIZATION_PASSWORD` /
+`MACOS_NOTARIZATION_TEAM_ID`)・自動更新の署名鍵を `tauri-action` に渡す (secret 名は他リポジトリと共通化)。
+これらは全て `release` 環境 (environment) に置き、その環境のデプロイ規則は `v*` のタグだけを通すので、
+ブランチ上の走行は、そのブランチの `release.yml` が何を書いていても読めない。ビルドのジョブはリリースのタグでだけ
+走り、`release` を名指す。ブランチでの手動起動は、代わりに `package-macos` と `package-windows` が包む。この 2 つの
+ジョブのトークンはリポジトリを読めるだけで (アクションは、ステップが渡さなくても `github.token` でジョブのトークンに
+届く)、environment を名指さず、secret も持たない。コンパイルのジョブのバイナリを未署名で包み、
+`bundle.createUpdaterArtifacts` はマージパッチ `src-tauri/tauri.packaging-check.conf.json` が切る
+(Tauri CLI は自動更新の鍵なしでは更新用の成果物を包まない)。Apple の変数は 1 つも設定しない
+(空の値を設定すると、CLI が空の証明書を読み込もうとする)。
+これらの secret が届くのは `build-macos` の `tauri-action` のステップだけで、自動更新の署名鍵は
 そのステップと `build-windows` の `tauri-action` のステップに届く。`build-windows` は macOS のバンドルに
 署名しないので、Apple の材料は 1 つも渡さない。それらのジョブではサードパーティのビルドコードを 1 つも実行しない。
 フロントエンドのビルドと Rust のコンパイル (各クレートのビルドスクリプトと手続き型マクロを含む) は
@@ -5504,15 +5512,15 @@ E2E のスイートは普通のビルドを配信する。そのため、変更�
 
 ```sh
 pnpm tauri signer generate -w ~/.tauri/urx-router-updater.key
-gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/urx-router-updater.key
-gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+gh secret set TAURI_SIGNING_PRIVATE_KEY --env release < ~/.tauri/urx-router-updater.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --env release
 ```
 
 - 出力された **公開鍵** は `tauri.conf.json` の `plugins.updater.pubkey` に設定・コミット済み。公開鍵は
   git にコミットしてよい。
-- **秘密鍵** とパスワードは git 管理外に置き、上記 secret として登録する (`release.yml` が
-  `tauri-action` に渡す)。secret 未設定だと署名されず `latest.json` も生成されないため、自動
-  アップデートは機能しない。
+- **秘密鍵** とパスワードは git 管理外に置き、上記のとおり `release` 環境の secret として登録する
+  (`release.yml` がリリースのタグで `tauri-action` に渡す)。これが無いリリースの走行は包む段階で失敗する
+  (Tauri CLI は鍵なしでは更新用の成果物を包まない)。鍵なしで包むのは、更新用の成果物を切るパッケージングの確認だけである。
 
 ### 利用上の同意 (ライセンス表示と免責)
 
