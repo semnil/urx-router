@@ -6075,7 +6075,10 @@ which say why). A major update is outside the groups. `@playwright/test` and the
 in arrive together as well, across the npm and docker ecosystems (the `playwright` group under
 `multi-ecosystem-groups`), since CI fails while the two name different Playwright versions. For a crate it is a pull request of its own; for vitest
 Dependabot reports a major as not possible and opens nothing, and while a newer major exists it offers none of
-the current major's updates either, so vitest moves to a new major by hand.
+the current major's updates either, so vitest moves to a new major by hand. The docker half of the
+`playwright` group has no cooldown: Dependabot reads an image's publication date from Docker Hub alone, and the
+image is on `mcr.microsoft.com`. A new Playwright version still waits out the npm half's cooldown, since CI fails
+until the two move together; a new digest under the same tag is offered on the next daily run.
 
 A Dependabot pull request in which every updated dependency is a semver patch or a semver minor update
 merges on its own, except for a minor update of a cargo crate below 1.0: Cargo treats a 0.x minor as
