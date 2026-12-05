@@ -4660,7 +4660,11 @@ maximized flag per window label in `<app config dir>/.window-state.json`, writte
 when the app exits. `VISIBLE` and `FULLSCREEN` are deliberately outside the saved set: restoring a window
 that was hidden at quit as hidden is an app with no window and no way to ask for one, and fullscreen is a
 mode entered for a session rather than a place a window sits. Both windows are remembered the same way,
-in one place.
+in one place. **An entry with no width or no height is not a place, and reads as nothing saved**: the plugin
+enters a zeroed entry for a window when it is created and refreshes it only on a move or a resize, so a
+window neither moved nor resized between the start of a session and its end is saved as 0x0 at (0, 0).
+Restored, that would bring the window back at its minimum size in the top-left corner; it opens as on a
+first launch instead.
 
 **A window is never placed outside a display.** `winfit.rs` corrects a remembered rectangle against the
 work areas of the attached displays — each monitor minus its menu bar / taskbar. The whole window is

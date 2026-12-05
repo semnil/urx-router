@@ -49,13 +49,36 @@ impl SavedWindow {
     }
 }
 
+/// What the state file holds for one label.
+#[cfg(desktop)]
+enum SavedEntry {
+    /// A rectangle the window can go back to.
+    Rect(SavedWindow),
+    /// An entry with no width or no height. The plugin puts a zeroed entry in for a
+    /// window when it is created and refreshes it only on a move or a resize, so a
+    /// window that was never moved or resized before the app quit is saved as 0x0 at
+    /// (0, 0). That says nothing was remembered, and reads as a first launch.
+    Unsized,
+    /// No entry for the label, or one this schema does not read, or no JSON at all.
+    Unreadable,
+}
+
 /// Pull one label's entry out of the state file's text. Pure so it can be tested
 /// without an app, a window or a display — the same reason `winfit`'s arithmetic
 /// is a pure function.
 #[cfg(desktop)]
-fn parse_saved_window(text: &str, label: &str) -> Option<SavedWindow> {
-    let all: serde_json::Value = serde_json::from_str(text).ok()?;
-    serde_json::from_value(all.get(label)?.clone()).ok()
+fn parse_saved_window(text: &str, label: &str) -> SavedEntry {
+    let Ok(all) = serde_json::from_str::<serde_json::Value>(text) else {
+        return SavedEntry::Unreadable;
+    };
+    match all
+        .get(label)
+        .map(|v| serde_json::from_value::<SavedWindow>(v.clone()))
+    {
+        Some(Ok(s)) if s.width == 0 || s.height == 0 => SavedEntry::Unsized,
+        Some(Ok(s)) => SavedEntry::Rect(s),
+        _ => SavedEntry::Unreadable,
+    }
 }
 
 #[cfg(desktop)]
@@ -67,11 +90,14 @@ pub(crate) fn saved_window_state(app: &tauri::AppHandle, label: &str) -> Option<
     // moved under us — and it is the one case worth a line, since the symptom
     // otherwise is only "the app quietly stopped remembering where it was".
     let text = fs::read_to_string(dir.join(tauri_plugin_window_state::DEFAULT_FILENAME)).ok()?;
-    let saved = parse_saved_window(&text, label);
-    if saved.is_none() {
-        eprintln!("window state: no usable entry for {label}");
+    match parse_saved_window(&text, label) {
+        SavedEntry::Rect(s) => Some(s),
+        SavedEntry::Unsized => None,
+        SavedEntry::Unreadable => {
+            eprintln!("window state: no usable entry for {label}");
+            None
+        }
     }
-    saved
 }
 
 // The display scale each remembered rectangle was saved at, kept beside the
@@ -276,20 +302,61 @@ mod tests {
                     "prev_x": 120, "prev_y": 60, "maximized": true,
                     "visible": true, "decorated": true, "fullscreen": false }
         }"#;
-        let main = super::parse_saved_window(text, "main").unwrap();
+        let rect = |text: &str, label: &str| match super::parse_saved_window(text, label) {
+            super::SavedEntry::Rect(s) => s,
+            _ => panic!("no rectangle for {label}"),
+        };
+        let main = rect(text, "main");
         assert_eq!(
             (main.position(), main.width, main.height),
             ((2392, -110), 1280, 800)
         );
         // Maximized: the position is the one un-maximizing goes back to, not the
         // maximized frame's own origin.
-        let midi = super::parse_saved_window(text, "midi").unwrap();
+        let midi = rect(text, "midi");
         assert_eq!(midi.position(), (120, 60));
         // An absent label, a label whose entry is missing a required field, and text
         // that is not JSON all read as "nothing saved" rather than as a default.
-        assert!(super::parse_saved_window(text, "absent").is_none());
-        assert!(super::parse_saved_window(r#"{"main":{"x":1,"y":2}}"#, "main").is_none());
-        assert!(super::parse_saved_window("not json", "main").is_none());
+        let unreadable = |text: &str, label: &str| {
+            matches!(
+                super::parse_saved_window(text, label),
+                super::SavedEntry::Unreadable
+            )
+        };
+        assert!(unreadable(text, "absent"));
+        assert!(unreadable(r#"{"main":{"x":1,"y":2}}"#, "main"));
+        assert!(unreadable("not json", "main"));
+    }
+
+    // The entry the plugin leaves for a window that was never moved or resized from
+    // the start of the session to its end — the main window's, as the app wrote it
+    // after a first launch that was minimized and quit. Restored, it would bring the
+    // window back at the smallest size in the top-left corner; it reads as nothing
+    // saved, as a first launch does. A zero in only one of the two is the same.
+    #[test]
+    fn an_entry_with_no_size_reads_as_nothing_saved() {
+        let text = r#"{
+          "main": { "width": 0, "height": 0, "x": 0, "y": 0, "prev_x": 0, "prev_y": 0,
+                    "maximized": false, "visible": true, "decorated": true,
+                    "fullscreen": false },
+          "wide": { "width": 1280, "height": 0, "x": 10, "y": 20 },
+          "tall": { "width": 0, "height": 800, "x": 10, "y": 20 },
+          "one": { "width": 1, "height": 1, "x": 0, "y": 0 }
+        }"#;
+        for label in ["main", "wide", "tall"] {
+            assert!(
+                matches!(
+                    super::parse_saved_window(text, label),
+                    super::SavedEntry::Unsized
+                ),
+                "{label}"
+            );
+        }
+        // The control: any size at all is a rectangle to go back to.
+        assert!(matches!(
+            super::parse_saved_window(text, "one"),
+            super::SavedEntry::Rect(_)
+        ));
     }
 
     // The scale file is this app's own schema, unlike the one above, and it is the
