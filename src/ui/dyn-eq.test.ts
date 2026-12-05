@@ -368,6 +368,59 @@ describe("the filter type", () => {
   });
 });
 
+// A band's Q turns along the unit's knob stops, twelve an octave, rather than in 0.1s. The wire
+// holds any 0.01, so a scene can hold a Q between two stops; that Q is shown and sent as held,
+// and a key turns it onto the stop on the side it turns toward.
+describe("the band's Q", () => {
+  const qInput = (): HTMLInputElement => PARAMS().querySelector<HTMLInputElement>('input[data-dyn="q"]')!;
+  const qOf = (): number | undefined => host.plan.nodeParams["ch1"]!.eqBands![1].q;
+  const press = (k: string): void =>
+    void qInput().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+
+  it.each([
+    [1, 0.75],
+    [-1, 0.67],
+    [12, 1.41],
+  ])("moves %i stops from 0.71 to %f", (steps, to) => {
+    host = dynHost();
+    host.plan.nodeParams["ch1"]!.eqBands![1] = { ...host.plan.nodeParams["ch1"]!.eqBands![1], q: 0.71 };
+    open();
+    selectBand(1);
+    nudgeSlider(t().inspector.q, steps, PARAMS());
+    expect(qOf()).toBe(to);
+  });
+
+  it("reads a Q held between two stops as it is, and writes nothing on opening", () => {
+    host = dynHost();
+    host.plan.nodeParams["ch1"]!.eqBands![1] = { ...host.plan.nodeParams["ch1"]!.eqBands![1], q: 0.7 };
+    open();
+    selectBand(1);
+    expect(qInput().getAttribute("aria-valuetext")).toBe("0.70");
+    expect(qOf()).toBe(0.7);
+    expect(host.patches).toHaveLength(0);
+  });
+
+  it.each([
+    ["ArrowUp", 0.71],
+    ["ArrowDown", 0.67],
+  ])("turns a held 0.70 with %s onto %f", (key, to) => {
+    host = dynHost();
+    host.plan.nodeParams["ch1"]!.eqBands![1] = { ...host.plan.nodeParams["ch1"]!.eqBands![1], q: 0.7 };
+    open();
+    selectBand(1);
+    press(key);
+    expect(qOf()).toBe(to);
+  });
+
+  it("keeps a held Q through a save and a load", () => {
+    const doc = JSON.parse(serialize(defaultPlan("URX44V")));
+    doc.nodeParams.ch1.eqBands[1] = { ...doc.nodeParams.ch1.eqBands[1], q: 0.7 };
+    const plan = deserialize(JSON.stringify(doc));
+    prepareLoadedPlan(getModel("URX44V"), plan, planProblems(getModel("URX44V"), plan));
+    expect(plan.nodeParams.ch1?.eqBands?.[1]?.q).toBe(0.7);
+  });
+});
+
 describe("what a control id binds to", () => {
   // `markMidi` leaves no attribute behind, so the ids are collected through the hooks
   // the screen asks — which is also the only thing that proves a row was offered for

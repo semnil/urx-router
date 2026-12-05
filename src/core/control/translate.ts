@@ -186,6 +186,7 @@ import {
   EQ_GAIN_MIN_DB,
   EQ_Q_MAX,
   EQ_Q_MIN,
+  EQ_Q_STOPS,
   eqFreqToVd,
   eqGainToVd,
   freqToVd,
@@ -1447,7 +1448,7 @@ export interface DynField {
   steps?: readonly number[];
   /** The plan can hold this field's value between two of `steps`, so an arrow press or a
    *  wheel notch turns from the held value rather than from the position the slider shows
-   *  (`stopStep`). */
+   *  (`stopStep`), and the write sends the held value rather than the stop nearest it. */
   heldOffStops?: true;
   /** Step the device's push-and-turn fine mode uses for this value, where it is
    *  finer than `step`. Among the dynamics values only the COMP gain row has one,
@@ -1605,7 +1606,18 @@ const COMP_FIELDS: EmittedDynField[] = [
  */
 export function eqBandFields(index: number): EmittedDynField[] {
   return [
-    { key: "q", name: "EQ_BAND_Q", min: EQ_Q_MIN, max: EQ_Q_MAX, step: 0.1, def: EQ_Q_DEFAULT, unit: "q" },
+    // The knob's stops, 0.03 apart at the narrowest. A scene can hold a Q between two of them.
+    {
+      key: "q",
+      name: "EQ_BAND_Q",
+      min: EQ_Q_MIN,
+      max: EQ_Q_MAX,
+      step: 0.03,
+      def: EQ_Q_DEFAULT,
+      unit: "q",
+      steps: EQ_Q_STOPS,
+      heldOffStops: true,
+    },
     {
       key: "freq",
       name: "EQ_BAND_FREQ",
@@ -1941,7 +1953,8 @@ function pushDynCommands(
     if (v === undefined) continue;
     // A field with a stop table sends a stop. The control offers nothing else, but a plan
     // saved before it had one — or hand-edited — can hold a value between two, and the unit
-    // has no setting there.
+    // has no setting there. A field the unit does hold between its stops (`heldOffStops`) is
+    // sent as it is held.
     out.push(command(f.name, y, admitLeaf(dynRule(f), v)));
   }
 }
@@ -1986,7 +1999,12 @@ export function recPointRule(stereo: boolean, ssmcs: boolean): BoundRule {
   };
 }
 
-const dynRule = (f: DynField): BoundRule => ({ min: f.min, max: f.max, ...(f.steps ? { steps: f.steps } : {}) });
+// A field the plan can hold between its stops is sent as it is held: the unit has a setting there.
+const dynRule = (f: DynField): BoundRule => ({
+  min: f.min,
+  max: f.max,
+  ...(f.steps && !f.heldOffStops ? { steps: f.steps } : {}),
+});
 const rawRule = (min: number, max: number): BoundRule => ({ min, max, integer: true });
 
 /** A Flex12GEQ band gain as the write sends it: inside its side's GEQ Limit, on the unit's 0.5 dB

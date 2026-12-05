@@ -480,6 +480,9 @@ export class MidiEngine {
    *  reports has to be the difference this write actually made. */
   private commit({ mapping, control, key, isHead, target }: Decision): CommitResult {
     const before = control.get();
+    // A position several plan values share moves nothing to read, so the edit is read off the
+    // value the control holds where it names one (`held`).
+    const was = control.held?.() ?? before;
     const why = control.refuses?.(target) ?? null;
     if (why !== null) {
       this.hooks.trace?.(`refuse ${mapping.control} (${why})`);
@@ -503,7 +506,7 @@ export class MidiEngine {
       this.lastSeen.set(key, raw);
     }
     this.hooks.trace?.(`apply ${mapping.control} ${before} -> ${after}`);
-    if (after !== before) this.hooks.applied(control);
+    if ((control.held?.() ?? after) !== was) this.hooks.applied(control);
     return "applied";
   }
 
