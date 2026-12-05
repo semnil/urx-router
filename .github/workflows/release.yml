@@ -406,12 +406,13 @@ jobs:
         timeout-minutes: 30 # hang detector, not a budget — see .github/actions/install-browsers
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Updater signing (minisign). Required for auto-update: tauri-action
-          # signs the bundles and emits latest.json only when these are set.
+          # Updater signing (minisign). The Tauri CLI refuses to bundle the updater
+          # artifacts without the key, so a release without it fails here.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # macOS signing + notarization. All optional: with the secrets unset
-          # tauri-action ships an unsigned bundle (Gatekeeper warning on launch).
+          # macOS signing + notarization. A release expects all six: the CLI imports
+          # APPLE_CERTIFICATE whenever it and its password variable are present, empty
+          # or not. The packaging check below sets none.
           APPLE_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERT }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
@@ -514,8 +515,8 @@ jobs:
         timeout-minutes: 30 # hang detector, not a budget — see .github/actions/install-browsers
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Updater signing (minisign). Required for auto-update: tauri-action
-          # signs the bundles and emits latest.json only when these are set.
+          # Updater signing (minisign). The Tauri CLI refuses to bundle the updater
+          # artifacts without the key, so a release without it fails here.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # No Apple signing or notarization material: it signs nothing here, and a step that does
