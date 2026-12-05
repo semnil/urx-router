@@ -1255,6 +1255,80 @@ describe("runSelfTest", () => {
     expect(table).toEqual(before);
   });
 
+  // A jack with HI-Z on whose A.Gain the unit holds above +40 dB — a value the control link takes
+  // and the unit keeps without applying. A pass moves that gain, and writing the held value back
+  // would not apply it, so the run declines before its first write, whether the value comes from
+  // the captured plan or from the read before the sweep (another writer moved it after the capture).
+  const jack3Gain = `${PARAMS.HA_GAIN.id}:0:2`;
+  const hiZSeed = (gain: number, hiZ: boolean): Plan => {
+    const seed = defaultPlan("URX44V");
+    const np = seed.nodeParams["in.micline_3_4"];
+    seed.nodeParams["in.micline_3_4"] = { ...np, phantomL: false, hiZL: hiZ, gainL: gain };
+    return seed;
+  };
+  it.each([
+    ["+60 dB", 60, undefined],
+    ["+70 dB", 70, undefined],
+    ["+60 dB, moved there after the capture read +40 dB", 60, 4000],
+  ])("does not start on a unit holding A.Gain %s at a jack with HI-Z on", async (_, db, captured) => {
+    const table = installMockDevice(hiZSeed(db, true));
+    expect(table.get(jack3Gain), "the premise: the unit holds the gain").toBe(db * 100);
+    const answer = vi.mocked(vdGet).getMockImplementation()!;
+    let firstRead = captured !== undefined;
+    vi.mocked(vdGet).mockImplementation((id, x, y) => {
+      if (!firstRead || `${id}:${x}:${y}` !== jack3Gain) return answer(id, x, y);
+      firstRead = false;
+      return Promise.resolve(captured!);
+    });
+    const before = new Map(table);
+    vi.mocked(deviceWrite).mockClear();
+
+    const report = await runSelfTest(model, 0);
+
+    expect(firstRead, "the premise: the capture took its read").toBe(false);
+    expect(report.phase).toBe("refused");
+    expect(report.refusal).toBe("hiZGainUnapplied");
+    expect(report.errors.join("\n")).toContain(`HA_GAIN ${jack3Gain} (${db} dB, HI-Z on)`);
+    expect(vi.mocked(vdSet)).not.toHaveBeenCalled();
+    expect(vi.mocked(deviceWrite)).not.toHaveBeenCalled();
+    expect(table).toEqual(before);
+  });
+
+  // The controls: +40 dB with HI-Z on is a gain the unit applies, and above +40 dB with HI-Z off
+  // the jack's range runs to +70 dB, so the restore puts either back and the run goes ahead.
+  it.each([
+    ["+40 dB with HI-Z on", 40, true],
+    ["+60 dB with HI-Z off", 60, false],
+  ])("starts on a unit holding A.Gain %s", async (_, db, hiZ) => {
+    const table = installMockDevice(hiZSeed(db, hiZ));
+    expect(table.get(jack3Gain), "the premise: the unit holds the gain").toBe(db * 100);
+
+    const report = await runSelfTest(model, 0);
+
+    expect(report.refusal).toBeUndefined();
+    expect(report.phase).not.toBe("refused");
+  });
+
+  // A capture that could not read the jack leaves its node out of the captured plan, and the run
+  // writes nothing to that node's jacks, so the gain the unit holds stays as it was.
+  it("starts on a unit holding A.Gain +60 dB with HI-Z on at a jack the capture could not read, and leaves it", async () => {
+    const table = installMockDevice(hiZSeed(60, true));
+    const answer = vi.mocked(vdGet).getMockImplementation()!;
+    let failed = false;
+    vi.mocked(vdGet).mockImplementation((id, x, y) => {
+      if (failed || `${id}:${x}:${y}` !== jack3Gain) return answer(id, x, y);
+      failed = true;
+      return Promise.reject(new Error("read timeout"));
+    });
+
+    const report = await runSelfTest(model, 0);
+
+    expect(failed, "the premise: the capture's read of it failed").toBe(true);
+    expect(report.refusal).toBeUndefined();
+    expect(vi.mocked(vdSet).mock.calls.filter(([id, x, y]) => `${id}:${x}:${y}` === jack3Gain)).toEqual([]);
+    expect(table.get(jack3Gain)).toBe(6000);
+  });
+
   // The control: a gain between whole dB on a source the capture could not read is written by no
   // pass and not by the restore, so nothing would round it, and the run goes ahead and leaves it.
   it("starts on a unit holding a gain between whole dB that the capture could not read, and leaves it", async () => {

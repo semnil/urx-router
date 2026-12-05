@@ -70,6 +70,7 @@ import {
   INSERT_FX_OPTIONS,
   insertFxAvailable,
   OUTPUT_INSERT_FX_OPTIONS,
+  MIC_LINE_JACK_BASE,
   PAN_BAL_BAL,
   PAN_BAL_PAN,
   PARAMS,
@@ -93,7 +94,8 @@ import {
 } from "./client";
 import type { NameOutcome, SendOutcome } from "./client";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
-import { A_GAIN_MIN_DB, D_GAIN_MIN_DB } from "./vd";
+import { A_GAIN_MIN_DB, D_GAIN_MIN_DB, HI_Z_A_GAIN_MAX_DB } from "./vd";
+import { hiZOn } from "../input-lock";
 import type { ConvergeRound } from "./client";
 import { ENGINE_GUITAR, insertFxEngine, insertFxFamilyOf } from "./insert-fx-effect";
 import { stoppedByConsoleLock, watchRun, type RunWatch } from "./console-lock";
@@ -103,6 +105,7 @@ import {
   auditUnverified,
   MIX_FADER_INSTANCES,
   channelControl,
+  addrKey,
   cmdAddr,
   effectiveInsertFx,
   formatAddrKey,
@@ -286,6 +289,7 @@ export interface SelfTestReport {
     | "unreadable"
     | "hpfFreqUnwritable"
     | "inputGainUnwritable"
+    | "hiZGainUnapplied"
     | "processingUnwritable"
     | "effectUnwritable"
     | "geqUnwritable"
@@ -1105,6 +1109,19 @@ export async function runSelfTest(
       report.refusal = "inputGainUnwritable";
       return report;
     }
+    // An A.Gain above +40 dB at a jack with HI-Z on: the unit takes such a value over the control
+    // link and keeps it without applying it, so the gain the jack plays at is not one any read
+    // shows. A pass writes that jack's gain, and writing the held value back would not apply it,
+    // so the run would leave the jack at the last value a pass wrote and still read as restored.
+    const unapplied = hiZGainUnapplied(model, original, restoreCommands, writeBack, preSweep);
+    if (unapplied.length) {
+      report.errors.push(
+        `refusing to sweep: the unit holds ${unapplied.join(", ")} above +${HI_Z_A_GAIN_MAX_DB} dB with HI-Z on, which it keeps and does not apply, so the restore could not put back the gain the jack plays at`,
+      );
+      report.phase = "refused";
+      report.refusal = "hiZGainUnapplied";
+      return report;
+    }
     // A channel processing value the unit holds between the steps the control package writes it on
     // (a threshold an older release wrote at a hundredth of a dB, say): the restore would put back
     // the package's step and leave the unit changed, so the run does not start either.
@@ -1767,6 +1784,31 @@ const isGeqValue = (c: VdCommand): boolean =>
   c.setting !== undefined && (c.setting.id.startsWith("bus.geq.") || c.setting.id === "bus.eq.type");
 
 /** An input gain, A.Gain or D.Gain, which the control package writes in whole dB. */
+/** The jacks whose A.Gain the run writes — in the captured plan's restore or in the write-back —
+ *  that the unit holds above +40 dB with HI-Z on, each named with its address and the value it
+ *  holds: the value read before the sweep where there is one, the captured plan's otherwise. */
+function hiZGainUnapplied(
+  model: DeviceModel,
+  original: Plan,
+  restore: readonly VdCommand[],
+  writeBack: ReadonlyMap<number, VdCommand>,
+  preSweep: ReadonlyMap<number, number>,
+): string[] {
+  const out: string[] = [];
+  for (const [node, base] of Object.entries(MIC_LINE_JACK_BASE)) {
+    for (const side of ["L", "R"] as const) {
+      if (!hiZOn(model.id, { node, side }, original.nodeParams[node])) continue;
+      const addr = addrKey(PARAMS.HA_GAIN.id, 0, base + (side === "R" ? 1 : 0));
+      const restored = restore.find((c) => cmdAddr(c) === addr);
+      if (!restored && !writeBack.has(addr)) continue;
+      const raw = preSweep.get(addr);
+      const db = raw !== undefined ? raw / 100 : restored?.planValue;
+      if (db !== undefined && db > HI_Z_A_GAIN_MAX_DB) out.push(`HA_GAIN ${formatAddrKey(addr)} (${db} dB, HI-Z on)`);
+    }
+  }
+  return out;
+}
+
 const isGain = (setting: PackageSetting): boolean => setting.id === "input.gain" || setting.id === "source.gain";
 
 /**
