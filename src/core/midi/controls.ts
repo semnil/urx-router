@@ -328,6 +328,11 @@ export type ControlRefusal = "phantomUnderHiZ" | "hiZUnderPhantom";
 export interface BoundControl extends ControlDesc {
   /** Current value, normalized 0..1 (toggle: 0 | 1). */
   get(): number;
+  /** The plan value the control reads, where `get` snaps it to a position several values share
+   *  — a stop table, a logarithmic sweep, the 14-bit wire's grid — so a write can change the
+   *  plan without moving the position (a Q held at 0.70 written onto the 0.71 stop). Whether a
+   *  write edited anything is read from this where it is given. */
+  held?(): number;
   /** Snap + write a normalized value. False when the control is device-locked
    *  (FIXED-bus send level / pan / tap, Pan-Link send pan, rate-locked stereo EQ) or `refuses` the
    *  value: no edit. */
@@ -665,6 +670,7 @@ function nodeControls(model: DeviceModel, plan: Plan, id: string, cue?: CueAcces
       kind: "continuous",
       governedBy,
       get: () => codec.get(typeof cur()[f.key] === "number" ? (cur()[f.key] as number) : f.def),
+      held: () => (typeof cur()[f.key] === "number" ? (cur()[f.key] as number) : f.def),
       set: (v) => {
         if (locked?.()) return false;
         const p = np();
@@ -961,6 +967,7 @@ function nodeControls(model: DeviceModel, plan: Plan, id: string, cue?: CueAcces
           kind: "continuous",
           governedBy: eqKnob,
           get: () => codec.get((band()[f.key as "freq" | "q" | "gain"] as number | undefined) ?? f.def),
+          held: () => (band()[f.key as "freq" | "q" | "gain"] as number | undefined) ?? f.def,
           set: (v) => {
             if (bandLocked() || unused()) return false;
             writeBand({ [f.key]: codec.set(v) } as EqBand);
@@ -1216,6 +1223,7 @@ function nodeControls(model: DeviceModel, plan: Plan, id: string, cue?: CueAcces
         kind: "continuous",
         governedBy,
         get: () => codec.get(cur()),
+        held: cur,
         set: (v) => {
           if (lockedNow()) return false;
           write(codec.set(v));
@@ -1276,6 +1284,7 @@ function nodeControls(model: DeviceModel, plan: Plan, id: string, cue?: CueAcces
         scope,
         kind: "continuous",
         get: () => codec.get(cur()),
+        held: cur,
         set: (v) => {
           if (selfGone()) return false;
           const raw = codec.set(v);

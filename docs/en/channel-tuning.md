@@ -2262,6 +2262,14 @@ and the same learn gesture the CONSOLE strips use (`ui/midi-learn.ts`; the catal
   resolution over MIDI and nothing else: one notch moves 0.165 ms against the 0.1 ms a pointer, a wheel
   or an arrow key still reaches, and a controller addresses 16384 of the 27000 settings. The step itself is not free to coarsen — it is the only one
   that puts both official ends and the factory default on the grid.
+- **A write that takes a held value onto its position's value is an edit.** A stop table, a logarithmic
+  field and the wire's grid each read several values at one position: an EQ band's Q held at 0.70 reads at
+  the 0.71 stop's position, a GATE time a device read left between two stops at the nearer stop's, the
+  Mono Delay time between two wire positions at the nearer one's. A value from the controller that lands on
+  that position's own value moves the plan without moving the position, so the engine reads whether a
+  write edited anything off the value the control holds (`held`), not off its position. Such a write
+  reaches the funnel once — the repaint, the undo history and Live sync — and one that leaves the value
+  where it was reaches it not at all (`controls.test.ts`).
 - **The screen opens while learn is on.** The `▸` opener is not itself assignable, so it passes the
   arming guard through rather than arming instead of opening.
 

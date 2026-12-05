@@ -56,7 +56,8 @@ import {
   insertFxParams,
   type InsertFxFamily,
 } from "../control/insert-fx-effect";
-import { wireRaw, wireSteps } from "./mapping";
+import { type MidiAddr, wireRaw, wireSteps } from "./mapping";
+import { encodeCc } from "./message";
 import { FX_CHANNEL_NODE_INDEX, fxDescRawToSend, fxEffectTypes, fxParams } from "../control/fx-effect";
 
 const model = getModel("URX44V");
@@ -2180,5 +2181,96 @@ describe("cue controls", () => {
     const c = bindControl(model, defaultPlan("URX44V"), controlId("bus.stereo", "cue"))!;
     expect(c.get()).toBe(0);
     expect(c.set(1)).toBe(false);
+  });
+});
+
+// A position several plan values share — a stop table, a logarithmic sweep, the 14-bit wire's grid —
+// moves nothing on the controller when a write takes a held value onto the value that position
+// names. The edit is still an edit: it reaches the funnel once, and a write that leaves the value
+// where it was reaches it not at all.
+describe("an edit that keeps the position reaches the funnel once", () => {
+  const drive = (cid: string, addr: MidiAddr, sends: number[][]): number => {
+    let applied = 0;
+    const engine = new MidiEngine({
+      resolve: (x) => bindControl(model, plan, x),
+      gate: () => null,
+      refused: () => {},
+      applied: () => void applied++,
+      send: () => {},
+      learned: () => {},
+      learnPending: () => {},
+      now: () => 0,
+    });
+    engine.setMappings([{ control: cid, addr, mode: "absolute" }]);
+    for (const bytes of sends) engine.onMessage(bytes);
+    return applied;
+  };
+  const cc = { type: "cc", channel: 0, controller: 20 } as const;
+  const lowMidQ = (): number | undefined => plan.nodeParams.ch1?.eqBands?.[1]?.q;
+  const holdQ = (q: number): void => {
+    plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, eqBands: [{}, { q }] };
+  };
+
+  it.each([
+    [0.7, 12, 0.71, 1],
+    [0.7, 13, 0.71, 1],
+    [0.9, 21, 0.89, 1],
+    [15.9, 127, 16, 1],
+    [0.71, 12, 0.71, 0],
+  ])("takes a band Q held at %f with CC %i onto %f, %i edit", (from, value, to, edits) => {
+    holdQ(from);
+    expect(drive("ch1/q@eq.lowMid", cc, [encodeCc(0, 20, value)])).toBe(edits);
+    expect(lowMidQ()).toBe(to);
+  });
+
+  /** Hold a value that shares the position CC 64 lands on but is not the value it lands on, then
+   *  send CC 64: the plan moves onto that value, and the funnel hears of it once. */
+  const ontoTheStop = (cid: string, put: (x: number) => void, near: (s: number) => number[]): void => {
+    const c = (): ReturnType<typeof bindControl> & object => bindControl(model, plan, cid)!;
+    c().set(64 / 127);
+    const landed = c().held!();
+    const at = c().get();
+    const held = near(landed).find((x) => {
+      put(x);
+      return x !== landed && c().get() === at;
+    });
+    expect(held, `the premise: a value sharing ${landed}'s position`).toBeDefined();
+    put(held!);
+    expect(drive(cid, cc, [encodeCc(0, 20, 64)])).toBe(1);
+    expect(c().held!()).toBe(landed);
+  };
+
+  it("takes a band frequency held between two positions of its sweep onto a position", () => {
+    ontoTheStop(
+      "ch1/freq@eq.low",
+      (x) => (plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, eqBands: [{ freq: x }] }),
+      (s) => [s + 0.1, s - 0.1],
+    );
+  });
+
+  it("takes a GATE attack held between two stops onto a stop", () => {
+    ontoTheStop(
+      "ch1/attack@gate",
+      (x) => (plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, gate: { attack: x } }),
+      (s) => [Number((s + 0.001).toFixed(3)), Number((s - 0.001).toFixed(3))],
+    );
+  });
+
+  it("takes a compander release held between two stops onto a stop", () => {
+    const key = insertFxParamKey("compander", 9);
+    const put = (x: number): void => {
+      plan.nodeParams["bus.stereo"] = { insertFx: COMPANDER_S, insertFxParams: { [key]: x } };
+    };
+    put(1650);
+    ontoTheStop(controlId("bus.stereo", "insfx", "insfx.compander.9"), put, (s) => [s + 1, s - 1]);
+  });
+
+  it("takes an FX delay time held off the wire's grid onto it", () => {
+    const put = (x: number): void => {
+      plan.nodeParams["bus.fx2"] = { ...plan.nodeParams["bus.fx2"], fxEffect: { type: 1024, params: { delay: x } } };
+    };
+    put(5000);
+    const step = fxParams(1024).find((x) => x.key === "delay")!.rawStep ?? 1;
+    ontoTheStop(controlId("bus.fx2", "fx", "fx.delay"), put, (s) => [s + step, s - step]);
   });
 });
