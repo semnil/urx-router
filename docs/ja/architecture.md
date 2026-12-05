@@ -5484,6 +5484,10 @@ E2E のスイートは普通のビルドを配信する。そのため、変更�
 いない」と出る。`codecov/patch` は、マージが待つチェックではない。この分岐を手で確かめる方法は
 [local-runs.md](local-runs.md) の「デモのバンドルを確かめる」にある。
 `vite.config.ts` の `base: "./"` (相対) によりサブパス配信でもアセットが解決する。
+GitHub Pages は応答ヘッダを設定できないので、デモのビルドはデスクトップの webview の CSP を `<head>` の先頭の
+`<meta>` 要素として持つ。`vite.config.ts` の `demoCsp` が `tauri.conf.json` の `security.csp` から `connect-src` の
+Tauri IPC の行き先 (デモには無い) を除く。除く IPC の行き先が無いデスクトップの
+CSP では、デモのビルドが止まる (`scripts/demo-csp.test.mjs`)。
 
 ### 自動アップデート
 
