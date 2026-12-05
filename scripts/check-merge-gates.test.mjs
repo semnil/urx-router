@@ -403,7 +403,7 @@ ${gateIf}
   });
 
   it("reports a required context no workflow reports", () => {
-    const text = HEALTHY.replace("  gate:\n", "  renamed:\n").replace("[work]", "[work]");
+    const text = HEALTHY.replace("  gate:\n", "  renamed:\n");
     expect(findingsOf(text).join("\n")).toContain("no pull-request workflow reports it");
   });
 

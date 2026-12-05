@@ -549,11 +549,15 @@ if (isEntry(import.meta.url)) {
 
   // Placeholders are the author's, not the repo's: "--tree <git worktree>" is the flag
   // --tree, and "plan_tool.py validate <plan.json>" is the subcommand validate.
-  const strip = (t) =>
-    t
-      .replace(/<[^>]*>/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
+  // Removed until nothing changes, so no `<…>` is left behind by a removal.
+  const strip = (t) => {
+    let s = t;
+    for (let before; before !== s;) {
+      before = s;
+      s = s.replace(/<[^>]*>/g, "");
+    }
+    return s.replace(/\s+/g, " ").trim();
+  };
 
   // --- inventories ------------------------------------------------------------
 

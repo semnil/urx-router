@@ -1404,7 +1404,7 @@ export function yamlComments(src, actions = false) {
     // line below as much as a `run:` of its own does.
     const last = entries.at(-1) ?? null;
     pending =
-      !m && last !== null && /^(?:[&!]\S+[ \t]*)*$/.test(head.slice(last.at))
+      !m && last !== null && /^(?:[&!]\S+(?:[ \t]+|$))*$/.test(head.slice(last.at))
         ? {
             key: last.key,
             under: [...under, ...last.within],

@@ -1042,6 +1042,13 @@ describe("what counts as a comment in the # languages and in HTML", () => {
   // An anchor or a tag may sit between the `:` and the indicator — `run: &script |` is a
   // block scalar, and GitHub Actions supports anchors. Read as a plain scalar, its body was
   // scanned as YAML, where the `#` lines of a here-document inside it are comments.
+  // Whether a line ends after its properties is read in time linear in the line: a run of
+  // `!` that a no-break space ends — `\S` takes neither it nor `[ \t]` — failed by trying
+  // every way of cutting the run into tags, and fifty of them held the check for over a minute.
+  it("reads a long run of tag characters on a line in linear time", () => {
+    expect(yamlComments(`x: !${"!!".repeat(24)} y\n`)).toEqual([]);
+  });
+
   it("opens a block scalar behind an anchor or a tag", () => {
     const anchored = "x-common: &script |\n  cat <<EOF\n  # measured on URX44V\n  EOF\n";
     expect(findingsIn(anchored, ".github/workflows/x.yml")).toEqual([]);
