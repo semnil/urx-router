@@ -2087,7 +2087,9 @@ export function nodeLeafRules(model: DeviceModel, nodeId: string, np: NodeParams
     const compEqType = admitLeaf(menuRule(COMP_EQ_OPTIONS, COMP_EQ_COMP_FIRST), np?.compEqType ?? COMP_EQ_COMP_FIRST);
     out.push(["recPoint", recPointRule(!cc.hasMicStrip, cc.hasMicStrip && compEqType === COMP_EQ_SSMCS)]);
   }
-  // A MIC/LINE node's A.Gain per jack, to its jack's range; a digital source's D.Gain.
+  // A MIC/LINE node's A.Gain per jack, to its jack's range; a digital source's D.Gain. The one rule
+  // tighter than the write: +40 dB at a jack with HI-Z on, where the write sends up to +70 dB (the
+  // input stage in `buildCommands` says why).
   for (const side of ["L", "R"] as const) {
     const gain = jackGainRange(model.id, { node: nodeId, side }, np);
     if (gain) out.push([`gain${side}`, { min: gain.minDb, max: gain.maxDb }]);
@@ -3702,7 +3704,7 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
   // every channel reading one applies it. Sent for the holders some channel reads, after the
   // source selects above, so a write that rewires and sets a value in one pass lands the
   // value on a jack the channel already reads. Each value is bounded to its own address's
-  // range: A.Gain to -8..+70 dB (+40 dB at a jack with HI-Z on), D.Gain to ±24 dB.
+  // range: A.Gain to -8..+70 dB, D.Gain to ±24 dB.
   const reads = emit.everyInputHolder ? null : inputStageReadSet(model, plan);
   for (const node of model.nodes) {
     const base = MIC_LINE_JACK_BASE[node.id];
@@ -3715,8 +3717,11 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
       const hasHiZ = (HI_Z_JACKS[model.id] ?? []).includes(j);
       // Whichever of +48V / HI-Z the plan holds off is sent first, so a write taking the
       // unit from one to the other never has both on in between. HI-Z always goes out
-      // ahead of A.Gain, which is bounded to +40 dB while the plan holds HI-Z on, as a load
-      // bounds it: the unit takes and keeps a higher value there, and does not apply it.
+      // ahead of A.Gain. A.Gain goes out to -8..+70 dB whatever the plan's HI-Z: every edit and a
+      // load keep it at +40 dB there, so a plan holding more has read it off a unit that holds it
+      // (the unit takes such a value over the control link and does not apply it), and Live sync
+      // records the unit's values through this function, so bounding it here would take an edit to
+      // +40 dB as already sent.
       const hiZ = hasHiZ ? np[`hiZ${side}`] : undefined;
       const hiZOffFirst = hiZ === false;
       // The control package numbers the jacks from 1.
@@ -3730,12 +3735,9 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
         const on = np[`hiZ${side}`];
         if (on !== undefined) out.push(sw("HI_Z", "input.hi-z", on));
       }
-      // The bound reads the jack's HI-Z, so it is read ahead of the gain: the command's origin is
-      // the last key read before it is built, and that is the gain.
-      const range = jackGainRange(model.id, { node: node.id, side }, np);
       const gain = np[`gain${side}`];
       if (gain !== undefined) {
-        const bounded = clamp(gain, range?.minDb ?? A_GAIN_MIN_DB, range?.maxDb ?? A_GAIN_MAX_DB);
+        const bounded = clamp(gain, A_GAIN_MIN_DB, A_GAIN_MAX_DB);
         out.push(
           viaPackage(rawCommand("HA_GAIN", PARAMS.HA_GAIN.id, "gain", j, bounded), model, "input.gain", input, bounded),
         );

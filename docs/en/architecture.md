@@ -144,7 +144,11 @@ carries a one-line map of the same directories and points here.
   instead, below). Every node-param leaf the write bounds is bounded the same way, to the value the write
   sends, by the one rule the write bounds it by (`nodeLeafRules` / `admitLeaf` in `translate.ts`) — an enum
   off its menu to the menu's default — and a leaf the write never sends at all, a filter type on one of the
-  PEQ's two fixed-peaking bands, is dropped. A bounded value is recorded as the fill's rather than the
+  PEQ's two fixed-peaking bands, is dropped. One leaf is bounded tighter than the write sends it: A.Gain at
+  a jack with HI-Z on, to +40 dB here as on every edit, where the write sends up to +70 dB at any HI-Z. A plan
+  holding more has read it off a unit that holds it — the unit takes such a value over the control link and
+  does not apply it — and Live sync records the unit's values through the write, so a write bounding it would
+  take an edit to +40 dB as already sent. A bounded value is recorded as the fill's rather than the
   document's, so the write confirm names its strip when that value would move the unit, as it does for a
   value the fill supplied; a linked pair's copy below carries the record along with the value, so the
   record is the one of the value the write sends. A dropped parameter of an FX effect the channel does

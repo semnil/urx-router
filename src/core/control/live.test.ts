@@ -207,6 +207,30 @@ describe("LiveSync on a unit holding a value between the package's steps", () =>
     );
   }
 
+  // A unit can hold an A.Gain above +40 dB at a jack with HI-Z on, which it takes from the control
+  // link and does not apply. Left alone by an edit elsewhere; sent once it is set, +40 dB included.
+  it("sends an A.Gain the unit holds above +40 dB under HI-Z only once it is edited", async () => {
+    const plan = basePlan();
+    setExclusiveConnection(plan, "in.micline_3_4:out", "ch1:in", "source");
+    plan.nodeParams["in.micline_3_4"] = { hiZL: true, gainL: 60 };
+    const live = liveFor(plan);
+    live.begin(structuredClone(plan));
+    setCh1Fader(plan, -12);
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    const gains = (): number[] =>
+      vi
+        .mocked(vdSet)
+        .mock.calls.filter(([id]) => id === PARAMS.HA_GAIN.id)
+        .map((w) => w[3]);
+    expect(gains(), "left as the unit holds it").toEqual([]);
+    plan.nodeParams["in.micline_3_4"] = { hiZL: true, gainL: 40 };
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(gains(), "the value it was set to").toEqual([4000]);
+    live.end();
+  });
+
   it("sends an A.Gain the unit holds between whole dB only once it is edited", async () => {
     const plan = basePlan();
     setExclusiveConnection(plan, "in.micline_1_2:out", "ch1:in", "source");

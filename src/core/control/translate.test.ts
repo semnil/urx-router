@@ -2556,21 +2556,6 @@ describe("input stage emit", () => {
     expect(cmds.filter((c) => c.name === "D_GAIN").map((c) => c.planValue)).toEqual([-24]);
   });
 
-  // The unit takes and keeps a higher A.Gain at a jack with HI-Z on, and does not apply it; the
-  // write bounds it to +40 dB there, as a load does.
-  it("bounds A.Gain to +40 dB at a jack with HI-Z on", () => {
-    for (const [hiZL, sent] of [
-      [true, 40],
-      [false, 60],
-    ] as const) {
-      const p = plan([[JACKS, "ch3"]]);
-      p.nodeParams[JACKS] = { ...p.nodeParams[JACKS], hiZL, phantomL: false, gainL: 60 };
-      expect(planToCommands(model, p).find((c) => c.name === "HA_GAIN" && c.y === 2)!.planValue, `HI-Z ${hiZL}`).toBe(
-        sent,
-      );
-    }
-  });
-
   // Crossed: CH 1/2 read MIC/LINE 3/4 and CH 3/4 read MIC/LINE 1/2, each jack side holding its
   // own value, so a value taken off the channel's index would land on the wrong jack.
   it("addresses the jack a channel reads, not the channel's own index", () => {
