@@ -18,7 +18,7 @@ mod winstate;
 #[cfg(desktop)]
 use winstate::{
     capture_window_scale, reset_window_state_plugin, save_window_scales, saved_window_scale,
-    saved_window_state, window_state_plugin, ClosedWindowScales, WINDOW_STATE_FLAGS,
+    saved_window_state, window_state_plugin, ClosedWindowScales, Saved, WINDOW_STATE_FLAGS,
 };
 
 /// The main window's label, shared with the Edit menu's delivery target and with
@@ -655,7 +655,7 @@ pub(crate) fn restore_window(
     // that can disagree.
     let label = win.label();
     let placed = match saved_window_state(app, label) {
-        Some(s) => {
+        Some(Saved::Rect(s)) => {
             let position = tauri::PhysicalPosition::from(s.position());
             let size = tauri::PhysicalSize::new(s.width, s.height);
             // What scale the remembered rectangle was measured at. Recorded beside
@@ -673,6 +673,21 @@ pub(crate) fn restore_window(
                 },
             )
         }
+        // A position and a maximized flag remembered without a size: the size is the one
+        // the window was built with, as on a first launch, and the rest is put back.
+        Some(Saved::Unsized {
+            position,
+            maximized,
+        }) => match position {
+            Some(p) => place_at_built_size(win, label, p, min_inner, host_of),
+            None => winfit::fit_window(win, min_inner),
+        }
+        .and_then(|()| {
+            if maximized {
+                win.maximize()?;
+            }
+            Ok(())
+        }),
         // Nothing saved is a first launch. The platform placed the window and
         // nothing has moved it, so its own reported rectangle is the truth — the
         // ordinary read-then-correct applies. It is still worth doing: the
@@ -682,6 +697,31 @@ pub(crate) fn restore_window(
     if let Err(e) = placed {
         eprintln!("window place {label}: {e}");
     }
+}
+
+/// Put a window at a remembered outer position with the inner size it was built with.
+/// The position is physical at the scale recorded beside it (derived, or the window's
+/// own, as for a whole rectangle), and the built size is physical at the window's own
+/// scale, so the size is carried over to the position's scale before `place_saved`
+/// reads the two as one rectangle.
+#[cfg(desktop)]
+fn place_at_built_size(
+    win: &tauri::Window,
+    label: &str,
+    (x, y): (i32, i32),
+    min_inner: (f64, f64),
+    host_of: Option<&tauri::Window>,
+) -> tauri::Result<()> {
+    use tauri::Manager;
+    let position = tauri::PhysicalPosition::new(x, y);
+    let own = win.scale_factor()?;
+    let built = win.inner_size()?;
+    let scale = saved_window_scale(win.app_handle(), label)
+        .or_else(|| winfit::saved_rect_scale(win, position, built))
+        .unwrap_or(own);
+    let at = |v: u32| (f64::from(v) * scale / own).round() as u32;
+    let size = tauri::PhysicalSize::new(at(built.width), at(built.height));
+    winfit::place_saved(win, position, size, Some(scale), min_inner, host_of)
 }
 
 /// A window's configured minimum INNER size, in LOGICAL pixels, as `winfit` wants
