@@ -616,3 +616,50 @@ describe("the --reset-storage launch", () => {
     sessionStorage.clear();
   });
 });
+
+// The recent list is the shell's, so what the Inspector shows is whatever the shell answered last.
+// Preferences changes it through the shell too ("Clear list" trims it to nothing), and a change the
+// shell refuses leaves the shown list as it was, with the failure on the console: the action itself
+// has already been reported where it happened.
+describe("the recent-plans list from Preferences", () => {
+  const entries = [
+    { path: "/p/a.json", name: "a.json", modelId: "URX44V" },
+    { path: "/p/b.json", name: "b.json", modelId: "URX44V" },
+  ];
+  const clearList = (): void =>
+    [...$("prefs-modal").querySelectorAll<HTMLButtonElement>("button")]
+      .find((b) => b.textContent === t().prefs.clearRecent)!
+      .click();
+  const rows = (): number => $("inspector").querySelectorAll(".recent-row").length;
+
+  it("shows the list the shell answers after Clear list", SLOW, async () => {
+    const shell = await bootDevice({ recent_plans: () => entries, trim_recent_plans: () => [] });
+    await vi.waitFor(() => expect(rows()).toBe(2), { timeout: 10_000 });
+    $("btn-prefs").click();
+    clearList();
+    await vi.waitFor(() => expect(rows()).toBe(0), { timeout: 10_000 });
+    expect(shell.count("trim_recent_plans")).toBe(1);
+  });
+
+  it("keeps the shown list and logs it when the shell refuses the change", SLOW, async () => {
+    const log = captureWarnings();
+    try {
+      const shell = await bootDevice({
+        recent_plans: () => entries,
+        trim_recent_plans: () => {
+          throw new Error("stub: trim refused");
+        },
+      });
+      await vi.waitFor(() => expect(rows()).toBe(2), { timeout: 10_000 });
+      $("btn-prefs").click();
+      clearList();
+      await vi.waitFor(() => expect(log.lines.some((l) => l.startsWith("recent plans:"))).toBe(true), {
+        timeout: 10_000,
+      });
+      expect(shell.count("trim_recent_plans")).toBe(1);
+      expect(rows()).toBe(2);
+    } finally {
+      log.restore();
+    }
+  });
+});

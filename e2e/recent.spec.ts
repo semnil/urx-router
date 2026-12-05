@@ -44,3 +44,21 @@ test("declining the discard confirm keeps the recent entry", async ({ page }) =>
   await expect(page.locator(".recent-row")).toHaveCount(1);
   expect(await recentPlansOf(page)).toHaveLength(1);
 });
+
+// Preferences changes the list through the shell as well: "Clear list" empties the shell's own list,
+// and the Inspector shows what the shell answered.
+test("Clear list in Preferences empties the shell's recent list", async ({ page }) => {
+  await stubTauriBoot(page, { "plugin:dialog|message": null });
+  await page.addInitScript(
+    (entries) => {
+      localStorage.setItem("urx-recent", JSON.stringify(entries));
+    },
+    [...GONE, { path: "/tmp/kept.json", name: "kept.json", modelId: "URX44V" }],
+  );
+  await page.goto("/");
+  await expect(page.locator(".recent-row")).toHaveCount(2);
+  await page.click("#btn-prefs");
+  await page.locator("#prefs-modal").getByRole("button", { name: "Clear list" }).click();
+  await expect(page.locator(".recent-row")).toHaveCount(0);
+  expect(await recentPlansOf(page)).toEqual([]);
+});
