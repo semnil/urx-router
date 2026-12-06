@@ -334,6 +334,8 @@ export const en = {
       gain: dev("GAIN"),
       phonesLevel: dev("PHONES"),
       oscOn: dev("ON"),
+      delayOn: dev("DELAY"),
+      delayTime: dev("Delay Time"),
       cueInterrupt: dev("C.INT"),
       cue: dev("CUE"),
       mono: dev("MONO"),

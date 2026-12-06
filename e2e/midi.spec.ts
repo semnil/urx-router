@@ -803,6 +803,27 @@ test("learn binds a note to MUTE and note-on toggles it", async ({ page }) => {
   await expect(muteChip()).not.toHaveClass(/\bon\b/);
 });
 
+test("learn binds STREAMING's DELAY chip and TIME knob, and incoming MIDI drives both", async ({ page }) => {
+  const win = await openMidiWindow(page);
+  await pickInputPort(page, win);
+  const strm = strip(page, "STREAMING");
+  const delay = () => strm.getByRole("button", { name: "DELAY", exact: true });
+  const time = () => strm.locator(".con-knob[aria-label='TIME']");
+  await learnBinding(page, win, () => delay().click(), [0x90, 64, 127]);
+  await expect(mapRow(win, "bus.stream/delayOn")).toContainText("STREAMING · DELAY");
+  await learnBinding(page, win, () => time().click(), [0xb0, 21, 100], [0xb0, 21, 101]);
+  await expect(mapRow(win, "bus.stream/delayTime")).toContainText("STREAMING · Delay Time");
+  await setLearn(page, win, false);
+
+  await expect(delay()).toHaveAttribute("aria-pressed", "false"); // delay off at the factory
+  await sendMidi(page, [0x90, 64, 127]);
+  await expect(delay()).toHaveAttribute("aria-pressed", "true");
+  await sendMidi(page, [0xb0, 21, 127]);
+  await expect(time()).toHaveAttribute("aria-valuenow", "1000");
+  await sendMidi(page, [0xb0, 21, 0]);
+  await expect(time()).toHaveAttribute("aria-valuenow", "1");
+});
+
 test("an incoming DUCKER toggle repaints the parent strip's chip in place", async ({ page }) => {
   // Regression: the ducker is a node hung under its stereo channel, so it has no
   // strip of its own — its DUCKER chip lives on the parent strip. A MIDI edit

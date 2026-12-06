@@ -2742,7 +2742,7 @@ export class Console {
           np.delay = { ...np.delay, on: next };
           return next;
         },
-        { keys: ["delay.on"] },
+        { keys: ["delay.on"], midiId: controlId(m.id, "delayOn") },
       );
       chips.append(this.cueChip(m.id) ?? el("div", "con-chip spacer"));
       head.append(chips);
@@ -2769,6 +2769,7 @@ export class Console {
           reset: factory,
         },
         m.id,
+        controlId(m.id, "delayTime"),
       );
     }
     strip.append(head);
