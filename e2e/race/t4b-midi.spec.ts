@@ -1111,9 +1111,8 @@ test.describe("T4b midi", () => {
   test.skip("arming an id the catalog cannot bind is refused silently", async () => {
     // Unreachable from the UI in this build, so there is nothing to assert. arm()
     // refuses an id bindControl returns null for, but every control the console
-    // DRAWS is drawn from the same catalog: the one strip with no controls
-    // (STREAMING) is built by the meter-only path and has no armable element, and
-    // every other control's backing wire is `fixed: true` in the model, so no plan
+    // DRAWS is drawn from the same catalog, and every control's backing wire is
+    // `fixed: true` in the model, so no plan
     // edit can take one away. Reaching the branch would need a console control
     // missing from controls.ts — i.e. the drift the branch exists to catch.
   });

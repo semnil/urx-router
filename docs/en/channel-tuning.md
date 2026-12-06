@@ -2266,7 +2266,9 @@ and the same learn gesture the CONSOLE strips use (`ui/midi-learn.ts`; the catal
   the engine refuses as no edit (`core/midi/engine.ts`): the setting stays where it is. What it costs is
   resolution over MIDI and nothing else: one notch moves 0.165 ms against the 0.1 ms a pointer, a wheel
   or an arrow key still reaches, and a controller addresses 16384 of the 27000 settings. The step itself is not free to coarsen — it is the only one
-  that puts both official ends and the factory default on the grid.
+  that puts both official ends and the factory default on the grid. The STREAMING delay time is the same
+  case: 1.00..1000.00 ms by the unit's 0.01 ms is 99900 settings, so it takes the wire's grid too, and one
+  notch moves 0.06 or 0.07 ms, against the 0.02 ms the CONSOLE knob and the Inspector row step.
 - **A write that takes a held value onto its position's value is an edit.** A stop table, a logarithmic
   field and the wire's grid each read several values at one position: an EQ band's Q held at 0.70 reads at
   the 0.71 stop's position, a GATE time a device read left between two stops at the nearer stop's, the

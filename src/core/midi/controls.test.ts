@@ -165,9 +165,13 @@ describe("control catalog", () => {
     expect(ids).not.toContain("bus.stereo/mute");
     expect(ids).not.toContain("bus.mon1/mute");
     expect([...ids].some((i) => i.endsWith("/duckerOn"))).toBe(true);
-    // STREAMING is meter-only and carries its CUE alone; Hi-Z only on a channel reading a jack
-    // that carries it (CH 3, not CH 1, on the factory plan)
-    expect([...ids].filter((i) => i.startsWith("bus.stream/"))).toEqual(["bus.stream/cue"]);
+    // STREAMING carries its CUE, the DELAY chip and the TIME knob; Hi-Z only on a channel
+    // reading a jack that carries it (CH 3, not CH 1, on the factory plan)
+    expect([...ids].filter((i) => i.startsWith("bus.stream/"))).toEqual([
+      "bus.stream/cue",
+      "bus.stream/delayOn",
+      "bus.stream/delayTime",
+    ]);
     expect(ids).not.toContain("ch1/hiZ");
     expect(ids).toContain("ch3/hiZ");
   });
@@ -422,6 +426,32 @@ describe("normalized value access", () => {
     on.set(1);
     expect(plan.nodeParams["bus.osc"]?.osc?.on).toBe(true);
     expect(on.get()).toBe(1);
+  });
+
+  it("drives the STREAMING DELAY / TIME through the delay params object", () => {
+    const on = bindControl(model, plan, "bus.stream/delayOn")!;
+    on.set(1);
+    expect(plan.nodeParams["bus.stream"]?.delay?.on).toBe(true);
+    expect(on.get()).toBe(1);
+    on.set(0);
+    expect(plan.nodeParams["bus.stream"]?.delay?.on).toBe(false);
+    const time = bindControl(model, plan, "bus.stream/delayTime")!;
+    const ms = (): number | undefined => plan.nodeParams["bus.stream"]?.delay?.time;
+    time.set(0);
+    expect(ms()).toBe(1);
+    time.set(1);
+    expect(ms()).toBe(1000);
+    // The switch beside it is left as it was.
+    expect(plan.nodeParams["bus.stream"]?.delay?.on).toBe(false);
+    // Every wire position lands on the unit's 0.01 ms grid and reads back as itself.
+    const off: string[] = [];
+    for (let i = 0; i <= 16383; i += 7) {
+      time.set(i / 16383);
+      const v = ms()!;
+      if (Math.abs(v * 100 - Math.round(v * 100)) > 1e-9) off.push(`${i}: ${v} off the grid`);
+      if (Math.round(time.get() * 16383) !== i) off.push(`${i}: reads back ${time.get() * 16383}`);
+    }
+    expect(off).toEqual([]);
   });
 });
 
@@ -2146,12 +2176,12 @@ describe("cue controls", () => {
     expect(cues.sort()).toEqual(
       [...channels, "bus.fx1", "bus.fx2", "bus.mix1", "bus.mix2", "bus.stream", "bus.stereo"].sort(),
     );
-    // STREAMING carries its CUE and nothing else.
+    // STREAMING's other controls are its DELAY chip and TIME knob.
     expect(
       listControls(model, plan)
-        .filter((c) => c.node === "bus.stream")
+        .filter((c) => c.node === "bus.stream" && c.param !== "cue")
         .map((c) => c.id),
-    ).toEqual([controlId("bus.stream", "cue")]);
+    ).toEqual([controlId("bus.stream", "delayOn"), controlId("bus.stream", "delayTime")]);
   });
 
   it("switches the flag through the access and leaves the plan as it was", () => {
@@ -2263,6 +2293,17 @@ describe("an edit that keeps the position reaches the funnel once", () => {
     };
     put(1650);
     ontoTheStop(controlId("bus.stereo", "insfx", "insfx.compander.9"), put, (s) => [s + 1, s - 1]);
+  });
+
+  it("takes a STREAMING delay time held off the wire's grid onto it", () => {
+    const put = (x: number): void => {
+      plan.nodeParams["bus.stream"] = { ...plan.nodeParams["bus.stream"], delay: { time: x } };
+    };
+    put(500);
+    ontoTheStop(controlId("bus.stream", "delayTime"), put, (s) => [
+      Number((s + 0.01).toFixed(2)),
+      Number((s - 0.01).toFixed(2)),
+    ]);
   });
 
   it("takes an FX delay time held off the wire's grid onto it", () => {

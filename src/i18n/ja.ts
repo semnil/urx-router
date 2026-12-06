@@ -232,6 +232,8 @@ export const ja: Messages = {
       gain: "GAIN",
       phonesLevel: "PHONES",
       oscOn: "ON",
+      delayOn: "DELAY",
+      delayTime: "Delay Time",
       cueInterrupt: "C.INT",
       cue: "CUE",
       mono: "MONO",

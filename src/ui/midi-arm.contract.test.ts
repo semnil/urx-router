@@ -32,7 +32,7 @@ import type { DynHost } from "./dyn-screen.test-util";
 import { DynScreen } from "./dyn-screen";
 import { DYN_PROCESSORS } from "./dyn-registry";
 import type { DynCtx, DynProcessor } from "./dyn-screen";
-import { bindControl } from "../core/midi/controls";
+import { bindControl, controlId } from "../core/midi/controls";
 import { COMP_EQ_SSMCS, INSERT_FX_OPTIONS, OUTPUT_INSERT_FX_OPTIONS } from "../core/control/params";
 import { defaultPlan } from "../models/initial-state";
 import { getModel } from "../models";
@@ -129,6 +129,10 @@ describe("arming surfaces against the control catalog", () => {
     // a ring on a control that arms nothing is the defect this file exists for.
     expect(ids.length).toBe(marked);
     expect(ids.filter((id) => !bindControl(ch!.model, ch!.plan, id))).toEqual([]);
+    // STREAMING's DELAY chip and TIME knob are among them.
+    expect(ids).toEqual(
+      expect.arrayContaining([controlId("bus.stream", "delayOn"), controlId("bus.stream", "delayTime")]),
+    );
   });
 
   // The strip's input-stage controls follow the channel's source wire, so the same pass is asked

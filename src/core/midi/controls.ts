@@ -105,11 +105,15 @@ import { channelEqUnavailable, insertFxMenu, insertFxRateLock, nodeRateDisabled 
 import {
   D_GAIN_MAX_DB,
   D_GAIN_MIN_DB,
+  DELAY_TIME_MAX_MS,
+  DELAY_TIME_MIN_MS,
   PAN_MAX,
   PAN_MIN,
   PHONES_LEVEL_DEFAULT,
   PHONES_LEVEL_MAX,
   PHONES_LEVEL_MIN,
+  delayTimeToVd,
+  vdToDelayTime,
 } from "../control/vd";
 
 /** The STEREO master — every channel's / FX channel's fixed main send target. */
@@ -184,6 +188,9 @@ export type ControlParam =
   | "gain"
   | "phonesLevel"
   | "oscOn"
+  // The STREAMING strip's DELAY chip and TIME knob.
+  | "delayOn"
+  | "delayTime"
   | "cueInterrupt"
   // A strip's [CUE]. Live-session state outside the plan, reached through `CueAccess`.
   | "cue"
@@ -423,6 +430,9 @@ function fxCodec(d: FxParamDesc): { get(x: number): number; set(v: number): numb
 const panCodec = linearCodec(PAN_MIN, PAN_MAX, 1);
 const phonesCodec = linearCodec(PHONES_LEVEL_MIN, PHONES_LEVEL_MAX, 0.1);
 const oscLevelCodec = linearCodec(-96, 0, 1);
+// The STREAMING delay time: 1.00 … 1000.00 ms on the unit's 0.01 ms grid, 99900 settings
+// against the wire's 16384 positions, so the wire's own grid (as the Mono Delay time).
+const delayTimeCodec = wireGridCodec(DELAY_TIME_MIN_MS, DELAY_TIME_MAX_MS, 0.01);
 /** The 1-knob level both COMP and the EQ carry, in percent — the one slider on the
  *  tuning screens that is not a `DynField`. */
 const oneKnobCodec = linearCodec(0, 100, 1);
@@ -473,7 +483,7 @@ export function bindControl(model: DeviceModel, plan: Plan, id: string, cue?: Cu
 }
 
 // The nodes that carry console controls, in console strip order: input channels,
-// FX/MIX buses, STREAMING (its [CUE] alone), monitors + OSC, the STEREO master — plus the
+// FX/MIX buses, STREAMING ([CUE] + DELAY / TIME), monitors + OSC, the STEREO master — plus the
 // duckers (their chip lives on the parent strip but the flag is the ducker node's own).
 function controlNodes(model: DeviceModel): string[] {
   const ids = new Set(model.nodes.map((n) => n.id));
@@ -1060,8 +1070,40 @@ function nodeControls(model: DeviceModel, plan: Plan, id: string, cue?: CueAcces
       return true;
     },
   });
-  // STREAMING carries no fader, ON or chip of its own on the CONSOLE: its [CUE] is all.
-  if (id === "bus.stream") return [cueControl()];
+  // STREAMING: its [CUE], the DELAY chip and the TIME knob — no fader, ON or sends.
+  if (id === "bus.stream") {
+    const delayTime = (): number => plan.nodeParams[id]?.delay?.time ?? DELAY_TIME_MIN_MS;
+    return [
+      cueControl(),
+      {
+        id: controlId(id, "delayOn"),
+        node: id,
+        param: "delayOn",
+        kind: "toggle",
+        writes: { kind: "node", path: "delay.on" },
+        get: () => (plan.nodeParams[id]?.delay?.on ? 1 : 0),
+        set: (v) => {
+          const p = np();
+          p.delay = { ...p.delay, on: v >= 0.5 };
+          return true;
+        },
+      },
+      {
+        id: controlId(id, "delayTime"),
+        node: id,
+        param: "delayTime",
+        kind: "continuous",
+        writes: { kind: "node", path: "delay.time" },
+        get: () => delayTimeCodec.get(delayTime()),
+        held: delayTime,
+        set: (v) => {
+          const p = np();
+          p.delay = { ...p.delay, time: vdToDelayTime(delayTimeToVd(delayTimeCodec.set(v))) };
+          return true;
+        },
+      },
+    ];
+  }
 
   if (id === "bus.osc") {
     // OSC drives its level via a knob and an ON button; no mute / sends.
@@ -1295,8 +1337,6 @@ function nodeControls(model: DeviceModel, plan: Plan, id: string, cue?: CueAcces
       });
     }
   }
-
-  if (id === "bus.stream") return out; // meter-only strip: nothing to control
 
   if (isChannel || isFx) {
     // Main path: the fixed send into STEREO carries the fader / MUTE / PAN-BAL.

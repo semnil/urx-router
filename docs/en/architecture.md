@@ -2216,7 +2216,7 @@ drag lands on the nearest.
   switched on); it carries a **LEVEL
   rotary knob** (−96…0 dB, the shared device level; its indicator's horizontal marks read -50 left / -8 right)
   in place of a fader; **STREAMING** carries a **DELAY on/off chip** (`delay.on`) and a **TIME knob** (the delay
-  time, 1…1000 ms). The knob moves the way the unit's own Delay Time knob does: a key or a wheel notch moves
+  time, 1…1000 ms), both MIDI-learn targets (`delayOn`, `delayTime`). The knob moves the way the unit's own Delay Time knob does: a key or a wheel notch moves
   exactly 1.00 ms and holding Shift exactly 0.02 ms, each keeping the hundredths (45.86 → 46.86), so a held
   odd centi-ms stays odd (3.41 → 4.41, and 3.43 with Shift); a drag keeps its own mapping and lands on the
   0.02 ms grid, halfway up; and it stops at 1.00 and 1000.00 ms (`KnobSpec.grid`; LEVEL, PAN and the gain
@@ -2765,7 +2765,7 @@ moving whatever control is under the pointer, which on a mixer is a fader jumpin
   Values cross the boundary normalized (0..1) and are snapped on set to the same grids the surfaces use
   (the level_gain grid in `levels.ts`, the GAIN dB range of the jack or source the channel reads — A.Gain's is
   -8..+40 while that jack's HI-Z is on —
-  PAN ±63, PHONES 0.1 steps). A tuning
+  PAN ±63, PHONES 0.1 steps, the STREAMING delay time the unit's 0.01 ms on the wire's own grid). A tuning
   screen's parameter takes its grid from the same `DynField` table its slider is built from; which route
   each side takes to that grid, and what it does and does not put a MIDI value and a dragged slider on, is
   channel-tuning.md "MIDI assignment". Device locks refuse the write: a FIXED bus's send level, pan and
