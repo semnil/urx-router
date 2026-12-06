@@ -79,6 +79,24 @@ describe("reading a run's log", () => {
     expect(tablesFrom(readLog(real.join("\n")))).toEqual(tablesFrom(readLog(cleanLog().join("\n"))));
   });
 
+  it("reads a log whose steps gh could not name, by the header that opens each step", () => {
+    // gh's form for such a run: every step column reads UNKNOWN STEP, and each step starts with the runner's own
+    // `##[group]Run <command>` line.
+    const unnamed = [];
+    let last = "";
+    for (const line of cleanLog()) {
+      const [id, step, rest] = line.split("\t");
+      if (`${id}\t${step}` !== last) {
+        unnamed.push(`${id}\tUNKNOWN STEP\t2026-01-01T00:00:00.0000000Z ##[group]${step}`);
+        last = `${id}\t${step}`;
+      }
+      unnamed.push(`${id}\tUNKNOWN STEP\t${rest}`);
+    }
+    const jobs = readLog(unnamed.join("\n"));
+    expect(logProblems(jobs)).toEqual([]);
+    expect(tablesFrom(jobs)).toEqual(tablesFrom(readLog(cleanLog().join("\n"))));
+  });
+
   it("refuses a log with no unit shard job", () => {
     expect(problems([])).toEqual([
       expect.stringContaining("no `frontend (k)` job"),

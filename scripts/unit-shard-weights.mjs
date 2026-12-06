@@ -41,6 +41,10 @@ const ESCAPE = /(?:\x1b|\^\[)\[[0-9;]*m/g;
 // `<job> (<matrix value>)<TAB><step><TAB><timestamp> <the line>`
 const PREFIX = /^([\w-]+) \((\d+)\)\t([^\t]*)\t\S+ (.*)$/;
 const SHARD = /--shard=(\d+)\/(\d+)/;
+// What gh writes in the step column of every line of a run whose steps it cannot name. The step is then the one
+// whose header — the runner's own `##[group]Run <command>` line — came last in the same job.
+const UNNAMED = "UNKNOWN STEP";
+const HEADER = /^##\[group\](Run .*)$/;
 // A finished FILE, which the reporter indents by one space; the cases under it are indented further. ✓ passed,
 // ↓ skipped whole (and printed with no time), ❯ or × failed.
 const FILE = /^ ([✓↓×❯]) (\S+) \(([^)]*)\)(?: (\d+)ms)?$/;
@@ -51,14 +55,21 @@ const SUMMARY = /^ Test Files\s+(.*?)\s*\((\d+)\)$/;
  *  and under another split as two entries of one job, and logProblems refuses both. */
 export function readLog(text) {
   const jobs = new Map();
+  const opened = new Map();
   for (const raw of text.split("\n")) {
     const m = raw.replace(ESCAPE, "").replace(/\r$/, "").match(PREFIX);
     if (!m) continue;
-    const [, name, label, step, line] = m;
+    const [, name, label, column, line] = m;
+    const id = `${name} (${label})`;
+    let step = column;
+    if (column === UNNAMED) {
+      const header = line.match(HEADER);
+      if (header) opened.set(id, header[1]);
+      step = opened.get(id) ?? "";
+    }
     const platform = JOBS.get(name);
     const shard = step.match(SHARD);
     if (!platform || !shard) continue;
-    const id = `${name} (${label})`;
     const at = `${id}\t${step}`;
     if (!jobs.has(at)) {
       jobs.set(at, { id, platform, index: Number(shard[1]), count: Number(shard[2]), files: [], summaries: [] });
