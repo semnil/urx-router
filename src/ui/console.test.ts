@@ -711,6 +711,21 @@ describe("a bus's EQ opener", () => {
     expect(h.opened.at(-1)).toEqual({ kind: "eq", id: "bus.mix1" });
   });
 
+  it("opens the screen of the type the bus runs, writing nothing, when that row is picked again", () => {
+    h = consoleHost({ plan: busPlan(["bus.mix2"]) });
+    for (const [id, type, kind] of [
+      ["bus.mix1", EQ_TYPE_PEQ, "eq"],
+      ["bus.mix2", EQ_TYPE_GEQ, "geq"],
+      ["bus.stereo", EQ_TYPE_PEQ, "eq"],
+    ] as const) {
+      opener(id).click();
+      row(type).click();
+      expect(pop().hidden, id).toBe(true);
+      expect(h.opened.at(-1), id).toEqual({ kind, id });
+    }
+    expect(h.changes(), "picking the type the bus already runs leaves the plan as saved").toBe(0);
+  });
+
   it("holds Flex12GEQ off above 48 kHz with its ceiling beside it", () => {
     const plan = defaultPlan("URX44V");
     plan.sampleRate = 96_000;

@@ -1991,10 +1991,16 @@ export class Console {
    * Write an output bus's EQ Type, as the Inspector's row does (`setEqType`: Flex12GEQ also turns
    * the EQ ON on, and on a MIX the GEQ Link off), then open the screen of the type chosen — what
    * the INS FX and EFFECT TYPE popovers do after a selection. Each type keeps its own values, so
-   * nothing is lost by switching back.
+   * nothing is lost by switching back. The row of the type the bus already runs writes nothing and
+   * only opens its screen, as the EFFECT TYPE popover's does: the plan stays as it was saved.
    */
   private setEqTypeOf(id: string, value: number): void {
     const np = this.nodeParamsOf(id);
+    if (value === eqTypeOf(np)) {
+      this.closeTypePop();
+      this.hooks.onOpenDynScreen?.(this.eqScreenOf(id), id);
+      return;
+    }
     const written = eqTypeWritten(np, id, value);
     Object.assign(np, setEqType(np, id, value));
     this.closeTypePop();
