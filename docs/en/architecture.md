@@ -1360,7 +1360,7 @@ channel applies the input stage of the jack or source it reads. The plan keeps t
   nothing, and the MIDI window says so in that assignment's row. The +48V / HI-Z rule, its refusals and the
   unauthored-write confirm name the channels reading the jack or source.
 - **One side at a time.** A stereo channel shows one side (`stereo-side.ts`, L until switched): its CONSOLE name
-  and the switch at the top of its INPUT section pick it, and the input rows, the gain knob, +48 / Hi-Z and the
+  and the switch at the top of its INPUT section pick it, and the input rows, the gain knob, +48V / Hi-Z and the
   one Ф show and edit that side's jack and polarity. The MIDI `gain` / `phantom` / `hiZ` ids act on the side
   shown, while each side's polarity keeps its own id (`phaseL` / `phaseR`). The side is UI state rather than plan
   state — not saved, not undoable, not in a `?plan=` link — and goes back to L on a model switch.
@@ -2123,8 +2123,8 @@ strip with Live sync off are laid out as before, and the STEREO strip never chan
 every cue change, on a press of C.INT and on every start and end of a session (`syncCueOver`, from `syncCues` and
 `setLive`), and a strip built while its monitor plays the CUE bus is built showing it. Only a model whose CUE bus
 meter the app reads carries the CUE column (`cueTap`, from the model registry's `cueMeter`): all three, the URX44 on
-the URX44V's footing. Then +48 / Ф /
-HPF on a mono channel (+48 and Hi-Z are the jack's it reads: Hi-Z where that jack carries it, neither on a source
+the URX44V's footing. Then +48V / Ф /
+HPF on a mono channel (+48V and Hi-Z are the jack's it reads: Hi-Z where that jack carries it, neither on a source
 or on no source) or one Ф on a stereo channel, which inverts the side the strip shows (`phaseL` / `phaseR`,
 gated by `channelControl`); (2) the processing
 chain GATE → COMP → EQ → INS FX, plus EQ + DUCKER on stereo channels (toggling the `duckerOn` of the ducker
@@ -2132,8 +2132,8 @@ node hung under them). A mono channel in SSMCS mode carries **SSMCS** between GA
 strip's own master, and the one head chip whose value is a level down in the plan (`ssmcs.on`), so the strip
 writes it itself rather than through the flat-key chip writer. An odd group gets an invisible spacer so its last chip never stretches to
 full width. At the bottom (knobs bottom-aligned) are rotary knobs (`addKnob`/`wireKnob`, drag / arrow keys)
-— channel **Gain** (A.GAIN of the jack, or D.GAIN of the source, the channel reads; none on no source — while the
-jack's Clip Safe is holding the gain down, as the unit announces, the A.GAIN label reads SAFE and the value
+— channel **Gain** (A.Gain of the jack, or D.Gain of the source, the channel reads; none on no source — while the
+jack's Clip Safe is holding the gain down, as the unit announces, the A.Gain label reads SAFE and the value
 and the knob's rim take the warn colour, which the Inspector's Clip Safe ON takes too) **and
 PAN/BAL** (the CH→STEREO send's pan, L63–C–R63), the **master BALANCE** on the STEREO
 master and MIX buses (the bus output's L/R balance, `nodeParams.pan`; it keeps the

@@ -1552,13 +1552,13 @@ describe("a name the unit holds in another form than the plan's", () => {
 });
 
 describe("the inspector while the CONSOLE hides it", () => {
-  /** A strip's A.GAIN knob on the CONSOLE, which IS on screen while the panel is not —
+  /** A strip's A.Gain knob on the CONSOLE, which IS on screen while the panel is not —
    *  so it says the follow reflect ran, and a stale panel cannot be read as a notify
    *  that never arrived. */
   const consoleGain = (strip: string): string | null =>
     [...$("console-host").querySelectorAll<HTMLElement>(".con-strip")]
       .find((s) => s.getAttribute("aria-label") === spoken(strip))
-      ?.querySelector<HTMLElement>('[aria-label="A.GAIN"]')
+      ?.querySelector<HTMLElement>('[aria-label="A.Gain"]')
       ?.getAttribute("aria-valuenow") ?? null;
 
   // The panel is display:none for as long as the CONSOLE view is up, and a device

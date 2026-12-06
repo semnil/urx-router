@@ -143,7 +143,7 @@ export function buildModel(p: ModelParams): DeviceModel {
   // name field, while column "bus" keeps their existing position.
   const addBus = (id: string, label: string, ports: Port[] = ioPort(), kind: NodeKind = "bus"): void =>
     add({ id, kind, label, column: "bus", ports });
-  addBus("bus.stereo", "STEREO (MAIN)");
+  addBus("bus.stereo", "STEREO");
   addBus("bus.mix1", "MIX 1");
   addBus("bus.mix2", "MIX 2");
   addBus("bus.fx1", "FX 1");

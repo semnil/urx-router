@@ -318,7 +318,7 @@ test("turning the last input cue off in the app shows the output cue the unit pu
   await chip(page, "ch1").click();
   await expect(chip(page, "bus.stereo")).toHaveAttribute("aria-pressed", "true");
   await expect(chip(page, "ch1")).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator("#cue-bar-names")).toHaveText("CUE STEREO (MAIN)");
+  await expect(page.locator("#cue-bar-names")).toHaveText("CUE STEREO");
   expect((await writesOf(page)).filter(([id]) => id === CUE_STEREO)).toEqual([]);
 });
 
@@ -510,7 +510,7 @@ test("the flags are read back behind a CUE Mode switched on the unit", async ({ 
   await setDeviceValue(page, CUE_MODE, 0, 1);
   await notifyParam(page, CUE_MODE, 0, 1);
   await expect(mode(page, "last")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#cue-bar-names")).toHaveText("CUE STEREO (MAIN)");
+  await expect(page.locator("#cue-bar-names")).toHaveText("CUE STEREO");
 });
 
 // The unit keeps [CUE Mode] on its MONITOR screen, so each MONITOR node's panel carries it too.

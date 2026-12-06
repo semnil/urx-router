@@ -108,7 +108,7 @@ export const en = {
     sideShowing: (pair: string, shown: string) => `${pair}, showing ${shown}`,
     // The gain knob's tooltip when another channel reads the same jack or source.
     gainShared: (others: string) => `Shared with ${others}`,
-    // The A.GAIN label while the jack's Clip Safe is holding the gain down.
+    // The A.Gain label while the jack's Clip Safe is holding the gain down.
     clipSafeLabel: fixed("SAFE"),
     eq: dev("EQ"),
     // The same chip on an output bus that runs Flex12GEQ.
@@ -159,6 +159,9 @@ export const en = {
     // launcher under it. The heading and the switch are the device's words, taken from
     // the Inspector row that names the same two things.
     insFxType: dev("EFFECT TYPE"),
+    // The name of the `▸` / `+` beside the INS FX chip, which opens that popover. It differs from
+    // the chip's own `INS FX`, so the two buttons are told apart by name.
+    insFxOpen: tr("Insert FX"),
     // Why an entry cannot be picked, said in the width of a list row. The sentences beside
     // them (`insFxRateLockedAt` / `insFxLinkLocked` / `insFxSlotLocked`) are the same three
     // facts at the width of a panel; these are what fits beside a name, and the row's title
@@ -334,7 +337,7 @@ export const en = {
       gateOn: dev("GATE"),
       compOn: dev("COMP"),
       eqOn: dev("EQ"),
-      phantom: dev("+48"),
+      phantom: dev("+48V"),
       phase: dev("Ф"),
       phaseL: dev("ФL"),
       phaseR: dev("ФR"),
@@ -483,8 +486,8 @@ export const en = {
     clipSafe: dev("Clip Safe"),
     clipSafeEngaged: tr("Clip Safe is holding the gain down"),
     hiZ: dev("Hi-Z"),
-    insertFx: dev("Insert FX"),
-    // The selector's own row, inside a section already headed "Insert FX". Naming the row
+    insertFx: dev("INS FX"),
+    // The selector's own row, inside a section already headed "INS FX". Naming the row
     // the same thing as the section over it says nothing twice; what the row picks is the
     // TYPE. The device's word, so it is not translated.
     insertFxType: dev("EFFECT TYPE"),
@@ -643,7 +646,7 @@ export const en = {
     // The CUE Mode row's tooltip while Live sync is off, when its buttons do nothing.
     cueModeOffline: tr("CUE Mode shows and switches the unit's CUE Mode while Live sync is on."),
     mono: dev("MONO"),
-    phonesLevel: dev("PHONES Level"),
+    phonesLevel: dev("PHONES"),
     on: dev("ON"),
     off: dev("OFF"),
     notReadFromDevice: tr("Not read from the device — showing the plan default."),

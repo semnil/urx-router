@@ -138,7 +138,7 @@ describe("Console UI", () => {
   // chip that turns read-only leaves the tab order, so every control after it moves up one
   // place — and the head chips share one class, so a position key handed the focus to the
   // neighbour: Space after turning HI-Z off wrote HPF, a device-side HI-Z change put the
-  // next Space on +48V, and A.GAIN's arrows went to PAN.
+  // next Space on +48V, and A.Gain's arrows went to PAN.
   describe("carries the focus by the control's identity when a lock moves the tab order", () => {
     let h: ConsoleHost;
     afterEach(() => h?.restore());
@@ -156,11 +156,11 @@ describe("Console UI", () => {
 
     it("keeps it on Hi-Z when Space turns Hi-Z off and +48V comes back into the order", () => {
       h = consoleHost({ plan: withHiZ(true) });
-      expect(chip("+48").tabIndex, "the premise: +48V is locked out of the order").toBe(-1);
+      expect(chip("+48V").tabIndex, "the premise: +48V is locked out of the order").toBe(-1);
       chip("Hi-Z").focus();
       chip("Hi-Z").dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
       expect(h.plan.nodeParams[JACK]?.hiZL).toBe(false);
-      expect(chip("+48").tabIndex, "and is back in it").toBe(0);
+      expect(chip("+48V").tabIndex, "and is back in it").toBe(0);
       expect(document.activeElement).toBe(chip("Hi-Z"));
     });
 
@@ -172,12 +172,12 @@ describe("Console UI", () => {
       expect(document.activeElement).toBe(chip("Ф"));
     });
 
-    it("keeps it on A.GAIN when the unit turns Hi-Z on under it", () => {
+    it("keeps it on A.Gain when the unit turns Hi-Z on under it", () => {
       h = consoleHost({ plan: withHiZ(false) });
-      knob("ch3", "A.GAIN").focus();
+      knob("ch3", "A.Gain").focus();
       h.plan.nodeParams[JACK] = { ...h.plan.nodeParams[JACK], hiZL: true };
       h.view.refresh();
-      expect(document.activeElement).toBe(knob("ch3", "A.GAIN"));
+      expect(document.activeElement).toBe(knob("ch3", "A.Gain"));
     });
 
     // A control the rebuild turned read-only is still there, out of the order, and still
@@ -185,10 +185,10 @@ describe("Console UI", () => {
     // nothing.
     it("drops it from +48V when the unit turns Hi-Z on and locks +48V", () => {
       h = consoleHost({ plan: withHiZ(false) });
-      chip("+48").focus();
+      chip("+48V").focus();
       h.plan.nodeParams[JACK] = { ...h.plan.nodeParams[JACK], hiZL: true };
       h.view.refresh();
-      expect(chip("+48").getAttribute("aria-disabled"), "the premise: +48V is locked").toBe("true");
+      expect(chip("+48V").getAttribute("aria-disabled"), "the premise: +48V is locked").toBe("true");
       expect(h.host.contains(document.activeElement)).toBe(false);
     });
 
@@ -496,15 +496,15 @@ describe("a gain the device read could not confirm", () => {
     plan.unreadNodes = new Set(["in.micline_1_2", "in.aux"]);
     h = consoleHost({ modelId: "URX44V", plan });
     for (const [id, label] of [
-      ["ch1", "A.GAIN"],
-      ["ch2", "A.GAIN"],
-      ["ch_5_6", "D.GAIN"],
+      ["ch1", "A.Gain"],
+      ["ch2", "A.Gain"],
+      ["ch_5_6", "D.Gain"],
     ]) {
       expect(knob(id, label).querySelector(".con-unread")?.textContent, id).toBe("?");
       expect(knob(id, label).getAttribute("aria-description"), id).toBe(t().inspector.notReadFromDevice);
     }
-    expect(knob("ch3", "A.GAIN").querySelector(".con-unread"), "CH 3 reads a jack that was read").toBeNull();
-    expect(knob("ch_7_8", "D.GAIN").querySelector(".con-unread")).toBeNull();
+    expect(knob("ch3", "A.Gain").querySelector(".con-unread"), "CH 3 reads a jack that was read").toBeNull();
+    expect(knob("ch_7_8", "D.Gain").querySelector(".con-unread")).toBeNull();
   });
 });
 
@@ -575,8 +575,8 @@ describe("the SSMCS chip", () => {
 
   it("carries one opener in the morphing bank and three in the other", () => {
     h = mount();
-    expect(openers(h)).toEqual([t().dynTuning.gate.open, t().dynTuning.ssmcs.open, t().inspector.insertFx]);
-    expect(insFxOpen(h)).toEqual([t().inspector.insertFx]);
+    expect(openers(h)).toEqual([t().dynTuning.gate.open, t().dynTuning.ssmcs.open, t().console.insFxOpen]);
+    expect(insFxOpen(h)).toEqual([t().console.insFxOpen]);
 
     h.restore();
     h = consoleHost({ modelId: "URX44V" });
@@ -584,9 +584,11 @@ describe("the SSMCS chip", () => {
       t().dynTuning.gate.open,
       t().dynTuning.comp.open,
       t().dynTuning.eq.open,
-      t().inspector.insertFx,
+      t().console.insFxOpen,
     ]);
-    expect(insFxOpen(h)).toEqual([t().inspector.insertFx]);
+    expect(insFxOpen(h)).toEqual([t().console.insFxOpen]);
+    // The opener and the chip beside it are two buttons, so they carry two names.
+    expect(t().console.insFxOpen).not.toBe(t().inspector.insertFx);
   });
 
   // A tuning screen asks the rack for the control that opens it once it closes, by what that

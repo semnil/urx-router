@@ -890,9 +890,7 @@ export class Console {
     const isMono = /^ch\d+$/.test(id); // mono channels are ch1..ch4 (the only gain/gate/comp/Ф-bearing strips)
     return {
       id,
-      // The master reads "STEREO" here (the graph keeps the fuller "STEREO (MAIN)"):
-      // the strip is narrow, and the LED + name must fit one line.
-      label: isMaster ? "STEREO" : node.label,
+      label: node.label,
       // Monitors carry no device CH SETTING name; their second row instead names
       // the linked PHONES output (PHONES 1 ↔ mon1, PHONES 2 ↔ mon2).
       deviceName: isMon ? `Phone ${id.slice(-1)}` : this.hooks.getPlan().nodeNames[id] || "",
@@ -2381,7 +2379,7 @@ export class Console {
     chip.setAttribute("role", "button");
     chip.setAttribute("aria-haspopup", "menu");
     chip.setAttribute("aria-expanded", "false");
-    const label = t().inspector.insertFx;
+    const label = t().console.insFxOpen;
     chip.title = label;
     chip.setAttribute("aria-label", label);
     this.wireActivate(chip, undefined, (viaKey) => this.toggleInsFxPop(id, chip, viaKey));
@@ -2961,7 +2959,7 @@ export class Console {
   // above, in silence.
   //
   // Each channel's input stage is in the key as well: the jack or source it reads decides
-  // whether its head carries +48, Hi-Z and a gain knob at all — a channel with no source
+  // whether its head carries +48V, Hi-Z and a gain knob at all — a channel with no source
   // carries none of them, and a stereo channel's is the one on the side it shows.
   private mainHeadHeight(): number {
     const plan = this.hooks.getPlan();
@@ -3122,8 +3120,8 @@ export class Console {
         { midiId: controlId(m.id, key), keys: written, rerender: true },
       );
     };
-    // HA input toggles (+48 / polarity / HPF / Hi-Z). +48 and Hi-Z are the jack's.
-    if (jack) inputChip("+48", "phantom");
+    // HA input toggles (+48V / polarity / HPF / Hi-Z). +48V and Hi-Z are the jack's.
+    if (jack) inputChip(t().midi.param.phantom, "phantom");
     // Polarity: one Ф, announced by its word. A stereo channel's inverts the side it shows
     // (phaseL / phaseR).
     const phase = cc?.phases.find((ph) => ph.side === "" || ph.side === displayedSide(m.id));
@@ -3371,7 +3369,7 @@ export class Console {
       if (group.childElementCount) head.append(group);
     }
 
-    // A.GAIN of the jack, or D.GAIN of the source, this channel reads; none with no source.
+    // A.Gain of the jack, or D.Gain of the source, this channel reads; none with no source.
     if (stage.kind !== "none") {
       const analog = stage.kind === "jack";
       const holder = stage.node;
@@ -3390,7 +3388,7 @@ export class Console {
       const [hl, hr] = analog ? [8, 55] : [-14, 15];
       const knob = this.addKnob(
         head,
-        analog ? "A.GAIN" : "D.GAIN",
+        analog ? "A.Gain" : "D.Gain",
         {
           get: () => held() ?? factory,
           set: (v) => void ((this.nodeParamsOf(holder) as Record<string, unknown>)[key] = v),
@@ -4203,13 +4201,13 @@ export class Console {
     if (document.activeElement !== anchor) root.focus();
   }
 
-  /** Repaint every A.GAIN for whether its jack's Clip Safe is holding the gain down. */
+  /** Repaint every A.Gain for whether its jack's Clip Safe is holding the gain down. */
   clipSafeChanged(): void {
     for (const box of this.host.querySelectorAll<HTMLElement>(".con-gain[data-clip-safe-jack]"))
       this.paintClipSafe(box);
   }
 
-  /** One A.GAIN box: while its jack's Clip Safe holds the gain down the label reads SAFE and the
+  /** One A.Gain box: while its jack's Clip Safe holds the gain down the label reads SAFE and the
    *  value and the knob take the Clip Safe colour. */
   private paintClipSafe(box: HTMLElement): void {
     const engaged = this.hooks.clipSafeEngaged?.(Number(box.dataset.clipSafeJack)) ?? false;

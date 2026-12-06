@@ -579,7 +579,7 @@ export const countedHead = (line: string): string => {
   return head;
 };
 
-/** An inspector row by the label it stamps on itself, so "Insert FX" cannot match
+/** An inspector row by the label it stamps on itself, so "INS FX" cannot match
  *  "Insert FX ON" — two rows carrying two different addresses. */
 export const paramRow = (label: string): HTMLElement =>
   $("inspector").querySelector<HTMLElement>(`.param[data-param-label="${label}"]`)!;
@@ -589,7 +589,7 @@ export const paramRow = (label: string): HTMLElement =>
  *  no label of its own, the header being its name, and the selector's row is the type. */
 export const insertFxSection = (): HTMLDetailsElement | undefined =>
   [...$("inspector").querySelectorAll<HTMLDetailsElement>("details.insp-section")].find(
-    (d) => d.querySelector(".sec-title")?.textContent === "Insert FX",
+    (d) => d.querySelector(".sec-title")?.textContent === "INS FX",
   );
 
 /** Pick an insert effect the way the inspector's own select does. */

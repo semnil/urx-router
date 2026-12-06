@@ -1626,7 +1626,7 @@ describe("the panel after edits made on the CONSOLE", () => {
       "the premise: Hi-Z is free while +48V is off",
     ).toBe(true);
     $("btn-view-console").click();
-    consoleChip("CH 3", "+48").click();
+    consoleChip("CH 3", "+48V").click();
     $("btn-view-graph").click();
     expect(row(t().inspector.hiZ).title).toBe(t().inspector.hiZLockedByPhantom);
     expect(hiZ().every((b) => b.disabled)).toBe(true);

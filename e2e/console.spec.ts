@@ -183,7 +183,7 @@ test("head MUTE and EQ chips toggle their pressed state", async ({ page }) => {
 
 test("the gain knob edits, and double-click resets to the factory value", async ({ page }) => {
   const s = strip(page, "CH 1");
-  const gain = s.locator(".con-gain", { has: page.locator(".con-knob[aria-label='A.GAIN']") });
+  const gain = s.locator(".con-gain", { has: page.locator(".con-knob[aria-label='A.Gain']") });
   const val = gain.locator(".val");
   await expect(val).toHaveText("-8"); // factory A.Gain
   await gain.locator(".con-knob").focus();
@@ -776,7 +776,7 @@ test("a re-render that moves the tab order keeps the focus on the same chip", as
   const hpf = ch3.getByRole("button", { name: "HPF", exact: true });
   await hiZ.click();
   await expect(hiZ).toHaveAttribute("aria-pressed", "true");
-  await expect(ch3.getByRole("button", { name: "+48", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await expect(ch3.getByRole("button", { name: "+48V", exact: true })).toHaveAttribute("aria-disabled", "true");
   await hiZ.focus();
   await page.keyboard.press("Space");
   await expect(hiZ).toHaveAttribute("aria-pressed", "false");
@@ -1093,7 +1093,7 @@ test("a node hidden in the graph drops from the console", async ({ page }) => {
   await expect(strip(page, "CH 2")).toBeVisible();
 });
 
-// A head's input chips are its source's: a jack's +48 (and Hi-Z where the jack has it), none on
+// A head's input chips are its source's: a jack's +48V (and Hi-Z where the jack has it), none on
 // a digital source or on no source. So the shared head height has to hold for every wiring, not
 // only the factory one — each shape below is a different set of chips on the same strips.
 for (const [shape, wires] of [
@@ -1449,7 +1449,7 @@ test("every strip's head holds its own contents, so --head-h is not hand-measure
 // second one is wired to it. The names print on the tooltip, from a zone over the knob, and
 // reach a screen reader as the knob's description in their spoken form.
 test("the gain knob names the other channel on its jack after a rewire", async ({ page }) => {
-  const gain = (name: string) => strip(page, name).locator(".con-knob[aria-label='A.GAIN']");
+  const gain = (name: string) => strip(page, name).locator(".con-knob[aria-label='A.Gain']");
   const tip = (name: string) => gain(name).locator(":scope > .tip-zone");
   await expect(gain("CH 1")).not.toHaveAttribute("aria-description", /Shared/);
   await expect(tip("CH 1")).toHaveCount(0);

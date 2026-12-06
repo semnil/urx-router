@@ -225,7 +225,7 @@ describe("arming surfaces against the control catalog", () => {
       return chip;
     };
 
-    const phantom = chipOf("ch3", "+48");
+    const phantom = chipOf("ch3", "+48V");
     expect(phantom.getAttribute("aria-disabled"), "the +48V chip is locked").toBe("true");
     expect(phantom.classList.contains("midi-target"), "and still offers itself").toBe(true);
     expect(phantom.tabIndex, "reachable by the keyboard while learning").toBe(0);
@@ -277,7 +277,7 @@ describe("arming surfaces against the control catalog", () => {
     idle.nodeParams[JACK3] = { ...idle.nodeParams[JACK3], phantomL: false, hiZL: true };
     ch = consoleHost({ modelId: "URX44V", plan: idle, midi: { ...learnHooks(armed), learnActive: () => false } });
     armed.length = 0;
-    const idleChip = chipOf("ch3", "+48");
+    const idleChip = chipOf("ch3", "+48V");
     expect(idleChip.tabIndex, "out of the tab order").toBe(-1);
     idleChip.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     expect(idle.nodeParams[JACK3]?.phantomL, "a press outside learn mode leaves +48V off").toBe(false);

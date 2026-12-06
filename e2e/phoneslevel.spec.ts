@@ -2,8 +2,8 @@ import { test, expect, type Page } from "./fixtures";
 
 const node = (page: Page, id: string) => page.locator(`#graph-host g.node[data-id="${id}"]`);
 const param = (page: Page, label: string) => page.locator("#inspector .param", { hasText: label });
-const phonesSlider = (page: Page) => param(page, "PHONES Level").locator("input[type=range]");
-const phonesValue = (page: Page) => param(page, "PHONES Level").locator(".param-val");
+const phonesSlider = (page: Page) => param(page, "PHONES").locator("input[type=range]");
+const phonesValue = (page: Page) => param(page, "PHONES").locator(".param-val");
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -18,7 +18,7 @@ test.beforeEach(async ({ page }) => {
 test("monitor buses show a PHONES Level control (0.0-10.0, default 2.0)", async ({ page }) => {
   for (const id of ["bus.mon1", "bus.mon2"]) {
     await node(page, id).click();
-    await expect(param(page, "PHONES Level")).toHaveCount(1);
+    await expect(param(page, "PHONES")).toHaveCount(1);
     const slider = phonesSlider(page);
     await expect(slider).toHaveAttribute("min", "0");
     await expect(slider).toHaveAttribute("max", "10");

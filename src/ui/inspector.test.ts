@@ -1830,7 +1830,7 @@ describe("routing from the keyboard", () => {
     renderInspector(panel, model, plan, nodeSel("ch1"), act);
     const rows = [...routing().querySelectorAll<HTMLElement>(".conn-row")];
     const buttons = rows.filter((r) => r instanceof HTMLButtonElement);
-    expect(buttons.map((b) => b.textContent)).toEqual(["→ STEREO (MAIN)"]);
+    expect(buttons.map((b) => b.textContent)).toEqual(["→ STEREO"]);
     expect(rows.length).toBeGreaterThan(1);
     buttons[0].click();
     expect(act.onSelectConnection).toHaveBeenCalledWith(drawn.from, drawn.to);

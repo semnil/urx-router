@@ -47,10 +47,10 @@ const selectCh3 = (page: Page) => page.locator(`#graph-host g.node[data-id="ch3"
 
 const strip = (page: Page, name: string) => page.locator(".con-strip", { has: page.getByText(name, { exact: true }) });
 const chip = (page: Page, label: string) => strip(page, "CH 3").locator(".con-chip", { hasText: label }).first();
-const gainKnob = (page: Page) => strip(page, "CH 3").locator(".con-knob[aria-label='A.GAIN']");
+const gainKnob = (page: Page) => strip(page, "CH 3").locator(".con-knob[aria-label='A.Gain']");
 const gainValue = (page: Page) =>
   strip(page, "CH 3")
-    .locator(".con-gain", { has: page.locator(".con-knob[aria-label='A.GAIN']") })
+    .locator(".con-gain", { has: page.locator(".con-knob[aria-label='A.Gain']") })
     .locator(".val");
 
 test("the Inspector refuses +48V ON while HI-Z is on, says why, and narrows A.Gain", async ({ page }) => {
@@ -84,22 +84,22 @@ test("turning HI-Z on lowers A.Gain to +40 dB in one undo step", async ({ page }
   await expect(gainText(page)).toHaveText("+60 dB");
 });
 
-test("the CONSOLE chips follow the same rule, and the A.GAIN knob stops at +40 under HI-Z", async ({ page }) => {
+test("the CONSOLE chips follow the same rule, and the A.Gain knob stops at +40 under HI-Z", async ({ page }) => {
   await open(page, { hiZ: true, phantom: false, gain: 40 });
   await page.click("#btn-view-console");
-  await expect(chip(page, "+48")).toHaveClass(/readonly/);
-  await expect(chip(page, "+48")).toHaveAttribute("aria-disabled", "true");
-  await expect(chip(page, "+48")).toHaveAttribute("title", LOCKED_48V);
+  await expect(chip(page, "+48V")).toHaveClass(/readonly/);
+  await expect(chip(page, "+48V")).toHaveAttribute("aria-disabled", "true");
+  await expect(chip(page, "+48V")).toHaveAttribute("title", LOCKED_48V);
   await gainKnob(page).focus();
   await page.keyboard.press("ArrowUp");
   await expect(gainValue(page)).toHaveText("+40");
   // HI-Z off: the chip it locked is live again, and the knob reaches past +40.
   await chip(page, "Hi-Z").click();
-  await expect(chip(page, "+48")).not.toHaveClass(/readonly/);
+  await expect(chip(page, "+48V")).not.toHaveClass(/readonly/);
   await gainKnob(page).focus();
   await page.keyboard.press("ArrowUp");
   await expect(gainValue(page)).toHaveText("+41");
-  await chip(page, "+48").click();
+  await chip(page, "+48V").click();
   await expect(chip(page, "Hi-Z")).toHaveAttribute("title", LOCKED_HIZ);
 });
 
@@ -110,8 +110,8 @@ test("an Inspector drawn before a CONSOLE edit takes the lock that edit set", as
   await selectCh3(page);
   await expect(row(page, "Hi-Z").getByRole("button", { name: "ON", exact: true })).toBeEnabled();
   await page.click("#btn-view-console");
-  await chip(page, "+48").click();
-  await expect(chip(page, "+48")).toHaveAttribute("aria-pressed", "true");
+  await chip(page, "+48V").click();
+  await expect(chip(page, "+48V")).toHaveAttribute("aria-pressed", "true");
   await page.click("#btn-view-graph");
   await expect(row(page, "Hi-Z")).toHaveAttribute("title", LOCKED_HIZ);
   await expect(row(page, "Hi-Z").getByRole("button", { name: "ON", exact: true })).toBeDisabled();

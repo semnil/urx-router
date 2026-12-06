@@ -38,7 +38,7 @@ test.describe("console view", () => {
   });
 
   test("a rotary knob steps by its unit per wheel notch", async ({ page }) => {
-    const gain = strip(page, "CH 1").locator(".con-gain", { has: page.locator(".con-knob[aria-label='A.GAIN']") });
+    const gain = strip(page, "CH 1").locator(".con-gain", { has: page.locator(".con-knob[aria-label='A.Gain']") });
     const val = gain.locator(".val");
     const knob = gain.locator(".con-knob");
     await expect(val).toHaveText("-8"); // factory A.Gain
@@ -74,7 +74,7 @@ test.describe("graph inspector", () => {
   });
 
   test("a native-range param slider (PHONES Level) steps by its own step on wheel", async ({ page }) => {
-    const row = param(page, "PHONES Level");
+    const row = param(page, "PHONES");
     const value = row.locator(".param-val");
     const slider = row.locator("input[type=range]");
     await expect(value).toHaveText("2.0"); // factory default, step 0.1
@@ -85,7 +85,7 @@ test.describe("graph inspector", () => {
   });
 
   test("a level-grid fader slider (monitor Level) steps a detent on wheel", async ({ page }) => {
-    // The monitor output fader ("Level") precedes the "PHONES Level" row in the DOM,
+    // The monitor output fader ("Level") precedes the "PHONES" row in the DOM,
     // so .first() picks the fader (both rows' text contains "Level").
     const row = param(page, "Level").first();
     const value = row.locator(".param-val");
@@ -98,7 +98,7 @@ test.describe("graph inspector", () => {
   test("a native-range slider at its ceiling ignores a further wheel-up (clamp no-op)", async ({ page }) => {
     // wheelStep bails when the clamped next value equals the current one, so
     // scrolling up at the max neither overshoots the ceiling nor re-fires 'input'.
-    const row = param(page, "PHONES Level");
+    const row = param(page, "PHONES");
     const value = row.locator(".param-val");
     const slider = row.locator("input[type=range]");
     await slider.focus();

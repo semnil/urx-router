@@ -296,7 +296,7 @@ export interface ControlDesc {
   /**
    * Where this control's value LIVES in the plan, at the granularity the read merge
    * arbitrates — which is what lets a funnel name the key it asserted, on this node and on
-   * the partner a mirror copied it to. It is also what separates the channel's own A.GAIN
+   * the partner a mirror copied it to. It is also what separates the channel's own A.Gain
    * from the `gain` INSIDE a COMP or an EQ band: those carry the same `param` token under a
    * scope, and a caller asking the token alone answers the same for all three.
    *
@@ -1366,8 +1366,8 @@ function nodeControls(model: DeviceModel, plan: Plan, id: string, cue?: CueAcces
   if (busBalance(id)) out.push(nodeControl("pan", panCodec, 0));
 
   const cc = channelControl(model, id);
-  // A channel's input stage is the jack or source it reads: A.GAIN, +48V and HI-Z on a jack,
-  // D.GAIN on a digital source, none of them with no source. The ids stay the channel's; a
+  // A channel's input stage is the jack or source it reads: A.Gain, +48V and HI-Z on a jack,
+  // D.Gain on a digital source, none of them with no source. The ids stay the channel's; a
   // stereo channel's act on the side it shows.
   const stage = isChannel ? shownStage(model, plan, id) : { kind: "none" as const };
   if (stage.kind !== "none") {
