@@ -211,9 +211,9 @@ dotted line** so the live routing stands out, and a toolbar **"Hide off sends"**
 > independent: the unit holds every send pan into that MIX at its source's PAN / BAL and moves the
 > source when one is written, so the app writes no send pan into a linked MIX; the plan's send pans take the
 > sources' pans when Pan Link turns on and follow them while it is on, and turning it off leaves them (on the
-> unit and in the plan) there. The plan keeps Pan Link through a
-> switch to FIXED: the unit turns it off when BUS Type goes to FIXED, and the app writes it back after the
-> BUS Type. Both are stored on the MIX bus node; the connection panel hides the LEVEL, PRE/POST and PAN
+> unit and in the plan) there. The unit turns Pan Link off when
+> BUS Type goes to FIXED, and choosing FIXED in the app turns the MIX's Pan Link off in the plan too, which
+> switching back to VARI leaves off. A document that carries both is written BUS Type first, then Pan Link. Both are stored on the MIX bus node; the connection panel hides the LEVEL, PRE/POST and PAN
 > under FIXED and shows a short note for each that applies. Under Pan Link the PAN stays: turning a send
 > pan moves its source's own PAN / BAL, as on the unit's SEND TO screen, and every linked send follows.
 > The console applies the same rules in the SENDS rack (FIXED leaves a send into that MIX its ON alone: the
