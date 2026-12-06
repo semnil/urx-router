@@ -154,18 +154,17 @@ test.describe("device-locked guard", () => {
     await expect(page.locator("#model-picker")).toHaveValue("URX44V");
   });
 
-  test("a FIXED-locked SEND PAN knob ignores the wheel", async ({ page }) => {
-    // Lock MIX 1's send pan via a FIXED BUS Type, then confirm the console SEND PAN knob is
-    // read-only and takes no wheel input (the wheel handler sits below the same
-    // readonlyTitle early-return that already blocks drag / keys).
-    await node(page, "bus.mix1").click();
-    await chooseOption(param(page, "BUS Type").locator("select"), "1");
+  test("a rate-locked SEND PAN knob ignores the wheel", async ({ page }) => {
+    // Above 96 kHz the unit runs no FX 2, so the FX 2 strip's SEND PAN knobs are read-only;
+    // confirm one takes no wheel input (the wheel handler sits below the same readonlyTitle
+    // early-return that already blocks drag / keys).
+    await chooseOption(page.locator("#rate-picker"), "192000");
     await page.click("#btn-view-console");
     await expect(page.locator("#console-host")).toBeVisible();
 
-    await strip(page, "CH 1").locator(".con-panbtn").click();
+    await strip(page, "FX 2").locator(".con-panbtn").click();
     const pop = page.locator(".con-spop");
-    const mix1 = pop.locator(".pcol", { has: page.getByText("MIX 1", { exact: true }) });
+    const mix1 = pop.locator(".pcol").first();
     const knob = mix1.locator(".con-knob");
     const value = mix1.locator(".rv");
     await expect(knob).toHaveClass(/readonly/);

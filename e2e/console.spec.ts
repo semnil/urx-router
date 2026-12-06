@@ -472,7 +472,8 @@ test("the PAN ▾ button opens the SEND PAN popover below it with MIX knobs only
   await expect(pop.locator(".ph .who")).toHaveText("CH 1");
   // One rotary knob column per MIX send (FX sends are mono and carry no pan).
   await expect(pop.locator(".pcol")).toHaveCount(2);
-  await expect(pop.locator(".pcol .cap").first()).toHaveText("MIX 1");
+  // Each caption names the bus and what the knob places, as the unit's SEND TO screen does.
+  await expect(pop.locator(".pcol .cap")).toHaveText(["MIX 1 Pan", "MIX 2 Pan"]);
   await expect(pop).not.toContainText("FX");
   // The popover anchors below the button (upward caret).
   await expect(pop).toHaveClass(/below/);
@@ -525,7 +526,7 @@ test("a Pan Link the unit turns on re-reads the open SEND PAN popover's knob for
   await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
   await page.click("#btn-view-console");
   await strip(page, "CH 1").locator(".con-panbtn").click();
-  const knob = page.locator('.con-spop .con-knob[aria-label="MIX 1"]');
+  const knob = page.locator('.con-spop .con-knob[aria-label="MIX 1 Pan"]');
   await expect(knob).toHaveAttribute("tabindex", "0");
   await expect(knob).not.toHaveAttribute("aria-disabled", "true");
   // The send pan away from CH 1's own (C), so the link has somewhere to move it from.
@@ -550,7 +551,7 @@ test("a Pan Link the unit turns on re-reads the open SEND PAN popover's knob for
 // Once the focus leaves both, the popover closes.
 test("the PAN ▾ button opened from the keyboard puts the focus on the first SEND PAN knob", async ({ page }) => {
   const btn = strip(page, "CH 1").locator(".con-panbtn");
-  const mix1 = page.locator('.con-spop .con-knob[aria-label="MIX 1"]');
+  const mix1 = page.locator('.con-spop .con-knob[aria-label="MIX 1 Pan"]');
   await btn.click();
   await expect(page.locator(".con-spop")).toBeVisible();
   await expect(mix1).not.toBeFocused();
@@ -570,7 +571,7 @@ test("the PAN ▾ button opened from the keyboard puts the focus on the first SE
   await expect(mix1).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(
-    page.locator('.con-spop .con-knob[aria-label="MIX 2"]'),
+    page.locator('.con-spop .con-knob[aria-label="MIX 2 Pan"]'),
     "up from the first knob is the last",
   ).toBeFocused();
   await page.keyboard.press("Tab");

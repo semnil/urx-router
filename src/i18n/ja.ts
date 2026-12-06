@@ -74,6 +74,7 @@ export const ja: Messages = {
     effectHint:
       "本体にはこのエフェクト単体の ON/OFF がなく、常に掛かっています。FX チャンネル自体の ON/OFF はストリップの電源ボタンで切り替えます。",
     pre: "PRE",
+    fixedLevel: "Fixed",
     sends: "SENDS",
     sendPan: "SEND PAN",
     preHint: "Pre-fader send",
@@ -539,6 +540,7 @@ export const ja: Messages = {
       "このチャンネルの Ducker は ON ですが、この PRE (Pre-fader send) はその手前でタップするため Ducker が効きません。Ducker を含めるには POST に切り替えてください。",
     busType: "BUS Type",
     panLink: "Pan Link",
+    panLinkVariOnly: "Pan Link は BUS Type が VARI のときだけ使えます (本体と同じ)。",
     busFixedSend:
       "Send は ON のみ有効 (BUS Type: FIXED)。Send 元のフェーダーの後で固定レベルで取り出し、Send 元自身の PAN / BAL に従う。",
     panLinked: "パンは Send 元自身の PAN / BAL と同じです (Pan Link)。ここで回すと Send 元の位置が動きます。",

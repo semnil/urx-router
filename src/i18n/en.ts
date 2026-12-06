@@ -123,6 +123,9 @@ export const en = {
       "The unit has no on/off for this effect — it is always in. The FX channel itself switches with the strip's power button.",
     ),
     pre: dev("PRE"),
+    // What a send into a MIX on BUS Type FIXED reads in place of a level: the unit's SEND TO
+    // screen shows this word where the level would be, with nothing to turn.
+    fixedLevel: dev("Fixed"),
     // Per-strip SENDS rack: header label, the SEND PAN popover header, and the
     // hover tooltip on the PRE button (mirrors cueFull's tooltip mechanism).
     sends: dev("SENDS"),
@@ -685,6 +688,8 @@ export const en = {
     ),
     busType: dev("BUS Type"),
     panLink: dev("Pan Link"),
+    // The MIX strip's Pan Link switch under BUS Type FIXED, which the unit offers under VARI only.
+    panLinkVariOnly: tr("Pan Link is offered under BUS Type VARI only, as on the unit."),
     busFixedSend: tr(
       "Only the send ON applies (BUS Type: FIXED): the send is taken after the source's fader at a fixed level and follows the source's own PAN / BAL.",
     ),

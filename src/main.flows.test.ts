@@ -770,7 +770,7 @@ describe("Pan Link in the panel", () => {
   // moves. The panel hides a linked send's pan, so the plan's value is read where it is still
   // shown — the CONSOLE's read-only SEND PAN knob, which reads the same connection param as the
   // MIDI control does.
-  const shownSendPan = (strip = 0, mix = "MIX 1"): string => {
+  const shownSendPan = (strip = 0, mix = "MIX 1 Pan"): string => {
     $("btn-view-console").click();
     const face = $("console-host").querySelectorAll<HTMLElement>(".con-strip")[strip];
     expect(face.querySelector(".con-head")!.textContent).toContain(`CH ${strip + 1}`);
@@ -835,7 +835,7 @@ describe("Pan Link in the panel", () => {
     expect(shownSendPan(0)).toBe("L13");
     expect(shownSendPan(1)).toBe("R20");
     // The MIX whose link is off keeps what the document wrote.
-    expect(shownSendPan(0, "MIX 2")).toBe("R40");
+    expect(shownSendPan(0, "MIX 2 Pan")).toBe("R40");
     // The singular branch reads differently from the plural one, with the digit masked.
     expect(t().status.linkedSendPansAligned(1).replace("1", "N")).not.toBe(
       t().status.linkedSendPansAligned(2).replace("2", "N"),

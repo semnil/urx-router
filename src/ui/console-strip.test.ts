@@ -16,7 +16,7 @@ import type { ConsoleMidiHooks } from "./console";
 import { LEVEL_SCALE_TICKS, LEVEL_STEPS_DB } from "../core/levels";
 import { tipOf } from "./glyph";
 import { sendConnection, setExclusiveConnection } from "../core/plan";
-import { BUS_TYPE_FIXED, PAN_BAL_BAL, PAN_BAL_PAN } from "../core/control/params";
+import { PAN_BAL_BAL, PAN_BAL_PAN } from "../core/control/params";
 import { nodeParamContestPath } from "../core/plan-history";
 import {
   COLOR_OFF,
@@ -642,14 +642,14 @@ describe("the strip root", () => {
 });
 
 describe("a device-locked knob", () => {
-  // A FIXED MIX bus locks its send pan. The knob still paints the value — hiding
-  // it would read as "this send has no pan" — but takes no input at all, from any of
-  // the four routes.
+  // A strip the sample rate removes (FX 2 above 96 kHz) holds its send pans read-only. The
+  // knob still paints the value — hiding it would read as "this send has no pan" — but takes
+  // no input at all, from any of the four routes.
   it("paints its value and refuses every input route", () => {
     h = consoleHost();
-    (h.plan.nodeParams["bus.mix1"] ??= {}).busType = BUS_TYPE_FIXED;
+    h.plan.sampleRate = 192000;
     h.view.refresh();
-    h.strip("ch1").root.querySelector<HTMLButtonElement>(".con-panbtn")!.click();
+    h.strip("bus.fx2").root.querySelector<HTMLButtonElement>(".con-panbtn")!.click();
 
     const knob = h.host.querySelector<HTMLElement>(".con-spop .pcol .con-knob")!;
     expect(knob.classList.contains("readonly")).toBe(true);

@@ -2099,7 +2099,10 @@ to where the name text starts and down to the chip row, so it covers the start o
 not part of it. On a stereo channel the name is the button that switches the side the strip shows: its hit area is the
 rest of the scribble, under the LED's, and the shown side's number is underlined, both numbers at the name's full ink
 ("CH 5/6" with the 5 underlined while CH 5 is shown) — a faded digit on the channel's own colour falls under every
-contrast floor, and it names the other half of the pair rather than a control out of use. It arms no MIDI control. Below it sit two 2-column chip groups: (1) channel / input (HA) — **MUTE**, only on the strips that
+contrast floor, and it names the other half of the pair rather than a control out of use. It arms no MIDI control.
+A strip whose own node a device read could not read carries a **`?`** on the scribble's top-right corner — the mark
+the board puts on that node — and says so to a screen reader on the strip itself; the strip is not dimmed, since a
+dimmed strip already means one whose master or rate holds it. Below it sit two 2-column chip groups: (1) channel / input (HA) — **MUTE**, only on the strips that
 send to STEREO (channels, FX channels, MIX buses): it drives that fixed → STEREO send's ON/OFF — an **input /
 FX channel's → STEREO assign ON** (firmware V1.3, the post-fader SEND TO STEREO switch) or a **MIX bus's
 MIX → STEREO TO ST switch** (`params.on`, muted = TO ST off) — never the node master (channel ON / FX-channel ON /
@@ -2130,7 +2133,10 @@ gated by `channelControl`); (2) the processing
 chain GATE → COMP → EQ → INS FX, plus EQ + DUCKER on stereo channels (toggling the `duckerOn` of the ducker
 node hung under them). A mono channel in SSMCS mode carries **SSMCS** between GATE and COMP — the morphing
 strip's own master, and the one head chip whose value is a level down in the plan (`ssmcs.on`), so the strip
-writes it itself rather than through the flat-key chip writer. An odd group gets an invisible spacer so its last chip never stretches to
+writes it itself rather than through the flat-key chip writer. A MIX bus adds a full-width **Pan Link** chip on a row
+of its own under the two groups, the switch on the unit's MIX channel screen: live under BUS Type VARI, where turning
+it on also sets each send's pan into the bus to its source's own PAN / BAL, as the Inspector's switch does, and
+drawn read-only under FIXED with the reason on its tooltip. An odd group gets an invisible spacer so its last chip never stretches to
 full width. At the bottom (knobs bottom-aligned) are rotary knobs (`addKnob`/`wireKnob`, drag / arrow keys)
 — channel **Gain** (A.Gain of the jack, or D.Gain of the source, the channel reads; none on no source — while the
 jack's Clip Safe is holding the gain down, as the unit announces, the A.Gain label reads SAFE and the value
@@ -2258,15 +2264,17 @@ drag lands on the nearest.
   The rack has one fixed column per model send slot (order FX 1 / FX 2 / MIX 1 / MIX 2 = `SEND_TARGETS`, a
   shelved bus drops its column on every strip), each an **enable chip** (`params.on`, amber = active, ON
   polarity), a **PRE button** (`params.tap`; a CH → FX tap the device cannot accept is shown read-only while
-  live — `sendTapWritable`, see [known-issues.md](known-issues.md); FIXED BUS Type locks it read-only,
-  still showing the stored tap), and a **vertical mini-fader**
-  (`params.level`, relative drag snapped to the level_gain grid; FIXED BUS Type locks it read-only). A strip
+  live — `sendTapWritable`, see [known-issues.md](known-issues.md)), and a **vertical mini-fader**
+  (`params.level`, relative drag snapped to the level_gain grid). A send into a FIXED MIX bus keeps its ON alone,
+  as the unit's SEND TO screen does: the PRE place stays empty and the fader keeps its groove with no cap, reading
+  `Fixed`. A strip
   with no sends (MIX / MONITOR / STEREO / OSCILLATOR / STREAMING) renders a dimmed `SENDS` header only, and
   meter-only strips get the same spacer, so fader tops stay aligned. The header swaps its `SENDS` label for a
   value readout (`MIX 1 -3.2` — the tap is read off the column's own PRE button) while a column is
   touched, and a full-width **PAN ▾** button opens the
-  **SEND PAN popover** below it — the MIX sends' pan as rotary knobs (FX sends are mono; FIXED BUS Type
-  locks a knob read-only, and under Pan Link turning one moves the strip's own PAN / BAL). Clicking any `SENDS` header collapses/expands every rack together (a `sends-collapsed` host
+  **SEND PAN popover** below it — the MIX sends' pan as rotary knobs (FX sends are mono; a FIXED MIX keeps its
+  column's place and name with no knob, and under Pan Link turning one moves the strip's own PAN / BAL, the column
+  tagged `Pan Link`). Clicking any `SENDS` header collapses/expands every rack together (a `sends-collapsed` host
   class, persisted in `localStorage` `urx-sends-open`), showing one amber dot per active send when collapsed.
   When any node's **master is off** (the power LED off — channel / MIX / STEREO / MONITOR, all on
   `np.on`, or the oscillator's `osc.on`), the strip **dims** — the shared `isNodeInactive` predicate the graph

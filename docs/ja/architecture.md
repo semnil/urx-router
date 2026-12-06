@@ -1721,7 +1721,10 @@ assert も対応する規則を外すと落ちる。
 ステレオ CH は 1 つの Ф で、ストリップが表示中の側を反転する (`phaseL` / `phaseR`。`channelControl` の `phases`/フラグで判定) ②処理チェーン — GATE → COMP → EQ →
 INS FX、ステレオ CH は EQ + DUCKER (直下に吊るした ducker ノードの `duckerOn` をトグル)。SSMCS モードの
 mono CH は GATE と COMP の間に **SSMCS** を持つ — モーフィングストリップ自身のマスターで、値がプランの
-1 段下 (`ssmcs.on`) にある唯一のヘッドチップなので、フラットキーのチップ書込ではなくストリップが自前で書く。チップが奇数の
+1 段下 (`ssmcs.on`) にある唯一のヘッドチップなので、フラットキーのチップ書込ではなくストリップが自前で書く。MIX Bus は
+2 グループの下の専用の行に全幅の **Pan Link** チップを持つ。本体の MIX のチャンネル画面のスイッチで、BUS Type が VARI の
+ときは操作でき、ON にするとインスペクタのスイッチと同じくバスへの各 send の pan を送り元自身の PAN / BAL に揃える。FIXED の
+ときは read-only で描き、理由をツールチップに出す。チップが奇数の
 グループは不可視スペーサで最後のチップが全幅化しないようにする。最下段に回転つまみ
 (`addKnob`/`wireKnob`、ドラッグ/矢印キー) — チャンネルは **Gain** (読んでいるジャックの A.Gain かソースの D.Gain。ソースが無ければ無し。ジャックの Clip Safe がゲインを下げている間 (本体が告知する) は A.Gain の見出しが SAFE になり、値とつまみの縁が警告色になる。インスペクタの Clip Safe の ON も同じ色になる) **と PAN/BAL** (CH→STEREO Send の pan、
 L63–C–R63)、STEREO マスターと MIX Bus は **マスター BALANCE** (Bus 出力の L/R バランス、`nodeParams.pan`。
@@ -1838,13 +1841,14 @@ CONSOLE のフェーダーとインスペクタの Level スライダー (バス
   ラックは機種の send スロットごとに固定列を持ち (順序 FX 1 / FX 2 / MIX 1 / MIX 2 = `SEND_TARGETS`・Bus を
   棚上げすると全ストリップからその列が落ちる)、各列は **有効チップ** (`params.on`・琥珀=有効・ON 極性)・
   **PRE ボタン** (`params.tap`・実機が受け付けない CH → FX tap は Live 中 read-only = `sendTapWritable`・
-  [known-issues.md](known-issues.md) 参照・FIXED BUS Type は保存値を表示したままの read-only ロック)・**縦ミニフェーダー** (`params.level`・相対ドラッグで level_gain
-  グリッドにスナップ・FIXED BUS Type は read-only ロック) からなる。send を持たないストリップ (MIX / MONITOR /
+  [known-issues.md](known-issues.md) 参照)・**縦ミニフェーダー** (`params.level`・相対ドラッグで level_gain
+  グリッドにスナップ) からなる。FIXED の MIX Bus への send は、本体の SEND TO 画面と同じく ON だけを持つ: PRE の場所は
+  空けたまま残し、フェーダーは溝だけを残してつまみを出さず、`Fixed` と読む。send を持たないストリップ (MIX / MONITOR /
   STEREO / OSCILLATOR / STREAMING) は減光した `SENDS` ヘッダのみを描き、メーター専用ストリップにも同じ
   スペーサーを与えてフェーダー上端を揃える。ヘッダは列操作中 `SENDS` ラベルを値読み値
   (`MIX 1 -3.2` — タップは列自身の PRE ボタンで読む) に
   差し替え、最下部の全幅 **PAN ▾** ボタンが直下に **SEND PAN ポップオーバー**を開く (MIX send の pan を
-  回転ノブで・FX send はモノ・FIXED BUS Type はノブを read-only ロックし、Pan Link 中は回すとストリップ自身の PAN / BAL が動く)。どの `SENDS` ヘッダをクリックしても全ラックを
+  回転ノブで・FX send はモノ・FIXED の MIX は列の場所と名前を残してノブを持たず、Pan Link 中は回すとストリップ自身の PAN / BAL が動き、その列に `Pan Link` の札が付く)。どの `SENDS` ヘッダをクリックしても全ラックを
   一括開閉し (`sends-collapsed` ホストクラス・`localStorage` `urx-sends-open` に永続化)、格納中は ON 中の
   send ごとに琥珀ドットを 1 個表示する。**ノード master がオフ** (電源 LED 消灯 — チャンネル / MIX / STEREO /
   MONITOR、いずれも `np.on`、または OSC の `osc.on`) のときは strip を減光する (グラフと共有の

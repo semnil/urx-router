@@ -11,6 +11,7 @@ import { t } from "../i18n";
 import { EQ_TYPE_GEQ, EQ_TYPE_PEQ } from "../core/geq";
 import { nodeParamContestPath } from "../core/plan-history";
 import { controlId } from "../core/midi/controls";
+import { spoken } from "./glyph";
 import { METER_OVER_RAW, tapAddrs, type MeterStore, type MeterTap } from "../core/meters";
 
 /** The EFFECT TYPE action of a host whose cases choose none. */
@@ -207,18 +208,18 @@ describe("Console UI", () => {
       expect(h.host.contains(document.activeElement)).toBe(false);
     });
 
-    // A SEND PAN knob a lock turns read-only leaves the popover's tab order the same way;
+    // A SEND PAN knob FIXED takes away leaves the popover's tab order the same way;
     // re-opened against the strip, the popover hands the focus to its trigger rather than
-    // to the MIX 2 knob that moved up into MIX 1's place.
+    // to the MIX 2 knob that is now its first.
     it("hands a row a lock took out of the popover's order to the trigger, not its neighbour", () => {
       h = consoleHost();
       const panBtn = (): HTMLElement => h.strip("ch1").root.querySelector<HTMLElement>(".con-panbtn")!;
       panBtn().click();
-      const mix1 = (): HTMLElement => h.host.querySelector<HTMLElement>('.con-spop .con-knob[aria-label="MIX 1"]')!;
+      const mix1 = (): HTMLElement => h.host.querySelector<HTMLElement>('.con-spop .con-knob[aria-label="MIX 1 Pan"]')!;
       mix1().focus();
       (h.plan.nodeParams["bus.mix1"] ??= {}).busType = BUS_TYPE_FIXED;
       h.view.refreshStrip("ch1");
-      expect(mix1().getAttribute("aria-disabled"), "the premise: the knob is locked now").toBe("true");
+      expect(mix1(), "the premise: the knob is gone now").toBeNull();
       expect(document.activeElement).toBe(panBtn());
     });
   });
@@ -505,6 +506,29 @@ describe("a gain the device read could not confirm", () => {
     }
     expect(knob("ch3", "A.Gain").querySelector(".con-unread"), "CH 3 reads a jack that was read").toBeNull();
     expect(knob("ch_7_8", "D.Gain").querySelector(".con-unread")).toBeNull();
+  });
+
+  // A strip's own node the read could not reach is marked on the strip itself, as the board
+  // marks the node: a "?" on the scribble's right corner (the ON lamp holds the left one), and
+  // the reason on its description. Nothing else on the strip changes.
+  it("marks the scribble of a strip whose own node was not read, and of no other", () => {
+    const plan = defaultPlan("URX44V");
+    plan.unreadNodes = new Set(["ch1", "bus.mix2"]);
+    h = consoleHost({ modelId: "URX44V", plan });
+    const scrib = (id: string): HTMLElement => h.strip(id).root.querySelector<HTMLElement>(".con-scribble")!;
+    for (const id of ["ch1", "bus.mix2"]) {
+      const badge = scrib(id).querySelector<HTMLElement>(".con-unread");
+      expect(badge?.textContent, id).toBe("?");
+      expect(badge?.getAttribute("aria-hidden"), id).toBe("true");
+      expect(badge?.title, id).toBe(t().inspector.notReadFromDevice);
+      expect(h.strip(id).root.getAttribute("aria-description"), id).toBe(spoken(t().inspector.notReadFromDevice));
+    }
+    for (const id of ["ch2", "bus.mix1"]) {
+      expect(scrib(id).querySelector(".con-unread"), id).toBeNull();
+      expect(h.strip(id).root.getAttribute("aria-description"), id).toBeNull();
+    }
+    expect(h.strip("ch1").root.classList.contains("inactive"), "not drawn as a disabled strip").toBe(false);
+    expect(knob("ch1", "A.Gain").querySelector(".con-unread"), "its jack was read").toBeNull();
   });
 });
 
