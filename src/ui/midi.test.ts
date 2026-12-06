@@ -505,6 +505,24 @@ describe("MidiControl", () => {
     expect(keys, "and the partner the mirror wrote").toContain(wire("ch2"));
   });
 
+  it("names the send pans a Pan Link switch set to their sources", async () => {
+    localStorage.setItem(
+      "urx-midi",
+      JSON.stringify({ models: { URX44V: [{ control: "bus.mix1/panLink", addr: MAPPING.addr, mode: "absolute" }] } }),
+    );
+    const { hooks, plan } = install();
+    await attached();
+    dispatch({ type: "ready" });
+    dispatch({ type: "port", dir: "in", name: "Controller In" });
+    await vi.waitFor(() => expect(mocks.inputReceiver).toBeDefined());
+
+    mocks.inputReceiver!([0xb0, 7, 127]);
+    expect(plan.nodeParams["bus.mix1"]?.panLink).toBe(true);
+    const keys = vi.mocked(hooks.onApplied).mock.calls.at(-1)?.[2] ?? [];
+    expect(keys, "the switch itself").toContain(nodeParamContestPath("bus.mix1", "panLink"));
+    expect(keys, "and the send pan it set").toContain(connParamContestKey("ch1:out", "bus.mix1:in", "pan"));
+  });
+
   // …and only where the pair shares the key. The head amp is the jack each member reads, so the
   // mirror leaves the partner's alone and naming it would take the device's answer away.
   it("does not name the partner's head amp", async () => {

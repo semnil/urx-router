@@ -901,6 +901,23 @@ test("the scribble power LED arms the node master (chOn) and a note toggles it",
   await expect(power()).toHaveAttribute("aria-pressed", "false"); // toggled off
 });
 
+test("a MIX strip's Pan Link chip arms its switch and a note toggles it", async ({ page }) => {
+  const win = await openMidiWindow(page);
+  await pickInputPort(page, win);
+  const link = () => strip(page, "MIX 1").locator('.con-chip[data-ctl="bus.mix1/panLink"]');
+  await learnBinding(page, win, () => link().click(), [0x90, 63, 127]);
+  const row = mapRow(win, "bus.mix1/panLink");
+  await expect(row).toContainText("CH 1 NOTE 63");
+  await expect(row.locator(".mw-ctl > [aria-hidden='true']")).toHaveText("MIX 1 · Pan Link");
+  await setLearn(page, win, false);
+
+  await expect(link()).not.toHaveClass(/\bon\b/);
+  await sendMidi(page, [0x90, 63, 127]);
+  await expect(link()).toHaveClass(/\bon\b/);
+  await sendMidi(page, [0x80, 63, 0], [0x90, 63, 127]); // release, press again
+  await expect(link()).not.toHaveClass(/\bon\b/);
+});
+
 // A stereo strip's one Ф arms the id of the side it shows, and its name, which arms nothing,
 // still switches that side while learn is on.
 test("learn on a stereo strip's Ф binds the side it shows", async ({ page }) => {

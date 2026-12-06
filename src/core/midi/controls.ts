@@ -89,6 +89,7 @@ import {
   pairPrimary,
   pairSharesNodeKey,
   panLinkedSendPan,
+  sendPansToSources,
 } from "../routing";
 import {
   insertFxFamilyOf,
@@ -198,6 +199,8 @@ export type ControlParam =
   | "hpf"
   | "hiZ"
   | "duckerOn"
+  // A MIX's Pan Link, the switch on the unit's MIX channel screen.
+  | "panLink"
   // The channel tuning screens' parameters. `gain` is shared with the console's
   // analog GAIN and told apart by its scope (COMP makeup / an EQ band's gain).
   | "threshold"
@@ -344,6 +347,9 @@ export interface BoundControl extends ControlDesc {
    *  HI-Z write that lowered A.Gain names `gain`, and a COMP 1-knob switched on names the attack,
    *  release, Auto Makeup and level it set. Empty when it wrote `writes` alone. */
   alsoWrote?(): readonly string[];
+  /** The contest keys the last `set` wrote outside node params: a Pan Link switch names the send
+   *  pans it set to their sources. Empty when it wrote none. */
+  alsoKeys?(): readonly string[];
 }
 
 export function controlId(node: string, param: ControlParam, scope?: string): string {
@@ -1411,6 +1417,31 @@ function nodeControls(model: DeviceModel, plan: Plan, id: string, cue?: CueAcces
   // 176.4 / 192 kHz, exactly like the console chip.
   if (isChannel || isMix || id === MAIN_BUS) {
     out.push(boolControl("eqOn", true, () => channelEqUnavailable(id, plan.sampleRate)));
+  }
+  // A MIX's Pan Link, as the CONSOLE's chip: the unit offers it under BUS Type VARI only, so under
+  // FIXED it reads off and a write does nothing. Turning it either way sets every send pan into the
+  // MIX to its source's own, as the unit does (`sendPansToSources`).
+  if (isMix) {
+    const fixed = (): boolean => mixSendLocks(plan, id).busFixed;
+    let moved: readonly string[] = [];
+    out.push({
+      id: controlId(id, "panLink"),
+      node: id,
+      param: "panLink",
+      writes: { kind: "node", path: "panLink" },
+      kind: "toggle",
+      get: () => (!fixed() && plan.nodeParams[id]?.panLink === true ? 1 : 0),
+      set: (v) => {
+        moved = [];
+        if (fixed()) return false;
+        const next = v >= 0.5;
+        const was = plan.nodeParams[id]?.panLink === true;
+        np().panLink = next;
+        if (next !== was) moved = sendPansToSources(plan, id);
+        return true;
+      },
+      alsoKeys: () => moved,
+    });
   }
   if (isMon) {
     out.push(boolControl("cueInterrupt", true));

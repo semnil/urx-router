@@ -284,6 +284,32 @@ describe("arming surfaces against the control catalog", () => {
     expect(armed).toEqual([]);
   });
 
+  // A MIX strip's Pan Link chip is a learn target under either BUS Type: under VARI it is the
+  // switch, under FIXED it is read-only and its bound controller is refused while FIXED holds.
+  it("arms a MIX's Pan Link chip under VARI and FIXED, and edits nothing through it", () => {
+    const armed: string[] = [];
+    const plan = defaultPlan("URX44V");
+    plan.nodeParams["bus.mix1"] = { ...plan.nodeParams["bus.mix1"], busType: 1 };
+    ch = consoleHost({ modelId: "URX44V", plan, midi: learnHooks(armed) });
+    const planBefore = serialize(plan);
+    for (const [bus, locked] of [
+      ["bus.mix1", true],
+      ["bus.mix2", false],
+    ] as const) {
+      const chip = ch.strip(bus).root.querySelector<HTMLElement>(`.con-chip[data-ctl="${bus}/panLink"]`);
+      expect(chip, `${bus} draws its Pan Link chip`).toBeTruthy();
+      expect(chip!.getAttribute("aria-disabled") === "true", `${bus} read-only`).toBe(locked);
+      expect(chip!.classList.contains("midi-target"), `${bus} offers itself`).toBe(true);
+      armed.length = 0;
+      chip!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      expect(armed, "a press arms its id").toEqual([`${bus}/panLink`]);
+      const bound = bindControl(ch.model, ch.plan, armed[0]);
+      expect(bound, "which the catalog binds").toBeTruthy();
+    }
+    expect(serialize(plan), "and arming edited nothing").toBe(planBefore);
+    expect(bindControl(ch.model, ch.plan, "bus.mix1/panLink")!.set(1), "FIXED refuses the write").toBe(false);
+  });
+
   // The FX strip's EFFECT face is drawn lit and is not a control, so it offers no id. The id
   // a build that drew it as a switch armed has no binding either — a ring here would be a
   // control that reaches nothing.

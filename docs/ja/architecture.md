@@ -1724,7 +1724,7 @@ mono CH は GATE と COMP の間に **SSMCS** を持つ — モーフィング�
 1 段下 (`ssmcs.on`) にある唯一のヘッドチップなので、フラットキーのチップ書込ではなくストリップが自前で書く。MIX Bus は
 2 グループの下の専用の行に全幅の **Pan Link** チップを持つ。本体の MIX のチャンネル画面のスイッチで、BUS Type が VARI の
 ときは操作でき、ON にするとインスペクタのスイッチと同じくバスへの各 send の pan を送り元自身の PAN / BAL に揃える。FIXED の
-ときは read-only で描き、理由をツールチップに出す。チップが奇数の
+ときは read-only で描き、理由をツールチップに出す。どちらの BUS Type でも MIDI 学習の対象になる (`bus.mixN/panLink`)。チップが奇数の
 グループは不可視スペーサで最後のチップが全幅化しないようにする。最下段に回転つまみ
 (`addKnob`/`wireKnob`、ドラッグ/矢印キー) — チャンネルは **Gain** (読んでいるジャックの A.Gain かソースの D.Gain。ソースが無ければ無し。ジャックの Clip Safe がゲインを下げている間 (本体が告知する) は A.Gain の見出しが SAFE になり、値とつまみの縁が警告色になる。インスペクタの Clip Safe の ON も同じ色になる) **と PAN/BAL** (CH→STEREO Send の pan、
 L63–C–R63)、STEREO マスターと MIX Bus は **マスター BALANCE** (Bus 出力の L/R バランス、`nodeParams.pan`。
@@ -2270,7 +2270,7 @@ macOS ではアームしたコントロールをクリックした瞬間に**メ
   載せる範囲と載せない範囲は channel-tuning.md の「MIDI 割り当て」が持つ。
   デバイスロックは書込みを拒否する: FIXED Bus の send レベル・pan・PRE/POST、176.4/192 kHz のステレオ
   CH EQ、COMP 1-knob 中の threshold / ratio / gain / attack / release と Auto Makeup (実機が決める)、1-knob OFF 中の COMP 1-knob
-  レベル、EQ 1-knob 中の全バンド値、フィルタタイプが読まない Q / gain。Pan Link 中の send のパンは、実機の SEND TO 画面と同じく Send 元自身の PAN / BAL を動かす。列挙セレクタ (COMP の knee、EQ の
+  レベル、EQ 1-knob 中の全バンド値、フィルタタイプが読まない Q / gain、FIXED の MIX の Pan Link (OFF と読む)。Pan Link 中の send のパンは、実機の SEND TO 画面と同じく Send 元自身の PAN / BAL を動かす。VARI の MIX の Pan Link は、ON・OFF のどちらへ切り替えても、インスペクタのスイッチと同じくその MIX への各 send のパンを送り元自身の値に揃える。列挙セレクタ (COMP の knee、EQ の
   フィルタタイプと 1-knob タイプ) はコントロール自体を持たない。+48V と HI-Z の拒否は形が違う: チャンネルが読むジャックで
   片方がオンの間にもう片方をオンにする書込はコントロール自身が拒否し (`refuses`)、捨てずにステータス行へ
   出す。この規則がロックした CONSOLE のチップは学習対象のまま残る (known-issues.md「本体は +48V と HI-Z を
