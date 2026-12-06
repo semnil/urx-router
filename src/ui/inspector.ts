@@ -865,7 +865,7 @@ export function renderInspector(
 
     // Bus output fader: STEREO master (581) and MIX 1/2 (674). Reuses
     // nodeParams.level. Both also carry an ON/OFF (STEREO_MASTER_ON 582 / MIX
-    // OUT_MASTER_ON 675), edited here only — the CONSOLE shows it read-only. The
+    // OUT_MASTER_ON 675), edited here and by the CONSOLE strip's power LED. The
     // toggle leads the section as a "Channel" ON (like an FX channel).
     if (busFader(node.id)) {
       const np = plan.nodeParams[node.id] ?? {};
