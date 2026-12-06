@@ -109,7 +109,8 @@ still claims is given back — and that is the state an operator most needs to r
 - A send into a FIXED MIX bus has its ON alone, as on the unit's SEND TO screen, which leaves the
   PRE place empty and prints the level `Fixed`: the PRE place stays empty (its width kept, so the
   columns stay aligned), and the fader keeps its groove with no cap, `aria-valuetext` `"Fixed"` and
-  no value. The plan keeps the tap and the level it holds; the write sends neither.
+  no value. The plan keeps the tap and the level it holds, and a write of the whole plan carries them as
+  they are.
 - A hover tooltip spells out the pre-fader meaning, mirroring the C.INT tooltip
   mechanism.
 
@@ -267,7 +268,7 @@ the plan and the trigger keeps its open marking (device follow and external MIDI
 rebuilt MIX strip re-opens ANOTHER strip's open SEND PAN popover the same way when one of the
 FIXED lock its knobs read has changed — a BUS Type switched at the unit announces only the MIX
 bus — and leaves it alone otherwise, since a re-open under a knob being dragged
-ends the drag. A knob the re-open locked hands the focus to the PAN ▾ button. Sends
+ends the drag. A knob the re-open locked or took away hands the focus to the PAN ▾ button. Sends
 have no meters — no per-send meter can be read over the control connection — so the rack contains no
 signal display by design.
 

@@ -206,7 +206,8 @@ STEREO 主フェーダー (= CH → STEREO のレベル) より前 (PRE) で取�
 > BUS Type が FIXED になると Pan Link を切り、アプリは BUS Type の後に書き直す。どちらも MIX Bus ノードに保持し、接続パネルは
 > FIXED で LEVEL・PRE/POST・PAN を隠し、かかっているものごとに短い注記を表示する。Pan Link 中は PAN を残し、send のパンを
 > 回すと実機の SEND TO 画面と同じく Send 元自身の PAN / BAL が動き、リンク中の send がそろう。CONSOLE も SENDS ラックで
-> 同じ規則を適用し、FIXED ではその MIX 列の PRE ボタン・ミニフェーダーと SEND PAN ノブを read-only にし、Pan Link 中は
+> 同じ規則を適用し、FIXED ではその MIX への send に ON だけを残し (PRE の場所は空け、ミニフェーダーはつまみの無い溝にし、
+> SEND PAN の列はバス名だけでノブを持たない)、Pan Link 中は
 > SEND PAN ノブでストリップを動かす。MIDI も同じで、ロック中の値に割り当てたコントロールは何も書かない。
 > 盤面も鳴らない send の判定で同じ規則に従う: FIXED の Bus への Send を減光・点線で描くのは ON が OFF のときだけで、
 > 実機が使わない -∞ のレベルを保持しているだけでは点線にしない。
