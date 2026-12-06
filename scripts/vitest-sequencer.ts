@@ -65,6 +65,17 @@ export function planShards(keys: string[], weights: number[], count: number): nu
   return shardOf;
 }
 
+/** The shard each of `keys` runs in under `table`, 0-based: the cut the sequencer makes, with a file the table does not
+ *  name weighed at `unknownWeight`. Anything that shows a plan computes it here, over every collected file. */
+export function cutShards(keys: string[], table: Record<string, number>, count: number): number[] {
+  const fallback = unknownWeight(table);
+  return planShards(
+    keys,
+    keys.map((key) => table[key] ?? fallback),
+    count,
+  );
+}
+
 /**
  * Cuts vitest's `--shard=k/N` by how long the files take rather than by how many there are, and starts the longest
  * files first within a run. The weights are measured, per platform: scripts/unit-shard-weights.json.
@@ -88,14 +99,8 @@ export class FrontendSequencer extends BaseSequencer {
   override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
     const { root, shard } = this.ctx.config;
     if (!shard) return files;
-    const table = this.table();
-    const fallback = unknownWeight(table);
     const keys = files.map((file) => fileKey(root, file.moduleId));
-    const plan = planShards(
-      keys,
-      keys.map((key) => table[key] ?? fallback),
-      shard.count,
-    );
+    const plan = cutShards(keys, this.table(), shard.count);
     return files.filter((_, at) => plan[at] === shard.index - 1);
   }
 

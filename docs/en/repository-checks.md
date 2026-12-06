@@ -75,15 +75,17 @@ writes it. It refuses a log that is not one complete, green run of every unit sh
 platforms — a shard missing, cut short or failed, a job twice, a file in two shards, platforms that
 ran different files — since such a log derives a table that is well-formed and wrong, and nothing
 downstream can tell. A file the log does not time stays out of the table; a file the checkout no
-longer has is dropped from it. Nothing checks that the times are current: when one shard of a run
+longer has is dropped from it. The plan it prints is the cut the sequencer makes over every file
+this checkout collects, a file the log does not time counted at the median, so it is the split a
+run of this checkout gets. Nothing checks that the times are current: when one shard of a run
 finishes well after the others, the table is re-derived.
 
 `pnpm test vitest-worker-log` pins the configured sequencer, the order, the Windows table on Windows
 alone, complete and disjoint shards, a cut that does not depend on the order the files arrive in,
 and that `vitest list --shard` makes the cut the sequencer computes over this checkout's files.
-`pnpm test unit-shard-weights` puts each refusal in front of the derivation and holds the committed
-table to the files vitest collects, so a renamed or deleted test file moves or drops its entry in
-the same change.
+`pnpm test unit-shard-weights` puts each refusal in front of the derivation, holds the plan it prints
+to the sequencer's cut, and holds the committed table to the files vitest collects, so a renamed or
+deleted test file moves or drops its entry in the same change.
 
 ## E2E tiers
 

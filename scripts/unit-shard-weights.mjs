@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { fileKey, planShards, readWeights, unknownWeight, WEIGHTS_FILE } from "./vitest-sequencer.ts";
+import { cutShards, fileKey, readWeights, unknownWeight, WEIGHTS_FILE } from "./vitest-sequencer.ts";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -222,7 +222,8 @@ function main() {
   const problems = logProblems(jobs);
   if (problems.length) die(`the log is not one complete, green run of the unit shards:\n  ${problems.join("\n  ")}`);
   const tables = tablesFrom(jobs);
-  const { missing, gone } = corpusProblems(tables, collected());
+  const files = collected();
+  const { missing, gone } = corpusProblems(tables, files);
   if (missing.length) {
     console.log(
       `not in the log, so left out and weighed as a typical file: ${missing.length} file(s)\n  ` +
@@ -244,31 +245,34 @@ function main() {
   } catch {
     // No table yet, or one that does not parse: everything below is then a change.
   }
+  // The plan shown is the one the sequencer makes over this checkout: every collected file, the ones the log does not
+  // time at the table's median.
+  const all = [...files].sort();
   for (const [name, platform] of JOBS) {
     const table = tables[platform];
     const keys = Object.keys(table);
     const count = Number(shardsFlag ?? jobs.find((job) => job.platform === platform).count);
-    const plan = planShards(
-      keys,
-      keys.map((k) => table[k]),
-      count,
-    );
-    const sums = Array.from({ length: count }, (_, k) =>
-      keys.reduce((s, key, at) => s + (plan[at] === k ? table[key] : 0), 0),
-    );
+    const fallback = unknownWeight(table);
+    const weight = (key) => table[key] ?? fallback;
+    const plan = cutShards(all, table, count);
+    const shards = Array.from({ length: count }, (_, k) => {
+      const mine = all.filter((_, at) => plan[at] === k);
+      return { files: mine.length, ms: mine.reduce((s, key) => s + weight(key), 0) };
+    });
     const total = keys.reduce((s, key) => s + table[key], 0);
     const heaviest = [...keys].sort((a, b) => table[b] - table[a]).slice(0, 3);
     const was = current?.[platform] ?? {};
     const changed = keys.filter((k) => was[k] !== table[k]).length;
     const dropped = Object.keys(was).filter((k) => !(k in table)).length;
     console.log(
-      `\n${platform} (${name}): ${keys.length} files, ${(total / 1000).toFixed(0)} s in all; ` +
+      `\n${platform} (${name}): ${keys.length} files timed, ${(total / 1000).toFixed(0)} s in all; ` +
         `${changed} differ from the table, ${dropped} leave it`,
     );
     console.log(`  heaviest: ${heaviest.map((k) => `${k} ${(table[k] / 1000).toFixed(0)} s`).join(", ")}`);
     console.log(
-      `  the files' time per shard, cut ${count} ways: ${sums.map((s) => (s / 1000).toFixed(0) + " s").join(" / ")}` +
-        ` (a file the table lacks counts as ${(unknownWeight(table) / 1000).toFixed(1)} s)`,
+      `  the ${all.length} files this checkout collects, cut ${count} ways: ` +
+        shards.map((s) => `${(s.ms / 1000).toFixed(0)} s (${s.files} files)`).join(" / ") +
+        ` — a file the table lacks counts as ${(fallback / 1000).toFixed(1)} s`,
     );
   }
   const text = JSON.stringify(tables, null, 2) + "\n";

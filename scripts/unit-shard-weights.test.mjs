@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { corpusProblems, logProblems, readLog, tablesFrom } from "./unit-shard-weights.mjs";
-import { fileKey, readWeights, WEIGHTS_FILE } from "./vitest-sequencer.ts";
+import { cutShards, fileKey, readWeights, WEIGHTS_FILE } from "./vitest-sequencer.ts";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const vitestBin = path.join(repo, "node_modules", "vitest", "vitest.mjs");
@@ -207,11 +207,17 @@ describe("the command", () => {
     expect(r.wrote).toBe(false);
   });
 
-  it("prints a plan over this checkout's files, names one the log lacks, and writes nothing without --apply", () => {
+  // The plan printed is the one the sequencer makes: over every collected file, the one the log lacks included.
+  it("prints the sequencer's plan over this checkout's files, names one the log lacks, and writes nothing without --apply", () => {
     const listed = path.join(tmp, "all.json");
     spawnSync(process.execPath, [vitestBin, "list", "--filesOnly", `--json=${listed}`], { cwd: repo });
-    const [lacking, ...files] = JSON.parse(fs.readFileSync(listed, "utf8")).map((entry) => fileKey(repo, entry.file));
+    const all = JSON.parse(fs.readFileSync(listed, "utf8")).map((entry) => fileKey(repo, entry.file));
+    const [lacking, ...files] = all;
     const halves = [files.filter((_, i) => i % 2), files.filter((_, i) => !(i % 2))];
+    const table = Object.fromEntries(halves.flatMap((half) => half.map((file, i) => [file, 100 + i])));
+    const sorted = [...all].sort();
+    const plan = cutShards(sorted, table, 3);
+    const counts = [0, 1, 2].map((k) => plan.filter((shard) => shard === k).length);
     const lines = ["frontend", "unit-windows"].flatMap((name) =>
       halves.flatMap((half, k) =>
         job(
@@ -227,8 +233,12 @@ describe("the command", () => {
     const r = run("--log", log, "--shards", "3");
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain(`weighed as a typical file: 1 file(s)\n  ${lacking}\n`);
-    expect(r.stdout).toContain(`linux (frontend): ${files.length} files`);
-    expect(r.stdout).toContain("cut 3 ways");
+    expect(r.stdout).toContain(`linux (frontend): ${files.length} files timed`);
+    const cut = r.stdout.split("\n").filter((line) => line.includes(`the ${all.length} files this checkout collects`));
+    expect(cut).toHaveLength(2);
+    for (const line of cut) {
+      expect(line.match(/\((\d+) files\)/g)).toEqual(counts.map((n) => `(${n} files)`));
+    }
     expect(r.stdout).toContain("nothing written");
     expect(r.wrote).toBe(false);
   });
