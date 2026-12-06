@@ -11,6 +11,7 @@ import { getModel } from "../models";
 import { defaultPlan } from "../models/initial-state";
 import type { ModelId } from "../models/types";
 import { isRefusal, readSim, simBindings } from "./sim-map";
+import { isStereoChannel } from "./sim-map-base";
 
 const MODELS: ModelId[] = ["URX22", "URX44", "URX44V"];
 
@@ -116,4 +117,38 @@ describe.each(MODELS)("the SIM's view of a %s plan", (modelId) => {
       expect([shown("ch3", "gain"), shown("ch3", "phantom")]).toEqual([11, true]);
     },
   );
+
+  it("shows a stereo channel on a MIC/LINE pair the head amp of both its jacks, read by no mono channel", () => {
+    // The stereo channel's screen looks each side's jack up through the simulator's own rule, and
+    // no mono channel reads a MIC/LINE jack, so a path that follows a channel's wiring finds none.
+    const jackNodes = model.nodes.filter((n) => n.id.startsWith("in.micline_")).map((n) => n.id);
+    const misses: string[] = [];
+    let checked = 0;
+    for (const stereo of model.nodes.filter((n) => isStereoChannel(n.id)).map((n) => n.id)) {
+      for (const node of jackNodes) {
+        const plan = defaultPlan(modelId);
+        plan.connections = plan.connections.filter((c) => !c.from.startsWith("in.micline_") && c.to !== `${stereo}:in`);
+        plan.connections.push({ from: `${node}:out`, to: `${stereo}:in`, kind: "source" });
+        for (const n of jackNodes) plan.nodeParams[n] = { ...plan.nodeParams[n], gainL: 1, gainR: 2 };
+        plan.nodeParams[node] = { ...plan.nodeParams[node], gainL: 41, gainR: 42 };
+        const read = readSim(bindings, plan);
+        const store = {
+          str: (path: string, fallback = "") =>
+            typeof read.get(path) === "string" ? (read.get(path) as string) : fallback,
+        };
+        (["L", "R"] as const).forEach((side, lane) => {
+          checked++;
+          const jack = micLineJack(store as never, stereo, lane);
+          const path = jack === undefined ? undefined : jackParam(jack, "gain");
+          const edit = path === undefined ? undefined : bindings.get(path)?.write?.(plan, 50);
+          const lands = edit !== undefined && !isRefusal(edit) && edit.kind === "node" ? edit : undefined;
+          const shown = path === undefined ? undefined : read.get(path);
+          if (shown !== (side === "L" ? 41 : 42) || lands?.id !== node || !(`gain${side}` in (lands?.patch ?? {})))
+            misses.push(`${stereo} on ${node}, ${side}: ${path} shows ${shown}, writes ${JSON.stringify(edit)}`);
+        });
+      }
+    }
+    expect(checked, "a side of some stereo channel on some MIC/LINE pair").toBeGreaterThan(0);
+    expect(misses).toEqual([]);
+  });
 });
