@@ -894,7 +894,7 @@ flowchart TD
   新規プランは `models/initial-state.ts` の `defaultPlan(modelId)` が生成し、全機種に工場初期値
   (ノードパラメータ + ルーティング + CH SETTING 色・名前) をシードする。スカラーのノードパラメータは、
   プランが持っているときだけ書き込まれる。そのため、工場の値を、それを持つ各ノードにシードしてある
-  (オシレーター・MONITOR・STREAMING の delay・PHONES Level・EQ 1-knob・Rec Point・BUS Type・FX チャンネルの ON)。
+  (オシレーター・MONITOR・STREAMING の delay・PHONES のレベル・EQ 1-knob・Rec Point・BUS Type・FX チャンネルの ON)。
   新規プランがどれかを欠くと、その設定は工場の値に戻らない。URX44V と URX22 は工場出荷時に初期化した実機と
   照合済みで、新規プランが書き込む全アドレスに、実機は既にプランと同じ値を持っている。URX44 は URX44V のキャプチャを
   そのまま流用する (差分は URX44V の HDMI 入力のみで、初期接続はこれを経路に使わない)。URX22 はそのキャプチャを

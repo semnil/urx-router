@@ -73,7 +73,7 @@ test.describe("graph inspector", () => {
     await node(page, "bus.mon1").click();
   });
 
-  test("a native-range param slider (PHONES Level) steps by its own step on wheel", async ({ page }) => {
+  test("a native-range param slider (PHONES) steps by its own step on wheel", async ({ page }) => {
     const row = param(page, "PHONES");
     const value = row.locator(".param-val");
     const slider = row.locator("input[type=range]");

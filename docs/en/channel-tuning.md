@@ -1085,7 +1085,7 @@ a slot rather than what is in it.
 - **No EFFECT TYPE row, deliberately.** Writing the selector makes the unit refill the bound engine
   array with that type's defaults, and it is not reversible — re-selecting the original type fills it
   with that type's defaults, not with the values that were there. Putting that beside the sliders would
-  give it the weight of a slider. Selecting stays on the Inspector's Insert FX row, and this screen
+  give it the weight of a slider. Selecting stays on the TYPE row of the Inspector's INS FX section, and this screen
   adjusts what was selected.
 - **A plot where the response is defined, and nowhere else.** The companders take the transfer
   plot the compressor screens use — the same axes, the same live dot, the same reduction rule —
@@ -2151,7 +2151,7 @@ per address, so a batch carrying more than one frame for an address keeps only t
 | CONSOLE strip | A narrow chip beside each processor chip the strip has, labelled `▸` |
 | GRAPH inspector, DUCKER section | The same full-width button, in the ducker node's own section |
 | CONSOLE stereo-channel strip, DUCKER | The `▸` beside the DUCKER chip, on the strip of the channel the ducker hangs under; it opens the screen on the ducker node, which has no strip of its own ([DUCKER](#ducker)) |
-| GRAPH inspector, Insert FX | The same full-width button, below the Insert FX selector and its ON toggle — shown once an effect this screen tunes is selected, since with none there is nothing to open on |
+| GRAPH inspector, INS FX | The same full-width button, below the INS FX section's TYPE selector and its ON toggle — shown once an effect this screen tunes is selected, since with none there is nothing to open on |
 | CONSOLE FX strip | A face reading `EFFECT` and a `▸` beside it. The face is drawn lit and cannot be pressed: the unit has no on/off for an FX channel's effect, which is always in, and the face's tooltip says so. The `▸` opens the EFFECT TYPE popover, whose footer carries the launcher and whose rows open the screen on what they choose |
 | GRAPH inspector, FX Effect | The same full-width button, below the EFFECT TYPE selector. Never inert — an FX channel always holds an effect |
 | CONSOLE output-bus strip (STEREO, MIX 1, MIX 2), EQ | The `▸` beside the EQ face opens the EQ Type popover, as the INS FX and EFFECT ones open theirs: its rows are 4band PEQ and Flex12GEQ, choosing one sets the bus's EQ Type and opens that type's screen, and its footer carries the launcher. Above 48 kHz the Flex12GEQ row is held off with its ceiling beside it. The face reads `GEQ` while the bus runs Flex12GEQ |

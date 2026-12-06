@@ -978,7 +978,7 @@ carries a one-line map of the same directories and points here.
   A new plan comes from `defaultPlan(modelId)` in `models/initial-state.ts`, which seeds every model
   with a factory initial state (node parameters + routing + CH SETTING colors and names). A scalar node
   parameter is written only when the plan holds it, so the factory value of each one is seeded on every node
-  that has it (the oscillator, MONITOR, the STREAMING delay, PHONES Level, EQ 1-knob, Rec Point, BUS Type, the
+  that has it (the oscillator, MONITOR, the STREAMING delay, the PHONES level, EQ 1-knob, Rec Point, BUS Type, the
   FX channel's ON); a new plan that left one out would not bring that setting back to its factory value.
   URX44V and URX22 are
   checked against a factory-initialised unit: every address a new plan writes already holds the plan's value there.

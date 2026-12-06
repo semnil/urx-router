@@ -15,7 +15,7 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
 });
 
-test("monitor buses show a PHONES Level control (0.0-10.0, default 2.0)", async ({ page }) => {
+test("monitor buses show a PHONES control (0.0-10.0, default 2.0)", async ({ page }) => {
   for (const id of ["bus.mon1", "bus.mon2"]) {
     await node(page, id).click();
     await expect(param(page, "PHONES")).toHaveCount(1);
@@ -26,7 +26,7 @@ test("monitor buses show a PHONES Level control (0.0-10.0, default 2.0)", async 
   }
 });
 
-test("PHONES Level edit persists after reselecting the monitor bus", async ({ page }) => {
+test("a PHONES edit persists after reselecting the monitor bus", async ({ page }) => {
   await node(page, "bus.mon1").click();
   await phonesSlider(page).fill("10");
   await expect(phonesValue(page)).toHaveText("10.0");
