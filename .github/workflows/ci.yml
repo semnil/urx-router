@@ -581,7 +581,7 @@ jobs:
       id-token: write
     # Above the six upload bounds together, so a stalled upload is reported by its own step
     # rather than as a cancelled job.
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       # The uploader matches the reports' paths against the checked-out tree and applies its
       # file fixes from the sources there.
