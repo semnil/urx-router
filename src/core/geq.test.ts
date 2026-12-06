@@ -15,6 +15,7 @@ import {
   geqLink,
   geqOffAtRate,
   geqSideState,
+  eqTypeWritten,
   setEqType,
   setGeqGain,
   setGeqGains,
@@ -187,6 +188,30 @@ describe("setEqType", () => {
   it("switching back to 4band PEQ changes only the type", () => {
     const np = setEqType(bus("bus.mix1", { 7: -3 }), "bus.mix1", EQ_TYPE_PEQ);
     expect([np.eqType, np.eqOn, gains(np, 0)[7]]).toEqual([EQ_TYPE_PEQ, true, -3]);
+  });
+  // An edit names what it asserted, the values it set to what they already held included, so
+  // the names are asked of the switch itself: EQ ON already on and a MIX link already off are
+  // still named when the type moves to Flex12GEQ, and nothing past the type when it does not.
+  it("names the type, and the EQ ON and GEQ Link it switches with it", () => {
+    const peq: NodeParams = { eqType: EQ_TYPE_PEQ, eqOn: true, geq: geqFactory("bus.mix1") };
+    const on: NodeParams = { ...peq, eqType: EQ_TYPE_GEQ };
+    expect(eqTypeWritten(peq, "bus.mix1", EQ_TYPE_GEQ)).toEqual(["eqType", "eqOn", "geq.link"]);
+    expect(eqTypeWritten(peq, "bus.stereo", EQ_TYPE_GEQ)).toEqual(["eqType", "eqOn"]);
+    expect(eqTypeWritten(on, "bus.mix1", EQ_TYPE_GEQ), "already on Flex12GEQ").toEqual(["eqType"]);
+    expect(eqTypeWritten(on, "bus.mix1", EQ_TYPE_PEQ)).toEqual(["eqType"]);
+    // Every path `setEqType` moves is named: from an EQ ON off and a linked MIX, each one moves.
+    const at = (np: NodeParams, path: string): unknown =>
+      path.split(".").reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], np);
+    for (const [from, id, type] of [
+      [peq, "bus.mix1", EQ_TYPE_GEQ],
+      [peq, "bus.stereo", EQ_TYPE_GEQ],
+      [on, "bus.mix1", EQ_TYPE_PEQ],
+    ] as const) {
+      const was: NodeParams = { ...from, eqOn: false, geq: { ...from.geq, link: GEQ_LINK_L_TO_R } };
+      const next = setEqType(was, id, type);
+      const moved = ["eqType", "eqOn", "geq.link"].filter((k) => at(next, k) !== at(was, k));
+      expect(eqTypeWritten(was, id, type), `${id} → ${type}`).toEqual(expect.arrayContaining(moved));
+    }
   });
 });
 

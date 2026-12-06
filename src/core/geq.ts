@@ -269,6 +269,13 @@ export function setEqType(np: NodeParams | undefined, nodeId: string, type: numb
   return nodeId === "bus.stereo" ? next : { ...next, geq: { ...next.geq, link: GEQ_LINK_OFF } };
 }
 
+/** What `setEqType` asserts, as the dotted paths an edit names: the type, and the EQ ON and GEQ
+ *  Link it switches with it where it does. */
+export function eqTypeWritten(np: NodeParams | undefined, nodeId: string, type: number): string[] {
+  if (type !== EQ_TYPE_GEQ || eqTypeOf(np) === EQ_TYPE_GEQ) return ["eqType"];
+  return nodeId === "bus.stereo" ? ["eqType", "eqOn"] : ["eqType", "eqOn", "geq.link"];
+}
+
 /** The buses a move to `rate` would take from Flex12GEQ back to 4band PEQ — what `geqOffAtRate`
  *  changes, asked without changing anything, for a question put before the move. */
 export function geqAboveRate(plan: Plan, rate: number): string[] {
