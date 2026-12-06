@@ -2483,8 +2483,10 @@ sync, what it can only read is shown from the unit and takes no write, and what 
   on the LCD owns ⌘Z while it has the focus (`ownsNativeUndo`), so a chord there undoes nothing of the plan.
   `src/core/sim-map.ts` assembles the table from the simulator's paths to the plan. It carries a strip's name, ON,
   fader and pan or balance; a channel's sends into MIX 1/2 and FX 1/2 (level, PRE, and pan into a MIX); the EQ of
-  every strip that has one; and on a mono channel HPF, Ф, GATE, COMP and the input stage of the jack it reads
-  (A.Gain, +48V, HI-Z, Clip Safe — +48V and HI-Z refused together, as everywhere else). `sim-map-processors.ts`
+  every strip that has one; on a mono channel HPF, Ф, GATE and COMP; and each MIC/LINE jack's input stage
+  (A.Gain, +48V, HI-Z, Clip Safe — +48V and HI-Z refused together, as everywhere else), at the paths of the mono
+  channel of the jack's number, where the simulator keeps it whichever channels read the jack — a channel's screen
+  looks up the jack it reads. `sim-map-processors.ts`
   adds SSMCS, the 1-knob EQ and COMP, the ducker (its key a wire), an FX channel's effect, the insert FX (the patch
   and defaults the Inspector's selector builds, and every value of each effect a node's insert offers, read under
   the effect it holds; the simulator is mounted with `insertValuesFromPage`, so choosing an effect on the LCD keeps

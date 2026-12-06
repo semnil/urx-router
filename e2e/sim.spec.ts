@@ -1587,3 +1587,25 @@ test.describe("an output cue the unit holds behind CH 1 on the LCD", () => {
     await expect(cueOf(page, "MIX 1")).toHaveAttribute("aria-pressed", "false");
   });
 });
+
+// The simulator keeps a MIC/LINE jack's head amp under the mono channel of the jack's number and
+// shows each channel the jack it reads, so a channel wired to another number's jack edits that jack.
+test("a channel's A.Gain on the LCD is the jack it reads, wired off its own number", async ({ page }) => {
+  const link = planLink("URX44V", (plan) => {
+    plan.connections = plan.connections.filter((c) => c.to !== "ch1:in" && c.to !== "ch3:in");
+    plan.connections.push(
+      { from: "in.micline_3_4:out", to: "ch1:in", kind: "source" },
+      { from: "in.micline_1_2:out", to: "ch3:in", kind: "source" },
+    );
+    plan.nodeParams["in.micline_1_2"] = { ...plan.nodeParams["in.micline_1_2"], gainL: 11 };
+    plan.nodeParams["in.micline_3_4"] = { ...plan.nodeParams["in.micline_3_4"], gainL: 33 };
+  });
+  await openSimSaving(page, { path: link });
+  const gains = (p: SavedPlan) => [p.nodeParams["in.micline_1_2"]?.gainL, p.nodeParams["in.micline_3_4"]?.gainL];
+  await tapInto(page, lcd(page).getByRole("button", { name: "C H 1 settings", exact: true }), "channel-view");
+  const knob = lcd(page).getByRole("slider", { name: "A.Gain", exact: true });
+  await expect(knob, "CH 1 shows MIC/LINE 3").toHaveAttribute("aria-valuenow", "33");
+  await knob.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(async () => gains(await save(page))).toEqual([11, 34]);
+});

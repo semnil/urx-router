@@ -6,6 +6,7 @@ import {
   OUTPUT_INSERT_EFFECTS,
 } from "../../node_modules/urx-lcd-sim/src/model/effects";
 import { digitalGainPath, digitalGainShipped } from "../../node_modules/urx-lcd-sim/src/model/source-gain";
+import { jackParam, micLineJack } from "../../node_modules/urx-lcd-sim/src/screens/head-amp";
 import { getModel } from "../models";
 import { defaultPlan } from "../models/initial-state";
 import type { ModelId } from "../models/types";
@@ -88,4 +89,31 @@ describe.each(MODELS)("the SIM's view of a %s plan", (modelId) => {
     }
     expect(refusals).toEqual([]);
   });
+
+  it.runIf(model.nodes.some((n) => n.id === "in.micline_3_4"))(
+    "shows a channel wired off its own number the head amp of the jack it reads",
+    () => {
+      // CH 1 reads MIC/LINE 3 and CH 3 reads MIC/LINE 1: each channel's screen looks the jack up
+      // through the simulator's own rule, so only a path that names the jack lands on it.
+      const plan = defaultPlan(modelId);
+      plan.connections = plan.connections.filter((c) => c.to !== "ch1:in" && c.to !== "ch3:in");
+      plan.connections.push(
+        { from: "in.micline_3_4:out", to: "ch1:in", kind: "source" },
+        { from: "in.micline_1_2:out", to: "ch3:in", kind: "source" },
+      );
+      plan.nodeParams["in.micline_1_2"] = { ...plan.nodeParams["in.micline_1_2"], gainL: 11, phantomL: true };
+      plan.nodeParams["in.micline_3_4"] = { ...plan.nodeParams["in.micline_3_4"], gainL: 33, phantomL: false };
+      const read = readSim(bindings, plan);
+      const store = {
+        str: (path: string, fallback = "") =>
+          typeof read.get(path) === "string" ? (read.get(path) as string) : fallback,
+      };
+      const shown = (strip: string, key: "gain" | "phantom") => {
+        const jack = micLineJack(store as never, strip, 0);
+        return jack === undefined ? undefined : read.get(jackParam(jack, key));
+      };
+      expect([shown("ch1", "gain"), shown("ch1", "phantom")]).toEqual([33, false]);
+      expect([shown("ch3", "gain"), shown("ch3", "phantom")]).toEqual([11, true]);
+    },
+  );
 });

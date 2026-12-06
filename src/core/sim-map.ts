@@ -13,9 +13,8 @@
 
 import type { DeviceModel } from "../models/types";
 import { LEVEL_OFF_DB, jackKey, sendConnection, type EqBand, type Plan } from "./plan";
-import { hiZPatch, inputOnRefused } from "./input-lock";
+import { hiZPatch, inputOnRefused, jackHasHiZ, jackIndex, modelJacks, type Jack } from "./input-lock";
 import { nodeRateDisabled } from "./constraints";
-import { inputStageOf } from "./control/translate";
 import { HPF_FREQ_DEFAULT_HZ, hpfFreqStop } from "./control/vd";
 import {
   MAIN,
@@ -115,36 +114,28 @@ function sendValue(from: string, to: string, field: "level" | "pan" | "pre", abs
   };
 }
 
-/** One field of the jack or source a channel reads. */
-function inputValue(model: DeviceModel, channel: string, field: "gain" | "phantom" | "hiZ" | "clipSafe"): SimBinding {
-  const jack = (plan: Plan) => {
-    const stage = inputStageOf(model, plan, channel);
-    return stage.kind === "jack" ? stage : null;
-  };
+/**
+ * One field of a MIC/LINE jack's analog input stage. The simulator keeps jack N's values under
+ * the mono channel of its number (`ch.chN.*`), whichever channels read that jack, and a channel's
+ * screen looks up the jack it reads itself; so the path names the jack, not the channel.
+ */
+function jackValue(model: DeviceModel, jack: Jack, field: "gain" | "phantom" | "hiZ" | "clipSafe"): SimBinding {
+  const key = jackKey(field, jack.side);
   return {
-    read: (plan) => {
-      const stage = jack(plan);
-      if (!stage) return undefined;
-      const held = np(plan, stage.node)[jackKey(field, stage.side)];
-      return held ?? (field === "gain" ? undefined : false);
-    },
+    read: (plan) => np(plan, jack.node)[key] ?? (field === "gain" ? undefined : false),
     write: (plan, v) => {
-      const stage = jack(plan);
-      if (!stage) return refused("unread");
-      const jnp = np(plan, stage.node);
+      const jnp = np(plan, jack.node);
       if (field === "gain") {
         const value = num(v);
-        return value === null
-          ? refused("value")
-          : { kind: "node", id: stage.node, patch: { [jackKey("gain", stage.side)]: value } };
+        return value === null ? refused("value") : { kind: "node", id: jack.node, patch: { [key]: value } };
       }
       const on = bool(v);
       if (on === null) return refused("value");
-      if (field === "hiZ" && !stage.hiZ) return on ? refused("noHiZ") : UNCHANGED;
-      if (on && (field === "phantom" || field === "hiZ") && inputOnRefused(model.id, stage, jnp, field))
+      if (field === "hiZ" && !jackHasHiZ(model.id, jack)) return on ? refused("noHiZ") : UNCHANGED;
+      if (on && (field === "phantom" || field === "hiZ") && inputOnRefused(model.id, jack, jnp, field))
         return refused(field);
-      const patch = field === "hiZ" ? hiZPatch(jnp, stage.side, on) : { [jackKey(field, stage.side)]: on };
-      return { kind: "node", id: stage.node, patch };
+      const patch = field === "hiZ" ? hiZPatch(jnp, jack.side, on) : { [key]: on };
+      return { kind: "node", id: jack.node, patch };
     },
   };
 }
@@ -227,14 +218,18 @@ export function simBindings(model: DeviceModel): Map<string, SimBinding> {
           return { kind: "node", id, patch: { comp: { ...(np(plan, id).comp ?? {}), knee } }, written: ["comp.knee"] };
         },
       });
-      for (const field of ["gain", "phantom", "hiZ", "clipSafe"] as const)
-        out.set(`${ch}.${field}`, inputValue(model, id, field));
     }
 
     if (isStereoChannel(id)) {
       out.set(`${ch}.phase.l`, nodeValue(id, "phaseL", false, "boolean"));
       out.set(`${ch}.phase.r`, nodeValue(id, "phaseR", false, "boolean"));
     }
+  }
+
+  for (const jack of modelJacks(model)) {
+    const ch = `ch.ch${jackIndex(jack)! + 1}`;
+    for (const field of ["gain", "phantom", "hiZ", "clipSafe"] as const)
+      out.set(`${ch}.${field}`, jackValue(model, jack, field));
   }
 
   // The unit's sampling frequency: shown, and changed only where the plan's rate is chosen.
