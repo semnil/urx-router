@@ -430,7 +430,7 @@ function fxCodec(d: FxParamDesc): { get(x: number): number; set(v: number): numb
 const panCodec = linearCodec(PAN_MIN, PAN_MAX, 1);
 const phonesCodec = linearCodec(PHONES_LEVEL_MIN, PHONES_LEVEL_MAX, 0.1);
 const oscLevelCodec = linearCodec(-96, 0, 1);
-// The STREAMING delay time: 1.00 … 1000.00 ms on the unit's 0.01 ms grid, 99900 settings
+// The STREAMING delay time: 1.00 … 1000.00 ms on the unit's 0.01 ms grid, 99901 settings
 // against the wire's 16384 positions, so the wire's own grid (as the Mono Delay time).
 const delayTimeCodec = wireGridCodec(DELAY_TIME_MIN_MS, DELAY_TIME_MAX_MS, 0.01);
 /** The 1-knob level both COMP and the EQ carry, in percent — the one slider on the
