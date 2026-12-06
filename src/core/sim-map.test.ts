@@ -235,7 +235,7 @@ describe.each(["URX22", "URX44", "URX44V"] as ModelId[])("an edit on the SIM of 
     expect(level.write!(plan, -10)).toEqual({ refused: "unwired" });
   });
 
-  /** A mono channel whose jack carries HI-Z on a new plan. */
+  /** The CH whose paths name a jack that carries HI-Z: the simulator keeps jack N under CH N. */
   function hiZChannel(): string {
     const plan = defaultPlan(modelId);
     const found = ["ch1", "ch2", "ch3", "ch4"].find((ch) => {
@@ -272,7 +272,7 @@ describe.each(["URX22", "URX44", "URX44V"] as ModelId[])("an edit on the SIM of 
     expect(bindings.get(`ch.${ch}.hiZ`)!.write!(other, true)).toEqual({ refused: "hiZ" });
   });
 
-  it("writes A.Gain down to +40 dB as HI-Z goes on over it, on the jack the channel reads", () => {
+  it("writes A.Gain down to +40 dB as HI-Z goes on over it, on the same jack", () => {
     const ch = hiZChannel();
     const plan = defaultPlan(modelId);
     const up = bindings.get(`ch.${ch}.gain`)!.write!(plan, 60);
@@ -282,5 +282,27 @@ describe.each(["URX22", "URX44", "URX44V"] as ModelId[])("an edit on the SIM of 
     if (isRefusal(on)) throw new Error(on.refused);
     apply(model, plan, on);
     expect(bindings.get(`ch.${ch}.gain`)!.read(plan)).toBe(40);
+  });
+
+  it("names jack N under CH N, whichever channel reads it, and edits it while CH N reads another source", () => {
+    const plan = defaultPlan(modelId);
+    const jacks = model.nodes.filter((n) => n.id.startsWith("in.micline_")).flatMap((n) => [`${n.id}:L`, `${n.id}:R`]);
+    const named = ["ch1", "ch2", "ch3", "ch4"].filter((ch) => bindings.has(`ch.${ch}.gain`));
+    expect(named.length, "one CH path per jack").toBe(jacks.length);
+
+    // CH 1 off every MIC/LINE jack: its path still names jack 1, and an edit lands there.
+    plan.connections = plan.connections.filter((c) => c.to !== "ch1:in");
+    plan.nodeParams["in.micline_1_2"] = { ...plan.nodeParams["in.micline_1_2"], gainL: 21 };
+    expect(bindings.get("ch.ch1.gain")!.read(plan)).toBe(21);
+    expect(bindings.get("ch.ch1.gain")!.write!(plan, 30)).toEqual({
+      kind: "node",
+      id: "in.micline_1_2",
+      patch: { gainL: 30 },
+    });
+    expect(bindings.get("ch.ch1.clipSafe")!.write!(plan, true)).toEqual({
+      kind: "node",
+      id: "in.micline_1_2",
+      patch: { clipSafeL: true },
+    });
   });
 });

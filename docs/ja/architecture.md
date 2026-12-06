@@ -2034,8 +2034,9 @@ SETUP → Version は APP Version に、ビルドがバンドルする urx-lcd-s
   (`ownsNativeUndo`)、プランは何も戻さない。
   `src/core/sim-map.ts` がシミュレーターのパスからプランへの表を組み立てる。自身では、ストリップの名前・ON・フェーダー・
   PAN / BALANCE、チャンネルの MIX 1/2 と FX 1/2 への send (レベル・PRE・MIX への PAN)、EQ を持つ全ストリップの EQ、
-  モノラルチャンネルの HPF・Ф・GATE・COMP と、そのチャンネルが読む端子の入力段 (A.Gain・+48V・HI-Z・Clip Safe。+48V と
-  HI-Z はほかと同じく同時には入れない) を持つ。`sim-map-processors.ts` は SSMCS・1-knob の EQ と COMP・DUCKER (キー入力は
+  モノラルチャンネルの HPF・Ф・GATE・COMP と、MIC/LINE の各端子の入力段 (A.Gain・+48V・HI-Z・Clip Safe。+48V と
+  HI-Z はほかと同じく同時には入れない) を持つ。端子の入力段は、どのチャンネルがその端子を読んでいても、端子と同じ番号の
+  モノラルチャンネルのパスに置く。シミュレーターがそこに持ち、チャンネルの画面はそのチャンネルが読む端子を引くため。`sim-map-processors.ts` は SSMCS・1-knob の EQ と COMP・DUCKER (キー入力は
   配線)・FX チャンネルのエフェクト・INS FX (Inspector の選択欄が組むのと同じ変更と初期値、およびそのノードの INS FX が選べる各エフェクトの全ての値。値は今選ばれているエフェクトの下で読む。シミュレーターは `insertValuesFromPage` を付けてマウントするので、LCD でエフェクトを選んでも、Inspector と同じくプランがそのエフェクトについて持つ値を保つ)・BUS Type・COMP / EQ の順を足す。
   `sim-map-geq.ts` は出力バスの EQ Type と Flex12GEQ (GEQ Link と、左右それぞれの [GEQ]・GEQ Limit・帯域) を、GEQ の調整画面と
   同じ関数で足す。そのため、リンクによる反対側への写し、Limit による切り詰め、12 帯域の決まりは、LCD でも同じに効く。Flex12GEQ は
