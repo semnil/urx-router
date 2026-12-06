@@ -2149,6 +2149,8 @@ per address, so a batch carrying more than one frame for an address keeps only t
 | --- | --- |
 | GRAPH inspector, GATE / SSMCS / COMP / EQ section | A full-width button below the ON/OFF toggle, its label centred and a caret at the trailing edge |
 | CONSOLE strip | A narrow chip beside each processor chip the strip has, labelled `▸` |
+| GRAPH inspector, DUCKER section | The same full-width button, in the ducker node's own section |
+| CONSOLE stereo-channel strip, DUCKER | The `▸` beside the DUCKER chip, on the strip of the channel the ducker hangs under; it opens the screen on the ducker node, which has no strip of its own ([DUCKER](#ducker)) |
 | GRAPH inspector, Insert FX | The same full-width button, below the Insert FX selector and its ON toggle — shown once an effect this screen tunes is selected, since with none there is nothing to open on |
 | CONSOLE FX strip | A face reading `EFFECT` and a `▸` beside it. The face is drawn lit and cannot be pressed: the unit has no on/off for an FX channel's effect, which is always in, and the face's tooltip says so. The `▸` opens the EFFECT TYPE popover, whose footer carries the launcher and whose rows open the screen on what they choose |
 | GRAPH inspector, FX Effect | The same full-width button, below the EFFECT TYPE selector. Never inert — an FX channel always holds an effect |
