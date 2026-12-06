@@ -2136,7 +2136,7 @@ strip's own master, and the one head chip whose value is a level down in the pla
 writes it itself rather than through the flat-key chip writer. A MIX bus adds a full-width **Pan Link** chip on a row
 of its own under the two groups, the switch on the unit's MIX channel screen: live under BUS Type VARI, where turning
 it on also sets each send's pan into the bus to its source's own PAN / BAL, as the Inspector's switch does, and
-drawn read-only under FIXED with the reason on its tooltip. An odd group gets an invisible spacer so its last chip never stretches to
+drawn read-only under FIXED with the reason on its tooltip; under either BUS Type it is a MIDI-learn target (`bus.mixN/panLink`). An odd group gets an invisible spacer so its last chip never stretches to
 full width. At the bottom (knobs bottom-aligned) are rotary knobs (`addKnob`/`wireKnob`, drag / arrow keys)
 — channel **Gain** (A.Gain of the jack, or D.Gain of the source, the channel reads; none on no source — while the
 jack's Clip Safe is holding the gain down, as the unit announces, the A.Gain label reads SAFE and the value
@@ -2771,8 +2771,9 @@ moving whatever control is under the pointer, which on a mixer is a fader jumpin
   channel-tuning.md "MIDI assignment". Device locks refuse the write: a FIXED bus's send level, pan and
   PRE/POST, the stereo-channel EQ at 176.4 / 192 kHz, COMP's threshold / ratio / gain / attack /
   release and Auto Makeup while 1-knob is on (the device sets them), COMP's 1-knob level while it is off, every EQ band
-  value while EQ 1-knob is on, and the Q / gain a filter type does not read. A send pan under Pan Link moves the
-  source's own PAN / BAL, as the unit's SEND TO screen does. The enum selectors (COMP knee,
+  value while EQ 1-knob is on, the Q / gain a filter type does not read, and a FIXED MIX's Pan Link, which reads
+  off. A send pan under Pan Link moves the source's own PAN / BAL, as the unit's SEND TO screen does, and switching
+  a VARI MIX's Pan Link either way sets each send pan into it to its source's own, as the Inspector's switch does. The enum selectors (COMP knee,
   the EQ filter type and 1-knob type) carry no control at all. +48V and HI-Z refuse differently: turning one
   on while the other is on for the jack the channel reads is refused by the control itself (`refuses`) and reported on the
   status line rather than dropped, and the CONSOLE chip that rule locks stays a learn target

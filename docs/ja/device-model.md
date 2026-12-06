@@ -202,8 +202,8 @@ STEREO 主フェーダー (= CH → STEREO のレベル) より前 (PRE) で取�
 > PAN は効かない (3 つとも書込は受理され、読み戻しも書いた値を返す)。**Pan Link** は各 Send の
 > PAN を Send 元自身の PAN / BAL に追従させ、個別 PAN を編集不可にする: 実機はその MIX への send のパンを Send 元の
 > PAN / BAL にそろえ、send のパンが書かれると Send 元を動かすので、アプリはリンク中の MIX へ send のパンを書かない。計画の send の
-> パンは Pan Link が入ると Send 元のパンになり、入の間は Send 元に追従し、切ると実機でも計画でも Send 元のパンのまま残る。計画は FIXED にしても Pan Link を保つ: 実機は
-> BUS Type が FIXED になると Pan Link を切り、アプリは BUS Type の後に書き直す。どちらも MIX Bus ノードに保持し、接続パネルは
+> パンは Pan Link が入ると Send 元のパンになり、入の間は Send 元に追従し、切ると実機でも計画でも Send 元のパンのまま残る。実機は BUS Type が
+> FIXED になると Pan Link を切り、アプリで FIXED を選ぶと計画の Pan Link も切れ、VARI に戻しても切のまま。両方を持つ文書は、BUS Type を先に、Pan Link を後に書く。どちらも MIX Bus ノードに保持し、接続パネルは
 > FIXED で LEVEL・PRE/POST・PAN を隠し、かかっているものごとに短い注記を表示する。Pan Link 中は PAN を残し、send のパンを
 > 回すと実機の SEND TO 画面と同じく Send 元自身の PAN / BAL が動き、リンク中の send がそろう。CONSOLE も SENDS ラックで
 > 同じ規則を適用し、FIXED ではその MIX への send に ON だけを残し (PRE の場所は空け、ミニフェーダーはつまみの無い溝にし、

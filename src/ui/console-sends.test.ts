@@ -1445,7 +1445,7 @@ describe("the arrow keys inside SEND PAN", () => {
 // under BUS Type VARI, and under FIXED, which takes the link away, a face that takes nothing.
 describe("a MIX strip's Pan Link", () => {
   const chipOf = (id: string): HTMLElement =>
-    h.strip(id).root.querySelector<HTMLElement>('.con-chip[data-ctl="panLink"]')!;
+    h.strip(id).root.querySelector<HTMLElement>(`.con-chip[data-ctl="${id}/panLink"]`)!;
 
   it("switches the link and sets every send pan into the MIX to its source's own", () => {
     h = consoleHost();
@@ -1496,7 +1496,7 @@ describe("a MIX strip's Pan Link", () => {
 
   it("is on the MIX strips alone", () => {
     h = consoleHost();
-    const holders = [...h.host.querySelectorAll<HTMLElement>('.con-strip .con-chip[data-ctl="panLink"]')].map((c) =>
+    const holders = [...h.host.querySelectorAll<HTMLElement>('.con-strip .con-chip[data-ctl$="/panLink"]')].map((c) =>
       c.closest<HTMLElement>(".con-strip")!.getAttribute("aria-label"),
     );
     expect(holders).toEqual(["MIX 1", "MIX 2"]);

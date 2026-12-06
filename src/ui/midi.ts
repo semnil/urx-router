@@ -289,6 +289,7 @@ export class MidiControl {
           if (pairMirrored && partner && wroteOn === control.node && pairSharesNodeKey(path))
             keys.push(nodeParamContestPath(partner, path));
         }
+        keys.push(...(control.alsoKeys?.() ?? []));
         hooks.onApplied(control, pairMirrored || insFxMirrored, keys);
         this.scheduleFeedback();
       },

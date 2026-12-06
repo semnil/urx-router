@@ -43,6 +43,7 @@ import {
 import { MidiEngine } from "./engine";
 import { mirrorLinkedPair, mirrorLinkedInsertFx } from "../routing";
 import { planProblems } from "../plan-validate";
+import { connParamContestKey } from "../plan-history";
 import {
   COMPANDER_H,
   COMPANDER_S,
@@ -144,6 +145,8 @@ describe("control catalog", () => {
       "bus.mix1/mute",
       "bus.mix1/pan",
       "bus.mix1/eqOn",
+      "bus.mix1/panLink",
+      "bus.mix2/panLink",
       "bus.stereo/level",
       "bus.stereo/pan",
       "bus.mon1/level",
@@ -164,6 +167,8 @@ describe("control catalog", () => {
     // STEREO / MONITOR have no → STEREO send, so no send-less "mute" (their master is chOn)
     expect(ids).not.toContain("bus.stereo/mute");
     expect(ids).not.toContain("bus.mon1/mute");
+    // Pan Link is a MIX channel switch: no other node carries one
+    expect([...ids].filter((i) => i.endsWith("/panLink"))).toEqual(["bus.mix1/panLink", "bus.mix2/panLink"]);
     expect([...ids].some((i) => i.endsWith("/duckerOn"))).toBe(true);
     // STREAMING is meter-only and carries its CUE alone; Hi-Z only on a channel reading a jack
     // that carries it (CH 3, not CH 1, on the factory plan)
@@ -387,6 +392,42 @@ describe("normalized value access", () => {
     const mute = bindControl(model, plan, "ch1/mute@bus.mix1")!;
     expect(mute.set(1)).toBe(true);
     expect(conn("ch1", "bus.mix1").params?.on).toBe(false);
+  });
+
+  it("switches a VARI MIX's Pan Link and sets each send pan into it to its source's own", () => {
+    const c = conn("ch1", "bus.mix1");
+    c.params = { ...c.params, pan: -20 };
+    conn("ch1", "bus.stereo").params = { ...conn("ch1", "bus.stereo").params, pan: 30 };
+    const link = bindControl(model, plan, "bus.mix1/panLink")!;
+    expect(link.kind).toBe("toggle");
+    expect(link.get()).toBe(0);
+    expect(link.set(1)).toBe(true);
+    expect(plan.nodeParams["bus.mix1"]?.panLink).toBe(true);
+    expect(link.get()).toBe(1);
+    expect(conn("ch1", "bus.mix1").params?.pan, "the send pan follows the source").toBe(30);
+    expect(link.alsoKeys?.()).toContain(connParamContestKey(ref("ch1", "out"), ref("bus.mix1", "in"), "pan"));
+    // the same value again moves nothing and names no send pan
+    expect(link.set(1)).toBe(true);
+    expect(link.alsoKeys?.()).toEqual([]);
+    // the off edge sets the send pans too, as the Inspector's switch does
+    conn("ch1", "bus.mix1").params = { ...conn("ch1", "bus.mix1").params, pan: -5 };
+    expect(link.set(0)).toBe(true);
+    expect(plan.nodeParams["bus.mix1"]?.panLink).toBe(false);
+    expect(conn("ch1", "bus.mix1").params?.pan).toBe(30);
+    expect(link.alsoKeys?.()).toContain(connParamContestKey(ref("ch1", "out"), ref("bus.mix1", "in"), "pan"));
+  });
+
+  it("reads a FIXED MIX's Pan Link as off and writes nothing to it", () => {
+    plan.nodeParams["bus.mix1"] = { ...plan.nodeParams["bus.mix1"], busType: 1, panLink: true };
+    const c = conn("ch1", "bus.mix1");
+    c.params = { ...c.params, pan: -20 };
+    const link = bindControl(model, plan, "bus.mix1/panLink")!;
+    expect(link.get()).toBe(0);
+    expect(link.set(0)).toBe(false);
+    expect(link.set(1)).toBe(false);
+    expect(plan.nodeParams["bus.mix1"]?.panLink).toBe(true);
+    expect(conn("ch1", "bus.mix1").params?.pan).toBe(-20);
+    expect(link.alsoKeys?.()).toEqual([]);
   });
 
   it("has no writable control for the read-only CH → FX send tap", () => {

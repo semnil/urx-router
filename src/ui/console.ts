@@ -2338,8 +2338,8 @@ export class Console {
     if ((np().busType ?? BUS_TYPE_VARI) !== BUS_TYPE_VARI)
       return this.buildChip(id, label, false, () => false, {
         cls: "con-chip wide",
-        ctl: "panLink",
         readonlyTitle: t().inspector.panLinkVariOnly,
+        midiId: controlId(id, "panLink"),
       });
     let moved: readonly string[] = [];
     return this.buildChip(
@@ -2352,7 +2352,13 @@ export class Console {
         moved = sendPansToSources(this.hooks.getPlan(), id);
         return next;
       },
-      { cls: "con-chip wide", ctl: "panLink", keys: ["panLink"], also: () => moved, rerender: true },
+      {
+        cls: "con-chip wide",
+        midiId: controlId(id, "panLink"),
+        keys: ["panLink"],
+        also: () => moved,
+        rerender: true,
+      },
     );
   }
 
