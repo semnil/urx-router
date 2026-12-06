@@ -69,6 +69,7 @@ export const ja: Messages = {
     gainShared: (others: string) => `${others} と共有`,
     clipSafeLabel: "SAFE",
     eq: "EQ",
+    geq: "GEQ",
     effect: "EFFECT",
     effectHint:
       "本体にはこのエフェクト単体の ON/OFF がなく、常に掛かっています。FX チャンネル自体の ON/OFF はストリップの電源ボタンで切り替えます。",

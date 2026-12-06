@@ -619,9 +619,11 @@ response is drawn sunk instead of left looking effective.
 ## GEQ
 
 **An output bus's Flex12GEQ** (STEREO, MIX 1, MIX 2; System firmware V1.5), the 31-band graphic EQ a
-bus runs in place of its 4-band PEQ when the Inspector's EQ Type says Flex12GEQ. Each type keeps its
-values while the bus runs the other, and neither reaches the signal then — so the EQ section's launcher
-and the CONSOLE strip's EQ opener open the screen of the type the bus runs.
+bus runs in place of its 4-band PEQ when its EQ Type says Flex12GEQ — set in the Inspector's EQ section,
+or in the EQ Type popover the CONSOLE strip's EQ disclosure opens ([Entry points](#entry-points)). Each
+type keeps its values while the bus runs the other, and neither reaches the signal then — so the EQ
+section's launcher and the popover's launcher open the screen of the type the bus runs. The strip's EQ
+face reads `GEQ` while the bus runs Flex12GEQ; it is the bus's EQ ON either way.
 
 **The display is thirty-one vertical faders**, one per band from 20 Hz to 20 kHz on the
 1/3-octave series, named as the unit labels them, across the whole width of the screen with the controls
@@ -2150,8 +2152,9 @@ per address, so a batch carrying more than one frame for an address keeps only t
 | GRAPH inspector, Insert FX | The same full-width button, below the Insert FX selector and its ON toggle — shown once an effect this screen tunes is selected, since with none there is nothing to open on |
 | CONSOLE FX strip | A face reading `EFFECT` and a `▸` beside it. The face is drawn lit and cannot be pressed: the unit has no on/off for an FX channel's effect, which is always in, and the face's tooltip says so. The `▸` opens the EFFECT TYPE popover, whose footer carries the launcher and whose rows open the screen on what they choose |
 | GRAPH inspector, FX Effect | The same full-width button, below the EFFECT TYPE selector. Never inert — an FX channel always holds an effect |
+| CONSOLE output-bus strip (STEREO, MIX 1, MIX 2), EQ | The `▸` beside the EQ face opens the EQ Type popover, as the INS FX and EFFECT ones open theirs: its rows are 4band PEQ and Flex12GEQ, choosing one sets the bus's EQ Type and opens that type's screen, and its footer carries the launcher. Above 48 kHz the Flex12GEQ row is held off with its ceiling beside it. The face reads `GEQ` while the bus runs Flex12GEQ |
 
-On an output bus the EQ section's launcher and the CONSOLE strip's EQ opener follow the bus's EQ Type:
+On an output bus the EQ section's launcher and the EQ Type popover's launcher follow the bus's EQ Type:
 while the bus runs Flex12GEQ they open the [GEQ](#geq) screen instead of the 4-band one.
 
 In SSMCS mode the inspector keeps all four sections and hands each launcher over: the SSMCS section

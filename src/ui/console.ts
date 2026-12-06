@@ -50,7 +50,16 @@ import { loadJson, saveJson } from "../core/storage";
 import { COMP_EQ_COMP_FIRST, planColorHex } from "../core/control/params";
 import { FX_CHANNEL_NODE_INDEX, fxEffectTypes, resolveFxEffectType } from "../core/control/fx-effect";
 import { dynOpenLabel } from "./dyn-registry";
-import { EQ_TYPE_GEQ, eqTypeOf, hasGeq } from "../core/geq";
+import {
+  EQ_TYPE_GEQ,
+  EQ_TYPE_OPTIONS,
+  GEQ_MAX_RATE,
+  eqTypeOf,
+  eqTypeWritten,
+  geqUnavailable,
+  hasGeq,
+  setEqType,
+} from "../core/geq";
 import type { DynKind } from "./dyn-registry";
 import { markMidi } from "./midi-learn";
 import type { MidiLearnHooks } from "./midi-learn";
@@ -520,16 +529,16 @@ export class Console {
   private tapBtn: HTMLElement | null = null; // the meter-point badge the open popover anchors to
   private sendPanBtn: HTMLElement | null = null; // the PAN ▾ button the open popover anchors to
   private tapPop!: HTMLElement;
-  // The INS FX type popover and the strip it is open for, plus the chip it is anchored
-  // to (either half of the pair opens it, so the anchor is not derivable from the id).
-  /** The type popover: ONE element and one open-state for both selectors that use it —
-   *  a strip's INS FX effect and an FX channel's EFFECT TYPE. Only one can be open, and
-   *  `typePopKind` is what the reopen-after-render, the outside press and the focus
-   *  restore dispatch on, since the two hang off differently classed chips. */
+  // The type popover and the strip it is open for, plus the chip it is anchored to (either
+  // half of a strip's INS FX pair opens it, so the anchor is not derivable from the id).
+  /** The type popover: ONE element and one open-state for the three selectors that use it —
+   *  a strip's INS FX effect, an FX channel's EFFECT TYPE and an output bus's EQ Type. Only
+   *  one can be open, and `typePopKind` is what the reopen-after-render, the outside press and
+   *  the focus restore dispatch on, since the three hang off differently classed chips. */
   private typePop!: HTMLElement;
   private typePopFor: string | null = null;
   private typePopBtn: HTMLElement | null = null;
-  private typePopKind: "insfx" | "fx" = "insfx";
+  private typePopKind: "insfx" | "fx" | "eq" = "insfx";
   private stripsHost!: HTMLElement;
   // A pointer is down inside an open popover (see `closeOnFocusLeave`).
   private pressInPop = false;
@@ -665,14 +674,17 @@ export class Console {
       if (btn) this.openSendPan(panOwner, btn);
       else this.closeSendPan();
     }
-    // Same for the INS FX popover, and for a second reason: its list is drawn from the
+    // Same for the type popover, and for a second reason: its list is drawn from the
     // plan the strip was just rebuilt from, so a device-side selection would otherwise
     // leave the open list naming what the strip no longer holds. Re-opening re-reads it.
     if (this.typePopFor === stripId) {
-      const fx = this.typePopKind === "fx";
-      const chip = fresh.querySelector<HTMLElement>(fx ? ".con-fxopen" : ".con-ifxopen");
+      const kind = this.typePopKind;
+      const chip = fresh.querySelector<HTMLElement>(
+        kind === "fx" ? ".con-fxopen" : kind === "eq" ? ".con-eqopen" : ".con-ifxopen",
+      );
       if (!chip) this.closeTypePop();
-      else if (fx) this.openFxTypePop(stripId, chip);
+      else if (kind === "fx") this.openFxTypePop(stripId, chip);
+      else if (kind === "eq") this.openEqTypePop(stripId, chip);
       else this.openInsFxPop(stripId, chip);
     }
     restoreFocus();
@@ -699,8 +711,8 @@ export class Console {
     this.sendPanPop = el("div", "con-spop");
     this.sendPanPop.hidden = true;
     this.host.append(this.sendPanPop);
-    // INS FX type popover: same arrangement, anchored to whichever half of the strip's
-    // INS FX pair was pressed.
+    // The type popover: same arrangement, anchored to the disclosure pressed (on a strip's
+    // INS FX, to whichever half of the pair was pressed).
     this.typePop = el("div", "con-ifxpop");
     this.typePop.hidden = true;
     this.host.append(this.typePop);
@@ -711,7 +723,11 @@ export class Console {
       this.pressInPop = this.popovers.some((p) => p.openFor !== null && p.box.contains(tgt));
       if (this.tapOpenFor && !this.tapPop.contains(tgt) && !tgt.closest(".con-tap")) this.closeTapPop();
       if (this.sendPanOpenFor && !this.sendPanPop.contains(tgt) && !tgt.closest(".con-panbtn")) this.closeSendPan();
-      if (this.typePopFor && !this.typePop.contains(tgt) && !tgt.closest(".con-ifxface, .con-ifxopen, .con-fxopen"))
+      if (
+        this.typePopFor &&
+        !this.typePop.contains(tgt) &&
+        !tgt.closest(".con-ifxface, .con-ifxopen, .con-fxopen, .con-eqopen")
+      )
         this.closeTypePop();
     });
     // Escape is a KEYBOARD dismissal, so the focus goes back to what opened the popover:
@@ -1580,7 +1596,7 @@ export class Console {
    *  Both the face and the disclosure call this, so pressing either one twice closes it
    *  — the toggle the meter badge and the PAN button already have. */
   private toggleInsFxPop(id: string, anchor: HTMLElement, focusIn = false): void {
-    if (this.typePopFor === id) this.closeTypePop();
+    if (this.typePopFor === id && this.typePopKind === "insfx") this.closeTypePop();
     else this.openInsFxPop(id, anchor, focusIn);
   }
 
@@ -1858,10 +1874,139 @@ export class Console {
     this.hooks.onSetFxEffectType(id, value);
     this.render();
     // …and the screen opens on it, which is what the INS FX popover does after a selection.
-    // The two are the app's only Type axis and they are reached the same way, so a press that
-    // means the same thing on both cannot land somewhere different. An FX channel always
+    // The app's Type axes — this, the INS FX effect and a bus's EQ Type — are reached the same
+    // way, so a press that means the same thing on each cannot land somewhere different. An FX channel always
     // holds an effect, so there is no state here where the screen would have nothing to show.
     this.hooks.onOpenDynScreen?.("fx", id);
+  }
+
+  /** The disclosure beside an output bus's EQ face. It opens the EQ Type popover, whose
+   *  launcher opens the screen of the type the bus runs — the kind `data-dyn-open` names, so
+   *  `focusOpener` lands here when that screen closes. */
+  private eqTypeOpenChip(id: string): HTMLElement {
+    const chip = el("div", "con-chip con-chip-open con-eqopen");
+    chip.dataset.ctl = "open:eqtype";
+    chip.textContent = "▸";
+    chip.setAttribute("role", "button");
+    chip.setAttribute("aria-haspopup", "menu");
+    chip.setAttribute("aria-expanded", "false");
+    chip.dataset.dynOpen = this.eqScreenOf(id);
+    chip.dataset.dynNode = id;
+    const label = t().inspector.eqType;
+    chip.title = label;
+    chip.setAttribute("aria-label", label);
+    this.wireActivate(chip, undefined, (viaKey) => {
+      if (this.typePopFor === id && this.typePopKind === "eq") this.closeTypePop(true);
+      else this.openEqTypePop(id, chip, viaKey);
+    });
+    return chip;
+  }
+
+  /** The screen of the EQ an output bus runs. */
+  private eqScreenOf(id: string): "eq" | "geq" {
+    return eqTypeOf(this.hooks.getPlan().nodeParams[id]) === EQ_TYPE_GEQ ? "geq" : "eq";
+  }
+
+  /**
+   * The EQ Type popover of an output bus: the same element and the same three parts the
+   * EFFECT TYPE one uses. Its rows are 4band PEQ and Flex12GEQ, and its launcher opens the
+   * screen of the type the bus runs.
+   *
+   * Above 48 kHz Flex12GEQ is held off with its ceiling beside it, as an effect above its
+   * ceiling is in the INS FX list. The bus cannot be on it there — the rate move takes it
+   * back to 4band PEQ — so the row it holds is always one that can be picked.
+   */
+  private openEqTypePop(id: string, anchor: HTMLElement, focusIn = false): void {
+    this.closePopovers();
+    const plan = this.hooks.getPlan();
+    const cur = eqTypeOf(plan.nodeParams[id]);
+    this.typePop.replaceChildren();
+
+    const ph = el("div", "ph");
+    const cat = el("span", "cat");
+    cat.textContent = t().inspector.eqType;
+    const who = el("span", "who");
+    who.textContent = this.toStripModel(id).label;
+    ph.append(cat, who);
+
+    const list = el("div", "ilist");
+    list.setAttribute("role", "menu");
+    this.wireRowKeys(list);
+    const rateOff = geqUnavailable(plan.sampleRate);
+    for (const option of EQ_TYPE_OPTIONS) {
+      const current = option.value === cur;
+      const disabled = rateOff && option.value === EQ_TYPE_GEQ && !current;
+      const row = el("div", "irow" + (current ? " active" : "") + (disabled ? " off" : ""));
+      row.dataset.ctl = "eqtype:" + option.value;
+      row.setAttribute("role", "menuitemradio");
+      row.setAttribute("aria-checked", String(current));
+      const nm = el("span", "nm");
+      nm.textContent = option.label;
+      row.append(nm);
+      if (disabled) {
+        const why = el("span", "why");
+        why.textContent = t().console.insFxMax(formatRate(GEQ_MAX_RATE));
+        row.append(why);
+        row.title = t().inspector.geqRateLocked;
+        row.setAttribute("aria-disabled", "true");
+        list.append(row);
+        continue;
+      }
+      row.tabIndex = 0;
+      const pick = (): void => this.setEqTypeOf(id, option.value);
+      row.addEventListener("click", pick);
+      row.addEventListener("keydown", (e) => {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          pick();
+        }
+      });
+      list.append(row);
+    }
+
+    const foot = el("div", "ifoot");
+    const open = el("div", "iopen");
+    open.dataset.ctl = "open-screen";
+    const kind = this.eqScreenOf(id);
+    open.textContent = dynOpenLabel(kind, t());
+    open.setAttribute("role", "button");
+    this.wireActivate(open, undefined, () => {
+      this.closeTypePop();
+      this.hooks.onOpenDynScreen?.(kind, id);
+    });
+    foot.append(open);
+
+    this.typePop.append(ph, list, foot);
+    this.typePop.hidden = false;
+    this.typePopFor = id;
+    this.typePopKind = "eq";
+    this.typePopBtn = anchor;
+    anchor.classList.add("open");
+    anchor.setAttribute("aria-expanded", "true");
+    this.placePopover(this.typePop, anchor, "center", 8);
+    if (focusIn) this.focusInto(this.typePop);
+  }
+
+  /**
+   * Write an output bus's EQ Type, as the Inspector's row does (`setEqType`: Flex12GEQ also turns
+   * the EQ ON on, and on a MIX the GEQ Link off), then open the screen of the type chosen — what
+   * the INS FX and EFFECT TYPE popovers do after a selection. Each type keeps its own values, so
+   * nothing is lost by switching back. The row of the type the bus already runs writes nothing and
+   * only opens its screen, as the EFFECT TYPE popover's does: the plan stays as it was saved.
+   */
+  private setEqTypeOf(id: string, value: number): void {
+    const np = this.nodeParamsOf(id);
+    if (value === eqTypeOf(np)) {
+      this.closeTypePop();
+      this.hooks.onOpenDynScreen?.(this.eqScreenOf(id), id);
+      return;
+    }
+    const written = eqTypeWritten(np, id, value);
+    Object.assign(np, setEqType(np, id, value));
+    this.closeTypePop();
+    this.commit(id, written);
+    this.render();
+    this.hooks.onOpenDynScreen?.(this.eqScreenOf(id), id);
   }
 
   private closeTypePop(restore = false): void {
@@ -2678,7 +2823,9 @@ export class Console {
    *  popover began serving a second selector, and a whole-rack repaint then dropped focus to
    *  the document body — an FX strip carries neither INS FX class. */
   private get typePopSel(): readonly string[] {
-    return this.typePopKind === "fx" ? [".con-fxopen"] : [".con-ifxopen", ".con-ifxface"];
+    if (this.typePopKind === "fx") return [".con-fxopen"];
+    if (this.typePopKind === "eq") return [".con-eqopen"];
+    return [".con-ifxopen", ".con-ifxface"];
   }
 
   private get popovers(): ReadonlyArray<{
@@ -3087,14 +3234,17 @@ export class Console {
         // Its SLOT is kept, so the face beside it is the width it is at every other rate.
         if (hasEq(model, m.id, eqType)) this.appendOpener(proc, null);
       } else {
-        boolChip(proc, t().console.eq, "eqOn", true);
+        // An output bus names the EQ it runs: GEQ while it is on Flex12GEQ. The chip is the
+        // bus's EQ ON either way.
+        const geq = hasGeq(m.id) && eqTypeOf(planOf()) === EQ_TYPE_GEQ;
+        boolChip(proc, geq ? t().console.geq : t().console.eq, "eqOn", true);
         // The tuning screen's opener, as GATE and COMP have. Not offered in SSMCS mode,
         // where the EQ chip toggles the morphing strip's band section and the face segment
         // inside the SSMCS screen is what reaches its EQ face.
-        // A bus on Flex12GEQ opens the GEQ screen instead: the 4-band screen's values are kept
-        // there but do not reach the signal.
-        const eqKind = hasGeq(m.id) && eqTypeOf(this.hooks.getPlan().nodeParams[m.id]) === EQ_TYPE_GEQ ? "geq" : "eq";
-        if (hasEq(model, m.id, eqType)) this.appendOpener(proc, this.dynOpenChip(eqKind, m.id));
+        // An output bus has a second axis, its EQ Type, so its disclosure opens the EQ Type
+        // popover, as the INS FX and EFFECT ones open theirs.
+        if (hasEq(model, m.id, eqType))
+          this.appendOpener(proc, hasGeq(m.id) ? this.eqTypeOpenChip(m.id) : this.dynOpenChip("eq", m.id));
       }
     }
     if (insertFxControl(model, m.id)) {
@@ -4006,11 +4156,13 @@ export class Console {
   /**
    * Focus the control on the rack that opens `kind`'s tuning screen for `id`, as the rack is
    * drawn now — the screen asks for it when it closes, since a strip rebuilt while it was open
-   * no longer holds the element that opened it, and the INS FX and FX popovers close (and
-   * take their rows with them) before the screen opens.
+   * no longer holds the element that opened it, and the INS FX, FX and EQ Type popovers close
+   * (and take their rows with them) before the screen opens.
    *
    * The INS FX and FX screens are reached through their strip's disclosure, which is where a
-   * selection lands too. The SSMCS bank's faces share the one opener beside the SSMCS chip.
+   * selection lands too. The SSMCS bank's faces share the one opener beside the SSMCS chip. An
+   * output bus's EQ and GEQ screens land on its EQ Type disclosure, which names the screen of
+   * the type the bus runs.
    */
   focusOpener(kind: DynKind, id: string): void {
     const root = this.refs.get(id)?.root;

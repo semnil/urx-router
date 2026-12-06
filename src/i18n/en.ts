@@ -111,6 +111,8 @@ export const en = {
     // The A.GAIN label while the jack's Clip Safe is holding the gain down.
     clipSafeLabel: fixed("SAFE"),
     eq: dev("EQ"),
+    // The same chip on an output bus that runs Flex12GEQ.
+    geq: dev("GEQ"),
     // The FX strip's processing chip. Named for what happens there rather than for the
     // strip — the scribble above it already reads FX 1 / FX 2 — and the unit's own
     // parameter is EFFECT TYPE.
