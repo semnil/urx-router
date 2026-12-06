@@ -53,4 +53,4 @@ ignore:
 # that job's uploads and to the reports the jobs it needs produce.
 codecov:
   notify:
-    after_n_builds: 5
+    after_n_builds: 6

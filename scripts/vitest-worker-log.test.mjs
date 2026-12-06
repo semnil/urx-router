@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it } from "vitest";
 // Loaded here, on the real platform, so the native bindings it pulls in (Vite, Rolldown) are this machine's
 // before a case below reads vitest.config.ts with process.platform shown as another OS.
 import "vitest/config";
-import { FrontendSequencer } from "./vitest-sequencer.ts";
+import { fileKey, FrontendSequencer, planShards, readWeights, tableFor, unknownWeight } from "./vitest-sequencer.ts";
 
 const ENV = "URX_VITEST_WORKER_LOG";
 const SETUP = "scripts/vitest-worker-log-setup.mjs";
@@ -66,85 +66,138 @@ describe("the frontend file order", () => {
     moduleId,
     project: { name: "", config: { sequence: { groupOrder: 0 }, isolate: true } },
   });
-  const context = (results, shard) => ({
-    config: { root: tmp, shard },
-    cache: { getTestSpecificationResult: (file) => results.get(file.moduleId) },
+  const context = (shard, root = tmp) => ({
+    config: { root, shard },
+    cache: { getTestSpecificationResult: () => undefined },
   });
-
-  it("starts screen walks and device cases before larger files without a timing cache", async () => {
-    const names = [
-      "src/core/large.test.ts",
-      "src/main.device.live.test.ts",
-      "src/ui/sim-view.paths.fx.contract.test.ts",
-    ];
-    const files = names.map((name, i) => {
+  const sequencer = (table, shard, root) => new FrontendSequencer(context(shard, root), table);
+  /** Files under tmp, written `sizes` bytes long so vitest's own order among them (the larger first) is known. */
+  const written = (names, sizes = names.map(() => 1)) =>
+    names.map((name, i) => {
       const file = path.join(tmp, name);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, " ".repeat(1000 - i * 400));
+      fs.writeFileSync(file, " ".repeat(sizes[i]));
       return spec(file);
     });
+  async function onPlatform(platform, run) {
+    const ownPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { ...ownPlatform, value: platform });
+    try {
+      return await run();
+    } finally {
+      Object.defineProperty(process, "platform", ownPlatform);
+    }
+  }
+
+  it("starts the files the table times longest first, and the files it does not time ahead of them", async () => {
+    const files = written(
+      ["src/order/a.test.ts", "src/order/b.test.ts", "src/order/new-small.test.ts", "src/order/new-large.test.ts"],
+      [1, 1, 100, 900],
+    );
+    const linux = { "src/order/a.test.ts": 10, "src/order/b.test.ts": 300 };
     const before = [...files];
-    expect(await new FrontendSequencer(context(new Map())).sort(files)).toEqual([...files].reverse());
+    expect(await onPlatform("linux", () => sequencer({ linux, win32: {} }).sort(files))).toEqual([
+      files[3],
+      files[2],
+      files[1],
+      files[0],
+    ]);
     expect(files).toEqual(before);
   });
 
-  it("retains cached duration order within the groups and accepts Windows paths", async () => {
-    const names = [
-      "C:\\repo\\src\\main.device.live.test.ts",
-      "C:\\repo\\src\\ui\\sim-view.paths.contract.test.ts",
-      "C:\\repo\\src\\ui\\sim-view.paths.fx.contract.test.ts",
-      "C:\\repo\\src\\core\\long.test.ts",
-      "C:\\repo\\src\\main.device.fetch.test.ts",
-    ];
-    const files = names.map(spec);
-    const results = new Map(names.map((name, i) => [name, { duration: i + 1, failed: false }]));
-    expect(await new FrontendSequencer(context(results)).sort(files)).toEqual([
-      files[2],
-      files[1],
-      files[4],
-      files[0],
-      files[3],
-    ]);
+  it.each(["darwin", "linux", "win32"])("weighs by the Windows table only on Windows (%s)", async (platform) => {
+    const files = written(["src/table/x.test.ts", "src/table/y.test.ts"]);
+    const table = {
+      linux: { "src/table/x.test.ts": 1, "src/table/y.test.ts": 2 },
+      win32: { "src/table/x.test.ts": 2, "src/table/y.test.ts": 1 },
+    };
+    const sorted = await onPlatform(platform, () => sequencer(table).sort(files));
+    expect(sorted).toEqual(platform === "win32" ? files : [...files].reverse());
   });
 
-  it.each(["darwin", "linux", "win32"])(
-    "starts Git integration first only on Windows (%s), cold and cached",
-    async (platform) => {
-      const names = [
-        "scripts/sync-merged.test.mjs",
-        "src/ui/sim-view.paths.channels.contract.test.ts",
-        "src/main.device.fetch.test.ts",
-      ];
-      const files = names.map((name, i) => {
-        const file = path.join(tmp, name);
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, " ".repeat(1000 - i * 400));
-        return spec(file);
-      });
-      const expected = platform === "win32" ? [0, 1, 2] : [1, 2, 0];
-      const ownPlatform = Object.getOwnPropertyDescriptor(process, "platform");
-      Object.defineProperty(process, "platform", { ...ownPlatform, value: platform });
-      try {
-        expect(await new FrontendSequencer(context(new Map())).sort(files)).toEqual(expected.map((i) => files[i]));
-        const windowsFiles = names.map((name) => spec("C:\\repo\\" + name.replaceAll("/", "\\")));
-        const results = new Map(windowsFiles.map((file, i) => [file.moduleId, { duration: 100 - i, failed: false }]));
-        expect(await new FrontendSequencer(context(results)).sort(windowsFiles)).toEqual(
-          expected.map((i) => windowsFiles[i]),
-        );
-      } finally {
-        Object.defineProperty(process, "platform", ownPlatform);
-      }
-    },
-  );
+  it.each([
+    ["C:\\repo", "C:\\repo\\src\\x.test.ts"],
+    ["C:/repo", "C:\\repo\\src\\x.test.ts"],
+    ["c:/repo/", "C:/repo/src/x.test.ts"],
+    ["/repo", "/repo/src/x.test.ts"],
+  ])("keys %s + %s as the path from the root", (root, moduleId) => {
+    expect(fileKey(root, moduleId)).toBe("src/x.test.ts");
+  });
 
-  it("keeps every file in exactly one shard, including newly added files", async () => {
-    const files = Array.from({ length: 7 }, (_, i) => spec(path.join(tmp, `src/new-${i}.test.ts`)));
-    const shards = await Promise.all(
-      [1, 2].map((index) => new FrontendSequencer(context(new Map(), { index, count: 2 })).shard(files)),
+  it("reads Windows paths against a Windows root when it sorts and when it cuts", async () => {
+    const files = ["C:\\repo\\src\\light.test.ts", "C:\\repo\\src\\heavy.test.ts"].map(spec);
+    const win32 = { "src/light.test.ts": 1, "src/heavy.test.ts": 50 };
+    await onPlatform("win32", async () => {
+      expect(await sequencer({ linux: {}, win32 }, undefined, "C:/repo").sort(files)).toEqual([files[1], files[0]]);
+      const first = await sequencer({ linux: {}, win32 }, { index: 1, count: 2 }, "C:/repo").shard(files);
+      expect(first).toEqual([files[1]]);
+    });
+  });
+
+  const shards = (table, files, count) =>
+    onPlatform("linux", () =>
+      Promise.all(Array.from({ length: count }, (_, k) => sequencer(table, { index: k + 1, count }).shard(files))),
     );
-    expect(shards.map((part) => part.length)).toEqual([4, 3]);
-    expect(new Set(shards.flat())).toEqual(new Set(files));
-    expect(shards[0].filter((file) => shards[1].includes(file))).toEqual([]);
+
+  it("keeps every file in exactly one shard, including files the table does not time", async () => {
+    const files = Array.from({ length: 7 }, (_, i) => spec(path.join(tmp, `src/new-${i}.test.ts`)));
+    const parts = await shards({ linux: {}, win32: {} }, files, 2);
+    expect(parts.map((part) => part.length)).toEqual([4, 3]);
+    expect(new Set(parts.flat())).toEqual(new Set(files));
+    expect(parts[0].filter((file) => parts[1].includes(file))).toEqual([]);
+  });
+
+  // A file the run skips whole is timed at 0, and a shard that has taken one weighs no more than before it did.
+  it("spreads files timed at nothing across the shards", async () => {
+    const names = Array.from({ length: 7 }, (_, i) => `src/skipped-${i}.local.test.ts`);
+    const files = names.map((name) => spec(path.join(tmp, name)));
+    const linux = Object.fromEntries(names.map((name) => [name, 0]));
+    expect((await shards({ linux, win32: {} }, files, 2)).map((part) => part.length)).toEqual([4, 3]);
+  });
+
+  it("cuts the shards by the time the files take, not by how many there are", async () => {
+    const names = ["heavy", "a", "b", "c", "d", "e"].map((n) => `src/cut/${n}.test.ts`);
+    const files = names.map((name) => spec(path.join(tmp, name)));
+    const linux = Object.fromEntries(names.map((name, i) => [name, i === 0 ? 100 : 10]));
+    const parts = await shards({ linux, win32: {} }, files, 2);
+    expect(parts).toEqual([[files[0]], files.slice(1)]);
+  });
+
+  it("makes the same cut whatever order the files arrive in", async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `src/same/f${i}.test.ts`);
+    const files = names.map((name) => spec(path.join(tmp, name)));
+    const linux = Object.fromEntries(names.map((name, i) => [name, [5, 5, 9, 1, 7, 7, 3, 0, 2, 8, 6, 5][i]]));
+    const cut = (arrival) => shards({ linux, win32: {} }, arrival, 3).then((parts) => parts.map((p) => new Set(p)));
+    const reversed = [...files].reverse();
+    const interleaved = files.filter((_, i) => i % 2).concat(files.filter((_, i) => !(i % 2)));
+    expect(await cut(reversed)).toEqual(await cut(files));
+    expect(await cut(interleaved)).toEqual(await cut(files));
+  });
+
+  // Asked of vitest rather than of the class: every case above holds whether or not vitest.config.ts hands the
+  // sequencer to the run, and vitest's own split would still cover every file exactly once.
+  it("is the cut vitest itself makes over this checkout's files under the committed table", () => {
+    const listed = (...args) => {
+      const out = path.join(tmp, `list-${args.join("-").replaceAll("/", "of") || "all"}.json`);
+      const r = spawnSync(process.execPath, [vitestBin, "list", "--filesOnly", `--json=${out}`, ...args], {
+        cwd: repo,
+        encoding: "utf8",
+      });
+      expect(r.status, r.stderr).toBe(0);
+      return JSON.parse(fs.readFileSync(out, "utf8")).map((entry) => fileKey(repo, entry.file));
+    };
+    const all = listed();
+    // An empty listing would match three empty shards.
+    expect(all.length).toBeGreaterThan(100);
+    const table = tableFor(readWeights(), process.platform);
+    const plan = planShards(
+      all,
+      all.map((key) => table[key] ?? unknownWeight(table)),
+      3,
+    );
+    for (const k of [1, 2, 3]) {
+      expect(new Set(listed(`--shard=${k}/3`))).toEqual(new Set(all.filter((_, at) => plan[at] === k - 1)));
+    }
   });
 });
 

@@ -145,6 +145,9 @@ jobs:
           echo "code=${code}" >> "$GITHUB_OUTPUT"
           echo "code=${code}"
 
+  # The unit suite is split across three runners by the time each file takes here, under
+  # coverage, rather than by vitest's equal file count: scripts/vitest-sequencer.ts cuts the
+  # shards by scripts/unit-shard-weights.json. Every shard keeps vitest's default worker count.
   frontend:
     needs: preflight
     runs-on: ubuntu-26.04
@@ -152,7 +155,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     permissions:
       contents: read
     steps:
@@ -478,8 +481,9 @@ jobs:
   # bash rather than the runner's PowerShell default: it is the shell the suite is run from
   # on a Windows checkout as well.
   #
-  # Split across two runners by vitest's own file sharding; every shard keeps vitest's
-  # default worker count.
+  # Split across three runners by the time each file takes on Windows, the way `frontend` is
+  # by the time on Linux (scripts/unit-shard-weights.json has a table for each); every shard
+  # keeps vitest's default worker count.
   unit-windows:
     needs: preflight
     if: needs.preflight.outputs.code == 'true'
@@ -494,7 +498,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -575,7 +579,7 @@ jobs:
       contents: read
       # Codecov's tokenless upload exchanges GitHub's OIDC token.
       id-token: write
-    # Above the five upload bounds together, so a stalled upload is reported by its own step
+    # Above the six upload bounds together, so a stalled upload is reported by its own step
     # rather than as a cancelled job.
     timeout-minutes: 30
     steps:
@@ -616,6 +620,18 @@ jobs:
           files: ./coverage-reports/coverage-unit-2/lcov.info
           flags: unit
           name: frontend-unit-2
+          use_oidc: true
+      - name: Upload frontend coverage (shard 3)
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        timeout-minutes: 5 # hang detector, not a budget — see .github/actions/install-browsers
+        # As the first upload's (.github/required-checks.json:8).
+        continue-on-error: ${{ github.event_name != 'pull_request' }}
+        with:
+          disable_search: true
+          fail_ci_if_error: true
+          files: ./coverage-reports/coverage-unit-3/lcov.info
+          flags: unit
+          name: frontend-unit-3
           use_oidc: true
       - name: Upload frontend E2E coverage (shard 1)
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
