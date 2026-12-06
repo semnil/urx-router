@@ -122,8 +122,8 @@ describe.each(MODELS)("the SIM's view of a %s plan", (modelId) => {
     // The stereo channel's screen looks each side's jack up through the simulator's own rule, and
     // no mono channel reads a MIC/LINE jack, so a path that follows a channel's wiring finds none.
     const jackNodes = model.nodes.filter((n) => n.id.startsWith("in.micline_")).map((n) => n.id);
-    const misses: string[] = [];
-    let checked = 0;
+    const got: unknown[] = [];
+    const want: unknown[] = [];
     for (const stereo of model.nodes.filter((n) => isStereoChannel(n.id)).map((n) => n.id)) {
       for (const node of jackNodes) {
         const plan = defaultPlan(modelId);
@@ -136,19 +136,25 @@ describe.each(MODELS)("the SIM's view of a %s plan", (modelId) => {
           str: (path: string, fallback = "") =>
             typeof read.get(path) === "string" ? (read.get(path) as string) : fallback,
         };
+        // An edit of one side writes that side of the pair alone, at the value given.
         (["L", "R"] as const).forEach((side, lane) => {
-          checked++;
+          const at = `${stereo} on ${node}, ${side}`;
           const jack = micLineJack(store as never, stereo, lane);
           const path = jack === undefined ? undefined : jackParam(jack, "gain");
-          const edit = path === undefined ? undefined : bindings.get(path)?.write?.(plan, 50);
-          const lands = edit !== undefined && !isRefusal(edit) && edit.kind === "node" ? edit : undefined;
-          const shown = path === undefined ? undefined : read.get(path);
-          if (shown !== (side === "L" ? 41 : 42) || lands?.id !== node || !(`gain${side}` in (lands?.patch ?? {})))
-            misses.push(`${stereo} on ${node}, ${side}: ${path} shows ${shown}, writes ${JSON.stringify(edit)}`);
+          got.push({
+            at,
+            shown: path === undefined ? undefined : read.get(path),
+            edit: path === undefined ? undefined : bindings.get(path)?.write?.(plan, 50),
+          });
+          want.push({
+            at,
+            shown: side === "L" ? 41 : 42,
+            edit: { kind: "node", id: node, patch: { [`gain${side}`]: 50 } },
+          });
         });
       }
     }
-    expect(checked, "a side of some stereo channel on some MIC/LINE pair").toBeGreaterThan(0);
-    expect(misses).toEqual([]);
+    expect(got.length, "a side of some stereo channel on some MIC/LINE pair").toBeGreaterThan(0);
+    expect(got).toEqual(want);
   });
 });
