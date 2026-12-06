@@ -1608,6 +1608,31 @@ describe("insert FX", () => {
     });
   });
 
+  // The section's lamp shows what the CONSOLE's INS FX face shows: an engaged effect that
+  // runs at this rate. Pitch Fix stops at 48 kHz, so at 96 kHz the lamp is out and the section
+  // folded while the plan keeps the effect engaged; the guitar amp beside it still runs.
+  it("puts the section's lamp out above the selected effect's rate ceiling", () => {
+    const model = getModel("URX44V");
+    const lamp = (label: string, rate: number): boolean => {
+      const plan = defaultPlan("URX44V");
+      plan.sampleRate = rate;
+      plan.nodeParams["ch1"] = {
+        ...plan.nodeParams["ch1"],
+        insertFx: INSERT_FX_OPTIONS.find((o) => o.label === label)!.value,
+        insertFxOn: true,
+      };
+      renderInspector(panel, model, plan, nodeSel("ch1"), act);
+      const sec = sectionByTitle(t().inspector.insertFx)!;
+      expect(plan.nodeParams["ch1"]!.insertFxOn).toBe(true);
+      expect(sec.open).toBe(sec.querySelector(".sec-led")!.classList.contains("on"));
+      return sec.querySelector(".sec-led")!.classList.contains("on");
+    };
+    expect(lamp("Pitch Fix", 48000)).toBe(true);
+    expect(lamp("Pitch Fix", 96000)).toBe(false);
+    expect(lamp("Clean", 96000)).toBe(true);
+    expect(lamp("Clean", 192000)).toBe(false);
+  });
+
   it("keeps both for an effect the node's own control does carry", () => {
     // The control for the pair above. Without it a gate that refused everything would
     // pass them both.

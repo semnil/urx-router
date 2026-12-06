@@ -29,7 +29,7 @@ export function formatDb(v: number): string {
 
 export function formatPan(v: number): string {
   if (v === 0) return "C";
-  return v < 0 ? `L ${-v}` : `R ${v}`;
+  return v < 0 ? `L${-v}` : `R${v}`;
 }
 
 export function formatGainDb(v: number): string {

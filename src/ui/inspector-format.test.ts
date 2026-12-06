@@ -55,9 +55,9 @@ describe("formatDb", () => {
 describe("formatPan", () => {
   it("names the centre and gives each side its letter", () => {
     expect(formatPan(0)).toBe("C");
-    expect(formatPan(-1)).toBe("L 1");
-    expect(formatPan(-63)).toBe("L 63");
-    expect(formatPan(63)).toBe("R 63");
+    expect(formatPan(-1)).toBe("L1");
+    expect(formatPan(-63)).toBe("L63");
+    expect(formatPan(63)).toBe("R63");
   });
 });
 
