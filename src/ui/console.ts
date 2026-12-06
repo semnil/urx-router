@@ -529,8 +529,8 @@ export class Console {
   private tapBtn: HTMLElement | null = null; // the meter-point badge the open popover anchors to
   private sendPanBtn: HTMLElement | null = null; // the PAN ▾ button the open popover anchors to
   private tapPop!: HTMLElement;
-  // The INS FX type popover and the strip it is open for, plus the chip it is anchored
-  // to (either half of the pair opens it, so the anchor is not derivable from the id).
+  // The type popover and the strip it is open for, plus the chip it is anchored to (either
+  // half of a strip's INS FX pair opens it, so the anchor is not derivable from the id).
   /** The type popover: ONE element and one open-state for the three selectors that use it —
    *  a strip's INS FX effect, an FX channel's EFFECT TYPE and an output bus's EQ Type. Only
    *  one can be open, and `typePopKind` is what the reopen-after-render, the outside press and
@@ -674,7 +674,7 @@ export class Console {
       if (btn) this.openSendPan(panOwner, btn);
       else this.closeSendPan();
     }
-    // Same for the INS FX popover, and for a second reason: its list is drawn from the
+    // Same for the type popover, and for a second reason: its list is drawn from the
     // plan the strip was just rebuilt from, so a device-side selection would otherwise
     // leave the open list naming what the strip no longer holds. Re-opening re-reads it.
     if (this.typePopFor === stripId) {
@@ -711,8 +711,8 @@ export class Console {
     this.sendPanPop = el("div", "con-spop");
     this.sendPanPop.hidden = true;
     this.host.append(this.sendPanPop);
-    // INS FX type popover: same arrangement, anchored to whichever half of the strip's
-    // INS FX pair was pressed.
+    // The type popover: same arrangement, anchored to the disclosure pressed (on a strip's
+    // INS FX, to whichever half of the pair was pressed).
     this.typePop = el("div", "con-ifxpop");
     this.typePop.hidden = true;
     this.host.append(this.typePop);
@@ -4150,11 +4150,13 @@ export class Console {
   /**
    * Focus the control on the rack that opens `kind`'s tuning screen for `id`, as the rack is
    * drawn now — the screen asks for it when it closes, since a strip rebuilt while it was open
-   * no longer holds the element that opened it, and the INS FX and FX popovers close (and
-   * take their rows with them) before the screen opens.
+   * no longer holds the element that opened it, and the INS FX, FX and EQ Type popovers close
+   * (and take their rows with them) before the screen opens.
    *
    * The INS FX and FX screens are reached through their strip's disclosure, which is where a
-   * selection lands too. The SSMCS bank's faces share the one opener beside the SSMCS chip.
+   * selection lands too. The SSMCS bank's faces share the one opener beside the SSMCS chip. An
+   * output bus's EQ and GEQ screens land on its EQ Type disclosure, which names the screen of
+   * the type the bus runs.
    */
   focusOpener(kind: DynKind, id: string): void {
     const root = this.refs.get(id)?.root;
