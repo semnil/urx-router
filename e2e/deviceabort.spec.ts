@@ -116,6 +116,13 @@ test("a fetch takes a channel whose processing the package cannot read as one it
   await expect(page.locator("#statusbar")).toContainText("1 node not read", { timeout: 20_000 });
   await expect(unread("ch1")).toHaveCount(1);
   await expect(unread("ch2")).toHaveCount(0);
+  // The CONSOLE marks the same strip, on its scribble's corner.
+  const conUnread = (name: string) =>
+    page.locator(".con-strip", { has: page.getByText(name, { exact: true }) }).locator(".con-scribble .con-unread");
+  await page.click("#btn-view-console");
+  await expect(conUnread("CH 1")).toHaveText("?");
+  await expect(conUnread("CH 2")).toHaveCount(0);
+  await page.click("#btn-view-graph");
 
   await setDeviceValue(page, PARAMS.HPF_ON.id, 0, 1);
   await page.click("#btn-device");
@@ -123,6 +130,8 @@ test("a fetch takes a channel whose processing the package cannot read as one it
   await expect(page.locator("#statusbar")).toContainText("Fetched", { timeout: 20_000 });
   await expect(page.locator("#statusbar")).not.toContainText("not read");
   await expect(unread("ch1")).toHaveCount(0);
+  await page.click("#btn-view-console");
+  await expect(conUnread("CH 1")).toHaveCount(0);
 });
 
 // The sends and the bus controls are read through the control package as well: a send whose ON the

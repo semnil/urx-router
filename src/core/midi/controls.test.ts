@@ -244,7 +244,7 @@ describe("normalized value access", () => {
   });
 
   it("maps gain over the dB range of the jack the channel reads, in 1 dB steps", () => {
-    const c = bindControl(model, plan, "ch1/gain")!; // jack 1's A.GAIN -8 … +70
+    const c = bindControl(model, plan, "ch1/gain")!; // jack 1's A.Gain -8 … +70
     const jack = () => plan.nodeParams["in.micline_1_2"]?.gainL;
     c.set(0);
     expect(jack()).toBe(-8);
@@ -1955,7 +1955,7 @@ describe("what a mirrored pair covers", () => {
   it.each([
     ["BAL", PAN_BAL_BAL],
     ["PAN", PAN_BAL_PAN],
-  ])("%s: both members' A.GAIN move, since the pair does not share a head amp", (_label, link) => {
+  ])("%s: both members' A.Gain move, since the pair does not share a head amp", (_label, link) => {
     // CH 1 and CH 2 read jacks 1 and 2: two preamps.
     plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, stereoLink: true, panBal: link };
     plan.nodeParams["in.micline_1_2"] = { ...plan.nodeParams["in.micline_1_2"], gainL: -8, gainR: 0 };
@@ -1988,7 +1988,7 @@ describe("what a mirrored pair covers", () => {
   it("keeps the mirror identity on a scoped gain, and drops it only on the channel's own", () => {
     plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, stereoLink: true, panBal: PAN_BAL_BAL };
     const mirrorOf = (cid: string): string | undefined => bindControl(model, plan, cid)?.mirrorId;
-    expect(mirrorOf(controlId("ch2", "gain")), "the channel's own A.GAIN").toBeUndefined();
+    expect(mirrorOf(controlId("ch2", "gain")), "the channel's own A.Gain").toBeUndefined();
     expect(mirrorOf(controlId("ch2", "phantom")), "+48V").toBeUndefined();
     expect(mirrorOf(controlId("ch2", "phase")), "the polarity invert").toBeUndefined();
     expect(mirrorOf(controlId("ch2", "gain", COMP_SCOPE)), "the COMP's makeup gain").toBe(

@@ -35,7 +35,7 @@ import {
 } from "./main.device.test-util";
 
 // The unit announces when a jack's Clip Safe is holding the gain down, and lights its [Clip Safe]
-// orange then. Every session follows it, and the CONSOLE's A.GAIN and the Inspector's Clip Safe ON
+// orange then. Every session follows it, and the CONSOLE's A.Gain and the Inspector's Clip Safe ON
 // show it while it lasts.
 
 describe("an engaged Clip Safe during Live sync", () => {
@@ -46,14 +46,14 @@ describe("an engaged Clip Safe during Live sync", () => {
   const clipSafeOn = (): HTMLButtonElement | null =>
     document.querySelector<HTMLButtonElement>("#inspector [data-clip-safe-jack] .toggle button");
 
-  it("shows on the CONSOLE's A.GAIN and the Inspector's Clip Safe while the unit announces it", SLOW, async () => {
+  it("shows on the CONSOLE's A.Gain and the Inspector's Clip Safe while the unit announces it", SLOW, async () => {
     const shell = await bootDevice();
     live().click();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
     pressNode("ch1");
     $("btn-view-console").click();
     expect(gainBox().classList.contains("clip-safe"), "the premise: nothing announced").toBe(false);
-    expect(gainBox().querySelector(".lbl")?.textContent).toBe("A.GAIN");
+    expect(gainBox().querySelector(".lbl")?.textContent).toBe("A.Gain");
 
     notifyChannel(shell).onmessage([{ param_id: PARAMS.CLIP_SAFE_ENGAGED.id, x: 0, y: 0, value: 1 }]);
     await shell.delivered();
@@ -65,7 +65,7 @@ describe("an engaged Clip Safe during Live sync", () => {
     notifyChannel(shell).onmessage([{ param_id: PARAMS.CLIP_SAFE_ENGAGED.id, x: 0, y: 0, value: 0 }]);
     await shell.delivered();
     expect(gainBox().classList.contains("clip-safe")).toBe(false);
-    expect(gainBox().querySelector(".lbl")?.textContent).toBe("A.GAIN");
+    expect(gainBox().querySelector(".lbl")?.textContent).toBe("A.Gain");
     expect(clipSafeOn()?.classList.contains("clip-safe")).toBe(false);
   });
 
@@ -86,7 +86,7 @@ describe("an engaged Clip Safe during Live sync", () => {
     expect(announced, "the premise: announced before the session was up").toBe(true);
     expect(clipSafeOn()?.classList.contains("clip-safe"), "the Inspector's Clip Safe ON").toBe(true);
     $("btn-view-console").click();
-    expect(gainBox().classList.contains("clip-safe"), "the CONSOLE's A.GAIN").toBe(true);
+    expect(gainBox().classList.contains("clip-safe"), "the CONSOLE's A.Gain").toBe(true);
   });
 
   it("drops the state when the session ends, and the next session starts without it", SLOW, async () => {

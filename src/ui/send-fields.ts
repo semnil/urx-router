@@ -48,7 +48,12 @@ export function sendFields(
   to: string,
 ): { fields: ParamField[]; busFixed: boolean; panLinked: boolean } {
   const { busFixed, panLinked } = mixSendLocks(plan, parseRef(to).nodeId);
-  const fields = busFixed ? [] : PARAM_FIELDS[kind].filter((f) => f !== "tap" || sendHasTap(model, from, to));
+  // A send into an FX bus is mono: the unit gives it no pan (device-model.md §2), so the wire
+  // offers none.
+  const intoFx = fxChannelIndex(parseRef(to).nodeId) !== null;
+  const fields = busFixed
+    ? []
+    : PARAM_FIELDS[kind].filter((f) => (f !== "tap" || sendHasTap(model, from, to)) && (f !== "pan" || !intoFx));
   return { fields, busFixed, panLinked };
 }
 

@@ -13,9 +13,7 @@ import type { Locator, Page } from "@playwright/test";
 /** The section itself, found by its heading rather than by position: it is one of several
  *  `details.insp-section` and the order they appear in is the panel's business. */
 export const insertFxSection = (page: Page): Locator =>
-  page
-    .locator("#inspector details.insp-section")
-    .filter({ has: page.locator(".sec-title", { hasText: /^Insert FX$/ }) });
+  page.locator("#inspector details.insp-section").filter({ has: page.locator(".sec-title", { hasText: /^INS FX$/ }) });
 
 /** Open it if it is folded, and throw if the summary's click left it closed. */
 export async function openInsertFxSection(page: Page): Promise<void> {

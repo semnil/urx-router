@@ -43,7 +43,7 @@ and `from`/`to` refs below; only routes listed here are legal.
 
 | id | label | ports |
 |---|---|---|
-| `bus.stereo` | STEREO (MAIN) | in (in), out (out) |
+| `bus.stereo` | STEREO | in (in), out (out) |
 | `bus.mix1` | MIX 1 | in (in), out (out) |
 | `bus.mix2` | MIX 2 | in (in), out (out) |
 | `bus.fx1` | FX 1 | in (in), out (out) |

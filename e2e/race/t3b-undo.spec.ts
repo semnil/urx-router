@@ -173,7 +173,7 @@ test.describe("T3b undo", () => {
           el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
         };
         const t0 = performance.now();
-        fire(chip("+48"));
+        fire(chip("+48V"));
         if (delay) await new Promise((r) => setTimeout(r, delay));
         const t1 = performance.now();
         fire(chip("HPF"));
@@ -182,7 +182,7 @@ test.describe("T3b undo", () => {
 
       // Both edits landed: each chip really flipped, so a missing entry below is a
       // boundary fault rather than a click that never reached its funnel.
-      await expect(strip(page, "CH 1").locator(".con-chip", { hasText: "+48" })).toHaveAttribute(
+      await expect(strip(page, "CH 1").locator(".con-chip", { hasText: "+48V" })).toHaveAttribute(
         "aria-pressed",
         "true",
       );
@@ -206,12 +206,12 @@ test.describe("T3b undo", () => {
         "aria-pressed",
         "false",
       );
-      await expect(strip(page, "CH 1").locator(".con-chip", { hasText: "+48" })).toHaveAttribute(
+      await expect(strip(page, "CH 1").locator(".con-chip", { hasText: "+48V" })).toHaveAttribute(
         "aria-pressed",
         "true",
       );
       expect(await undoOnce(page)).toMatch(UNDO_APPLIED);
-      await expect(strip(page, "CH 1").locator(".con-chip", { hasText: "+48" })).toHaveAttribute(
+      await expect(strip(page, "CH 1").locator(".con-chip", { hasText: "+48V" })).toHaveAttribute(
         "aria-pressed",
         "false",
       );
@@ -228,7 +228,7 @@ test.describe("T3b undo", () => {
     // (1) A chip edit runs from the click handler, i.e. AFTER the pointerup that
     // produced it. One Ctrl+Z has to take it back, which is only true because the
     // commit is deferred a macrotask past the pointerup.
-    const chip = strip(page, "CH 1").locator(".con-chip", { hasText: "+48" });
+    const chip = strip(page, "CH 1").locator(".con-chip", { hasText: "+48V" });
     await mark(page, "chip-click");
     await chip.click();
     await expect(chip).toHaveAttribute("aria-pressed", "true");
@@ -927,7 +927,7 @@ test.describe("T3b undo", () => {
         name: "chip button",
         focus: async () => {
           await page.click("#btn-view-console");
-          await strip(page, "CH 1").locator(".con-chip", { hasText: "+48" }).focus();
+          await strip(page, "CH 1").locator(".con-chip", { hasText: "+48V" }).focus();
         },
       },
       {

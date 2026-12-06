@@ -183,7 +183,7 @@ test("head MUTE and EQ chips toggle their pressed state", async ({ page }) => {
 
 test("the gain knob edits, and double-click resets to the factory value", async ({ page }) => {
   const s = strip(page, "CH 1");
-  const gain = s.locator(".con-gain", { has: page.locator(".con-knob[aria-label='A.GAIN']") });
+  const gain = s.locator(".con-gain", { has: page.locator(".con-knob[aria-label='A.Gain']") });
   const val = gain.locator(".val");
   await expect(val).toHaveText("-8"); // factory A.Gain
   await gain.locator(".con-knob").focus();
@@ -472,7 +472,8 @@ test("the PAN ▾ button opens the SEND PAN popover below it with MIX knobs only
   await expect(pop.locator(".ph .who")).toHaveText("CH 1");
   // One rotary knob column per MIX send (FX sends are mono and carry no pan).
   await expect(pop.locator(".pcol")).toHaveCount(2);
-  await expect(pop.locator(".pcol .cap").first()).toHaveText("MIX 1");
+  // Each caption names the bus and what the knob places, as the unit's SEND TO screen does.
+  await expect(pop.locator(".pcol .cap")).toHaveText(["MIX 1 Pan", "MIX 2 Pan"]);
   await expect(pop).not.toContainText("FX");
   // The popover anchors below the button (upward caret).
   await expect(pop).toHaveClass(/below/);
@@ -525,7 +526,7 @@ test("a Pan Link the unit turns on re-reads the open SEND PAN popover's knob for
   await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
   await page.click("#btn-view-console");
   await strip(page, "CH 1").locator(".con-panbtn").click();
-  const knob = page.locator('.con-spop .con-knob[aria-label="MIX 1"]');
+  const knob = page.locator('.con-spop .con-knob[aria-label="MIX 1 Pan"]');
   await expect(knob).toHaveAttribute("tabindex", "0");
   await expect(knob).not.toHaveAttribute("aria-disabled", "true");
   // The send pan away from CH 1's own (C), so the link has somewhere to move it from.
@@ -550,7 +551,7 @@ test("a Pan Link the unit turns on re-reads the open SEND PAN popover's knob for
 // Once the focus leaves both, the popover closes.
 test("the PAN ▾ button opened from the keyboard puts the focus on the first SEND PAN knob", async ({ page }) => {
   const btn = strip(page, "CH 1").locator(".con-panbtn");
-  const mix1 = page.locator('.con-spop .con-knob[aria-label="MIX 1"]');
+  const mix1 = page.locator('.con-spop .con-knob[aria-label="MIX 1 Pan"]');
   await btn.click();
   await expect(page.locator(".con-spop")).toBeVisible();
   await expect(mix1).not.toBeFocused();
@@ -570,7 +571,7 @@ test("the PAN ▾ button opened from the keyboard puts the focus on the first SE
   await expect(mix1).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(
-    page.locator('.con-spop .con-knob[aria-label="MIX 2"]'),
+    page.locator('.con-spop .con-knob[aria-label="MIX 2 Pan"]'),
     "up from the first knob is the last",
   ).toBeFocused();
   await page.keyboard.press("Tab");
@@ -776,7 +777,7 @@ test("a re-render that moves the tab order keeps the focus on the same chip", as
   const hpf = ch3.getByRole("button", { name: "HPF", exact: true });
   await hiZ.click();
   await expect(hiZ).toHaveAttribute("aria-pressed", "true");
-  await expect(ch3.getByRole("button", { name: "+48", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await expect(ch3.getByRole("button", { name: "+48V", exact: true })).toHaveAttribute("aria-disabled", "true");
   await hiZ.focus();
   await page.keyboard.press("Space");
   await expect(hiZ).toHaveAttribute("aria-pressed", "false");
@@ -1093,7 +1094,7 @@ test("a node hidden in the graph drops from the console", async ({ page }) => {
   await expect(strip(page, "CH 2")).toBeVisible();
 });
 
-// A head's input chips are its source's: a jack's +48 (and Hi-Z where the jack has it), none on
+// A head's input chips are its source's: a jack's +48V (and Hi-Z where the jack has it), none on
 // a digital source or on no source. So the shared head height has to hold for every wiring, not
 // only the factory one — each shape below is a different set of chips on the same strips.
 for (const [shape, wires] of [
@@ -1449,7 +1450,7 @@ test("every strip's head holds its own contents, so --head-h is not hand-measure
 // second one is wired to it. The names print on the tooltip, from a zone over the knob, and
 // reach a screen reader as the knob's description in their spoken form.
 test("the gain knob names the other channel on its jack after a rewire", async ({ page }) => {
-  const gain = (name: string) => strip(page, name).locator(".con-knob[aria-label='A.GAIN']");
+  const gain = (name: string) => strip(page, name).locator(".con-knob[aria-label='A.Gain']");
   const tip = (name: string) => gain(name).locator(":scope > .tip-zone");
   await expect(gain("CH 1")).not.toHaveAttribute("aria-description", /Shared/);
   await expect(tip("CH 1")).toHaveCount(0);

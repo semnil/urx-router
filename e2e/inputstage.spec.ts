@@ -1,5 +1,5 @@
-// A channel's input stage is the jack or the source it reads: +48V, A.GAIN and HI-Z (where that
-// jack has it) on a MIC/LINE jack, D.GAIN on a digital source, nothing on no source. It is held
+// A channel's input stage is the jack or the source it reads: +48V, A.Gain and HI-Z (where that
+// jack has it) on a MIC/LINE jack, D.Gain on a digital source, nothing on no source. It is held
 // there, so every channel reading the same jack or source shows and writes one value.
 import { test, expect, type Page } from "./fixtures";
 import { drag, port } from "./graph-helpers";
@@ -45,8 +45,8 @@ test("a channel on no source shows no input stage, and a wire to a jack brings i
   await expect(row(page, "A.Gain")).toHaveCount(0);
   await expect(row(page, "+48V")).toHaveCount(0);
   await page.click("#btn-view-console");
-  await expect(knob(page, "CH 1", "A.GAIN")).toHaveCount(0);
-  await expect(chip(page, "CH 1", "+48")).toHaveCount(0);
+  await expect(knob(page, "CH 1", "A.Gain")).toHaveCount(0);
+  await expect(chip(page, "CH 1", "+48V")).toHaveCount(0);
 
   await page.click("#btn-view-graph");
   await drag(page, port(page, "in.micline_1_2:out"), port(page, "ch1:in"));
@@ -54,11 +54,11 @@ test("a channel on no source shows no input stage, and a wire to a jack brings i
   await expect(row(page, "A.Gain")).toHaveCount(1);
   await expect(row(page, "+48V")).toHaveCount(1);
   await page.click("#btn-view-console");
-  await expect(knob(page, "CH 1", "A.GAIN")).toBeVisible();
-  await expect(chip(page, "CH 1", "+48")).toBeVisible();
+  await expect(knob(page, "CH 1", "A.Gain")).toBeVisible();
+  await expect(chip(page, "CH 1", "+48V")).toBeVisible();
 });
 
-test("a channel on the jacks with HI-Z shows Hi-Z, and one on a source shows D.GAIN at ±24", async ({ page }) => {
+test("a channel on the jacks with HI-Z shows Hi-Z, and one on a source shows D.Gain at ±24", async ({ page }) => {
   await open(page, [
     ["in.micline_3_4", "ch1"],
     ["in.micline_3_4", "ch2"],
@@ -66,20 +66,20 @@ test("a channel on the jacks with HI-Z shows Hi-Z, and one on a source shows D.G
   ]);
   await page.click("#btn-view-console");
   await expect(chip(page, "CH 1", "Hi-Z")).toBeVisible();
-  await expect(chip(page, "CH 3", "+48")).toHaveCount(0);
-  await expect(knob(page, "CH 3", "A.GAIN")).toHaveCount(0);
-  await expect(knob(page, "CH 3", "D.GAIN")).toHaveAttribute("aria-valuemin", "-24");
-  await expect(knob(page, "CH 3", "D.GAIN")).toHaveAttribute("aria-valuemax", "24");
+  await expect(chip(page, "CH 3", "+48V")).toHaveCount(0);
+  await expect(knob(page, "CH 3", "A.Gain")).toHaveCount(0);
+  await expect(knob(page, "CH 3", "D.Gain")).toHaveAttribute("aria-valuemin", "-24");
+  await expect(knob(page, "CH 3", "D.Gain")).toHaveAttribute("aria-valuemax", "24");
 });
 
-test("an A.GAIN edit reaches every strip reading the same jack, and no other", async ({ page }) => {
+test("an A.Gain edit reaches every strip reading the same jack, and no other", async ({ page }) => {
   await open(page, [
     ["in.micline_1_2", "ch1"],
     ["in.micline_1_2", "ch2"],
     ["in.micline_1_2", "ch3"],
   ]);
   await page.click("#btn-view-console");
-  const value = (name: string) => knob(page, name, "A.GAIN");
+  const value = (name: string) => knob(page, name, "A.Gain");
   await expect(value("CH 3")).toHaveAttribute("aria-valuenow", "-8");
   await value("CH 1").focus();
   await page.keyboard.press("ArrowUp");
@@ -103,14 +103,14 @@ test("a document's channel input stage loads onto the jack its channel addressed
     { ch1: { gain: 24, phantom: true }, "in.micline_3_4": { gainL: 40 } },
   );
   await page.click("#btn-view-console");
-  await expect(knob(page, "CH 1", "A.GAIN")).toHaveAttribute("aria-valuenow", "40");
-  await expect(knob(page, "CH 3", "A.GAIN")).toHaveAttribute("aria-valuenow", "24");
-  await expect(chip(page, "CH 3", "+48")).toHaveAttribute("aria-pressed", "true");
+  await expect(knob(page, "CH 1", "A.Gain")).toHaveAttribute("aria-valuenow", "40");
+  await expect(knob(page, "CH 3", "A.Gain")).toHaveAttribute("aria-valuenow", "24");
+  await expect(chip(page, "CH 3", "+48V")).toHaveAttribute("aria-pressed", "true");
 });
 
 // Live: the write goes to the jack's own address. The unit has CH 1 and CH 3 on jack 1 and a
 // distinct value on jack 3, so a write at a channel's own index would land there instead.
-test("a live A.GAIN edit writes the jack the channel reads", async ({ page }) => {
+test("a live A.Gain edit writes the jack the channel reads", async ({ page }) => {
   await stubTauriDevice(page, { commands: LIVE_COMMANDS, values: { 766: 48000, 848: 0 } });
   await page.goto("/");
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
@@ -121,9 +121,9 @@ test("a live A.GAIN edit writes the jack the channel reads", async ({ page }) =>
   await page.click("#btn-live");
   await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
   await page.click("#btn-view-console");
-  await expect(knob(page, "CH 3", "A.GAIN"), "the premise: CH 3 reads jack 1").toHaveAttribute("aria-valuenow", "10");
+  await expect(knob(page, "CH 3", "A.Gain"), "the premise: CH 3 reads jack 1").toHaveAttribute("aria-valuenow", "10");
   const before = (await writesOf(page)).filter(([id]) => id === PARAMS.HA_GAIN.id).length;
-  await knob(page, "CH 1", "A.GAIN").focus();
+  await knob(page, "CH 1", "A.Gain").focus();
   await page.keyboard.press("ArrowUp");
   await expect.poll(() => deviceValueOf(page, PARAMS.HA_GAIN.id, 0)).toBe(1100);
   expect(await deviceValueOf(page, PARAMS.HA_GAIN.id, 2)).toBe(1700);
@@ -134,7 +134,7 @@ test("a live A.GAIN edit writes the jack the channel reads", async ({ page }) =>
 // The input stage is written through the control package, and a write the unit refuses there
 // ends Live sync as any refused write does: the session stops, says why, and the unit keeps its
 // value.
-test("a live A.GAIN edit the unit refuses stops Live sync and says why", async ({ page }) => {
+test("a live A.Gain edit the unit refuses stops Live sync and says why", async ({ page }) => {
   await stubTauriDevice(page, { commands: LIVE_COMMANDS, values: { 766: 48000, 848: 0 } });
   await page.goto("/");
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
@@ -143,9 +143,9 @@ test("a live A.GAIN edit the unit refuses stops Live sync and says why", async (
   await page.click("#btn-live");
   await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
   await page.click("#btn-view-console");
-  await expect(knob(page, "CH 1", "A.GAIN"), "the premise: CH 1 reads jack 1").toHaveAttribute("aria-valuenow", "10");
+  await expect(knob(page, "CH 1", "A.Gain"), "the premise: CH 1 reads jack 1").toHaveAttribute("aria-valuenow", "10");
   await setRefusedCommands(page, ["vd_set"]);
-  await knob(page, "CH 1", "A.GAIN").focus();
+  await knob(page, "CH 1", "A.Gain").focus();
   await page.keyboard.press("ArrowUp");
   await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "false", { timeout: 30_000 });
   await expect
@@ -204,9 +204,9 @@ test("a live side switch writes the unit's selection, and the unit's selection s
 });
 
 // The unit announces at 864, per jack, while a jack's Clip Safe is holding its gain down. During
-// Live sync the CONSOLE's A.GAIN reads SAFE and the Inspector's Clip Safe ON takes the warn colour
+// Live sync the CONSOLE's A.Gain reads SAFE and the Inspector's Clip Safe ON takes the warn colour
 // for as long as it lasts, on the jack it names and no other.
-test("an engaged Clip Safe shows on the A.GAIN and the Clip Safe ON of the jack the unit names", async ({ page }) => {
+test("an engaged Clip Safe shows on the A.Gain and the Clip Safe ON of the jack the unit names", async ({ page }) => {
   test.setTimeout(120_000);
   await stubTauriDevice(page, {
     commands: LIVE_COMMANDS,
@@ -222,14 +222,14 @@ test("an engaged Clip Safe shows on the A.GAIN and the Clip Safe ON of the jack 
   const gain = (name: string) => strip(page, name).locator(".con-gain[data-clip-safe-jack]");
   const clipSafeOn = () => row(page, "Clip Safe").getByRole("button", { name: "ON", exact: true });
   await page.click("#btn-view-console");
-  await expect(gain("CH 1").locator(".lbl")).toHaveText("A.GAIN");
+  await expect(gain("CH 1").locator(".lbl")).toHaveText("A.Gain");
 
   // Jack 1 (y 0) engages: CH 1 reads it, CH 2 reads jack 2.
   await notifyParam(page, PARAMS.CLIP_SAFE_ENGAGED.id, 0, 1);
   await expect(gain("CH 1").locator(".lbl")).toHaveText("SAFE");
   await expect(gain("CH 1")).toHaveClass(/\bclip-safe\b/);
-  await expect(knob(page, "CH 1", "A.GAIN")).toHaveAttribute("aria-description", /Clip Safe is holding the gain down/);
-  await expect(gain("CH 2").locator(".lbl"), "jack 2 is not the one named").toHaveText("A.GAIN");
+  await expect(knob(page, "CH 1", "A.Gain")).toHaveAttribute("aria-description", /Clip Safe is holding the gain down/);
+  await expect(gain("CH 2").locator(".lbl"), "jack 2 is not the one named").toHaveText("A.Gain");
   await page.click("#btn-view-graph");
   await node(page, "ch1").click();
   await expect(clipSafeOn()).toHaveClass(/\bclip-safe\b/);
@@ -241,6 +241,6 @@ test("an engaged Clip Safe shows on the A.GAIN and the Clip Safe ON of the jack 
   await node(page, "ch1").click();
   await expect(clipSafeOn()).not.toHaveClass(/\bclip-safe\b/);
   await page.click("#btn-view-console");
-  await expect(gain("CH 1").locator(".lbl")).toHaveText("A.GAIN");
+  await expect(gain("CH 1").locator(".lbl")).toHaveText("A.Gain");
   await expect(gain("CH 1")).not.toHaveClass(/\bclip-safe\b/);
 });

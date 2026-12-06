@@ -72,6 +72,15 @@ describe("sendFields", () => {
     expect(fields).not.toContain("tap");
   });
 
+  // A send into an FX bus is mono: the unit's SEND TO screen gives it no pan, so the wire
+  // offers ON, PRE and Level alone. The same channel's send into a MIX keeps its pan.
+  it("drops the pan on a send into an FX bus", () => {
+    for (const fx of ["bus.fx1:in", "bus.fx2:in"]) {
+      expect(sendFields(model, plan(), "send", "ch1:out", fx).fields).toEqual(["tap", "level"]);
+    }
+    expect(toMix1().fields).toContain("pan");
+  });
+
   it("shows nothing for a kind that carries no per-send parameters", () => {
     expect(sendFields(model, plan(), "patch", "bus.stereo:out", "out.usbmain_a:in").fields).toEqual([]);
     expect(sendFields(model, plan(), "key", "ch1:out", "out.ducker1:in").fields).toEqual([]);

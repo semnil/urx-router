@@ -2,6 +2,7 @@ import { test, expect, colorToken, type Page } from "./fixtures";
 import { planParamZ } from "./plan-param";
 import { dialogsOf, setDeviceValue, stubTauriDevice, writesOf } from "./tauri-stub";
 import { ENGINE_COMPANDER_INPUT, insertFxDefaults, insertFxWritableSlots } from "../src/core/control/insert-fx-effect";
+import { INSERT_FX_OPTIONS } from "../src/core/control/params";
 import { chooseOption } from "./choose-option";
 import { insertFxSection, openInsertFxSection } from "./insert-fx-section";
 import { wheelOver } from "./graph-helpers";
@@ -895,6 +896,33 @@ test("sample-rate ceilings gate the insert FX options", async ({ page }) => {
   for (const fx of ["Clean", "Pitch Fix", "Compander-H"]) {
     await expect((await insertSelect(page)).locator("option", { hasText: fx })).toBeDisabled();
   }
+});
+
+// The section's lamp shows what the CONSOLE's INS FX face shows: an engaged effect that runs at
+// this rate. A rate picked here takes an effect it rules out off the plan, so the state comes from
+// a link — as from a file or a read of the unit: Pitch Fix engaged at 96 kHz, above its 48 kHz
+// ceiling, beside a guitar amp that runs to 96 kHz.
+test("the INS FX lamp is out for an engaged effect above its rate ceiling", async ({ page }) => {
+  const value = (label: string) => INSERT_FX_OPTIONS.find((o) => o.label === label)!.value;
+  const plan = {
+    format: "urx-router-plan",
+    version: 1,
+    modelId: "URX44V",
+    sampleRate: 96000,
+    connections: [],
+    nodeParams: {
+      ch1: { insertFx: value("Pitch Fix"), insertFxOn: true },
+      ch2: { insertFx: value("Clean"), insertFxOn: true },
+    },
+  };
+  await page.goto(`/?plan=${planParamZ(plan)}`);
+  await expect(page.locator("#rate-picker")).toHaveValue("96000");
+  const lamp = insertFxSection(page).locator(".sec-led");
+  await node(page, "ch2").click();
+  await expect(lamp).toHaveClass(/\bon\b/);
+  await node(page, "ch1").click();
+  await expect(lamp).not.toHaveClass(/\bon\b/);
+  await expect(insertFxSection(page)).toHaveJSProperty("open", false);
 });
 
 test("selecting No Effect removes the effect parameter editor", async ({ page }) => {

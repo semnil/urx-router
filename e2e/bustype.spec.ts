@@ -116,6 +116,28 @@ test("a BUS Type change resets the sends into the bus, and FIXED turns Pan Link 
 const paramExact = (page: Page, label: string) =>
   page.locator("#inspector .param", { has: page.getByText(label, { exact: true }) });
 
+// A send into an FX bus is mono: the unit's SEND TO screen gives it no pan, so the wire offers
+// none. The same channel's send into a MIX, first, as the control.
+test("a send into an FX bus offers no Pan", async ({ page }) => {
+  await selectWire(page, "ch1:out", "bus.mix1:in");
+  await expect(paramExact(page, "Pan")).toHaveCount(1);
+  await selectWire(page, "ch1:out", "bus.fx1:in");
+  await expect(paramExact(page, "Level")).toHaveCount(1);
+  await expect(paramExact(page, "Pan")).toHaveCount(0);
+});
+
+// A send's pan reads the way the CONSOLE's SEND PAN knob does: the side's letter against the
+// number, as L10 and R10.
+test("a send's Pan reads its side against the number", async ({ page }) => {
+  await selectWire(page, "ch1:out", "bus.mix1:in");
+  const pan = paramExact(page, "Pan");
+  await pan.locator("input[type=range]").focus();
+  for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowLeft");
+  await expect(pan.locator(".param-val")).toHaveText("L10");
+  for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
+  await expect(pan.locator(".param-val")).toHaveText("R10");
+});
+
 test("STEREO / MIX master expose a Balance control that stays Balance under Pan Link", async ({ page }) => {
   await node(page, "bus.stereo").click();
   await expect(paramExact(page, "Balance")).toHaveCount(1);

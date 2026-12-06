@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { consoleHost, dragY, key, wheel, type ConsoleHost } from "./console.test-util";
 import { sendConnection } from "../core/plan";
+import { connParamContestKey, nodeParamContestPath } from "../core/plan-history";
 import type { ConsoleMidiHooks } from "./console";
 import { tipOf } from "./glyph";
 import { BUS_TYPE_FIXED, PAN_BAL_BAL, PAN_BAL_PAN } from "../core/control/params";
@@ -433,7 +434,7 @@ describe("the SEND PAN popover", () => {
   // directions, and left alone (the same elements) when the rebuild changed no lock.
   it("re-reads a MIX bus's BUS Type when that bus's strip is rebuilt, and only when it moved", () => {
     h = consoleHost();
-    const mix1 = (): HTMLElement => pop().querySelector<HTMLElement>('.pcol .con-knob[aria-label="MIX 1"]')!;
+    const mix1 = (): HTMLElement => pop().querySelector<HTMLElement>('.pcol .con-knob[aria-label="MIX 1 Pan"]')!;
     const send = sendConnection(h.plan, "ch1", "bus.mix1")!;
     panBtn("ch1").click();
     expect(mix1().getAttribute("aria-disabled")).toBeNull();
@@ -448,15 +449,48 @@ describe("the SEND PAN popover", () => {
     send.params = { ...send.params, pan: -20 };
     h.view.refreshStrip("bus.mix1");
     expect(pop().hidden).toBe(false);
-    expect(mix1().getAttribute("aria-disabled"), "locked under FIXED").toBe("true");
-    expect(mix1().getAttribute("aria-valuenow"), "showing the pan the plan holds").toBe("-20");
+    expect(mix1(), "no placing under FIXED").toBeNull();
+    const fixedCol = pop().querySelector<HTMLElement>(".pcol")!;
+    expect(fixedCol.querySelector(".cap")?.textContent, "the column keeps its place, under the bus's name").toBe(
+      "MIX 1",
+    );
+    expect(fixedCol.querySelector("[role='slider']")).toBeNull();
     expect(panBtn("ch1").getAttribute("aria-expanded")).toBe("true");
-    expect(document.activeElement, "the focus the locked knob had goes to the trigger").toBe(panBtn("ch1"));
+    expect(document.activeElement, "the focus the gone knob had goes to the trigger").toBe(panBtn("ch1"));
 
     delete h.plan.nodeParams["bus.mix1"]!.busType;
     h.view.refreshStrip("bus.mix1");
     expect(mix1().getAttribute("aria-disabled"), "live again without it").toBeNull();
+    expect(mix1().getAttribute("aria-valuenow"), "showing the pan the plan holds").toBe("-20");
     expect(mix1().tabIndex).toBe(0);
+  });
+
+  // Pan Link takes a row of its own under the values, so the mark leaves the captions where
+  // they are: every column carries the row while some MIX here is linked, the mark stands only
+  // under a linked MIX's knob, and with no MIX linked the row is not there at all.
+  it("marks a knob Pan Link ties on a row of its own, level across the columns", () => {
+    h = consoleHost();
+    panBtn("ch1").click();
+    expect(pop().querySelector(".plink"), "no link, no row").toBeNull();
+
+    (h.plan.nodeParams["bus.mix2"] ??= {}).panLink = true;
+    h.view.refresh();
+    panBtn("ch1").click();
+    const cols = [...pop().querySelectorAll<HTMLElement>(".pcol")];
+    expect(cols.map((c) => c.querySelector(".cap")?.textContent)).toEqual(["MIX 1 Pan", "MIX 2 Pan"]);
+    expect(cols.map((c) => c.lastElementChild?.classList.contains("plink"))).toEqual([true, true]);
+    expect(cols[0].querySelector(".plink")!.childElementCount, "MIX 1 is not linked").toBe(0);
+    const tag = cols[1].querySelector<HTMLElement>(".plink .tag")!;
+    expect(tag.textContent).toBe(t().inspector.panLink);
+    expect(tipOf(tag)).toBe(t().inspector.panLinked);
+    expect(cols[1].querySelector(".cap")!.childElementCount, "the caption holds only its name").toBe(0);
+
+    // A FIXED column, which has no knob, keeps the row too.
+    (h.plan.nodeParams["bus.mix1"] ??= {}).busType = BUS_TYPE_FIXED;
+    h.view.refresh();
+    panBtn("ch1").click();
+    const level = [...pop().querySelectorAll<HTMLElement>(".pcol")];
+    expect(level.map((c) => c.lastElementChild?.classList.contains("plink"))).toEqual([true, true]);
   });
 
   it("writes the knob's value onto the send connection's pan", () => {
@@ -474,7 +508,7 @@ describe("the SEND PAN popover", () => {
     h = consoleHost();
     (h.plan.nodeParams["bus.mix1"] ??= {}).panLink = true;
     panBtn("ch1").click();
-    const mix1 = pop().querySelector<HTMLElement>('.pcol .con-knob[aria-label="MIX 1"]')!;
+    const mix1 = pop().querySelector<HTMLElement>('.pcol .con-knob[aria-label="MIX 1 Pan"]')!;
     expect(mix1.getAttribute("aria-disabled"), "live under the link").toBeNull();
     const before = sendConnection(h.plan, "ch1", "bus.stereo")?.params?.pan ?? 0;
     key(mix1, "ArrowRight");
@@ -497,25 +531,25 @@ describe("the SEND PAN popover", () => {
     const shown = (k: HTMLElement): string | null | undefined =>
       k.parentElement?.querySelector(".rv, .val")?.textContent;
     const agree = (want: number): void => {
-      for (const k of [knob("MIX 1"), knob("MIX 2"), own]) {
+      for (const k of [knob("MIX 1 Pan"), knob("MIX 2 Pan"), own]) {
         expect(k.getAttribute("aria-valuenow"), k.getAttribute("aria-label") ?? "").toBe(String(want));
-        expect(k.style.getPropertyValue("--rot")).toBe(knob("MIX 1").style.getPropertyValue("--rot"));
-        expect(shown(k)).toBe(shown(knob("MIX 1")));
+        expect(k.style.getPropertyValue("--rot")).toBe(knob("MIX 1 Pan").style.getPropertyValue("--rot"));
+        expect(shown(k)).toBe(shown(knob("MIX 1 Pan")));
       }
     };
 
-    key(knob("MIX 1"), "ArrowRight");
+    key(knob("MIX 1 Pan"), "ArrowRight");
     expect(sendConnection(h.plan, "ch1", "bus.mix2")?.params?.pan, "the link moved MIX 2").toBe(1);
     agree(1);
-    expect(shown(knob("MIX 2"))).toBe("R1");
+    expect(shown(knob("MIX 2 Pan"))).toBe("R1");
 
-    const turned = knob("MIX 2");
+    const turned = knob("MIX 2 Pan");
     turned.focus();
     key(turned, "ArrowRight");
     expect(sendConnection(h.plan, "ch1", "bus.mix1")?.params?.pan, "one step from R1").toBe(2);
     agree(2);
     expect(pop().hidden, "the popover stays open").toBe(false);
-    expect(knob("MIX 2"), "the same knob, not a rebuilt one").toBe(turned);
+    expect(knob("MIX 2 Pan"), "the same knob, not a rebuilt one").toBe(turned);
     expect(document.activeElement, "the turned knob keeps the focus").toBe(turned);
   });
 
@@ -532,7 +566,8 @@ describe("the SEND PAN popover", () => {
     (h.plan.nodeParams["bus.mix1"] ??= {}).panLink = true;
     h.view.refresh();
     panBtn("ch1").click();
-    key(pop().querySelector<HTMLElement>('.pcol .con-knob[aria-label="MIX 1"]')!, "ArrowRight");
+    const placing = panBal === PAN_BAL_BAL ? "Bal" : "Pan";
+    key(pop().querySelector<HTMLElement>(`.pcol .con-knob[aria-label="MIX 1 ${placing}"]`)!, "ArrowRight");
     expect(sendConnection(h.plan, "ch2", "bus.stereo")?.params?.pan ?? 0, "what the partner holds").toBe(held);
     const partner = h.strip("ch2").root.querySelector<HTMLElement>('.con-knob[data-ctl="ch2/pan"]')!;
     expect(partner.getAttribute("aria-valuenow")).toBe(String(held));
@@ -703,12 +738,13 @@ describe("read-only columns", () => {
     expect(level("ch1", "bus.mix1")).toBe(before);
   });
 
-  // A FIXED bus takes every send after the fader and places it by the source's own PAN / BAL, so
-  // the PRE tap and the send pan are as inert there as the level. Like the level fader
-  // beside it, the PRE button keeps showing what the plan holds and goes read-only, and
-  // neither control takes an edit. The same send into a VARI bus is editable first, so
-  // a lock that stopped reading the bus cannot pass on a button that was never live.
-  it("locks a FIXED bus's PRE button, still showing the stored tap, and its SEND PAN knob", () => {
+  // A FIXED bus takes every send after the fader at one level and places it by the source's own
+  // PAN / BAL, so the unit's SEND TO screen offers the send its ON alone: the PRE place stands
+  // empty, the level reads Fixed, and the card has no placing. The column and the SEND PAN
+  // popover draw the same, and the plan keeps the tap and the pan it held. The same send into a
+  // VARI bus is editable first, so a column that stopped reading the bus cannot pass on a button
+  // that was never live.
+  it("draws a FIXED bus's send as its ON alone: an empty PRE place, a Fixed level, no SEND PAN knob", () => {
     h = consoleHost();
     const conn = () => sendConnection(h.plan, "ch1", "bus.mix1")!;
     conn().params = { ...conn().params, tap: "pre", pan: -20, level: 0 };
@@ -720,22 +756,30 @@ describe("read-only columns", () => {
 
     (h.plan.nodeParams["bus.mix1"] ??= {}).busType = BUS_TYPE_FIXED;
     h.view.refresh();
+    // The PRE place stays, empty: nothing to press or to announce.
     const pre = preOf();
-    expect(pre.classList.contains("readonly")).toBe(true);
-    expect(tipOf(pre)).toBe(t().inspector.busFixedSend);
-    expect(pre.getAttribute("aria-pressed")).toBe("true");
-    expect(h.sendCol("ch1", "bus.mix1").fader.getAttribute("aria-valuetext")).toMatch(/^PRE, /);
+    expect(pre.classList.contains("vacant")).toBe(true);
+    expect(pre.getAttribute("aria-hidden")).toBe("true");
+    expect(pre.getAttribute("role")).toBeNull();
+    expect(pre.textContent).toBe("");
     pre.click();
-    key(pre, "Enter");
-    expect(conn().params?.tap).toBe("pre");
+    expect(conn().params?.tap, "the stored tap is left as it is").toBe("pre");
+    // The level reads Fixed, with no cap to move and no number to read.
+    const fader = h.sendCol("ch1", "bus.mix1").fader;
+    expect(fader.classList.contains("fixed")).toBe(true);
+    expect(fader.getAttribute("aria-valuetext")).toBe(t().console.fixedLevel);
+    expect(fader.getAttribute("aria-valuenow")).toBeNull();
+    expect(fader.getAttribute("aria-disabled")).toBe("true");
+    expect(tipOf(fader)).toBe(t().inspector.busFixedSend);
+    // The send ON stays a switch.
+    expect(colOf("ch1", "M1").querySelector(".con-sl")!.classList.contains("readonly")).toBe(false);
 
     h.strip("ch1").root.querySelector<HTMLButtonElement>(".con-panbtn")!.click();
     const pcol = [...h.host.querySelectorAll<HTMLElement>(".con-spop .pcol")].find(
       (c) => c.querySelector(".cap")?.textContent === "MIX 1",
     )!;
-    const knob = pcol.querySelector<HTMLElement>("[role='slider']")!;
-    expect(tipOf(knob)).toBe(t().inspector.busFixedSend);
-    key(knob, "ArrowRight");
+    expect(pcol.querySelector("[role='slider']"), "no placing to turn").toBeNull();
+    expect(pcol.querySelector(".pknob-vacant"), "the knob's place stays").not.toBeNull();
     expect(conn().params?.pan).toBe(-20);
   });
 
@@ -1329,7 +1373,7 @@ describe("the arrow keys inside SEND PAN", () => {
     expect(
       ks.map((k) => k.getAttribute("aria-label")),
       "the premise: two knobs to walk",
-    ).toEqual(["MIX 1", "MIX 2"]);
+    ).toEqual(["MIX 1 Pan", "MIX 2 Pan"]);
     expect(focused()).toBe(ks[0]);
     const before = pans();
 
@@ -1351,7 +1395,7 @@ describe("the arrow keys inside SEND PAN", () => {
     h = consoleHost();
     openFromKeyboard();
     key(focused(), "ArrowDown");
-    const mix2 = knobFor("MIX 2");
+    const mix2 = knobFor("MIX 2 Pan");
     expect(focused()).toBe(mix2);
     const [mix1At, mix2At] = pans();
 
@@ -1378,13 +1422,14 @@ describe("the arrow keys inside SEND PAN", () => {
     expect(pans()).toEqual(before);
   });
 
-  it("pass over a knob FIXED locked", () => {
+  it("pass over the column FIXED leaves without a knob", () => {
     const plan = defaultPlan("URX44V");
     plan.nodeParams["bus.mix1"] = { ...plan.nodeParams["bus.mix1"], busType: BUS_TYPE_FIXED };
     h = consoleHost({ plan });
     openFromKeyboard();
-    const mix2 = knobFor("MIX 2");
-    expect(knobFor("MIX 1").tabIndex, "the premise: MIX 1 is out of the tab order").toBe(-1);
+    const mix2 = knobFor("MIX 2 Pan");
+    expect(knobFor("MIX 1 Pan"), "the premise: MIX 1 has no knob").toBeNull();
+    expect(knobs(), "the premise: one knob to walk").toEqual([mix2]);
     expect(focused()).toBe(mix2);
     const before = pans();
     key(mix2, "ArrowDown");
@@ -1393,5 +1438,67 @@ describe("the arrow keys inside SEND PAN", () => {
     key(mix2, "ArrowUp");
     expect(focused()).toBe(mix2);
     expect(pans()).toEqual(before);
+  });
+});
+
+// A MIX strip carries the bus's Pan Link, as the unit's own MIX channel screen does: a switch
+// under BUS Type VARI, and under FIXED, which takes the link away, a face that takes nothing.
+describe("a MIX strip's Pan Link", () => {
+  const chipOf = (id: string): HTMLElement =>
+    h.strip(id).root.querySelector<HTMLElement>('.con-chip[data-ctl="panLink"]')!;
+
+  it("switches the link and sets every send pan into the MIX to its source's own", () => {
+    h = consoleHost();
+    const pan = (from: string, to: string, v: number): void => {
+      const c = sendConnection(h.plan, from, to)!;
+      c.params = { ...c.params, pan: v };
+    };
+    pan("ch1", "bus.stereo", -13);
+    pan("ch1", "bus.mix1", 40);
+    pan("ch1", "bus.mix2", 40);
+    h.view.refresh();
+    const chip = chipOf("bus.mix1");
+    expect(chip.textContent).toBe(t().inspector.panLink);
+    expect(chip.classList.contains("wide"), "a row of its own").toBe(true);
+    expect(chip.getAttribute("aria-pressed")).toBe("false");
+    expect(chip.getAttribute("aria-disabled")).toBeNull();
+
+    chip.click();
+    expect(h.plan.nodeParams["bus.mix1"]?.panLink).toBe(true);
+    expect(sendConnection(h.plan, "ch1", "bus.mix1")?.params?.pan, "set to the source's own").toBe(-13);
+    expect(sendConnection(h.plan, "ch1", "bus.mix2")?.params?.pan, "the other MIX is not linked").toBe(40);
+    const named = h.changeKeys().at(-1)!;
+    expect(named).toContain(nodeParamContestPath("bus.mix1", "panLink"));
+    expect(named, "the send pan it set").toContain(connParamContestKey("ch1:out", "bus.mix1:in", "pan"));
+    expect(chipOf("bus.mix1").getAttribute("aria-pressed"), "drawn lit after the rebuild").toBe("true");
+
+    chipOf("bus.mix1").click();
+    expect(h.plan.nodeParams["bus.mix1"]?.panLink).toBe(false);
+    expect(sendConnection(h.plan, "ch1", "bus.mix1")?.params?.pan, "turned off, the pan stays").toBe(-13);
+  });
+
+  it("shows the link off and takes nothing under BUS Type FIXED", () => {
+    h = consoleHost();
+    (h.plan.nodeParams["bus.mix1"] ??= {}).busType = BUS_TYPE_FIXED;
+    h.view.refresh();
+    const chip = chipOf("bus.mix1");
+    expect(chip.getAttribute("aria-disabled")).toBe("true");
+    expect(chip.classList.contains("readonly")).toBe(true);
+    expect(chip.getAttribute("aria-pressed")).toBe("false");
+    expect(tipOf(chip)).toBe(t().inspector.panLinkVariOnly);
+    const before = h.changeKeys().length;
+    chip.click();
+    key(chip, "Enter");
+    expect(h.plan.nodeParams["bus.mix1"]?.panLink ?? false).toBe(false);
+    expect(h.changeKeys().length).toBe(before);
+    expect(chipOf("bus.mix2").getAttribute("aria-disabled"), "MIX 2 is on VARI").toBeNull();
+  });
+
+  it("is on the MIX strips alone", () => {
+    h = consoleHost();
+    const holders = [...h.host.querySelectorAll<HTMLElement>('.con-strip .con-chip[data-ctl="panLink"]')].map((c) =>
+      c.closest<HTMLElement>(".con-strip")!.getAttribute("aria-label"),
+    );
+    expect(holders).toEqual(["MIX 1", "MIX 2"]);
   });
 });

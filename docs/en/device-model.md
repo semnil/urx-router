@@ -216,8 +216,9 @@ dotted line** so the live routing stands out, and a toolbar **"Hide off sends"**
 > BUS Type. Both are stored on the MIX bus node; the connection panel hides the LEVEL, PRE/POST and PAN
 > under FIXED and shows a short note for each that applies. Under Pan Link the PAN stays: turning a send
 > pan moves its source's own PAN / BAL, as on the unit's SEND TO screen, and every linked send follows.
-> The console applies the same rules in the SENDS rack (FIXED locks that MIX column's PRE button and
-> mini-fader and its SEND PAN knob; under Pan Link the SEND PAN knob moves the strip), and so does MIDI
+> The console applies the same rules in the SENDS rack (FIXED leaves a send into that MIX its ON alone: the
+> PRE place stays empty, the mini-fader keeps its groove with no cap, and the SEND PAN column keeps the bus's
+> name with no knob; under Pan Link the SEND PAN knob moves the strip), and so does MIDI
 > (a mapped control on a locked value writes nothing). The board follows the same rule for a silent send: a send into a FIXED bus is
 > drawn dimmed and dotted only when its ON is off, never for a stored -∞ level the unit does not apply.
 

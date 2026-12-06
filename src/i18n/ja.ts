@@ -74,6 +74,7 @@ export const ja: Messages = {
     effectHint:
       "本体にはこのエフェクト単体の ON/OFF がなく、常に掛かっています。FX チャンネル自体の ON/OFF はストリップの電源ボタンで切り替えます。",
     pre: "PRE",
+    fixedLevel: "Fixed",
     sends: "SENDS",
     sendPan: "SEND PAN",
     preHint: "Pre-fader send",
@@ -99,6 +100,7 @@ export const ja: Messages = {
     // The INS FX chip's popover. The heading and the switch are the device's words, so they
     // are not translated.
     insFxType: "EFFECT TYPE",
+    insFxOpen: "Insert FX",
     insFxInUse: "使用中",
     insFxMax: (maxRate: string): string => `上限 ${maxRate}`,
     insFxMonoOnly: "MONO 専用",
@@ -236,7 +238,7 @@ export const ja: Messages = {
       gateOn: "GATE",
       compOn: "COMP",
       eqOn: "EQ",
-      phantom: "+48",
+      phantom: "+48V",
       phase: "Ф",
       phaseL: "ФL",
       phaseR: "ФR",
@@ -355,7 +357,7 @@ export const ja: Messages = {
     clipSafe: "Clip Safe",
     clipSafeEngaged: "Clip Safe がゲインを下げています",
     hiZ: "Hi-Z",
-    insertFx: "Insert FX",
+    insertFx: "INS FX",
     insertFxType: "EFFECT TYPE",
     insertFxOn: "Insert FX ON",
     compEqType: "COMP/EQ Type",
@@ -507,7 +509,7 @@ export const ja: Messages = {
     cueModeLast: "Last CUE",
     cueModeOffline: "CUE Mode は、ライブ同期中に本体の CUE Mode を表示し、切り替えます。",
     mono: "MONO",
-    phonesLevel: "PHONES Level",
+    phonesLevel: "PHONES",
     on: "ON",
     off: "OFF",
     notReadFromDevice: "デバイスから読み込まれていません — 計画の初期値を表示しています。",
@@ -538,6 +540,7 @@ export const ja: Messages = {
       "このチャンネルの Ducker は ON ですが、この PRE (Pre-fader send) はその手前でタップするため Ducker が効きません。Ducker を含めるには POST に切り替えてください。",
     busType: "BUS Type",
     panLink: "Pan Link",
+    panLinkVariOnly: "Pan Link は BUS Type が VARI のときだけ使えます (本体と同じ)。",
     busFixedSend:
       "Send は ON のみ有効 (BUS Type: FIXED)。Send 元のフェーダーの後で固定レベルで取り出し、Send 元自身の PAN / BAL に従う。",
     panLinked: "パンは Send 元自身の PAN / BAL と同じです (Pan Link)。ここで回すと Send 元の位置が動きます。",

@@ -97,7 +97,8 @@ still claims is given back — and that is the state an operator most needs to r
   Each stays a MIDI-learn target, and the bound controller is refused while the rate holds. The predicate is `nodeRateDisabled` in `core/constraints.ts`, which is also what
   builds the graph's `disabledNodes`, so the two cannot disagree about which rates remove it.
 - This is the narrower FIXED-bus lock's wider sibling: FIXED takes the level and the tap (and the
-  send pan in the SEND PAN popover) and leaves the switch, because the bus is still there.
+  send pan in the SEND PAN popover) and leaves the switch, because the bus is still there — and it
+  takes them off the column rather than holding them read-only (see "PRE button").
 
 ### PRE button
 
@@ -105,9 +106,11 @@ still claims is given back — and that is the state an operator most needs to r
   (no extra marker), and it stays readable while the send itself is off.
 - CH → FX taps cannot be written to the device: while live-connected the button renders read-only
   with the `inspector.prePostLcdOnly` tooltip (`sendTapWritable`).
-- A send into a FIXED MIX bus is taken after the fader whatever its tap holds: the button renders
-  read-only with the `inspector.busFixedSend` tooltip and, like the level fader beside it, goes on
-  showing the tap the plan holds (the fader's `aria-valuetext` keeps its `"PRE, "`).
+- A send into a FIXED MIX bus has its ON alone, as on the unit's SEND TO screen, which leaves the
+  PRE place empty and prints the level `Fixed`: the PRE place stays empty (its width kept, so the
+  columns stay aligned), and the fader keeps its groove with no cap, `aria-valuetext` `"Fixed"` and
+  no value. The plan keeps the tap and the level it holds, and a write of the whole plan carries them as
+  they are.
 - A hover tooltip spells out the pre-fader meaning, mirroring the C.INT tooltip
   mechanism.
 
@@ -158,20 +161,25 @@ still claims is given back — and that is the state an operator most needs to r
   the MIX sends' rotary knobs laid out as horizontal columns (destination label above each knob,
   value below). The column order, the "C" knob, and the label-on-top arrangement reuse the head
   BAL/PAN knob and the SENDS rack column grammar, so the rack and the popover stay symmetric. FX
-  sends are mono on the device and have no pan. A FIXED BUS Type renders the knob read-only, as in
-  the inspector; under Pan Link the knob stays live and turning it moves the strip's own PAN / BAL,
-  as on the unit's SEND TO screen.
+  sends are mono on the device and have no pan. Each label names the bus and what the knob places,
+  `MIX 1 Pan` from a channel whose own placing is a pan and `MIX 1 Bal` from one whose placing is a
+  balance, as the unit's SEND TO screen does. A FIXED BUS Type leaves the send no pan: its column
+  keeps its place, labelled with the bus alone (`MIX 1`), and has no knob. Under Pan Link the knob
+  stays live and turning it moves the strip's own PAN / BAL, as on the unit's SEND TO screen.
 
   ```text
-  ┌── SEND PAN    CH 1 ──┐  header: category (left) + owning strip (right)
-  │    MIX 1     MIX 2    │  destination labels (above the knobs)
-  │     (◎)       (◎)     │  rotary knobs (side by side, same as the head BAL/PAN knob)
-  │      C         C      │  values (below the knobs)
-  └───────────────────────┘
+  ┌──── SEND PAN    CH 1 ────┐  header: category (left) + owning strip (right)
+  │  MIX 1 Pan   MIX 2 Pan   │  destination labels (above the knobs)
+  │     (◎)         (◎)      │  rotary knobs (side by side, same as the head BAL/PAN knob)
+  │      C           C       │  values (below the knobs)
+  │             [Pan Link]   │  the link row: a tag under each linked column
+  └──────────────────────────┘
   ```
 
-- The knobs form one horizontal band, so a future inter-send pan link fits as a full-width row
-  below the columns.
+- The link row sits below the values and is there whenever any column's bus links its pan, empty
+  under a column that is not linked, so the knobs stay level across the columns. A linked column's
+  tag says on its tooltip that the knob moves the strip's own PAN / BAL. The switch itself is the
+  MIX strip's **Pan Link** chip ([architecture.md](architecture.md) "CONSOLE view (mixer-style level overview)").
 - Open/close mirrors the meter-point popover (outside click / Escape close, viewport clamping,
   anchor caret). An external edit that rebuilds the strip re-opens the popover in place instead of
   closing it (see "Live sync / follow").
@@ -218,8 +226,8 @@ still claims is given back — and that is the state an operator most needs to r
 - **An ordinary control is carried by its own identity, not by its place.** Each control is built
   with a `data-ctl` (its MIDI id where it has one, else a fixed name), and a rebuild looks that
   identity up among the controls the rebuilt strip — or the re-opened popover — offers to the
-  keyboard. A control a lock took out of the tab order (a +48V that HI-Z locked, a SEND PAN knob
-  under FIXED) or one the rate withheld answers nothing, so the focus is dropped, or handed to
+  keyboard. A control a lock took out of the tab order (a +48V that HI-Z locked) or took away (a SEND
+  PAN knob FIXED leaves out) or one the rate withheld answers nothing, so the focus is dropped, or handed to
   the popover's trigger, rather than passed to the neighbour that moved up into its place.
 - **A focus this view placed itself outlives the next rebuild.** The two anchors below are
   `tabindex="-1"` — present, not tabbable — so the strip rebuild's focus carry-over, which looks
@@ -260,7 +268,7 @@ the plan and the trigger keeps its open marking (device follow and external MIDI
 rebuilt MIX strip re-opens ANOTHER strip's open SEND PAN popover the same way when one of the
 FIXED lock its knobs read has changed — a BUS Type switched at the unit announces only the MIX
 bus — and leaves it alone otherwise, since a re-open under a knob being dragged
-ends the drag. A knob the re-open locked hands the focus to the PAN ▾ button. Sends
+ends the drag. A knob the re-open locked or took away hands the focus to the PAN ▾ button. Sends
 have no meters — no per-send meter can be read over the control connection — so the rack contains no
 signal display by design.
 

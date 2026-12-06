@@ -47,7 +47,7 @@ import {
   type MeterTap,
 } from "../core/meters";
 import { loadJson, saveJson } from "../core/storage";
-import { COMP_EQ_COMP_FIRST, planColorHex } from "../core/control/params";
+import { BUS_TYPE_VARI, COMP_EQ_COMP_FIRST, planColorHex } from "../core/control/params";
 import { FX_CHANNEL_NODE_INDEX, fxEffectTypes, resolveFxEffectType } from "../core/control/fx-effect";
 import { dynOpenLabel } from "./dyn-registry";
 import {
@@ -100,6 +100,7 @@ import {
   mixSendLocks,
   pairSharesNodeKey,
   partnerChannel,
+  sendPansToSources,
   sendTapWritable,
   withLinkedPartner,
 } from "../core/routing";
@@ -260,6 +261,14 @@ function meterGlyph(): SVGElement {
 
 // A readout caption (FADER / METER): a terse label above a readout value so the
 // set-level cell and the live-meter cell read apart at a glance, not by colour alone.
+/** The PRE place of a send that takes no tap (a MIX on BUS Type FIXED): kept, so the column's
+ *  rows line up with its neighbours', and empty, as the unit's SEND TO screen leaves it. */
+function vacantPre(): HTMLElement {
+  const box = el("div", "con-slp vacant");
+  box.setAttribute("aria-hidden", "true");
+  return box;
+}
+
 function readCap(text: string): HTMLElement {
   const cap = el("span", "cap2");
   cap.textContent = text;
@@ -280,10 +289,12 @@ function meterReadCell(): { cell: HTMLElement; cap: HTMLElement; value: HTMLElem
 }
 
 // A strip is a group named by its node, so a control inside it — named only for what it is
-// ("MUTE", "PAN", "FX 1") — is announced with the channel it belongs to.
-function nameStrip(strip: HTMLElement, m: { label: string }): void {
+// ("MUTE", "PAN", "FX 1") — is announced with the channel it belongs to. A strip whose own node
+// a device read could not reach is described by that, which the scribble's "?" shows.
+function nameStrip(strip: HTMLElement, m: { label: string }, unread = false): void {
   strip.setAttribute("role", "group");
   strip.setAttribute("aria-label", spoken(m.label));
+  if (unread) strip.setAttribute("aria-description", spoken(t().inspector.notReadFromDevice));
 }
 
 // Focus inside an open popover: the popover, the strip it belongs to, and the row as its
@@ -890,9 +901,7 @@ export class Console {
     const isMono = /^ch\d+$/.test(id); // mono channels are ch1..ch4 (the only gain/gate/comp/Ф-bearing strips)
     return {
       id,
-      // The master reads "STEREO" here (the graph keeps the fuller "STEREO (MAIN)"):
-      // the strip is narrow, and the LED + name must fit one line.
-      label: isMaster ? "STEREO" : node.label,
+      label: node.label,
       // Monitors carry no device CH SETTING name; their second row instead names
       // the linked PHONES output (PHONES 1 ↔ mon1, PHONES 2 ↔ mon2).
       deviceName: isMon ? `Phone ${id.slice(-1)}` : this.hooks.getPlan().nodeNames[id] || "",
@@ -1243,15 +1252,16 @@ export class Console {
     const rateOff =
       nodeRateDisabled(target, this.hooks.getPlan().sampleRate) ||
       nodeRateDisabled(m.id, this.hooks.getPlan().sampleRate);
-    // FIXED BUS Type leaves a MIX send its ON alone: the level and the PRE tap turn
-    // read-only (matching the graph inspector, which drops them) and the enable chip
+    // FIXED BUS Type leaves a MIX send its ON alone, as the unit's SEND TO screen does: the
+    // PRE place stands empty, the level reads Fixed with nothing to turn, and the enable chip
     // stays editable.
     const mixFixed = isMix && mixSendLocks(this.hooks.getPlan(), target).busFixed;
     const busFixed = rateOff || mixFixed;
+    const fixedLevel = mixFixed && !rateOff;
 
     const col = el("div", "con-scol" + (c?.params?.on !== false ? "" : " off") + (rateOff ? " rate-off" : ""));
     // vertical mini-fader (built first so the PRE button can refresh its aria-valuetext)
-    const fader = el("div", "con-vfad" + (busFixed ? " readonly" : ""));
+    const fader = el("div", "con-vfad" + (busFixed ? " readonly" : "") + (fixedLevel ? " fixed" : ""));
     fader.setAttribute("role", "slider");
     fader.setAttribute("aria-label", SEND_LABEL[target]);
     fader.dataset.ctl = controlId(m.id, "level", target);
@@ -1301,36 +1311,36 @@ export class Console {
     // and FX-channel → MIX taps the device does accept.
     const tapReadonly =
       this.live && !sendTapWritable(this.hooks.getModel(), portRef(m.id, "out"), portRef(target, "in"));
-    const preBtn = this.buildChip(
-      m.id,
-      t().console.pre,
-      c?.params?.tap === "pre",
-      () => {
-        const next = c?.params?.tap !== "pre";
-        if (c) c.params = { ...c.params, tap: next ? "pre" : "post" };
-        this.updateColLevel(ref, range, c?.params?.level ?? LEVEL_OFF_DB, next); // aria-valuetext's PRE prefix
-        return next;
-      },
-      rateOff
-        ? {
-            cls: "con-slp",
-            readonlyTitle: t().inspector.fx2RateLocked,
-            midiId: isMix ? controlId(m.id, "tap", target) : undefined,
-          }
-        : mixFixed
-          ? { cls: "con-slp", readonlyTitle: t().inspector.busFixedSend }
-          : tapReadonly
-            ? { cls: "con-slp", readonlyTitle: t().inspector.prePostLcdOnly }
-            : {
+    const preBtn = fixedLevel
+      ? vacantPre()
+      : this.buildChip(
+          m.id,
+          t().console.pre,
+          c?.params?.tap === "pre",
+          () => {
+            const next = c?.params?.tap !== "pre";
+            if (c) c.params = { ...c.params, tap: next ? "pre" : "post" };
+            this.updateColLevel(ref, range, c?.params?.level ?? LEVEL_OFF_DB, next); // aria-valuetext's PRE prefix
+            return next;
+          },
+          rateOff
+            ? {
                 cls: "con-slp",
+                readonlyTitle: t().inspector.fx2RateLocked,
                 midiId: isMix ? controlId(m.id, "tap", target) : undefined,
-                title: t().console.preHint,
-              },
-    );
+              }
+            : tapReadonly
+              ? { cls: "con-slp", readonlyTitle: t().inspector.prePostLcdOnly }
+              : {
+                  cls: "con-slp",
+                  midiId: isMix ? controlId(m.id, "tap", target) : undefined,
+                  title: t().console.preHint,
+                },
+        );
 
     // Each keeps one identity whatever lock it is drawn under, for the focus carry-over.
     chip.dataset.ctl = controlId(m.id, "mute", target);
-    preBtn.dataset.ctl = controlId(m.id, "tap", target);
+    if (!fixedLevel) preBtn.dataset.ctl = controlId(m.id, "tap", target);
 
     // A FIXED-bus send fader is display-only: paint its value but skip the wiring.
     if (!busFixed) this.wireColFader(m.id, target, c, ref, range, swap, readoutText);
@@ -1464,6 +1474,12 @@ export class Console {
 
   // Paint a send column's fader cap position + accessible value from a dB level + tap.
   private updateColLevel(ref: SendColRef, range: LevelRange, db: number, pre: boolean): void {
+    // A send into a FIXED MIX has no level of its own to read.
+    if (ref.fader.classList.contains("fixed")) {
+      ref.fader.removeAttribute("aria-valuenow");
+      ref.fader.setAttribute("aria-valuetext", t().console.fixedLevel);
+      return;
+    }
     ref.cap.style.setProperty("--pos", (1 - dbToFrac(db, range)) * 100 + "%");
     ref.fader.setAttribute("aria-valuenow", String(Math.round(db)));
     ref.fader.setAttribute("aria-valuetext", levelValueText(db, range, pre ? "PRE, " : ""));
@@ -1532,14 +1548,33 @@ export class Console {
     this.wireRowKeys(grid, false);
     // A strip the rate removes holds its send pans read-only, and assignable, as its rack does.
     const selfOff = nodeRateDisabled(stripId, plan.sampleRate);
-    for (const target of this.sendSlots()) {
-      if (!this.isMixBus(target) || !this.hasSend(stripId, target)) continue;
+    // Each knob is named as the unit's SEND TO screen names the row: the destination, then
+    // Pan for a channel placed on its PAN and Bal for one placed on its balance.
+    const placing = this.toStripModel(stripId).isBalance ? "Bal" : "Pan";
+    const targets = this.sendSlots().filter((target) => this.isMixBus(target) && this.hasSend(stripId, target));
+    // A row of its own under the values, there only while some knob here is on Pan Link, so
+    // the mark takes nothing from the captions and the columns stay level.
+    const anyLinked = targets.some((target) => mixSendLocks(plan, target).panLinked);
+    for (const target of targets) {
       const pcol = el("div", "pcol");
       const capEl = el("span", "cap");
-      capEl.textContent = SEND_LABEL[target];
+      const { busFixed, panLinked } = mixSendLocks(plan, target);
+      // A send into a FIXED MIX has no placing on the unit's SEND TO screen: its card keeps its
+      // place under the bus's name and offers nothing to turn. The rate's lock is not this one —
+      // a strip the rate removes still holds a pan, read-only.
+      if (busFixed && !selfOff) {
+        capEl.textContent = SEND_LABEL[target];
+        const rv = el("span", "rv");
+        rv.textContent = "\u00a0";
+        pcol.append(capEl, el("span", "pknob-vacant"), rv);
+        if (anyLinked) pcol.append(el("span", "plink"));
+        grid.append(pcol);
+        continue;
+      }
+      const knobName = `${SEND_LABEL[target]} ${placing}`;
+      capEl.textContent = knobName;
       const conn = (): PlanConnection | undefined => sendConnection(this.hooks.getPlan(), stripId, target);
       const factory = sendConnection(this.factoryPlan(), stripId, target)?.params?.pan ?? 0;
-      const { busFixed } = mixSendLocks(plan, target);
       const spec = this.panKnobSpec(
         () => conn()?.params?.pan ?? 0,
         (v) => {
@@ -1551,7 +1586,7 @@ export class Console {
           if (mixSendLocks(this.hooks.getPlan(), target).panLinked) panLinkedSendPan(this.hooks.getPlan(), stripId, v);
         },
         factory,
-        selfOff ? t().inspector.fx2RateLocked : busFixed ? t().inspector.busFixedSend : undefined,
+        selfOff ? t().inspector.fx2RateLocked : undefined,
         undefined,
         selfOff,
       );
@@ -1565,7 +1600,7 @@ export class Console {
       // knob steps on Left / Right, and Up / Down walk the popover's knobs.
       const { knob, val } = this.buildKnob(
         spec,
-        SEND_LABEL[target],
+        knobName,
         stripId,
         "rv",
         controlId(stripId, "pan", target),
@@ -1573,6 +1608,16 @@ export class Console {
         true,
       );
       pcol.append(capEl, knob, val);
+      if (anyLinked) {
+        const row = el("span", "plink");
+        if (panLinked) {
+          const tag = el("span", "tag");
+          tag.textContent = t().inspector.panLink;
+          setTip(tag, t().inspector.panLinked);
+          row.append(tag);
+        }
+        pcol.append(row);
+      }
       grid.append(pcol);
     }
     this.sendPanPop.append(ph, grid);
@@ -2169,6 +2214,17 @@ export class Console {
     if (!m.deviceName) dev.classList.add("empty");
     scrib.append(name, dev);
     if (spec && power && led) this.wirePower(power, led, m, spec);
+    // A strip whose own settings a device read could not reach shows the plan's values: the
+    // board's "?" on the scribble's corner, with the reason on its own tooltip (the strip's
+    // group carries it for a screen reader). The ON lamp holds the left corner, so the mark
+    // takes the right one.
+    if (this.hooks.getPlan().unreadNodes?.has(m.id)) {
+      const badge = el("span", "con-unread");
+      badge.textContent = "?";
+      badge.setAttribute("aria-hidden", "true");
+      badge.title = t().inspector.notReadFromDevice;
+      scrib.append(badge);
+    }
     return scrib;
   }
 
@@ -2273,6 +2329,33 @@ export class Console {
   // `toggle` flips the underlying plan flag and returns the new state, then the chip
   // commits (and re-renders when commit asks). Appends to `parent`; see buildChip for
   // the returning variant (the SENDS rack builds columns before appending).
+  /** A MIX strip's Pan Link switch. Turning it on sets every send pan into the MIX to its
+   *  source's own position, as the unit does and as the inspector's switch does; the rebuild
+   *  shows those pans and the SEND PAN marks. */
+  private panLinkChip(id: string): HTMLElement {
+    const np = (): NodeParams => this.hooks.getPlan().nodeParams[id] ?? {};
+    const label = t().inspector.panLink;
+    if ((np().busType ?? BUS_TYPE_VARI) !== BUS_TYPE_VARI)
+      return this.buildChip(id, label, false, () => false, {
+        cls: "con-chip wide",
+        ctl: "panLink",
+        readonlyTitle: t().inspector.panLinkVariOnly,
+      });
+    let moved: readonly string[] = [];
+    return this.buildChip(
+      id,
+      label,
+      np().panLink === true,
+      () => {
+        const next = np().panLink !== true;
+        this.nodeParamsOf(id).panLink = next;
+        moved = sendPansToSources(this.hooks.getPlan(), id);
+        return next;
+      },
+      { cls: "con-chip wide", ctl: "panLink", keys: ["panLink"], also: () => moved, rerender: true },
+    );
+  }
+
   private makeChip(
     id: string,
     parent: HTMLElement,
@@ -2381,7 +2464,7 @@ export class Console {
     chip.setAttribute("role", "button");
     chip.setAttribute("aria-haspopup", "menu");
     chip.setAttribute("aria-expanded", "false");
-    const label = t().inspector.insertFx;
+    const label = t().console.insFxOpen;
     chip.title = label;
     chip.setAttribute("aria-label", label);
     this.wireActivate(chip, undefined, (viaKey) => this.toggleInsFxPop(id, chip, viaKey));
@@ -2408,12 +2491,26 @@ export class Console {
       after?: (next: boolean) => void;
       rerender?: boolean;
       keys?: readonly string[];
+      /** The contest keys the toggle wrote outside this node's params, read after it ran. */
+      also?: () => readonly string[];
       ctl?: string;
       /** The word a symbol `label` is announced as (see setNamedText). */
       spoken?: string;
     },
   ): HTMLElement {
-    const { cls = "con-chip", mute, readonlyTitle, midiId, title, after, rerender, keys, ctl, spoken } = opts ?? {};
+    const {
+      cls = "con-chip",
+      mute,
+      readonlyTitle,
+      midiId,
+      title,
+      after,
+      rerender,
+      keys,
+      also,
+      ctl,
+      spoken,
+    } = opts ?? {};
     // Normalised before it reaches the DOM. The device write is `np.<flag> ? 1 : 0`
     // and the load funnel passes a finite numeric leaf through unchecked, so a plan
     // authored elsewhere reaches here carrying 1 — `String(1)` is "1", which is not
@@ -2447,7 +2544,7 @@ export class Console {
       chip.classList.toggle("on", next);
       chip.setAttribute("aria-pressed", String(next));
       after?.(next);
-      const mirrored = this.commit(id, keys);
+      const mirrored = this.commit(id, keys, [], also?.());
       if (mirrored || rerender) this.render();
       // A C.INT press decides whether its MONITOR plays the CUE bus.
       else this.syncCues();
@@ -2590,7 +2687,7 @@ export class Console {
     // scribble power LED) — the same inactive dim as every other strip. STREAMING has
     // no on/off, so it never dims (m.inactive is false there).
     const strip = el("div", "con-strip meter-only" + (m.inactive ? " inactive" : ""));
-    nameStrip(strip, m);
+    nameStrip(strip, m, this.hooks.getPlan().unreadNodes?.has(m.id));
     strip.style.setProperty("--rail", m.rail);
 
     const head = el("div", "con-head");
@@ -2961,7 +3058,7 @@ export class Console {
   // above, in silence.
   //
   // Each channel's input stage is in the key as well: the jack or source it reads decides
-  // whether its head carries +48, Hi-Z and a gain knob at all — a channel with no source
+  // whether its head carries +48V, Hi-Z and a gain knob at all — a channel with no source
   // carries none of them, and a stereo channel's is the one on the side it shows.
   private mainHeadHeight(): number {
     const plan = this.hooks.getPlan();
@@ -3012,7 +3109,7 @@ export class Console {
     // running the bus, and a value set on it would set nothing there.
     const rateOff = nodeRateDisabled(m.id, this.hooks.getPlan().sampleRate);
     const strip = el("div", "con-strip" + (m.inactive || rateOff ? " inactive" : ""));
-    nameStrip(strip, m);
+    nameStrip(strip, m, this.hooks.getPlan().unreadNodes?.has(m.id));
     // Programmatically focusable and out of the tab order: it is the floor a popover close
     // lands on when the control that opened it did not survive the rebuild.
     strip.tabIndex = -1;
@@ -3122,8 +3219,8 @@ export class Console {
         { midiId: controlId(m.id, key), keys: written, rerender: true },
       );
     };
-    // HA input toggles (+48 / polarity / HPF / Hi-Z). +48 and Hi-Z are the jack's.
-    if (jack) inputChip("+48", "phantom");
+    // HA input toggles (+48V / polarity / HPF / Hi-Z). +48V and Hi-Z are the jack's.
+    if (jack) inputChip(t().midi.param.phantom, "phantom");
     // Polarity: one Ф, announced by its word. A stereo channel's inverts the side it shows
     // (phaseL / phaseR).
     const phase = cc?.phases.find((ph) => ph.side === "" || ph.side === displayedSide(m.id));
@@ -3370,8 +3467,15 @@ export class Console {
       if (group.childElementCount % 2 === 1) group.append(el("div", "con-chip spacer"));
       if (group.childElementCount) head.append(group);
     }
+    // A MIX's Pan Link, on a row of its own: its name is wider than half a row. The unit
+    // offers the switch under BUS Type VARI only, so under FIXED it shows and takes nothing.
+    if (this.isMixBus(m.id)) {
+      const link = el("div", "con-chips");
+      link.append(this.panLinkChip(m.id));
+      head.append(link);
+    }
 
-    // A.GAIN of the jack, or D.GAIN of the source, this channel reads; none with no source.
+    // A.Gain of the jack, or D.Gain of the source, this channel reads; none with no source.
     if (stage.kind !== "none") {
       const analog = stage.kind === "jack";
       const holder = stage.node;
@@ -3390,7 +3494,7 @@ export class Console {
       const [hl, hr] = analog ? [8, 55] : [-14, 15];
       const knob = this.addKnob(
         head,
-        analog ? "A.GAIN" : "D.GAIN",
+        analog ? "A.Gain" : "D.Gain",
         {
           get: () => held() ?? factory,
           set: (v) => void ((this.nodeParamsOf(holder) as Record<string, unknown>)[key] = v),
@@ -3957,7 +4061,12 @@ export class Console {
   /** Apply a console edit to `id`: mirror it onto the linked partner — plus the insert
    *  FX, which the pair holds one of — then run the shared change funnel. Returns whether
    *  it mirrored (the caller rebuilds so the partner strip catches up). */
-  private commit(id: string, written: readonly string[] = [], defaults: readonly string[] = []): boolean {
+  private commit(
+    id: string,
+    written: readonly string[] = [],
+    defaults: readonly string[] = [],
+    also: readonly string[] = [],
+  ): boolean {
     const model = this.hooks.getModel();
     const plan = this.hooks.getPlan();
     const mirrored = mirrorLinkedPair(model, plan, id);
@@ -3974,7 +4083,7 @@ export class Console {
       if (insFxMirrored) for (const k of INSERT_FX_PAIR_KEYS) keys.push(nodeParamContestPath(partner, k));
     }
     // A linked MIX's send pans from this strip (and a mirrored partner) follow its position.
-    keys.push(...alignLinkedSendPans(plan, withLinkedPartner(model, plan, id)));
+    keys.push(...alignLinkedSendPans(plan, withLinkedPartner(model, plan, id)), ...also);
     // The insert-FX mirror copies the engine values, defaults included.
     const seeded = defaults.map((path) => [id, path] as const);
     if (partner && insFxMirrored) seeded.push(...defaults.map((path) => [partner, path] as const));
@@ -4203,13 +4312,13 @@ export class Console {
     if (document.activeElement !== anchor) root.focus();
   }
 
-  /** Repaint every A.GAIN for whether its jack's Clip Safe is holding the gain down. */
+  /** Repaint every A.Gain for whether its jack's Clip Safe is holding the gain down. */
   clipSafeChanged(): void {
     for (const box of this.host.querySelectorAll<HTMLElement>(".con-gain[data-clip-safe-jack]"))
       this.paintClipSafe(box);
   }
 
-  /** One A.GAIN box: while its jack's Clip Safe holds the gain down the label reads SAFE and the
+  /** One A.Gain box: while its jack's Clip Safe holds the gain down the label reads SAFE and the
    *  value and the knob take the Clip Safe colour. */
   private paintClipSafe(box: HTMLElement): void {
     const engaged = this.hooks.clipSafeEngaged?.(Number(box.dataset.clipSafeJack)) ?? false;

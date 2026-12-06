@@ -2659,6 +2659,10 @@ input[type="range"]:focus-visible,
   font-size: 8px;
   line-height: 1.5;
 }
+/* A chip whose name is wider than half a row takes the row (a MIX's Pan Link). */
+.con-chip.wide {
+  flex-basis: 100%;
+}
 /* Filler to keep an odd group's last chip at half width (never full-width). */
 .con-chip.spacer {
   visibility: hidden;
@@ -2787,7 +2791,8 @@ input[type="range"]:focus-visible,
   touch-action: none;
 }
 /* A value the device read could not confirm: the board's "?" badge, on the knob's corner. */
-.con-knob .con-unread {
+.con-knob .con-unread,
+.con-scribble .con-unread {
   position: absolute;
   left: -7px;
   top: -5px;
@@ -2800,6 +2805,14 @@ input[type="range"]:focus-visible,
   font: 700 9px/14px var(--mono);
   text-align: center;
   pointer-events: none;
+}
+/* On the scribble's right corner, and hoverable there for its tooltip. */
+.con-scribble .con-unread {
+  left: auto;
+  right: -5px;
+  z-index: 1;
+  pointer-events: auto;
+  cursor: help;
 }
 .con-knob .ind {
   position: absolute;
@@ -3445,6 +3458,10 @@ input[type="range"]:focus-visible,
 .con-scol.empty {
   visibility: hidden;
 }
+/* The PRE place of a send into a FIXED MIX: the room stays, the button does not. */
+.con-slp.vacant {
+  visibility: hidden;
+}
 /* enable chip (amber = send active, ON polarity) + PRE button (amber = pre). The
    PRE and PAN ▾ buttons share this fixed height with the enable chip (--rack-btn-h),
    so the three button rows line up. */
@@ -3524,6 +3541,11 @@ input[type="range"]:focus-visible,
   background: var(--text-dim);
   opacity: 0.5;
   top: calc(var(--zero, 24%) - 1px);
+}
+/* A send into a FIXED MIX has no level to turn: the groove stays, dimmed as read-only,
+   with no cap on it. */
+.con-vfad.fixed .cap {
+  display: none;
 }
 .con-vfad .cap {
   position: absolute;
@@ -3658,6 +3680,26 @@ input[type="range"]:focus-visible,
 }
 .con-spop .pcol .rv {
   font: 700 11px var(--mono);
+}
+/* The place of a knob a FIXED MIX takes away: the knob's own size, so the columns stay level. */
+.con-spop .pcol .pknob-vacant {
+  width: 30px;
+  height: 30px;
+}
+/* The Pan Link row: one height in every column, the mark only under a linked MIX's knob. */
+.con-spop .pcol .plink {
+  height: 13px;
+  display: flex;
+  align-items: center;
+}
+.con-spop .pcol .plink .tag {
+  padding: 0 4px;
+  border: 1px solid var(--led-ink);
+  border-radius: 3px;
+  background: var(--led-face);
+  color: var(--on-accent-ink);
+  font: 700 7.5px/11px var(--mono);
+  white-space: nowrap;
 }
 
 /* A state the unit owns and this app only shows: the reading and the switch that decides

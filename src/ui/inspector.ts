@@ -1100,10 +1100,18 @@ export function renderInspector(
       // handed one lands at selectedIndex -1 and draws an EMPTY field. The plan keeps the
       // raw value until the operator picks something, and picking writes a real one.
       const ifxEff = effectiveInsertFx(model, plan, node.id);
-      // The section's lamp and its fold follow the same state the switch inside it writes:
-      // engaged means something is in the path. Selecting engages, so choosing a type
-      // opens the section it was chosen in rather than leaving the rest folded away.
-      const ifxOn = insertFxEngaged(plan.nodeParams[node.id]);
+      // The ceiling that decides whether the effect runs is the SELECTED effect's, not the
+      // menu's: Pitch Fix stops at 48 kHz where the amps and companders reach 96. A selection
+      // this app's own table does not carry (read back from a unit) has no ceiling to name and
+      // falls back to the menu-wide answer. No Effect, or an effect this node cannot carry, has
+      // nothing to bypass.
+      const ifxRate = ifxEff !== undefined && ifxEff !== INSERT_FX_NONE ? insertFxRateLock(ifxMenu, ifxEff) : null;
+      // The section's lamp and its fold follow the state the switch inside it shows: engaged,
+      // and an effect in the path that runs at this rate — what the CONSOLE's INS FX face shows
+      // too. Above the effect's ceiling the lamp is out while the plan keeps its value, the
+      // display/plan split the stereo CH EQ section already has. Selecting engages, so choosing
+      // a type opens the section it was chosen in rather than leaving the rest folded away.
+      const ifxOn = ifxRate !== null && !ifxRate.locked && insertFxEngaged(plan.nodeParams[node.id]);
       const ifxSec = section(m.inspector.insertFx, { open: ifxOn, on: ifxOn, key: "insertFxOn" });
       ifxSec.body.append(
         selectControl(
@@ -1139,12 +1147,8 @@ export function renderInspector(
       // and OFF, the display/plan split the stereo CH EQ toggle already has. The
       // plan keeps its value and translate.ts keeps emitting it, so the control
       // shows what the operator may change, not what will be written.
-      if (ifxEff !== undefined && ifxEff !== INSERT_FX_NONE) {
-        // The ceiling that decides this is the SELECTED effect's, not the menu's: Pitch
-        // Fix stops at 48 kHz where the amps and companders reach 96. A selection this
-        // app's own table does not carry (read back from a unit) has no ceiling to name
-        // and falls back to the menu-wide answer.
-        const { locked: ifxRateLocked, entry: ifxEntry } = insertFxRateLock(ifxMenu, ifxEff);
+      if (ifxRate !== null) {
+        const { locked: ifxRateLocked, entry: ifxEntry } = ifxRate;
         // Through the shared helper the other on-state sections use, so switching it also
         // drops a manual fold and hands the section back to following its own state — and
         // so the row carries no label of its own, the section header being its name.
@@ -1152,7 +1156,7 @@ export function renderInspector(
           sectionToggle(
             node.id,
             "insertFxOn",
-            !ifxRateLocked && ifxOn,
+            ifxOn,
             actions,
             m.inspector.insertFx,
             !ifxRateLocked

@@ -16,7 +16,7 @@ import type { ConsoleMidiHooks } from "./console";
 import { LEVEL_SCALE_TICKS, LEVEL_STEPS_DB } from "../core/levels";
 import { tipOf } from "./glyph";
 import { sendConnection, setExclusiveConnection } from "../core/plan";
-import { BUS_TYPE_FIXED, PAN_BAL_BAL, PAN_BAL_PAN } from "../core/control/params";
+import { PAN_BAL_BAL, PAN_BAL_PAN } from "../core/control/params";
 import { nodeParamContestPath } from "../core/plan-history";
 import {
   COLOR_OFF,
@@ -642,14 +642,14 @@ describe("the strip root", () => {
 });
 
 describe("a device-locked knob", () => {
-  // A FIXED MIX bus locks its send pan. The knob still paints the value — hiding
-  // it would read as "this send has no pan" — but takes no input at all, from any of
-  // the four routes.
+  // A strip the sample rate removes (FX 2 above 96 kHz) holds its send pans read-only. The
+  // knob still paints the value — hiding it would read as "this send has no pan" — but takes
+  // no input at all, from any of the four routes.
   it("paints its value and refuses every input route", () => {
     h = consoleHost();
-    (h.plan.nodeParams["bus.mix1"] ??= {}).busType = BUS_TYPE_FIXED;
+    h.plan.sampleRate = 192000;
     h.view.refresh();
-    h.strip("ch1").root.querySelector<HTMLButtonElement>(".con-panbtn")!.click();
+    h.strip("bus.fx2").root.querySelector<HTMLButtonElement>(".con-panbtn")!.click();
 
     const knob = h.host.querySelector<HTMLElement>(".con-spop .pcol .con-knob")!;
     expect(knob.classList.contains("readonly")).toBe(true);
@@ -954,7 +954,7 @@ describe("the INS FX chip", () => {
   });
 
   // A stereo channel's name is the switch for the side the strip shows: the shown side's
-  // number is marked, +48 / A.GAIN / Ф read the shown side, learn mode does not arm it, and the
+  // number is marked, +48V / A.Gain / Ф read the shown side, learn mode does not arm it, and the
   // power LED beside it stays the strip's on/off.
   it("switches a stereo strip's side from its name, and its input stage and Ф with it", () => {
     const plan = defaultPlan("URX44V");
@@ -963,21 +963,21 @@ describe("the INS FX chip", () => {
     h = consoleHost({ plan });
     const root = (): HTMLElement => h.strip("ch_5_6").root;
     const side = (): HTMLElement => root().querySelector<HTMLElement>(".con-side")!;
-    const gain = (): HTMLElement => root().querySelector<HTMLElement>('.con-knob[aria-label="A.GAIN"]')!;
+    const gain = (): HTMLElement => root().querySelector<HTMLElement>('.con-knob[aria-label="A.Gain"]')!;
     expect(side().getAttribute("role")).toBe("button");
     expect(side().getAttribute("aria-label")).toBe("C H 5 slash 6, showing C H 5 (L)");
     expect(side().textContent).toBe("CH 5/6");
     expect(side().querySelector(".shown")?.textContent).toBe("5");
     expect(side().querySelector(".dim"), "the other side is not faded").toBeNull();
     expect(gain().getAttribute("aria-valuenow")).toBe("30");
-    expect(chips(root()).get("+48")!.getAttribute("aria-pressed")).toBe("false");
+    expect(chips(root()).get("+48V")!.getAttribute("aria-pressed")).toBe("false");
     expect([...chips(root()).keys()].filter((k) => k.startsWith("Ф"))).toEqual(["Ф"]);
     side().click();
     expect(h.switches).toEqual([{ id: "ch_5_6", side: "R" }]);
     expect(side().getAttribute("aria-label")).toBe("C H 5 slash 6, showing C H 6 (R)");
     expect(side().querySelector(".shown")?.textContent).toBe("6");
     expect(gain().getAttribute("aria-valuenow")).toBe("12");
-    expect(chips(root()).get("+48")!.getAttribute("aria-pressed")).toBe("true");
+    expect(chips(root()).get("+48V")!.getAttribute("aria-pressed")).toBe("true");
     chips(root()).get("Ф")!.click();
     expect(h.plan.nodeParams.ch_5_6?.phaseR).toBe(true);
     expect(h.plan.nodeParams.ch_5_6?.phaseL ?? false).toBe(false);
@@ -995,7 +995,7 @@ describe("the INS FX chip", () => {
     plan.nodeParams["in.micline_1_2"] = { ...plan.nodeParams["in.micline_1_2"], gainL: 30, gainR: 12 };
     h = consoleHost({ plan });
     const knob = (id: string): HTMLElement =>
-      h.strip(id).root.querySelector<HTMLElement>('.con-knob[aria-label="A.GAIN"]')!;
+      h.strip(id).root.querySelector<HTMLElement>('.con-knob[aria-label="A.Gain"]')!;
     h.strip("ch_5_6").root.querySelector<HTMLElement>(".con-side")!.click();
     key(knob("ch1"), "ArrowUp");
     expect(h.plan.nodeParams["in.micline_1_2"]?.gainL, "the premise: CH 1 moved jack 1").toBe(31);
@@ -1016,7 +1016,7 @@ describe("the INS FX chip", () => {
     setExclusiveConnection(plan, "in.aux:out", "ch4:in", "source");
     h = consoleHost({ plan });
     const knob = (id: string): HTMLElement =>
-      h.strip(id).root.querySelector<HTMLElement>('.con-knob[aria-label="A.GAIN"]')!;
+      h.strip(id).root.querySelector<HTMLElement>('.con-knob[aria-label="A.Gain"]')!;
     expect(tipOf(knob("ch1"))).toBe(t().console.gainShared("CH 3"));
     expect(knob("ch1").hasAttribute("title")).toBe(false);
     expect(knob("ch1").getAttribute("aria-description")).toBe(t().console.gainShared("C H 3"));
@@ -1157,17 +1157,17 @@ describe("a STEREO-linked pair", () => {
   });
 
   // A knob is different: where the partner follows it, the partner's whole head can change,
-  // so the view rebuilds once after the gesture instead of patching one attribute. The A.GAIN
+  // so the view rebuilds once after the gesture instead of patching one attribute. The A.Gain
   // knob is the head amp, which the pair does not share in either mode, so it is the negative
   // condition rather than the example it used to be.
   it.each([
     ["BAL", PAN_BAL_BAL],
     ["PAN", PAN_BAL_PAN],
-  ])("does not rebuild after an A.GAIN edit, which the pair does not share, %s", (_label, mode) => {
+  ])("does not rebuild after an A.Gain edit, which the pair does not share, %s", (_label, mode) => {
     h = consoleHost();
     linkPair(mode);
     const before = h.strip("ch2").root;
-    key(h.strip("ch1").root.querySelector<HTMLElement>(".con-knob[aria-label='A.GAIN']")!, "ArrowRight");
+    key(h.strip("ch1").root.querySelector<HTMLElement>(".con-knob[aria-label='A.Gain']")!, "ArrowRight");
     expect(h.strip("ch2").root).toBe(before);
   });
 
@@ -1196,7 +1196,7 @@ describe("a STEREO-linked pair", () => {
   it("does not name the partner's head amp as written", () => {
     h = consoleHost();
     linkPair();
-    key(h.strip("ch1").root.querySelector<HTMLElement>(".con-knob[aria-label='A.GAIN']")!, "ArrowRight");
+    key(h.strip("ch1").root.querySelector<HTMLElement>(".con-knob[aria-label='A.Gain']")!, "ArrowRight");
     const named = h.changeKeys().flat();
     expect(named, "the edited member's own jack's gain is named").toContain(
       nodeParamContestPath("in.micline_1_2", "gainL"),
@@ -1468,27 +1468,27 @@ describe("a gain held on a jack or source", () => {
 
   // A gain is held on the jack or source, so every strip reading the same one shows the edit at
   // once — and a strip reading the other jack of the same MIC/LINE pair does not move.
-  it("carries an A.GAIN edit to every strip on the same jack, and to none on the other", () => {
+  it("carries an A.Gain edit to every strip on the same jack, and to none on the other", () => {
     const plan = defaultPlan("URX44V");
     setExclusiveConnection(plan, "in.micline_1_2:out", "ch3:in", "source");
     h = consoleHost({ plan });
     const gain = (id: string): string | null =>
-      h.strip(id).root.querySelector<HTMLElement>(".con-knob[aria-label='A.GAIN']")!.getAttribute("aria-valuenow");
+      h.strip(id).root.querySelector<HTMLElement>(".con-knob[aria-label='A.Gain']")!.getAttribute("aria-valuenow");
     const before = { ch2: gain("ch2"), ch3: gain("ch3") };
-    key(h.strip("ch1").root.querySelector<HTMLElement>(".con-knob[aria-label='A.GAIN']")!, "ArrowRight");
+    key(h.strip("ch1").root.querySelector<HTMLElement>(".con-knob[aria-label='A.Gain']")!, "ArrowRight");
     expect(gain("ch1")).not.toBe(before.ch3);
     expect(gain("ch3"), "CH 3 reads jack 1 too").toBe(gain("ch1"));
     expect(gain("ch2"), "CH 2 reads jack 2").toBe(before.ch2);
   });
 
-  it("carries a D.GAIN edit to every strip on the same source", () => {
+  it("carries a D.Gain edit to every strip on the same source", () => {
     const plan = defaultPlan("URX44V");
     setExclusiveConnection(plan, "in.aux:out", "ch3:in", "source");
     h = consoleHost({ plan });
     const gain = (id: string): string | null =>
-      h.strip(id).root.querySelector<HTMLElement>(".con-knob[aria-label='D.GAIN']")!.getAttribute("aria-valuenow");
+      h.strip(id).root.querySelector<HTMLElement>(".con-knob[aria-label='D.Gain']")!.getAttribute("aria-valuenow");
     const before = gain("ch3");
-    key(h.strip("ch_5_6").root.querySelector<HTMLElement>(".con-knob[aria-label='D.GAIN']")!, "ArrowRight");
+    key(h.strip("ch_5_6").root.querySelector<HTMLElement>(".con-knob[aria-label='D.Gain']")!, "ArrowRight");
     expect(gain("ch_5_6")).not.toBe(before);
     expect(gain("ch3"), "CH 3 reads AUX too").toBe(gain("ch_5_6"));
   });

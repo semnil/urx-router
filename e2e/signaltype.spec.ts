@@ -547,7 +547,7 @@ const openWired = async (page: Page, wires: Array<[string, string]>): Promise<vo
 
 // The head amp is the pair's one exception in either mode: each member reads its own jack, so
 // linking two channels must not write the partner's preamp.
-test("a linked pair leaves each channel its own A.GAIN in the CONSOLE", async ({ page }) => {
+test("a linked pair leaves each channel its own A.Gain in the CONSOLE", async ({ page }) => {
   await openWired(page, [
     ["in.micline_1_2", "ch1"],
     ["in.micline_1_2", "ch2"],
@@ -558,11 +558,11 @@ test("a linked pair leaves each channel its own A.GAIN in the CONSOLE", async ({
   await page.click("#btn-view-console");
   const gain = (name: string) =>
     cstrip(page, name)
-      .locator(".con-gain", { has: page.locator(".con-knob[aria-label='A.GAIN']") })
+      .locator(".con-gain", { has: page.locator(".con-knob[aria-label='A.Gain']") })
       .locator(".val");
   await expect(gain("CH 1")).toHaveText("-8");
   await expect(gain("CH 2")).toHaveText("-8");
-  await cstrip(page, "CH 1").locator(".con-knob[aria-label='A.GAIN']").focus();
+  await cstrip(page, "CH 1").locator(".con-knob[aria-label='A.Gain']").focus();
   await page.keyboard.press("ArrowUp");
   await expect(gain("CH 1")).toHaveText("-7");
   await expect(gain("CH 2")).toHaveText("-8"); // the partner's preamp is its own
@@ -577,7 +577,7 @@ test("a linked pair leaves each channel its own A.GAIN in the CONSOLE", async ({
 });
 
 // …while a pair reading one source shares its D.Gain, which the source holds once.
-test("a pair reading one source moves one D.GAIN in the CONSOLE", async ({ page }) => {
+test("a pair reading one source moves one D.Gain in the CONSOLE", async ({ page }) => {
   await openWired(page, [
     ["in.aux", "ch1"],
     ["in.aux", "ch2"],
@@ -585,11 +585,11 @@ test("a pair reading one source moves one D.GAIN in the CONSOLE", async ({ page 
   await page.click("#btn-view-console");
   const gain = (name: string) =>
     cstrip(page, name)
-      .locator(".con-gain", { has: page.locator(".con-knob[aria-label='D.GAIN']") })
+      .locator(".con-gain", { has: page.locator(".con-knob[aria-label='D.Gain']") })
       .locator(".val");
   await expect(gain("CH 1")).toHaveText("0");
   await expect(gain("CH 2")).toHaveText("0");
-  await cstrip(page, "CH 1").locator(".con-knob[aria-label='D.GAIN']").focus();
+  await cstrip(page, "CH 1").locator(".con-knob[aria-label='D.Gain']").focus();
   await page.keyboard.press("ArrowUp");
   await expect(gain("CH 1")).toHaveText("+1");
   await expect(gain("CH 2")).toHaveText("+1");
