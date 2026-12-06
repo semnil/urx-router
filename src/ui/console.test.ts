@@ -8,7 +8,8 @@ import { defaultPlan } from "../models/initial-state";
 import { BUS_TYPE_FIXED, COMP_EQ_COMP_FIRST, COMP_EQ_SSMCS } from "../core/control/params";
 import { setExclusiveConnection, type Plan } from "../core/plan";
 import { t } from "../i18n";
-import { EQ_TYPE_GEQ } from "../core/geq";
+import { EQ_TYPE_GEQ, EQ_TYPE_PEQ } from "../core/geq";
+import { nodeParamContestPath } from "../core/plan-history";
 import { controlId } from "../core/midi/controls";
 import { METER_OVER_RAW, tapAddrs, type MeterStore, type MeterTap } from "../core/meters";
 
@@ -622,21 +623,145 @@ describe("a bus's EQ opener", () => {
     h = undefined;
   });
 
-  // The 4-band screen's values are kept on a bus that runs Flex12GEQ but do not reach the
-  // signal, so the opener goes to the screen of the EQ the bus runs.
-  it("opens the GEQ screen while the bus runs Flex12GEQ, and the 4-band screen otherwise", () => {
+  const opener = (id: string): HTMLElement => h!.strip(id).root.querySelector<HTMLElement>(".con-eqopen")!;
+  const face = (id: string): HTMLElement =>
+    h!.strip(id).root.querySelector<HTMLElement>(`[data-ctl="${controlId(id, "eqOn")}"]`)!;
+  const pop = (): HTMLElement => h!.host.querySelector<HTMLElement>(".con-ifxpop")!;
+  const row = (type: number): HTMLElement => pop().querySelector<HTMLElement>(`[data-ctl="eqtype:${type}"]`)!;
+  const launcher = (): HTMLElement => pop().querySelector<HTMLElement>('[data-ctl="open-screen"]')!;
+  const busPlan = (geq: readonly string[], np: Plan["nodeParams"][string] = {}): Plan => {
     const plan = defaultPlan("URX44V");
-    plan.nodeParams["bus.mix2"] = { ...plan.nodeParams["bus.mix2"], eqType: EQ_TYPE_GEQ };
-    h = consoleHost({ plan });
-    const opener = (id: string): HTMLElement =>
-      h!.strip(id).root.querySelector<HTMLElement>('[data-dyn-open="eq"], [data-dyn-open="geq"]')!;
-    for (const id of ["bus.mix1", "bus.mix2", "bus.stereo"]) opener(id).click();
+    for (const id of geq) plan.nodeParams[id] = { ...plan.nodeParams[id], eqType: EQ_TYPE_GEQ, ...np };
+    return plan;
+  };
+
+  // The face names the EQ the bus runs, and a channel's EQ keeps its plain opener.
+  it("reads GEQ on a bus that runs Flex12GEQ, and a channel's opener still opens its screen", () => {
+    h = consoleHost({ plan: busPlan(["bus.mix2"]) });
+    expect(["bus.mix1", "bus.mix2", "bus.stereo"].map((id) => face(id).textContent)).toEqual([
+      t().console.eq,
+      t().console.geq,
+      t().console.eq,
+    ]);
+    const ch = h.strip("ch1").root.querySelector<HTMLElement>('[data-dyn-open="eq"]')!;
+    expect(ch.classList.contains("con-eqopen")).toBe(false);
+    ch.click();
+    expect(h.opened).toEqual([{ kind: "eq", id: "ch1" }]);
+    expect(pop().hidden).toBe(true);
+  });
+
+  // The 4-band screen's values are kept on a bus that runs Flex12GEQ but do not reach the
+  // signal, so the launcher goes to the screen of the EQ the bus runs.
+  it("opens the EQ Type popover, whose launcher opens the screen of the EQ the bus runs", () => {
+    h = consoleHost({ plan: busPlan(["bus.mix2"]) });
+    expect(opener("bus.mix2").getAttribute("aria-label")).toBe(t().inspector.eqType);
+    for (const [id, kind, active] of [
+      ["bus.mix1", "eq", "4band PEQ"],
+      ["bus.mix2", "geq", "Flex12GEQ"],
+      ["bus.stereo", "eq", "4band PEQ"],
+    ] as const) {
+      opener(id).click();
+      expect(pop().hidden, id).toBe(false);
+      expect(opener(id).getAttribute("aria-expanded"), id).toBe("true");
+      expect(pop().querySelector(".ph .cat")!.textContent).toBe(t().inspector.eqType);
+      expect([...pop().querySelectorAll(".irow")].map((r) => r.textContent)).toEqual(["4band PEQ", "Flex12GEQ"]);
+      expect(pop().querySelector(".irow.active")!.textContent, id).toBe(active);
+      expect(launcher().textContent, id).toBe(t().dynTuning[kind].open);
+      expect(opener(id).dataset.dynOpen, "what focusOpener finds it by").toBe(kind);
+      launcher().click();
+      expect(pop().hidden, id).toBe(true);
+    }
     expect(h.opened).toEqual([
       { kind: "eq", id: "bus.mix1" },
       { kind: "geq", id: "bus.mix2" },
       { kind: "eq", id: "bus.stereo" },
     ]);
-    expect(opener("bus.mix2").getAttribute("aria-label")).toBe(t().dynTuning.geq.open);
+    expect(h.changes(), "opening a screen writes nothing").toBe(0);
+  });
+
+  it("writes Flex12GEQ with the EQ ON and a MIX's GEQ Link, renames the face and opens the GEQ screen", () => {
+    const plan = defaultPlan("URX44V");
+    for (const id of ["bus.mix1", "bus.stereo"])
+      plan.nodeParams[id] = { ...plan.nodeParams[id], eqOn: false, geq: { ...plan.nodeParams[id]?.geq, link: 1 } };
+    h = consoleHost({ plan });
+    opener("bus.mix1").click();
+    row(EQ_TYPE_GEQ).click();
+    const mix = h.plan.nodeParams["bus.mix1"]!;
+    expect([mix.eqType, mix.eqOn, mix.geq?.link]).toEqual([EQ_TYPE_GEQ, true, 0]);
+    expect(h.changeKeys().at(-1)).toEqual(
+      ["eqType", "eqOn", "geq.link"].map((k) => nodeParamContestPath("bus.mix1", k)),
+    );
+    expect(pop().hidden).toBe(true);
+    expect(face("bus.mix1").textContent).toBe(t().console.geq);
+    expect(opener("bus.mix1").dataset.dynOpen).toBe("geq");
+    expect(h.opened).toEqual([{ kind: "geq", id: "bus.mix1" }]);
+
+    // STEREO's link is not the type's to move.
+    opener("bus.stereo").click();
+    row(EQ_TYPE_GEQ).click();
+    expect(h.plan.nodeParams["bus.stereo"]!.geq?.link).toBe(1);
+    expect(h.changeKeys().at(-1)).toEqual(["eqType", "eqOn"].map((k) => nodeParamContestPath("bus.stereo", k)));
+
+    // And back: the type alone, and the 4-band screen.
+    opener("bus.mix1").click();
+    row(EQ_TYPE_PEQ).click();
+    expect(h.plan.nodeParams["bus.mix1"]!.eqType).toBe(EQ_TYPE_PEQ);
+    expect(h.changeKeys().at(-1)).toEqual([nodeParamContestPath("bus.mix1", "eqType")]);
+    expect(face("bus.mix1").textContent).toBe(t().console.eq);
+    expect(h.opened.at(-1)).toEqual({ kind: "eq", id: "bus.mix1" });
+  });
+
+  it("holds Flex12GEQ off above 48 kHz with its ceiling beside it", () => {
+    const plan = defaultPlan("URX44V");
+    plan.sampleRate = 96_000;
+    h = consoleHost({ plan });
+    opener("bus.mix1").click();
+    const geq = row(EQ_TYPE_GEQ);
+    expect(geq.classList.contains("off")).toBe(true);
+    expect(geq.getAttribute("aria-disabled")).toBe("true");
+    expect(geq.title).toBe(t().inspector.geqRateLocked);
+    expect(geq.querySelector(".why")!.textContent).toBe(t().console.insFxMax("48 kHz"));
+    geq.click();
+    expect([h.changes(), h.plan.nodeParams["bus.mix1"]!.eqType ?? EQ_TYPE_PEQ]).toEqual([0, EQ_TYPE_PEQ]);
+    expect(row(EQ_TYPE_PEQ).classList.contains("off"), "the type it runs stays pickable").toBe(false);
+  });
+
+  // The bus carries the INS FX popover on the same element, so each disclosure has to ask
+  // whether the popover is ITS before it reads a press as the second one that closes it.
+  it("closes on its own second press, and gives way to the strip's INS FX", () => {
+    h = consoleHost();
+    opener("bus.stereo").click();
+    h.strip("bus.stereo").root.querySelector<HTMLElement>(".con-ifxopen")!.click();
+    expect(pop().hidden).toBe(false);
+    expect(pop().querySelector(".ph .cat")!.textContent).toBe(t().console.insFxType);
+    opener("bus.stereo").click();
+    expect(pop().querySelector(".ph .cat")!.textContent).toBe(t().inspector.eqType);
+    opener("bus.stereo").click();
+    expect(pop().hidden).toBe(true);
+    expect(opener("bus.stereo").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  // A device follow repaints the one strip; the list it re-opens reads the type the unit moved to.
+  it("re-reads the type when a one-strip repaint re-opens the list", () => {
+    h = consoleHost();
+    opener("bus.mix1").click();
+    row(EQ_TYPE_PEQ).focus();
+    h.plan.nodeParams["bus.mix1"] = { ...h.plan.nodeParams["bus.mix1"], eqType: EQ_TYPE_GEQ };
+    h.view.refreshStrip("bus.mix1");
+    expect(pop().hidden, "still open").toBe(false);
+    expect(pop().querySelector(".irow.active")!.textContent).toBe("Flex12GEQ");
+    expect(launcher().textContent).toBe(t().dynTuning.geq.open);
+    expect(opener("bus.mix1").getAttribute("aria-expanded"), "on the rebuilt strip").toBe("true");
+    expect(document.activeElement, "the same row of the rebuilt list").toBe(row(EQ_TYPE_PEQ));
+    expect(face("bus.mix1").textContent).toBe(t().console.geq);
+  });
+
+  it("is where the focus lands when the screen it opened closes", () => {
+    h = consoleHost({ plan: busPlan(["bus.mix2"]) });
+    h.view.focusOpener("geq", "bus.mix2");
+    expect(document.activeElement).toBe(opener("bus.mix2"));
+    h.view.focusOpener("eq", "bus.stereo");
+    expect(document.activeElement).toBe(opener("bus.stereo"));
   });
 });
 

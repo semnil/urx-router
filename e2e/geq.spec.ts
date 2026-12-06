@@ -42,6 +42,17 @@ async function eqSection(page: Page, id: string): Promise<Locator> {
 
 const closeScreen = (page: Page) => page.locator("#dyn-screen-modal .consent-btn-secondary").click();
 
+/** The CONSOLE's EQ Type popover, which an output bus's EQ disclosure opens. */
+const typePop = (page: Page) => page.locator(".con-ifxpop");
+const busEqOpener = (page: Page, id: string) => page.locator(`.con-eqopen[data-dyn-node="${id}"]`);
+const busEqFace = (page: Page, id: string) => page.locator(`[data-ctl="${id}/eqOn"]`);
+
+/** Open a bus's EQ screen from the CONSOLE: its disclosure, then the popover's launcher. */
+async function openBusScreen(page: Page, id: string): Promise<void> {
+  await busEqOpener(page, id).click();
+  await typePop(page).locator(".iopen").click();
+}
+
 /** Step a fader with the keyboard, as many presses as `n` says (down for a negative `n`). */
 async function step(page: Page, x: number, n: number): Promise<void> {
   await fader(page, x).focus();
@@ -71,7 +82,7 @@ for (const [w, h] of [
     const sec = await eqSection(page, "bus.mix1");
     await chooseOption(eqType(sec), "2");
     await page.click("#btn-view-console");
-    await page.locator('[data-dyn-node="bus.mix1"][data-dyn-open="geq"]').click();
+    await openBusScreen(page, "bus.mix1");
     await expect(box(page)).toBeVisible();
     const faders = await box(page)
       .locator(".gt-fader input")
@@ -108,11 +119,60 @@ test("the EQ Type picks the screen a bus's EQ opens, and a fader steps 0.5 dB", 
   await expect(available(page)).toHaveText("11");
   await closeScreen(page);
 
-  // The CONSOLE strip's EQ opener follows the type too.
+  // The launcher in the CONSOLE strip's EQ Type popover follows the type too.
   await page.click("#btn-view-console");
-  await page.locator('[data-dyn-node="bus.mix1"][data-dyn-open="geq"]').click();
+  await openBusScreen(page, "bus.mix1");
   await expect(box(page)).toBeVisible();
   await expect(reading(page, 17)).toHaveText("1.0");
+});
+
+// The CONSOLE switches a bus's EQ Type the way the INS FX and EFFECT popovers switch theirs: the
+// disclosure opens the list, a row writes the type and opens that type's screen, and the face
+// names the EQ the bus runs.
+test("the CONSOLE's EQ Type popover switches a bus, opens its screen and names it on the face", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  await page.click("#btn-view-console");
+  await expect(busEqFace(page, "bus.mix1")).toHaveText(en.console.eq);
+
+  await busEqOpener(page, "bus.mix1").click();
+  await expect(typePop(page)).toBeVisible();
+  await expect(typePop(page).locator(".ph .cat")).toHaveText(en.inspector.eqType);
+  await expect(typePop(page).locator(".irow .nm")).toHaveText(["4band PEQ", "Flex12GEQ"]);
+  await expect(typePop(page).locator(".irow", { hasText: "4band PEQ" })).toHaveAttribute("aria-checked", "true");
+  await expect(typePop(page).locator(".iopen")).toHaveText(en.dynTuning.eq.open);
+  // A second press on the disclosure closes it, as on the INS FX and EFFECT ones.
+  await busEqOpener(page, "bus.mix1").click();
+  await expect(typePop(page)).toBeHidden();
+
+  await busEqOpener(page, "bus.mix1").click();
+  await typePop(page).locator(".irow", { hasText: "Flex12GEQ" }).click();
+  await expect(box(page)).toBeVisible();
+  await expect(box(page).locator(".gt-fader")).toHaveCount(31);
+  await closeScreen(page);
+  await expect(busEqOpener(page, "bus.mix1"), "the focus goes back to the disclosure").toBeFocused();
+  await expect(busEqFace(page, "bus.mix1")).toHaveText(en.console.geq);
+  await expect(busEqFace(page, "bus.mix2"), "a bus left on 4band PEQ").toHaveText(en.console.eq);
+
+  await page.click("#btn-view-graph");
+  await expect(eqType(await eqSection(page, "bus.mix1")), "the Inspector reads the same type").toHaveValue("2");
+});
+
+test("the CONSOLE's EQ Type popover holds Flex12GEQ off above 48 kHz", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  await chooseOption(page.locator("#rate-picker"), "96000");
+  await page.click("#btn-view-console");
+  await busEqOpener(page, "bus.stereo").click();
+  const geq = typePop(page).locator(".irow", { hasText: "Flex12GEQ" });
+  await expect(geq).toHaveAttribute("aria-disabled", "true");
+  await expect(geq).toHaveAttribute("title", en.inspector.geqRateLocked);
+  await expect(geq.locator(".why")).toHaveText(en.console.insFxMax("48 kHz"));
+  // `aria-disabled` is what Playwright waits out, so the press is forced through to the row.
+  await geq.click({ force: true });
+  await expect(typePop(page), "a held row is not a choice").toBeVisible();
+  await expect(box(page)).toBeHidden();
+  await expect(busEqFace(page, "bus.stereo")).toHaveText(en.console.eq);
 });
 
 test("a plan that names no GEQ Link opens each bus with it off, as a unit reset to the factory holds it", async ({
@@ -215,6 +275,27 @@ test("live, STEREO's bands above 20 Hz show the unit's value, follow it, and are
   for (const y of [0, 1]) await setDeviceValue(page, STEREO_TYPE, y, 0);
   await notifyParam(page, STEREO_TYPE, 0, 0);
   await expect(box(page)).toContainText(en.dynTuning.geq.notSelected);
+});
+
+test("live, the CONSOLE's EQ Type popover writes the type to the unit", async ({ page }) => {
+  await stubTauriDevice(page, {
+    commands: LIVE_COMMANDS,
+    values: { 766: 48000, 848: 0, [STEREO_TYPE]: 0, [STEREO_EQ_ON]: 0 },
+  });
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  await page.click("#btn-device");
+  await page.click("#btn-live");
+  await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+  await page.click("#btn-view-console");
+  await expect(busEqFace(page, "bus.stereo")).toHaveText(en.console.eq);
+  await busEqOpener(page, "bus.stereo").click();
+  await typePop(page).locator(".irow", { hasText: "Flex12GEQ" }).click();
+  await expect(box(page)).toBeVisible();
+  await expect.poll(() => deviceValueOf(page, STEREO_TYPE, 0)).toBe(2);
+  await expect.poll(() => deviceValueOf(page, STEREO_EQ_ON, 0), "the type turns the EQ ON on with it").toBe(1);
+  await closeScreen(page);
+  await expect(busEqFace(page, "bus.stereo")).toHaveText(en.console.geq);
 });
 
 // The control package reads the unit's EQ Type before each GEQ write: a bus the unit has put back on 4band PEQ before
