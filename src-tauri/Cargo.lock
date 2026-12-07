@@ -4230,6 +4230,7 @@ dependencies = [
  "libc",
  "midir",
  "percent-encoding",
+ "rfd",
  "serde",
  "serde_json",
  "tauri",

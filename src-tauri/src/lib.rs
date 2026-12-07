@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use tauri::State;
 
 mod fileaccess;
+mod instance;
 mod keepawake;
 mod midi;
 mod midiwin;
@@ -1406,6 +1407,9 @@ const EDIT_MENU_EVENT: &str = "menu://edit";
 // would mean carrying a mobile arm nothing compiles or runs.
 pub fn run() {
     let builder = tauri::Builder::default()
+        // Ahead of every other plugin: a start that finds another instance running ends
+        // in this plugin's setup, before the ones after it read or clear anything.
+        .plugin(instance::plugin())
         .plugin(tauri_plugin_dialog::init())
         .manage(vd::VdState::default())
         .manage(midi::MidiState::default())
@@ -1642,6 +1646,9 @@ pub fn run() {
                 // the close handshake are in-band frames that have to reach the broker
                 // while there is still a process to send them.
                 vd::shutdown_blocking(&app.state::<vd::VdState>());
+                // Last, once nothing above still writes: a restart starts the next
+                // process from here on, while this one is still alive.
+                app.state::<instance::InstanceLock>().release();
             }
         });
 }

@@ -55,11 +55,12 @@ struct Granted {
     adoption_closed: bool,
 }
 
-/// The paths this run may read and write. The recent list itself is not held here: a
-/// second instance of the app, or the dev build beside the installed one, shares the
-/// data directory, so every question about the list is answered from the file as it
-/// stands, and every change reads it, applies the change and writes it back under a
-/// lock those processes share (`edit`).
+/// The paths this run may read and write. The recent list itself is not held here:
+/// the installed app and a dev build share the data directory, and an installed
+/// version from before the instance lock (`instance.rs`) runs beside a build that
+/// takes it, so every question about the list is answered from the file as it stands,
+/// and every change reads it, applies the change and writes it back under a lock
+/// those processes share (`edit`).
 #[derive(Default)]
 pub struct FileAccess {
     inner: Mutex<Granted>,

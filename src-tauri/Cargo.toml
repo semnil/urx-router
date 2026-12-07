@@ -21,6 +21,10 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+# The dialog a refused second start shows before the app has an event loop (instance.rs),
+# which the dialog plugin's own message dialog needs. Already in the tree through
+# that plugin, with these features, so this adds no crate to the build.
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The shared Device Center transport (urx-device), from the vendor/urx-device submodule at its
