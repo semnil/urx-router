@@ -35,6 +35,10 @@ export const APP_BODY = readFileSync(resolve(process.cwd(), "index.html"), "utf8
 
 export const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 export const statusText = (): string => $("statusbar").textContent ?? "";
+/** What the status line leads with — an operation's outcome — without the sync or follow status the
+ *  session prints behind it. A wait for an outcome reads this where a follow read can still land: the
+ *  read's count goes behind the outcome, and the whole line is the outcome alone only until then. */
+export const statusLead = (): string => $("statusbar").querySelector(".status-lead")?.textContent ?? "";
 
 /**
  * The window a `vi.waitFor` over an app flow gets, in place of that helper's own 1000 ms
