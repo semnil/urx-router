@@ -59,9 +59,9 @@ long file can start late and be what the run waits on at the end.
 `scripts/vitest-sequencer.ts` replaces both. It cuts the shards by the time each file takes: the
 longest file first, each to the shard with the least time so far. Within a run it starts the longest
 files first, and a file the table does not time ahead of them all, since nothing says what it costs.
-The times are in `scripts/unit-shard-weights.json`: one table for Linux, from `frontend`, which runs
-under coverage, and one for Windows, from `unit-windows`; every other platform is ordered by the
-Linux one. A file the table does not name — the state of any branch that adds one — counts as the
+The times are in `scripts/unit-shard-weights.json`: one table, from `frontend`, which runs on Linux
+under coverage, and every platform is ordered by it. A file the table does not name — the state of
+any branch that adds one — counts as the
 table's median when the shards are cut. Which files run, and their isolation, are unchanged; only
 the shard a file runs in, and when it starts, move.
 
@@ -71,17 +71,17 @@ cut as if it were light, so work of that size belongs in a `beforeAll`, as in th
 and `src/core/control/command-origin.contract.test.ts`.
 
 `node scripts/unit-shard-weights.mjs <run id>` derives the table from a ci.yml run, and `--apply`
-writes it. It refuses a log that is not one complete, green run of every unit shard on both
-platforms — a shard missing, cut short or failed, a job twice, a file in two shards, platforms that
-ran different files — since such a log derives a table that is well-formed and wrong, and nothing
+writes it. It refuses a log that is not one complete, green run of every unit shard — a shard
+missing, cut short or failed, a job twice, a file in two shards — since such a log derives a table
+that is well-formed and wrong, and nothing
 downstream can tell. A file the log does not time stays out of the table; a file the checkout no
 longer has is dropped from it. The plan it prints is the cut the sequencer makes over every file
 this checkout collects, a file the log does not time counted at the median, so it is the split a
 run of this checkout gets. Nothing checks that the times are current: when one shard of a run
 finishes well after the others, the table is re-derived.
 
-`pnpm test vitest-worker-log` pins the configured sequencer, the order, the Windows table on Windows
-alone, complete and disjoint shards, a cut that does not depend on the order the files arrive in,
+`pnpm test vitest-worker-log` pins the configured sequencer, the order, the one table on every
+platform, complete and disjoint shards, a cut that does not depend on the order the files arrive in,
 and that `vitest list --shard` makes the cut the sequencer computes over this checkout's files.
 `pnpm test unit-shard-weights` puts each refusal in front of the derivation, holds the plan it prints
 to the sequencer's cut, and holds the committed table to the files vitest collects, so a renamed or

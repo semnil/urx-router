@@ -5320,8 +5320,9 @@ GitHub (web-flow) がコミットし、署名が検証済み) のときに、読
 CI は `.github/workflows/` の下のワークフローでできている:
 
 - PR ではビルド + E2E の型検査 (`pnpm typecheck:e2e`) + レースハーネスのスキップ台帳
-  (`pnpm check:skips`) + 単体テスト + **通常の E2E スイート** + **`cargo test`** が走り、最後の 3 つは
-  `windows-latest` でも走る (`ci.yml`。重いジョブは `**/*.md` / `docs/**` だけの変更では飛ばす。ただし、
+  (`pnpm check:skips`) + 単体テスト + **通常の E2E スイート** + **`cargo test`** が走る。
+  `windows-latest` では、`cargo test`、単体テストのうち `scripts/` の分、通常ティアのレイアウト不変条件が、
+  1 ジョブずつ走る (`ci.yml`。重いジョブは `**/*.md` / `docs/**` だけの変更では飛ばす。ただし、
   スキルの生成物の `references/model-*.md` は `skill-export.test.ts` が差分を取るので飛ばさない。単体の
   ジョブ・通常の E2E ティア・それらのカバレッジを上げるジョブも飛ばさず、`codecov/project` が
   必須なので、すべてのプルリクエストで走る — この飛ばし方は**ジョブ**の条件で、`preflight` ジョブが API
