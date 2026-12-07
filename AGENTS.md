@@ -104,6 +104,7 @@ node scripts/gen-icon.mjs                     # the icon source; then pnpm tauri
 python3 .claude/skills/urx-routing-planner/scripts/plan_tool.py validate <plan.json>  # a plan or a ?plan= link
 URX_VITEST_WORKER_LOG=<file> pnpm test        # names the file a vitest worker died in (macOS / Linux)
 node scripts/race-shard-weights.mjs <run id>  # re-derive the race shard weights from a CI run
+node scripts/unit-shard-weights.mjs <run id>  # re-derive the unit shard weights from a ci.yml run (--apply writes them)
 UPDATE_PWSH=1 pnpm test check-comment-provenance  # regenerate scripts/pwsh-boundaries.json
 ```
 

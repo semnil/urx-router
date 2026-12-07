@@ -26,12 +26,8 @@ of the coverage set.
 minus the two message catalogs (why: `vitest.config.ts`, and the same exclusion in
 `.github/codecov.yml` + `e2e/coverage-options.ts`); it writes `coverage/lcov.info` for Codecov.
 
-`scripts/vitest-sequencer.ts` starts Git integration (`sync-merged.test.mjs`) first on Windows,
-then the SIM screen walks, the whole-app device suites and the other files. On other platforms
-Git integration stays with the other files. Within each group it keeps Vitest's cached failure/duration ordering, or
-its file-size ordering without a cache. File isolation and the tests selected by a shard stay
-unchanged. `pnpm test vitest-worker-log` pins the configured sequencer, cold and cached ordering,
-and disjoint, complete shards.
+`scripts/vitest-sequencer.ts` decides which shard runs each file and the order the files start in,
+by the time each file takes in CI ("The unit shards" below).
 
 The SIM path contract shares its walk in `src/ui/sim-view.paths.test-util.ts`. The ordinary
 screens, channel screens, input inserts, output inserts and effects run in separate test files.
@@ -51,6 +47,45 @@ CI runs the frontend suite as a shard matrix, with coverage enabled in every sha
 uploads a report under its own artifact name; the coverage job waits for the entire matrix before
 sending the reports to Codecov. The upload count and Codecov's wait count are held together by
 `pnpm check:gates`.
+
+### The unit shards
+
+Left to itself, vitest's `--shard=k/N` sorts the files by a hash of their path and gives each shard
+an equal count, so where the long files land is chance: one shard can carry several of them while
+another carries none, and the run waits on that one. With no timing cache, as on a CI runner, it
+also starts the largest files by size first, which is not the same as the longest-running, so a
+long file can start late and be what the run waits on at the end.
+
+`scripts/vitest-sequencer.ts` replaces both. It cuts the shards by the time each file takes: the
+longest file first, each to the shard with the least time so far. Within a run it starts the longest
+files first, and a file the table does not time ahead of them all, since nothing says what it costs.
+The times are in `scripts/unit-shard-weights.json`: one table for Linux, from `frontend`, which runs
+under coverage, and one for Windows, from `unit-windows`; every other platform is ordered by the
+Linux one. A file the table does not name — the state of any branch that adds one — counts as the
+table's median when the shards are cut. Which files run, and their isolation, are unchanged; only
+the shard a file runs in, and when it starts, move.
+
+The time a run reports for a file is its tests and hooks; its import and collection are not in it.
+A file that does its expensive work while it is being collected reads lighter than it runs and is
+cut as if it were light, so work of that size belongs in a `beforeAll`, as in the SIM screen walk
+and `src/core/control/command-origin.contract.test.ts`.
+
+`node scripts/unit-shard-weights.mjs <run id>` derives the table from a ci.yml run, and `--apply`
+writes it. It refuses a log that is not one complete, green run of every unit shard on both
+platforms — a shard missing, cut short or failed, a job twice, a file in two shards, platforms that
+ran different files — since such a log derives a table that is well-formed and wrong, and nothing
+downstream can tell. A file the log does not time stays out of the table; a file the checkout no
+longer has is dropped from it. The plan it prints is the cut the sequencer makes over every file
+this checkout collects, a file the log does not time counted at the median, so it is the split a
+run of this checkout gets. Nothing checks that the times are current: when one shard of a run
+finishes well after the others, the table is re-derived.
+
+`pnpm test vitest-worker-log` pins the configured sequencer, the order, the Windows table on Windows
+alone, complete and disjoint shards, a cut that does not depend on the order the files arrive in,
+and that `vitest list --shard` makes the cut the sequencer computes over this checkout's files.
+`pnpm test unit-shard-weights` puts each refusal in front of the derivation, holds the plan it prints
+to the sequencer's cut, and holds the committed table to the files vitest collects, so a renamed or
+deleted test file moves or drops its entry in the same change.
 
 ## E2E tiers
 
