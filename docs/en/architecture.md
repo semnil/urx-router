@@ -6165,8 +6165,10 @@ included — and the next merge's runs cover the tree that contains it. `tag-rel
 CI is the workflows under `.github/workflows/`:
 
 - PRs run build + e2e typecheck (`pnpm typecheck:e2e`) + the race harness's skip ledger
-  (`pnpm check:skips`) + unit tests + **the ordinary E2E suite** + **`cargo test`**, the last three on
-  `windows-latest` as well (`ci.yml`; its expensive jobs skip `**/*.md` / `docs/**`-only changes, except
+  (`pnpm check:skips`) + unit tests + **the ordinary E2E suite** + **`cargo test`**. `windows-latest`
+  runs three of its own, one job each: `cargo test`, the `scripts/` half of the unit tests, and the
+  ordinary tier's layout invariants (`ci.yml`; its expensive jobs skip `**/*.md` / `docs/**`-only
+  changes, except
   the skill's generated `references/model-*.md`, which `skill-export.test.ts` diffs, and except the unit
   job, the ordinary E2E tier and the job that uploads their coverage, which run on every pull request
   because `codecov/project` is required — that skip is a **job** condition, decided once by the
@@ -6208,6 +6210,30 @@ ever built on macos-26 and windows-latest, so those are the two it is tested on,
 need libwebkit2gtk from the Ubuntu mirror — the same sequential apt path every E2E job above avoids, on a
 platform nothing else here compiles on. **They are what compiles `src-tauri` on a pull request**, and
 `cargo check` would not cover it: it does not build `#[cfg(test)]`.
+
+**A push to main that changes code skips the jobs a documentation-only change skips when two markers say
+it would only repeat a run: the tree it lands is one a pull request's run already passed on, and the Rust
+test cache is saved on main for it.** `ci-required` leaves the first marker — an artifact named for the
+tree the run checked out — once a pull request's run has passed with none of those jobs skipped, and on a
+push that changes code `preflight` asks `scripts/tested-tree.mjs` whether the pushed tree has one. A
+marker counts only for a merge commit, and only when a run on the merge's second parent — the pull
+request that was merged — uploaded it: a merge onto a main that had not moved since that run, which
+changes nothing the run did not test. The unit job, the ordinary E2E tier and the coverage upload run on
+that push as on any other, so main's coverage — what a pull request's `codecov/project` is compared with
+— is read on every commit.
+
+**The skip also waits for the Rust test cache to be saved on main.** `rust-macos` and `rust-windows` are
+the only jobs that save that cache, and a pull request restores it from main, so on main they do more
+than repeat a run. `src-tauri/Cargo.lock`, `src-tauri/Cargo.toml`, `src-tauri/.cargo/config.toml` and
+`ci.yml` itself key it, and `ci-required` leaves a second marker on a push whose two Rust jobs passed,
+named for the content of those four files. The script lets a push skip only when the pushed commit's four
+files have such a marker from a run on main as well, so a push that lands a content no run on main has
+built runs everything — whether the change arrived in that push or in an earlier merge by auto-merge, which
+starts no run on main. Both markers expire seven days after they are uploaded, and a push that skipped
+the Rust jobs leaves no second marker: once the standing one has expired, the next push that changes code
+runs everything and leaves a new one. The cache key also holds the runner's Rust toolchain, which none of
+the four files states: after a toolchain release the cache is rebuilt by the next push that runs
+everything. A commit or a marker list the script cannot read runs everything as well.
 
 How third-party actions are pinned, and which Dependabot pull requests merge on their own and what those
 merges leave unrun, is described above.
@@ -6317,6 +6343,11 @@ is the merge of a version bump. The job is a no-op on any push that did not move
 move a tag that already exists, and refuses to push one at all in a shape `check-tag` would decline — the
 two read the same `scripts/release-tag-shape.sh`, and asking in front of the push is what keeps a bad
 channel from costing an immovable tag.
+
+The verdict `tag-release.yml` waits for is `ci.yml`'s run on main, and a run that skips the Rust, WebKit
+and Windows jobs leaves them to the pull request's run ("Pull-request checks"). A version bump merged
+onto a main that has not moved since its own run, with the Rust test cache saved on main for it, is
+such a push.
 
 ### Browser demo (GitHub Pages)
 

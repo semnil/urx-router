@@ -19,6 +19,19 @@ name: CI
 # every expensive job carries the same condition; `ci-required` is the one context this
 # workflow contributes to the ruleset. scripts/check-merge-gates.mjs is what keeps that
 # arrangement true — it runs in `preflight`, the one job here with no condition.
+#
+# A push to main skips the same jobs when the tree it lands is one a pull request's run
+# already passed on: a merge onto a main that had not moved since that run changes nothing
+# the run did not test. `ci-required` leaves a marker named for the tree once a pull
+# request's run has passed, and `preflight` looks for it (scripts/tested-tree.mjs).
+# `frontend`, `e2e` and `coverage` run on that push as on any other, so main's coverage
+# reading, which a pull request's `codecov/project` is compared with, is taken on every
+# commit.
+#
+# The Rust jobs do one more thing on main than repeat a run: they save the test cache a
+# pull request restores. So the skip also waits for a second marker, which `ci-required`
+# leaves on a push whose Rust jobs passed, named for the state of the files that key that
+# cache. A push that lands a state no run on main has built runs everything.
 on:
   pull_request:
   push:
@@ -46,11 +59,15 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
+      # Lists the artifacts that mark a tree a pull request's run passed on.
+      actions: read
       contents: read
       pull-requests: read
     outputs:
       code: ${{ steps.scope.outputs.code }}
       image: ${{ steps.pw.outputs.image }}
+      tree: ${{ steps.tree.outputs.tree }}
+      cache: ${{ steps.cache.outputs.state }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -73,6 +90,14 @@ jobs:
       # as a job that does not run.
       - id: pw
         uses: ./.github/actions/playwright-version
+      # The tree this run tests: on a pull request the merge GitHub prepared, on a push the
+      # pushed commit's own. `ci-required` names its marker after it.
+      - id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      # The state of the files that key the Rust test cache, which `ci-required` names a
+      # push's marker after. A script that fails leaves it empty, and no marker is left.
+      - id: cache
+        run: echo "state=$(node scripts/tested-tree.mjs cache-state)" >> "$GITHUB_OUTPUT"
       - id: scope
         env:
           GH_TOKEN: ${{ github.token }}
@@ -98,6 +123,12 @@ jobs:
         # would read as a documentation-only change. Each entry's `previous_filename` is
         # judged as well, and the count is taken before those are added: the ceiling and
         # `changed_files` both count entries, not names.
+        #
+        # A push that changes code is asked one more question: whether its tree is one a
+        # pull request's run already passed on, with the Rust test cache already saved on
+        # main for it (scripts/tested-tree.mjs). Only the answer `true` skips anything. A
+        # script that fails, or prints something else, runs the full suite, as an
+        # unreadable file list does.
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == 'pull_request' ]]; then
             ceiling=3000
@@ -142,6 +173,13 @@ jobs:
               *) code=true ;;
             esac
           done <<< "${files}"$'\n'"${previous}"
+          if [[ "${GITHUB_EVENT_NAME}" == 'push' && "${code}" == 'true' ]]; then
+            skip=$(node scripts/tested-tree.mjs) || skip=false
+            if [[ "${skip}" == 'true' ]]; then
+              echo "a pull request's run already passed on this tree — skipping the jobs that would repeat it"
+              code=false
+            fi
+          fi
           echo "code=${code}" >> "$GITHUB_OUTPUT"
           echo "code=${code}"
 
@@ -471,19 +509,15 @@ jobs:
           path: test-results/
           retention-days: 7
 
-  # The unit suite on the other platform the desktop build ships on. `scripts/` drives git,
-  # bash, PowerShell and the file system directly, and on Windows each of those differs:
-  # path separators, drive letters, a directory spelled by its short (8.3) alias, junctions,
-  # and a checkout with CRLF line ends — this runner's own git configuration turns
-  # `core.autocrlf` on, and it is left on. The coverage reading and the bundle and
-  # skip-ledger checks stay with `frontend`; this job runs the suite and nothing else.
+  # The `scripts/` half of the unit suite on the other platform the desktop build ships on.
+  # `scripts/` drives git, bash, PowerShell and the file system directly, and on Windows each
+  # of those differs: path separators, drive letters, a directory spelled by its short (8.3)
+  # alias, junctions, and a checkout with CRLF line ends — this runner's own git configuration
+  # turns `core.autocrlf` on, and it is left on. The `src/` half of the suite runs on
+  # `frontend` alone, as do the coverage reading and the bundle and skip-ledger checks.
   #
   # bash rather than the runner's PowerShell default: it is the shell the suite is run from
   # on a Windows checkout as well.
-  #
-  # Split across three runners by the time each file takes on Windows, the way `frontend` is
-  # by the time on Linux (scripts/unit-shard-weights.json has a table for each); every shard
-  # keeps vitest's default worker count.
   unit-windows:
     needs: preflight
     if: needs.preflight.outputs.code == 'true'
@@ -494,11 +528,6 @@ jobs:
       run:
         shell: bash
     timeout-minutes: 30
-    # A red shard must not cancel the other, for the reason `e2e` gives.
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -511,16 +540,16 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         timeout-minutes: 10 # hang detector, not a budget — see .github/actions/install-browsers
-      - run: pnpm build
-      - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      # A filter that matches no file fails the step: vitest exits 1 when it finds nothing to run.
+      - run: pnpm test scripts/
 
-  # The ordinary E2E suite (--project=chromium) on Windows, split three ways like `e2e`.
-  # There is no Playwright container for this runner, so the browser comes from
-  # `playwright install` instead of an image — the headless shell alone, which is the only
-  # build a headless run launches — and no coverage is taken: the reading Codecov keeps is
-  # the Ubuntu shards'. What this answers that they cannot is the platform's own: the
-  # layout a case measures is laid out in Windows' fonts, and the preview server is
-  # reached over the loopback Windows resolves.
+  # The app tier's layout invariants — the `@webkit`-tagged cases, as `e2e-webkit` runs — in
+  # Chromium on Windows. There is no Playwright container for this runner, so the browser
+  # comes from `playwright install` instead of an image — the headless shell alone, which is
+  # the only build a headless run launches — and no coverage is taken: the reading Codecov
+  # keeps is the Ubuntu shards'. What this answers that they cannot is the platform's own: the
+  # layout a case measures is laid out in Windows' fonts, and the preview server is reached
+  # over the loopback Windows resolves. The rest of the tier runs on `e2e` alone.
   e2e-windows:
     needs: preflight
     if: needs.preflight.outputs.code == 'true'
@@ -531,11 +560,6 @@ jobs:
       run:
         shell: bash
     timeout-minutes: 30
-    # A red shard must not cancel the others, for the reason `e2e` gives.
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -550,12 +574,12 @@ jobs:
         timeout-minutes: 10 # hang detector, not a budget — see .github/actions/install-browsers
       - run: pnpm exec playwright install --only-shell chromium
         timeout-minutes: 10 # hang detector, not a budget — see .github/actions/install-browsers
-      - run: pnpm test:e2e:app --shard=${{ matrix.shard }}/${{ strategy.job-total }}
-      # One name per shard, for the reason `e2e`'s upload gives.
+      # No `--` before the flag, for the reason `e2e` gives.
+      - run: pnpm test:e2e:app --grep @webkit
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: playwright-traces-windows-${{ matrix.shard }}
+          name: playwright-traces-windows
           path: test-results/
           retention-days: 7
 
@@ -713,3 +737,50 @@ jobs:
         run: |
           echo "::error::CI did not pass — preflight=${PREFLIGHT} frontend=${FRONTEND} rust-macos=${RUST_MACOS} rust-windows=${RUST_WINDOWS} e2e=${E2E} e2e-webkit=${E2E_WEBKIT} unit-windows=${UNIT_WINDOWS} e2e-windows=${E2E_WINDOWS} coverage=${COVERAGE}"
           exit 1
+      # The marker `preflight` looks for when this tree is pushed to main
+      # (scripts/tested-tree.mjs): an artifact whose NAME is what it says, the tree this run
+      # passed on. Reached only past the step above, and only on a pull request whose run
+      # skipped none of the code jobs. `overwrite` because a re-run of this job uploads the
+      # same name into the same run. A pull request merged after the marker has expired
+      # costs its push the skip.
+      #
+      # `continue-on-error` on both steps: a marker that was not left costs the push to
+      # main its skip and nothing else, and this job is the context a merge waits for.
+      - name: Write the tested-tree marker
+        if: github.event_name == 'pull_request' && needs.preflight.outputs.code == 'true'
+        continue-on-error: true
+        env:
+          TREE: ${{ needs.preflight.outputs.tree }}
+        run: echo "${TREE}" > "${RUNNER_TEMP}/tested-tree"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request' && needs.preflight.outputs.code == 'true'
+        continue-on-error: true
+        with:
+          name: tested-tree-${{ needs.preflight.outputs.tree }}
+          path: ${{ runner.temp }}/tested-tree
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      # The second marker `preflight` looks for: the Rust jobs of this push passed, so the
+      # test cache is saved on main for this state of the files that key it. A push that
+      # skipped them leaves none, and the marker of the run that did build that state
+      # stands until it expires; the next push then runs everything and leaves a new one.
+      - name: Write the Rust cache marker
+        if: >-
+          github.event_name == 'push' && needs.preflight.outputs.cache != ''
+          && needs['rust-macos'].result == 'success' && needs['rust-windows'].result == 'success'
+        continue-on-error: true
+        env:
+          STATE: ${{ needs.preflight.outputs.cache }}
+        run: echo "${STATE}" > "${RUNNER_TEMP}/rust-cache"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: >-
+          github.event_name == 'push' && needs.preflight.outputs.cache != ''
+          && needs['rust-macos'].result == 'success' && needs['rust-windows'].result == 'success'
+        continue-on-error: true
+        with:
+          name: rust-cache-${{ needs.preflight.outputs.cache }}
+          path: ${{ runner.temp }}/rust-cache
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it } from "vitest";
 // Loaded here, on the real platform, so the native bindings it pulls in (Vite, Rolldown) are this machine's
 // before a case below reads vitest.config.ts with process.platform shown as another OS.
 import "vitest/config";
-import { fileKey, FrontendSequencer, planShards, readWeights, tableFor, unknownWeight } from "./vitest-sequencer.ts";
+import { fileKey, FrontendSequencer, planShards, readWeights, unknownWeight } from "./vitest-sequencer.ts";
 
 const ENV = "URX_VITEST_WORKER_LOG";
 const SETUP = "scripts/vitest-worker-log-setup.mjs";
@@ -96,7 +96,7 @@ describe("the frontend file order", () => {
     );
     const linux = { "src/order/a.test.ts": 10, "src/order/b.test.ts": 300 };
     const before = [...files];
-    expect(await onPlatform("linux", () => sequencer({ linux, win32: {} }).sort(files))).toEqual([
+    expect(await onPlatform("linux", () => sequencer({ linux }).sort(files))).toEqual([
       files[3],
       files[2],
       files[1],
@@ -105,14 +105,11 @@ describe("the frontend file order", () => {
     expect(files).toEqual(before);
   });
 
-  it.each(["darwin", "linux", "win32"])("weighs by the Windows table only on Windows (%s)", async (platform) => {
+  it.each(["darwin", "linux", "win32"])("weighs by the one table on every platform (%s)", async (platform) => {
     const files = written(["src/table/x.test.ts", "src/table/y.test.ts"]);
-    const table = {
-      linux: { "src/table/x.test.ts": 1, "src/table/y.test.ts": 2 },
-      win32: { "src/table/x.test.ts": 2, "src/table/y.test.ts": 1 },
-    };
+    const table = { linux: { "src/table/x.test.ts": 1, "src/table/y.test.ts": 2 } };
     const sorted = await onPlatform(platform, () => sequencer(table).sort(files));
-    expect(sorted).toEqual(platform === "win32" ? files : [...files].reverse());
+    expect(sorted).toEqual([...files].reverse());
   });
 
   it.each([
@@ -126,10 +123,10 @@ describe("the frontend file order", () => {
 
   it("reads Windows paths against a Windows root when it sorts and when it cuts", async () => {
     const files = ["C:\\repo\\src\\light.test.ts", "C:\\repo\\src\\heavy.test.ts"].map(spec);
-    const win32 = { "src/light.test.ts": 1, "src/heavy.test.ts": 50 };
+    const linux = { "src/light.test.ts": 1, "src/heavy.test.ts": 50 };
     await onPlatform("win32", async () => {
-      expect(await sequencer({ linux: {}, win32 }, undefined, "C:/repo").sort(files)).toEqual([files[1], files[0]]);
-      const first = await sequencer({ linux: {}, win32 }, { index: 1, count: 2 }, "C:/repo").shard(files);
+      expect(await sequencer({ linux }, undefined, "C:/repo").sort(files)).toEqual([files[1], files[0]]);
+      const first = await sequencer({ linux }, { index: 1, count: 2 }, "C:/repo").shard(files);
       expect(first).toEqual([files[1]]);
     });
   });
@@ -141,7 +138,7 @@ describe("the frontend file order", () => {
 
   it("keeps every file in exactly one shard, including files the table does not time", async () => {
     const files = Array.from({ length: 7 }, (_, i) => spec(path.join(tmp, `src/new-${i}.test.ts`)));
-    const parts = await shards({ linux: {}, win32: {} }, files, 2);
+    const parts = await shards({ linux: {} }, files, 2);
     expect(parts.map((part) => part.length)).toEqual([4, 3]);
     expect(new Set(parts.flat())).toEqual(new Set(files));
     expect(parts[0].filter((file) => parts[1].includes(file))).toEqual([]);
@@ -152,14 +149,14 @@ describe("the frontend file order", () => {
     const names = Array.from({ length: 7 }, (_, i) => `src/skipped-${i}.local.test.ts`);
     const files = names.map((name) => spec(path.join(tmp, name)));
     const linux = Object.fromEntries(names.map((name) => [name, 0]));
-    expect((await shards({ linux, win32: {} }, files, 2)).map((part) => part.length)).toEqual([4, 3]);
+    expect((await shards({ linux }, files, 2)).map((part) => part.length)).toEqual([4, 3]);
   });
 
   it("cuts the shards by the time the files take, not by how many there are", async () => {
     const names = ["heavy", "a", "b", "c", "d", "e"].map((n) => `src/cut/${n}.test.ts`);
     const files = names.map((name) => spec(path.join(tmp, name)));
     const linux = Object.fromEntries(names.map((name, i) => [name, i === 0 ? 100 : 10]));
-    const parts = await shards({ linux, win32: {} }, files, 2);
+    const parts = await shards({ linux }, files, 2);
     expect(parts).toEqual([[files[0]], files.slice(1)]);
   });
 
@@ -167,7 +164,7 @@ describe("the frontend file order", () => {
     const names = Array.from({ length: 12 }, (_, i) => `src/same/f${i}.test.ts`);
     const files = names.map((name) => spec(path.join(tmp, name)));
     const linux = Object.fromEntries(names.map((name, i) => [name, [5, 5, 9, 1, 7, 7, 3, 0, 2, 8, 6, 5][i]]));
-    const cut = (arrival) => shards({ linux, win32: {} }, arrival, 3).then((parts) => parts.map((p) => new Set(p)));
+    const cut = (arrival) => shards({ linux }, arrival, 3).then((parts) => parts.map((p) => new Set(p)));
     const reversed = [...files].reverse();
     const interleaved = files.filter((_, i) => i % 2).concat(files.filter((_, i) => !(i % 2)));
     expect(await cut(reversed)).toEqual(await cut(files));
@@ -189,7 +186,7 @@ describe("the frontend file order", () => {
     const all = listed();
     // An empty listing would match three empty shards.
     expect(all.length).toBeGreaterThan(100);
-    const table = tableFor(readWeights(), process.platform);
+    const table = readWeights().linux;
     const plan = planShards(
       all,
       all.map((key) => table[key] ?? unknownWeight(table)),

@@ -622,7 +622,7 @@ undo は WebKit 自身が持ち、アプリは意図的に `preventDefault` し�
 
 | ティア | 実行元 |
 | --- | --- |
-| `chromium` — 従来のスイート | `ci.yml`。3 分割。全 PR と main への push。`windows-latest` でも同じく 3 分割で、Markdown / docs のみの変更を除いて走る (生成物の `model-*.md` は例外) |
+| `chromium` — 従来のスイート | `ci.yml`。3 分割。全 PR と main への push。`windows-latest` では `@webkit` タグのケースだけが 1 ジョブで、Markdown / docs のみの変更と、プルリクエストの走行を繰り返すだけになる main への push (ツリーがその走行の通ったもので、それに合う Rust のテスト用キャッシュが main に保存されている) を除いて走る (生成物の `model-*.md` は例外) |
 | `race` — ハーネス | `race.yml`。テストごとの所要時間で 3 分割 (下記)。ドキュメントのみの PR を除く全 PR と、バージョン更新 PR |
 | `race-webkit` | `race.yml`。専用ジョブ。条件は同じ |
 | `app-webkit` — 従来ティアのレイアウト不変条件 | `ci.yml`。専用ジョブ。条件は `windows-latest` の走行と同じ |
