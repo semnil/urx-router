@@ -6,7 +6,7 @@
 // which also states what the device table does and does not model.
 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { $, bootApp, deviceCommands, statusText, unwrittenRead } from "./main.test-util";
+import { $, bootApp, deviceCommands, statusLead, statusText, unwrittenRead } from "./main.test-util";
 import type { TauriShell } from "./main.test-util";
 import { PARAMS } from "./core/control/params";
 import { EDIT_MENU_EVENT, EDIT_REDO_ID, EDIT_UNDO_ID } from "./core/platform";
@@ -2532,7 +2532,7 @@ describe("the SIM view over a live session", () => {
       await link(1);
       await vi.waitFor(async () => expect(await shownSafe("safe.ch2.chOn")).toEqual([true]), { timeout: 10_000 });
       release();
-      await vi.waitFor(() => expect(statusText()).toBe(t().status.consoleLockedNotSent), { timeout: 10_000 });
+      await vi.waitFor(() => expect(statusLead()).toBe(t().status.consoleLockedNotSent), { timeout: 10_000 });
       await new Promise((r) => setTimeout(r, 300));
       expect(
         await shownSafe("safe.ch2.on", "safe.ch2.name", "safe.ch2.chOn", "safe.ch2.chLevel"),
@@ -2576,7 +2576,7 @@ describe("the SIM view over a live session", () => {
       await shell.delivered();
       await vi.waitFor(async () => expect(await shownSafe("safe.ch2.chLevel")).toEqual([true]), { timeout: 10_000 });
       release();
-      await vi.waitFor(() => expect(statusText()).toBe(t().status.consoleLockedNotSent), { timeout: 10_000 });
+      await vi.waitFor(() => expect(statusLead()).toBe(t().status.consoleLockedNotSent), { timeout: 10_000 });
       await new Promise((r) => setTimeout(r, 300));
       expect(await shownSafe("safe.ch1.chLevel", "safe.ch1.name", "safe.ch2.chLevel", "safe.ch2.name")).toEqual([
         true,
@@ -2646,7 +2646,7 @@ describe("the SIM view over a live session", () => {
     const before = rowReads();
     lockAtNextSelection(shell);
     await transport().write("safe.ch2.chOn", true);
-    await vi.waitFor(() => expect(statusText()).toBe(t().status.consoleLockedNotSent), { timeout: 10_000 });
+    await vi.waitFor(() => expect(statusLead()).toBe(t().status.consoleLockedNotSent), { timeout: 10_000 });
     await vi.waitFor(() => expect(rowReads(), "the premise: RECALL SAFE read again").toBeGreaterThan(before), {
       timeout: 10_000,
     });
@@ -2681,7 +2681,7 @@ describe("the SIM view over a live session", () => {
       await vi.waitFor(() => expect(rowReads(), "the premise: RECALL SAFE read again").toBeGreaterThan(before), {
         timeout: 10_000,
       });
-      await vi.waitFor(() => expect(statusText()).toBe(t().status.consoleLockedNotSent));
+      await vi.waitFor(() => expect(statusLead()).toBe(t().status.consoleLockedNotSent));
       expect(await shownSafe("safe.ch2.on", "safe.ch2.name")).toEqual([true, true]);
     },
   );
