@@ -16,7 +16,7 @@ const vitestBin = path.join(repo, "node_modules", "vitest", "vitest.mjs");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "unit-shard-weights-"));
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-const STEP = { frontend: "Run pnpm test:coverage", "unit-windows": "Run pnpm test" };
+const STEP = { frontend: "Run pnpm test:coverage" };
 
 /** One shard job's lines as `gh run view --log` prints them, escapes written the way gh writes them. */
 function job(name, k, n, files, { summary = true, total = files.length } = {}) {
@@ -37,7 +37,7 @@ const B = "src/b.test.ts";
 const C = "scripts/c.test.mjs";
 const S = "src/s.local.test.ts";
 
-/** A clean run of two shards on each platform, with one file skipped whole. */
+/** A clean run of two shards, with one file skipped whole. */
 function cleanLog() {
   return [
     ...job("frontend", 1, 2, [
@@ -50,27 +50,16 @@ function cleanLog() {
     ]),
     // A step outside the unit suite whose output looks like a finished file.
     `frontend (1)\tRun pnpm build\t2026-01-01T00:00:00.0000000Z  ✓ src/built.test.ts (1 tests) 9ms`,
-    ...job("unit-windows", 1, 2, [
-      [B, 1500],
-      [S, null, "↓"],
-    ]),
-    ...job("unit-windows", 2, 2, [
-      [A, 900],
-      [C, 40],
-    ]),
   ];
 }
 
 const problems = (lines) => logProblems(readLog(lines.join("\n")));
 
 describe("reading a run's log", () => {
-  it("takes each file's time per platform, a whole-file skip at 0, and nothing from other steps or cases", () => {
+  it("takes each file's time, a whole-file skip at 0, and nothing from other steps or cases", () => {
     const jobs = readLog(cleanLog().join("\n"));
     expect(logProblems(jobs)).toEqual([]);
-    expect(tablesFrom(jobs)).toEqual({
-      linux: { [C]: 10, [A]: 3000, [B]: 2000, [S]: 0 },
-      win32: { [C]: 40, [A]: 900, [B]: 1500, [S]: 0 },
-    });
+    expect(tablesFrom(jobs)).toEqual({ linux: { [C]: 10, [A]: 3000, [B]: 2000, [S]: 0 } });
     expect(Object.keys(tablesFrom(jobs).linux)).toEqual([C, A, B, S]);
   });
 
@@ -98,10 +87,7 @@ describe("reading a run's log", () => {
   });
 
   it("refuses a log with no unit shard job", () => {
-    expect(problems([])).toEqual([
-      expect.stringContaining("no `frontend (k)` job"),
-      expect.stringContaining("no `unit-windows (k)` job"),
-    ]);
+    expect(problems([])).toEqual([expect.stringContaining("no `frontend (k)` job")]);
   });
 
   it("refuses a shard that never printed its summary", () => {
@@ -119,20 +105,20 @@ describe("reading a run's log", () => {
   });
 
   it("refuses a run in which a file failed", () => {
-    const log = cleanLog().filter((line) => !line.startsWith("unit-windows (2)"));
+    const log = cleanLog().filter((line) => !line.startsWith("frontend (2)"));
     log.push(
-      ...job("unit-windows", 2, 2, [
-        [A, 900, "❯"],
-        [C, 40],
+      ...job("frontend", 2, 2, [
+        [B, 2000, "❯"],
+        [C, 10],
       ]),
     );
-    expect(problems(log)).toEqual([expect.stringContaining(`unit-windows (2) failed (${A})`)]);
+    expect(problems(log)).toEqual([expect.stringContaining(`frontend (2) failed (${B})`)]);
   });
 
   it("refuses a shard that is missing, and a split counted two ways", () => {
-    const missing = cleanLog().filter((line) => !line.startsWith("unit-windows (2)"));
+    const missing = cleanLog().filter((line) => !line.startsWith("frontend (2)"));
     expect(problems(missing)).toEqual(
-      expect.arrayContaining([expect.stringContaining("unit-windows: shard 2 of 2 never ran")]),
+      expect.arrayContaining([expect.stringContaining("frontend: shard 2 of 2 never ran")]),
     );
     const mixed = cleanLog().filter((line) => !line.startsWith("frontend (2)"));
     mixed.push(...job("frontend", 2, 3, [[B, 2000]]), ...job("frontend", 3, 3, [[C, 10]]));
@@ -158,7 +144,7 @@ describe("reading a run's log", () => {
     );
   });
 
-  it("refuses a file finished in two shards, and platforms that ran different files", () => {
+  it("refuses a file finished in two shards", () => {
     const log = cleanLog().filter((line) => !line.startsWith("frontend (2)"));
     log.push(
       ...job("frontend", 2, 2, [
@@ -166,18 +152,15 @@ describe("reading a run's log", () => {
         [A, 10],
       ]),
     );
-    expect(problems(log)).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining(`frontend: ${A} finished in frontend (1) and in frontend (2)`),
-        expect.stringContaining(`only on frontend: none; only on unit-windows: ${C}`),
-      ]),
-    );
+    expect(problems(log)).toEqual([
+      expect.stringContaining(`frontend: ${A} finished in frontend (1) and in frontend (2)`),
+    ]);
   });
 });
 
 describe("against the files this checkout collects", () => {
   it("names what the log lacks and what the checkout no longer has", () => {
-    const tables = { linux: { [A]: 1, [B]: 2 }, win32: { [A]: 1, [B]: 2 } };
+    const tables = { linux: { [A]: 1, [B]: 2 } };
     expect(corpusProblems(tables, new Set([A, C]))).toEqual({ missing: [C], gone: [B] });
   });
 
@@ -192,7 +175,7 @@ describe("against the files this checkout collects", () => {
     expect(r.status, r.stderr).toBe(0);
     const collected = new Set(JSON.parse(fs.readFileSync(out, "utf8")).map((entry) => fileKey(repo, entry.file)));
     const weights = readWeights();
-    expect(Object.keys(weights).sort()).toEqual(["linux", "win32"]);
+    expect(Object.keys(weights)).toEqual(["linux"]);
     for (const table of Object.values(weights)) {
       expect(Object.keys(table).filter((file) => !collected.has(file))).toEqual([]);
       expect(Object.values(table).filter((ms) => !Number.isInteger(ms) || ms < 0)).toEqual([]);
@@ -236,14 +219,12 @@ describe("the command", () => {
     const sorted = [...all].sort();
     const plan = cutShards(sorted, table, 3);
     const counts = [0, 1, 2].map((k) => plan.filter((shard) => shard === k).length);
-    const lines = ["frontend", "unit-windows"].flatMap((name) =>
-      halves.flatMap((half, k) =>
-        job(
-          name,
-          k + 1,
-          2,
-          half.map((file, i) => [file, 100 + i]),
-        ),
+    const lines = halves.flatMap((half, k) =>
+      job(
+        "frontend",
+        k + 1,
+        2,
+        half.map((file, i) => [file, 100 + i]),
       ),
     );
     const log = path.join(tmp, "whole.log");
@@ -253,10 +234,8 @@ describe("the command", () => {
     expect(r.stdout).toContain(`weighed as a typical file: 1 file(s)\n  ${lacking}\n`);
     expect(r.stdout).toContain(`linux (frontend): ${files.length} files timed`);
     const cut = r.stdout.split("\n").filter((line) => line.includes(`the ${all.length} files this checkout collects`));
-    expect(cut).toHaveLength(2);
-    for (const line of cut) {
-      expect(line.match(/\((\d+) files\)/g)).toEqual(counts.map((n) => `(${n} files)`));
-    }
+    expect(cut).toHaveLength(1);
+    expect(cut[0].match(/\((\d+) files\)/g)).toEqual(counts.map((n) => `(${n} files)`));
     expect(r.stdout).toContain("nothing written");
     expect(r.wrote).toBe(false);
   });

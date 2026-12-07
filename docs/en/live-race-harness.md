@@ -657,7 +657,7 @@ divide it into:
 
 | Tier | Runs from |
 | --- | --- |
-| `chromium` — the ordinary suite | `ci.yml`, sharded three ways, on every PR and push to main; and once more on `windows-latest`, also sharded three ways, on every one except Markdown/docs-only ones (the generated `model-*.md` aside) |
+| `chromium` — the ordinary suite | `ci.yml`, sharded three ways, on every PR and push to main; and its `@webkit`-tagged cases once more on `windows-latest`, in one job, on every one except Markdown/docs-only ones (the generated `model-*.md` aside) |
 | `race` — the harness | `race.yml`, sharded three ways by per-test duration (below), on every PR except a documentation-only one, and on the version bump |
 | `race-webkit` | `race.yml`, its own job, on the same condition |
 | `app-webkit` — the app tier's layout invariants | `ci.yml`, its own job, on the same condition as the `windows-latest` run |
