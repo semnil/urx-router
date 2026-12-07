@@ -2840,8 +2840,10 @@ moving whatever control is under the pointer, which on a mixer is a fader jumpin
   otherwise keep showing wrong. Before it, what a pass would carry is not the unit's state but whatever the
   plan holds — a new document's defaults, a loaded file, a half-applied read — and putting that on the wire is
   not merely wrong for the controller: on a loopback or any shared bus, every other listener takes it for an
-  operator's gesture. A second instance of this app would be such a listener, and is ruled out on its own:
-  it does not start ("One running instance"). So opening the output
+  operator's gesture. This gate is what keeps a second instance of this app from putting its startup plan
+  values on the same bus — values the live instance would apply as incoming MIDI and write to the unit.
+  Builds that take the instance lock do not run two at once ("One running instance"); an installed version
+  from before the lock still runs beside one. So opening the output
   port sends nothing on its own, a fetch and a `.urxf` import do not open it (neither says the plan is the
   unit's state), a readback that threw or was cancelled does not either — the re-send hangs off the session
   being up rather than off reaching the `finally` all three land in — and Live sync ending, or the plan being
@@ -4668,6 +4670,10 @@ identifier, and reach the same unit, Device Center and MIDI ports, so two of the
 share all of it. A start takes an exclusive lock on `<app data dir>/instance.lock`
 (`src-tauri/src/instance.rs`) and holds it until the app exits; a start that finds the lock held ends there.
 
+**The lock holds between builds that take it.** An installed version from before the lock takes none: it
+does not refuse a start, and a build that takes the lock starts beside it. The two then share everything
+above, so quit such a version before starting a build that has the lock.
+
 **A refused start has touched nothing else.** The lock is taken in the setup of the first plugin registered.
 Plugin setups run in registration order and the windows are made after all of them, so a refused start has
 made no window and no webview, has not read the window geometry, and on a start with `--reset-storage` has
@@ -5602,8 +5608,9 @@ operator did not choose. The page may put a path on the recent list only once th
 or trim entries freely. The list an earlier version kept in localStorage is handed over once, as the page's
 first request at the first start on this version: asking for the list writes the shell's file, so neither a later
 request in the same run nor a later start hands anything over. The installed app and a dev build keep the same
-file, one of them running at a time ("One running instance"): a change reads the file, applies itself and
-writes it back under a lock (`recent-plans.lock` beside it), and a read of a path is decided by the list as the file holds it then.
+file, and an installed version from before the instance lock runs beside a build that takes it ("One running
+instance"): a change reads the file, applies itself and writes it back under a lock every process using the
+file takes (`recent-plans.lock` beside it), and a read of a path is decided by the list as the file holds it then.
 `--reset-storage` removes the shell's list with the rest, under the same lock. Of the dialog plugin, the webview holds only the message dialog.
 A write fills a temp file and renames it into place, so a failure leaves the previous file whole. Over an
 existing file it goes through to the file the path resolves to — a symlink keeps naming it — and keeps what

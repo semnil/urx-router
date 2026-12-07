@@ -6,6 +6,9 @@
 // `instance.lock` in the app's data directory and holds it until the app exits. A start
 // that does not get the lock says why and ends there, before a window, a webview or
 // any other file of the app exists.
+//
+// The lock holds between builds that take it: an installed version from before it
+// takes none, and a build with the lock starts beside that one.
 
 use std::fs;
 use std::path::Path;
