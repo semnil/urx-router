@@ -372,7 +372,11 @@ and ticking the box is not what makes the field read: what is written under it i
 ## `pnpm check:gates`
 
 `pnpm check:gates` checks that every context `.github/required-checks.json` names is still
-reportable on EVERY pull request, no job a gate — any job that runs with `always()`, in any workflow — waits for takes its runner from a matrix (an entry
+reportable on EVERY pull request, the gate behind such a context passes a job on its result together with
+an output only a step on a runner writes (one step with no condition reads the whole `needs` context, the
+list it walks is the gate's own `needs:`, the skips it accepts are the jobs that carry a condition, and
+every job it waits for writes `ran`; a job cancelled before any runner took it carries a result that is
+neither `failure` nor `cancelled`), no job a gate — any job that runs with `always()`, in any workflow — waits for takes its runner from a matrix (an entry
 cancelled before any runner takes it would not show in the gate's `needs`), no workflow uses a YAML anchor, alias
 or merge key (the checker resolves none, so a value reached through one would escape the rules above), every workflow job carries its own `timeout-minutes` (a job calling a
 reusable workflow aside), and every workflow step that fetches from a host outside GitHub

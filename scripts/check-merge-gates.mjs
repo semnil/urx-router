@@ -9,10 +9,14 @@
 // reports success and blocks nothing. Every path-dependent skip therefore has to live on
 // the jobs and never on the trigger. The third case is the quiet one: a job skipped
 // because something in its `needs:` failed ALSO reports success, so an aggregating gate
-// has to run with `if: always()` and read `needs.*.result` itself rather than lean on
+// has to run with `if: always()` and read what it waited for itself rather than lean on
 // `needs:` to fail it. The fourth arrived with `concurrency:`: a CANCELLED run reports
 // neither success nor failure, so nothing turns red and the pull request merely stops
-// being mergeable — which is why a group that cancels has to be keyed per run.
+// being mergeable — which is why a group that cancels has to be keyed per run. The fifth
+// is a job cancelled before any runner took it: its result in `needs` is neither `failure`
+// nor `cancelled`, so a gate that looks for those two passes it. A gate therefore passes a
+// job on its result being `success` together with an output only a step on a runner
+// writes (see checkGateVerdict).
 //
 // One rule here is about no gate at all, and reaches every workflow: a step that fetches
 // from a host outside GitHub carries a `timeout-minutes` of its own, and a step `uses:`
@@ -645,15 +649,109 @@ function checkJob(workflow, id, job, context) {
   // 7. A gate that waits for everything and then fails on nothing is the worst outcome
   //    here: a required check that is green by construction. The rules above are all
   //    about the job's own keys and cannot see that, because the failing part lives in a
-  //    step. This one reads the job's text — coarse on purpose, since the alternative is
-  //    a rule that passes an empty gate.
-  if (cond === "always()") {
-    const body = textOf(workflow.root, job);
-    if (!/needs\.\*\.result/.test(body) || !/exit 1/.test(body)) {
+  //    step.
+  if (cond === "always()") checkGateVerdict(workflow, id, job, context, needs);
+}
+
+// `NAME: a b c` among a job's lines, as the list it is; null when the job carries no such
+// line. Read from the text because the reader keeps no node for a step's `env:`.
+function envList(root, job, name) {
+  const pattern = new RegExp(`^\\s*${name}:(?:\\s+(.*))?$`);
+  for (let n = job.from; n < job.to; n++) {
+    const match = pattern.exec(stripComment(root.lines[n]).trimEnd());
+    if (!match) continue;
+    const words = unquote(match[1] ?? "");
+    return words.split(/\s+/).filter(Boolean);
+  }
+  return null;
+}
+
+const RAN_OUTPUT = /^\$\{\{\s*steps\.([A-Za-z_][\w-]*)\.outputs\.ran\s*\}\}$/;
+
+// What keeps a job from proving to its gate that a runner took it, or null. The proof is a
+// job output named `ran`, read from a step that writes `ran=true` on every run of the job.
+function ranGap(root, job) {
+  if (job.children.has("uses")) return "calls a reusable workflow, so no step of its own writes an output";
+  const value = unquote(job.children.get("outputs")?.children.get("ran")?.value ?? "");
+  const match = RAN_OUTPUT.exec(value);
+  if (!match) return "declares no `ran` output read from a step (`ran: ${{ steps.<id>.outputs.ran }}`)";
+  const step = stepsOf(root, job).find((candidate) => unquote(candidate.keys.get("id") ?? "") === match[1]);
+  if (!step) return `reads \`ran\` from a step \`${match[1]}\` it does not have`;
+  if (step.keys.has("if")) {
+    return `writes \`ran\` in a step that carries \`if:\`, so the job can pass without writing it`;
+  }
+  const script = step.run.join("\n");
+  if (!/\bran=true\b/.test(script) || !/GITHUB_OUTPUT/.test(script)) {
+    return `has a step \`${match[1]}\` that does not write \`ran=true\` to \`$GITHUB_OUTPUT\``;
+  }
+  return null;
+}
+
+const sameSet = (a, b) => a.length === b.length && a.every((item) => b.includes(item));
+
+// The verdict of a required context's gate. A job cancelled before any runner took it
+// reaches `needs` with a result that is neither `failure` nor `cancelled`, so the result is
+// not what says a job ran. The gate asks each job for two things, a result of `success` and
+// the `ran` output, and accepts a skip only for the jobs the workflow leaves out by design.
+// Four parts hold that, and each is read here from the text:
+//
+//   - one step reads `toJSON(needs)` and runs `exit 1`, and carries no `if:` — a verdict
+//     behind a condition is skipped whenever the condition misses a case;
+//   - that step's `JOBS` is the gate's `needs:`, since the script walks `JOBS`;
+//   - its `SKIPS` is the needed jobs that carry an `if:` of their own, no more and no fewer:
+//     a conditional job outside the list fails every run that leaves it out, and an
+//     unconditional job inside it may be skipped;
+//   - every needed job writes `ran` (see ranGap).
+//
+// Coarse where it reads the script: what the script does with those values is held by
+// scripts/gate-verdict.test.mjs, which runs it.
+function checkGateVerdict(workflow, id, job, context, needs) {
+  const where = `${workflow.path} (${id})`;
+  const root = workflow.root;
+  const body = root.lines.slice(job.from, job.to).map(stripComment).join("\n");
+  const verdict = stepsOf(root, job).find((step) => /\bexit 1\b/.test(step.run.join("\n")));
+  if (!verdict || !/toJSON\(\s*needs\s*\)/.test(body)) {
+    finding(
+      where,
+      `gate \`${context}\` never reads \`toJSON(needs)\` or never runs \`exit 1\` — with \`if: always()\` it reports success ` +
+        `whatever its dependencies did, which makes it a required check that cannot fail`,
+    );
+    return;
+  }
+  if (verdict.keys.has("if")) {
+    finding(
+      where,
+      `the step of gate \`${context}\` that runs \`exit 1\` carries \`if: ${verdict.keys.get("if")}\`; a case the ` +
+        `condition does not name skips the verdict and the gate passes. Run the step on every run and decide in its script`,
+    );
+  }
+  const jobs = envList(root, job, "JOBS");
+  if (!jobs || !sameSet(jobs, needs)) {
+    finding(
+      where,
+      `gate \`${context}\` judges \`JOBS: ${(jobs ?? []).join(" ")}\` and waits for \`needs: ${needs.join(" ")}\`; ` +
+        `the two lists have to name the same jobs, or a job the gate waits for is one it never judges`,
+    );
+  }
+  const skips = envList(root, job, "SKIPS") ?? [];
+  const conditional = needs.filter((dep) => workflow.jobs.get(dep)?.children.has("if"));
+  if (!sameSet(skips, conditional)) {
+    finding(
+      where,
+      `gate \`${context}\` accepts a skip for \`SKIPS: ${skips.join(" ")}\`, and the jobs it waits for that carry an ` +
+        `\`if:\` are \`${conditional.join(" ")}\`; the two have to match, or a skip by design fails the gate, or a job ` +
+        `with no condition may be skipped`,
+    );
+  }
+  for (const dep of needs) {
+    const other = workflow.jobs.get(dep);
+    if (!other) continue;
+    const gap = ranGap(root, other);
+    if (gap) {
       finding(
         where,
-        `gate \`${context}\` never reads \`needs.*.result\` or never runs \`exit 1\` — with \`if: always()\` it reports success ` +
-          `whatever its dependencies did, which makes it a required check that cannot fail`,
+        `\`${dep}\` ${gap}; gate \`${context}\` passes a job on its result together with that output, because the ` +
+          `result of a job no runner took does not say that it never ran`,
       );
     }
   }
@@ -952,12 +1050,13 @@ function checkJobBounds(workflows) {
 
 // --- a gate's platforms -----------------------------------------------------------
 
-// A matrix job's result in `needs` is the aggregate of its entries, and it does NOT come out
-// `cancelled` when one entry is cancelled before any runner takes it while another passes — a
-// gate then reads a platform that never ran as green. GitHub's macOS arm64 queue does exactly
-// that under capacity limits. Entries that differ only by shard run on one image; entries that
-// differ by RUNNER are platforms, and each has to be its own job so its cancellation is its own
-// result. A gate here is any job that runs with `always()` and reads what it waited for — the
+// A matrix job reaches `needs` as one result and one set of outputs for all of its entries,
+// and the result does NOT come out `cancelled` when one entry is cancelled before any runner
+// takes it while another passes — a gate then reads a platform that never ran as green.
+// GitHub's macOS arm64 queue does exactly that under capacity limits. Entries that differ only
+// by shard run on one image; entries that differ by RUNNER are platforms, and each has to be
+// its own job, so that its result and its outputs are its own.
+// A gate here is any job that runs with `always()` and reads what it waited for — the
 // required contexts, and release.yml's `release-gate`, which says whether a tag got a draft
 // with installers — in every workflow, not only those a required context lives in.
 function checkGateRunners(workflows) {

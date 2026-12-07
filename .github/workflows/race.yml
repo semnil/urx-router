@@ -72,10 +72,18 @@ jobs:
     permissions:
       contents: read
     outputs:
+      ran: ${{ steps.ran.outputs.ran }}
       run: ${{ steps.check.outputs.run }}
       image: ${{ steps.pw.outputs.image }}
       weights: ${{ steps.weights.outputs.value }}
     steps:
+      # The proof `race-required` asks every job for beside its result: an output, which only
+      # a step on a runner writes. The first step of each job, so it says that a runner took
+      # the job and nothing about what the job then did. `shell: bash` because the harness
+      # jobs run inside a container, where the default shell is `sh`.
+      - id: ran
+        shell: bash
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The base commit has to be in the local history for the diff and the `git show`
@@ -246,7 +254,12 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
     steps:
+      - id: ran
+        shell: bash
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -342,7 +355,12 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
     steps:
+      - id: ran
+        shell: bash
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -385,25 +403,50 @@ jobs:
   #
   # `always()` and an explicit read of the results, because a job skipped by a failed
   # dependency reports SUCCESS to a required check: with a bare `needs:` this gate would
-  # be skipped the same way and the ruleset would read a red harness as green. The three
-  # shards arrive here as one result, which is 'failure' if any of them failed.
+  # be skipped the same way and the ruleset would read a red harness as green.
+  #
+  # The gate passes a job on two things together: its result is `success`, and it wrote the
+  # `ran` output. The result alone does not say that the job ran. A job cancelled before
+  # any runner took it reaches `needs` with a result that is neither `failure` nor
+  # `cancelled`, so a gate that looks for those two words passes it. An output is written
+  # by a step, and a step runs on a runner. The three shards arrive here as one result,
+  # which is 'failure' if any of them failed, and one `ran`, written by whichever shard ran.
   race-required:
     needs: [detect, race, race-webkit]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - name: Fail unless every job passed or skipped by design
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        # Named one by one rather than joined: `needs.*.result` is a bare list of results
-        # whose order is not this file's to promise, and a message that pairs the wrong
-        # job with the wrong verdict sends the reader to the wrong log.
+      # No `if:` on this step: it reads every job on every run and prints what it read. The
+      # whole context is in that log as well, since a step's log opens with its `env:`.
+      #
+      # `JOBS` repeats `needs:` because the verdict walks a list of its own: a job missing
+      # from the `needs` context is then a job that did not pass, where a walk over the
+      # context's own keys would not meet it. `SKIPS` names the jobs `detect` leaves out,
+      # and a skip is accepted for those alone, and only when `detect` said `run=false`.
+      # `pnpm check:gates` holds both lists to the jobs above.
+      - name: Fail unless every job that had to run ran and passed
         env:
-          DETECT: ${{ needs.detect.result }}
-          RACE: ${{ needs.race.result }}
-          # Bracketed, not dotted: a hyphen is not a legal character in an expression's
-          # property path, and `needs.race-webkit.result` parses as a subtraction.
-          RACE_WEBKIT: ${{ needs['race-webkit'].result }}
+          NEEDS: ${{ toJSON(needs) }}
+          JOBS: detect race race-webkit
+          SKIPS: race race-webkit
+          SWITCH: ${{ needs.detect.outputs.run }}
         run: |
-          echo "::error::the race harness did not pass — detect=${DETECT} race=${RACE} race-webkit=${RACE_WEBKIT}"
-          exit 1
+          failed=''
+          for job in ${JOBS}; do
+            result=$(jq -r --arg job "${job}" '.[$job].result // "" | tostring' <<< "${NEEDS}") || result='unreadable'
+            ran=$(jq -r --arg job "${job}" '.[$job].outputs.ran // "" | tostring' <<< "${NEEDS}") || ran='unreadable'
+            if [[ "${result}" == 'success' && "${ran}" == 'true' ]]; then
+              verdict='passed'
+            elif [[ "${result}" == 'skipped' && "${SWITCH}" == 'false' && " ${SKIPS} " == *" ${job} "* ]]; then
+              verdict='left out by design'
+            else
+              verdict='did not pass'
+              failed="${failed} ${job}"
+            fi
+            echo "${job}: result='${result}' ran='${ran}' (${verdict})"
+          done
+          if [[ -n "${failed}" ]]; then
+            echo "::error::the race harness did not pass. Neither passed nor left out by design:${failed}"
+            exit 1
+          fi
