@@ -186,11 +186,11 @@ fn write_atomic(path: &str, bytes: &[u8], allowed: &[&str]) -> Result<(), String
     let (target, existing) = write_destination(path)?;
     check_extension(&target, allowed)?;
     // A unique sibling, created exclusively. `{path}.tmp` is a name two writers to the
-    // same destination both open — a double-fired save, or a dev build and an installed
-    // one exporting to the same file — and the second `write` truncates under the first,
-    // so whichever `rename` lands last can install a mixed body over the target: exactly
-    // the corruption an atomic write exists to prevent. It also destroyed a pre-existing
-    // operator file that happened to be named `plan.json.tmp`.
+    // same destination both open — a double-fired save — and the second `write`
+    // truncates under the first, so whichever `rename` lands last can install a mixed
+    // body over the target: exactly the corruption an atomic write exists to prevent.
+    // It also destroyed a pre-existing operator file that happened to be named
+    // `plan.json.tmp`.
     let mut tmp = PathBuf::new();
     let mut file = None;
     for n in 0..TEMP_NAMES {
