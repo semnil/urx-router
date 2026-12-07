@@ -657,7 +657,7 @@ divide it into:
 
 | Tier | Runs from |
 | --- | --- |
-| `chromium` — the ordinary suite | `ci.yml`, sharded three ways, on every PR and push to main; and its `@webkit`-tagged cases once more on `windows-latest`, in one job, on every one except Markdown/docs-only ones (the generated `model-*.md` aside) |
+| `chromium` — the ordinary suite | `ci.yml`, sharded three ways, on every PR and push to main; and its `@webkit`-tagged cases once more on `windows-latest`, in one job, on every one except Markdown/docs-only ones (the generated `model-*.md` aside) and pushes to main that would only repeat a pull request's run — the tree is one that run passed on, and the Rust test cache is saved on main for it |
 | `race` — the harness | `race.yml`, sharded three ways by per-test duration (below), on every PR except a documentation-only one, and on the version bump |
 | `race-webkit` | `race.yml`, its own job, on the same condition |
 | `app-webkit` — the app tier's layout invariants | `ci.yml`, its own job, on the same condition as the `windows-latest` run |
