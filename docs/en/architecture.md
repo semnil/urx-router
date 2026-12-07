@@ -6129,8 +6129,10 @@ included — and the next merge's runs cover the tree that contains it. `tag-rel
 CI is the workflows under `.github/workflows/`:
 
 - PRs run build + e2e typecheck (`pnpm typecheck:e2e`) + the race harness's skip ledger
-  (`pnpm check:skips`) + unit tests + **the ordinary E2E suite** + **`cargo test`**, the last three on
-  `windows-latest` as well (`ci.yml`; its expensive jobs skip `**/*.md` / `docs/**`-only changes, except
+  (`pnpm check:skips`) + unit tests + **the ordinary E2E suite** + **`cargo test`**. `windows-latest`
+  runs three of its own, one job each: `cargo test`, the `scripts/` half of the unit tests, and the
+  ordinary tier's layout invariants (`ci.yml`; its expensive jobs skip `**/*.md` / `docs/**`-only
+  changes, except
   the skill's generated `references/model-*.md`, which `skill-export.test.ts` diffs, and except the unit
   job, the ordinary E2E tier and the job that uploads their coverage, which run on every pull request
   because `codecov/project` is required — that skip is a **job** condition, decided once by the

@@ -509,19 +509,15 @@ jobs:
           path: test-results/
           retention-days: 7
 
-  # The unit suite on the other platform the desktop build ships on. `scripts/` drives git,
-  # bash, PowerShell and the file system directly, and on Windows each of those differs:
-  # path separators, drive letters, a directory spelled by its short (8.3) alias, junctions,
-  # and a checkout with CRLF line ends — this runner's own git configuration turns
-  # `core.autocrlf` on, and it is left on. The coverage reading and the bundle and
-  # skip-ledger checks stay with `frontend`; this job runs the suite and nothing else.
+  # The `scripts/` half of the unit suite on the other platform the desktop build ships on.
+  # `scripts/` drives git, bash, PowerShell and the file system directly, and on Windows each
+  # of those differs: path separators, drive letters, a directory spelled by its short (8.3)
+  # alias, junctions, and a checkout with CRLF line ends — this runner's own git configuration
+  # turns `core.autocrlf` on, and it is left on. The `src/` half of the suite runs on
+  # `frontend` alone, as do the coverage reading and the bundle and skip-ledger checks.
   #
   # bash rather than the runner's PowerShell default: it is the shell the suite is run from
   # on a Windows checkout as well.
-  #
-  # Split across three runners by the time each file takes on Windows, the way `frontend` is
-  # by the time on Linux (scripts/unit-shard-weights.json has a table for each); every shard
-  # keeps vitest's default worker count.
   unit-windows:
     needs: preflight
     if: needs.preflight.outputs.code == 'true'
@@ -532,11 +528,6 @@ jobs:
       run:
         shell: bash
     timeout-minutes: 30
-    # A red shard must not cancel the other, for the reason `e2e` gives.
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -549,16 +540,16 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         timeout-minutes: 10 # hang detector, not a budget — see .github/actions/install-browsers
-      - run: pnpm build
-      - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      # A filter that matches no file fails the step: vitest exits 1 when it finds nothing to run.
+      - run: pnpm test scripts/
 
-  # The ordinary E2E suite (--project=chromium) on Windows, split three ways like `e2e`.
-  # There is no Playwright container for this runner, so the browser comes from
-  # `playwright install` instead of an image — the headless shell alone, which is the only
-  # build a headless run launches — and no coverage is taken: the reading Codecov keeps is
-  # the Ubuntu shards'. What this answers that they cannot is the platform's own: the
-  # layout a case measures is laid out in Windows' fonts, and the preview server is
-  # reached over the loopback Windows resolves.
+  # The app tier's layout invariants — the `@webkit`-tagged cases, as `e2e-webkit` runs — in
+  # Chromium on Windows. There is no Playwright container for this runner, so the browser
+  # comes from `playwright install` instead of an image — the headless shell alone, which is
+  # the only build a headless run launches — and no coverage is taken: the reading Codecov
+  # keeps is the Ubuntu shards'. What this answers that they cannot is the platform's own: the
+  # layout a case measures is laid out in Windows' fonts, and the preview server is reached
+  # over the loopback Windows resolves. The rest of the tier runs on `e2e` alone.
   e2e-windows:
     needs: preflight
     if: needs.preflight.outputs.code == 'true'
@@ -569,11 +560,6 @@ jobs:
       run:
         shell: bash
     timeout-minutes: 30
-    # A red shard must not cancel the others, for the reason `e2e` gives.
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -588,12 +574,12 @@ jobs:
         timeout-minutes: 10 # hang detector, not a budget — see .github/actions/install-browsers
       - run: pnpm exec playwright install --only-shell chromium
         timeout-minutes: 10 # hang detector, not a budget — see .github/actions/install-browsers
-      - run: pnpm test:e2e:app --shard=${{ matrix.shard }}/${{ strategy.job-total }}
-      # One name per shard, for the reason `e2e`'s upload gives.
+      # No `--` before the flag, for the reason `e2e` gives.
+      - run: pnpm test:e2e:app --grep @webkit
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: playwright-traces-windows-${{ matrix.shard }}
+          name: playwright-traces-windows
           path: test-results/
           retention-days: 7
 

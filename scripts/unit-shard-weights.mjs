@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Derives scripts/unit-shard-weights.json — how long each unit test file runs in CI, per platform — from a ci.yml
+// Derives scripts/unit-shard-weights.json — how long each unit test file runs in CI — from a ci.yml
 // run that actually happened. scripts/vitest-sequencer.ts cuts vitest's `--shard=k/N` by it and starts the longest
 // files first, so a shard is sized by the time its files take rather than by how many there are.
 //
@@ -9,7 +9,7 @@
 //   …                                   --apply         write the table; without it nothing is written
 //
 // What it reads is the line vitest's default reporter prints as each file finishes — ` ✓ <file> (12 tests) 3456ms` —
-// in the jobs that run the unit suite: `frontend (k)` on Linux, under coverage, and `unit-windows (k)` on Windows.
+// in the job that runs the unit suite in shards: `frontend (k)`, on Linux, under coverage.
 // That time is the file's tests and hooks; the import and collection before them are not in it, so a file that does
 // its work while it is being collected reads lighter than it runs.
 //
@@ -29,11 +29,8 @@ import { cutShards, fileKey, readWeights, unknownWeight, WEIGHTS_FILE } from "./
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** The ci.yml jobs that run the unit suite, and the table each one's times go into. */
-export const JOBS = new Map([
-  ["frontend", "linux"],
-  ["unit-windows", "win32"],
-]);
+/** The ci.yml job that runs the unit suite in shards, and the table its times go into. */
+export const JOBS = new Map([["frontend", "linux"]]);
 
 // `gh run view --log` writes each escape character as the two characters `^[`; a log saved some other way may
 // carry the real one.
@@ -91,7 +88,6 @@ export function readLog(text) {
 /** What is wrong with the log as one complete, green run of every unit shard. Empty when nothing is. */
 export function logProblems(jobs) {
   const out = [];
-  const corpora = [];
   for (const [name, platform] of JOBS) {
     const mine = jobs.filter((job) => job.platform === platform);
     if (!mine.length) {
@@ -132,24 +128,12 @@ export function logProblems(jobs) {
         seen.set(f.path, job.id);
       }
     }
-    corpora.push({ name, files: new Set(seen.keys()) });
-  }
-  if (corpora.length === 2) {
-    const [a, b] = corpora;
-    const onlyA = [...a.files].filter((f) => !b.files.has(f));
-    const onlyB = [...b.files].filter((f) => !a.files.has(f));
-    if (onlyA.length || onlyB.length) {
-      out.push(
-        `the two platforms ran different files — only on ${a.name}: ${onlyA.join(", ") || "none"}; ` +
-          `only on ${b.name}: ${onlyB.join(", ") || "none"}`,
-      );
-    }
   }
   return out;
 }
 
-/** The table a clean log derives: each file's time on each platform, 0 for a file the run skipped whole, keys in
- *  order so a re-derivation diffs by value. */
+/** The table a clean log derives: each file's time, 0 for a file the run skipped whole, keys in order so a
+ *  re-derivation diffs by value. */
 export function tablesFrom(jobs) {
   const out = {};
   for (const platform of JOBS.values()) {

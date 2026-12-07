@@ -2,22 +2,17 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { BaseSequencer, type TestSpecification, type Vitest } from "vitest/node";
 
-/** How long each test file runs in CI, in milliseconds, keyed by its path from the repository root. Windows has a
- *  table of its own; every other platform is weighed by the Linux one. scripts/unit-shard-weights.mjs derives both
+/** How long each test file runs in CI, in milliseconds, keyed by its path from the repository root: the times of the
+ *  Linux job that is sharded, which every platform is weighed by. scripts/unit-shard-weights.mjs derives the table
  *  from a ci.yml run. */
 export interface ShardWeights {
   linux: Record<string, number>;
-  win32: Record<string, number>;
 }
 
 export const WEIGHTS_FILE = resolve(import.meta.dirname, "unit-shard-weights.json");
 
 export function readWeights(file = WEIGHTS_FILE): ShardWeights {
   return JSON.parse(readFileSync(file, "utf8")) as ShardWeights;
-}
-
-export function tableFor(weights: ShardWeights, platform: string): Record<string, number> {
-  return platform === "win32" ? weights.win32 : weights.linux;
 }
 
 /** A file's key in the table: its path from `root`, with forward slashes, whichever separator either side uses. */
@@ -78,7 +73,7 @@ export function cutShards(keys: string[], table: Record<string, number>, count: 
 
 /**
  * Cuts vitest's `--shard=k/N` by how long the files take rather than by how many there are, and starts the longest
- * files first within a run. The weights are measured, per platform: scripts/unit-shard-weights.json.
+ * files first within a run. The weights are measured: scripts/unit-shard-weights.json.
  *
  * Vitest's own split sorts the files by a hash of their path and gives each shard an equal count, so where the heavy
  * files land is chance; and with no timing cache, as on a CI runner, it starts the largest files by size first, which
@@ -92,15 +87,11 @@ export class FrontendSequencer extends BaseSequencer {
     this.weights = weights;
   }
 
-  private table(): Record<string, number> {
-    return tableFor(this.weights, process.platform);
-  }
-
   override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
     const { root, shard } = this.ctx.config;
     if (!shard) return files;
     const keys = files.map((file) => fileKey(root, file.moduleId));
-    const plan = cutShards(keys, this.table(), shard.count);
+    const plan = cutShards(keys, this.weights.linux, shard.count);
     return files.filter((_, at) => plan[at] === shard.index - 1);
   }
 
@@ -109,7 +100,7 @@ export class FrontendSequencer extends BaseSequencer {
   override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
     const sorted = await super.sort(files);
     const { root } = this.ctx.config;
-    const table = this.table();
+    const table = this.weights.linux;
     const weight = (file: TestSpecification): number | undefined => table[fileKey(root, file.moduleId)];
     return sorted.sort((a, b) => {
       const wa = weight(a);
