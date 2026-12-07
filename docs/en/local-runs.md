@@ -188,6 +188,10 @@ Preferences → Experimental features → Enable and start it again).
   then the install). No tracked file changes.
 - **Whether the app is up** is answered by the process, not by the log: "Whether the dev app is up"
   below.
+- **It does not start beside another instance of the app** — the installed one, or another tree's dev
+  app. The binary prints `instance: URX Router is already running.` and exits with status 1, and a
+  `--wait` on the process keeps polling. Quit the other instance first
+  ([architecture.md](architecture.md) "One running instance").
 - **The app runs the simulator at the commit the submodule points at.** A change that is not merged
   in the simulator's repository is not in the app; say so when reporting what was seen.
 - **If `pnpm tauri dev` keeps showing a stale version or UI**, discard the build caches with

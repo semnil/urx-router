@@ -785,8 +785,7 @@ export class MidiControl {
     // document's defaults, a file, a partly applied read — and a pass would put those
     // values out as though the unit held them. That is not only wrong for the
     // controller: on a loopback or shared bus another listener takes them for an
-    // operator's gesture, and a second instance of this app applies them to its own
-    // plan and writes them to the device. `liveEnded()` closes it again, so an offline
+    // operator's gesture and acts on them. `liveEnded()` closes it again, so an offline
     // stretch is one of the periods nothing is sent in.
     //
     // The pass still RUNS — `feedback(resync, deliver)` skips the wire and the two

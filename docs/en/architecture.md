@@ -911,7 +911,8 @@ carries a one-line map of the same directories and points here.
   `focus_midi_window`, `pin_midi_window`, `midi_window_open`, and four Channel relay commands; the main window's
   destruction closes it, and its own closing drops learn mode) + where each window was and whether it is
   still on a display (`winfit.rs` + `tauri-plugin-window-state`, with the files on disk read and written in
-  `winstate.rs`; see "Window geometry") + MIDI bridge commands
+  `winstate.rs`; see "Window geometry") + the lock that lets one instance of the app run at a time
+  (`instance.rs`; see "One running instance") + MIDI bridge commands
   (`midi_list_inputs/outputs`; `midi_open_input` delivers received bursts over a Tauri Channel;
   `midi_close_input`; `midi_open_output/midi_close_output`; `midi_send`; `midi_open_ports` answers which
   ports are open, since a native close cannot be reported to the page it happens to. Uses midir;
@@ -2839,9 +2840,8 @@ moving whatever control is under the pointer, which on a mixer is a fader jumpin
   otherwise keep showing wrong. Before it, what a pass would carry is not the unit's state but whatever the
   plan holds — a new document's defaults, a loaded file, a half-applied read — and putting that on the wire is
   not merely wrong for the controller: on a loopback or any shared bus, every other listener takes it for an
-  operator's gesture. This gate is what keeps a second instance of this app, launched while a live session
-  runs, from putting its startup plan values on the same bus — values the live instance would apply as
-  incoming MIDI and write to the unit. So opening the output
+  operator's gesture. A second instance of this app would be such a listener, and is ruled out on its own:
+  it does not start ("One running instance"). So opening the output
   port sends nothing on its own, a fetch and a `.urxf` import do not open it (neither says the plan is the
   unit's state), a readback that threw or was cancelled does not either — the re-send hangs off the session
   being up rather than off reaching the `finally` all three land in — and Live sync ending, or the plan being
@@ -4660,6 +4660,35 @@ read and never written: the catalog flags it
 **`readOnly`**, which keeps it out of `WritableParamName` and so out of every setup write, and moving between
 the tabs is the screen's own and changes nothing on the unit.
 
+## One running instance
+
+**One instance of the app runs at a time, per user.** The installed app, `pnpm tauri dev` and a binary run
+straight from `src-tauri/target/` resolve the same data, config and log directories from the bundle
+identifier, and reach the same unit, Device Center and MIDI ports, so two of them running together would
+share all of it. A start takes an exclusive lock on `<app data dir>/instance.lock`
+(`src-tauri/src/instance.rs`) and holds it until the app exits; a start that finds the lock held ends there.
+
+**A refused start has touched nothing else.** The lock is taken in the setup of the first plugin registered.
+Plugin setups run in registration order and the windows are made after all of them, so a refused start has
+made no window and no webview, has not read the window geometry, and on a start with `--reset-storage` has
+cleared nothing. The lock file, and the data directory when it was missing, are all it makes.
+
+**It says why, where whoever started it is looking.** The process prints
+`instance: URX Router is already running.` and exits with status 1. A development binary
+(`debug_assertions`) stops at that: it is started from a terminal, and a launch flag run from there has to
+end rather than wait on a dialog. The installed app has no terminal, so it also shows a native dialog and
+exits once the dialog is dismissed. The dialog carries the line in English and in Japanese: which language
+the app is in is the page's to know, and a refused start has no page. A lock that could not be taken for
+another reason — the data directory or the file cannot be made or opened — ends the start the same way, and
+the line names that cause instead: a start without the lock is a possible second instance.
+
+**The lock is given up as the last step of the app's exit**, after the window geometry is saved and the
+broker session is closed (`RunEvent::Exit`), instead of being left to the end of the process. A restart —
+the one that follows an installed update — starts the next process while this one is still alive, and that
+process has to find the lock free. Any other end of the process releases the lock with the process. The exit
+waits, bounded, for the broker session to close ("Session teardown"), and a start inside that wait is
+refused like any other.
+
 ## Window geometry
 
 Two OS windows exist: `main`, declared in `tauri.conf.json`, and `midi`, built on demand by
@@ -5572,9 +5601,9 @@ this run. Any other path is refused with `file-not-granted`, so a script in the 
 operator did not choose. The page may put a path on the recent list only once that path is granted, and may drop
 or trim entries freely. The list an earlier version kept in localStorage is handed over once, as the page's
 first request at the first start on this version: asking for the list writes the shell's file, so neither a later
-request in the same run nor a later start hands anything over. A second instance of the app, or the dev build beside the installed one, shares that
-file: a change reads the file, applies itself and writes it back under a lock every such process takes
-(`recent-plans.lock` beside it), and a read of a path is decided by the list as the file holds it then.
+request in the same run nor a later start hands anything over. The installed app and a dev build keep the same
+file, one of them running at a time ("One running instance"): a change reads the file, applies itself and
+writes it back under a lock (`recent-plans.lock` beside it), and a read of a path is decided by the list as the file holds it then.
 `--reset-storage` removes the shell's list with the rest, under the same lock. Of the dialog plugin, the webview holds only the message dialog.
 A write fills a temp file and renames it into place, so a failure leaves the previous file whole. Over an
 existing file it goes through to the file the path resolves to — a symlink keeps naming it — and keeps what
