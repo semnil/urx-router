@@ -6192,7 +6192,7 @@ than repeat a run. `src-tauri/Cargo.lock`, `src-tauri/Cargo.toml`, `src-tauri/.c
 `ci.yml` itself key it, and `ci-required` leaves a second marker on a push whose two Rust jobs passed,
 named for the content of those four files. The script lets a push skip only when the pushed commit's four
 files have such a marker from a run on main as well, so a push that lands a content no run on main has
-built runs everything — whether the change arrived in that push or in a Dependabot merge before it, which
+built runs everything — whether the change arrived in that push or in an earlier merge by auto-merge, which
 starts no run on main. Both markers expire seven days after they are uploaded, and a push that skipped
 the Rust jobs leaves no second marker: once the standing one has expired, the next push that changes code
 runs everything and leaves a new one. The cache key also holds the runner's Rust toolchain, which none of
