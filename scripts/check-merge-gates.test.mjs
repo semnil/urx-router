@@ -314,6 +314,29 @@ describe("the arrangement a merge condition needs", () => {
     expect(found[0]).toContain("carries `if: contains(needs.*.result, 'failure')`");
   });
 
+  // The step's script reads its own `env:` and nothing of another step's.
+  describe("a variable of the verdict written on another step", () => {
+    const later = (line) => `      - name: later\n        env:\n${line}        run: echo later\n`;
+    const moved = (text, line) => text.replace(line, "").replace("  work:\n", `${later(line)}  work:\n`);
+
+    it("rejects `NEEDS` handed to another step", () => {
+      const found = findingsOf(moved(HEALTHY, "          NEEDS: ${{ toJSON(needs) }}\n"));
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain("cannot fail");
+    });
+
+    it("rejects a `NEEDS` that is not the whole of what the gate waited for", () => {
+      const text = HEALTHY.replace("NEEDS: ${{ toJSON(needs) }}", "NEEDS: ${{ toJSON(needs.work) }}");
+      expect(findingsOf(text).join("\n")).toContain("cannot fail");
+    });
+
+    it("rejects `JOBS` handed to another step", () => {
+      const found = findingsOf(moved(HEALTHY, "          JOBS: work\n"));
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain("judges `JOBS: ` and the gate waits for `needs: work`");
+    });
+  });
+
   describe("the lists a gate's verdict walks", () => {
     const TWO = HEALTHY.replace("    needs: [work]\n", "    needs: [work, more]\n").replace(
       "          JOBS: work\n",
@@ -326,41 +349,115 @@ describe("the arrangement a merge condition needs", () => {
       expect(findingsOf(TWO + more(""))).toEqual([]);
     });
 
+    it("accepts the jobs in another order than `needs:` names them", () => {
+      expect(findingsOf(TWO.replace("          JOBS: work more\n", "          JOBS: more work\n") + more(""))).toEqual(
+        [],
+      );
+    });
+
     it("rejects a job the gate waits for and does not judge", () => {
       const found = findingsOf(TWO.replace("          JOBS: work more\n", "          JOBS: work\n") + more(""));
       expect(found).toHaveLength(1);
-      expect(found[0]).toContain("judges `JOBS: work` and waits for `needs: work more`");
+      expect(found[0]).toContain("judges `JOBS: work` and the gate waits for `needs: work more`");
+    });
+
+    it("rejects a job named twice in place of one the gate waits for", () => {
+      const found = findingsOf(TWO.replace("          JOBS: work more\n", "          JOBS: work work\n") + more(""));
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain("judges `JOBS: work work` and the gate waits for `needs: work more`");
+    });
+
+    it("rejects a job named twice beside every job the gate waits for", () => {
+      const found = findingsOf(
+        TWO.replace("          JOBS: work more\n", "          JOBS: work more more\n") + more(""),
+      );
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain("judges `JOBS: work more more`");
     });
 
     it("rejects a verdict with no list of jobs", () => {
       const found = findingsOf(HEALTHY.replace("          JOBS: work\n", ""));
       expect(found).toHaveLength(1);
-      expect(found[0]).toContain("judges `JOBS: ` and waits for `needs: work`");
+      expect(found[0]).toContain("judges `JOBS: ` and the gate waits for `needs: work`");
     });
 
-    const conditional = more("    needs: work\n    if: needs.work.outputs.go == 'true'\n");
+    // Three jobs, two of which the workflow may leave out on `work`'s answer.
+    const THREE = TWO.replace("    needs: [work, more]\n", "    needs: [work, more, last]\n").replace(
+      "          JOBS: work more\n",
+      "          JOBS: work more last\n          SKIPS: more last\n          SWITCH: ${{ needs.work.outputs.go }}\n",
+    );
+    const leftOut = "    needs: work\n    if: needs.work.outputs.go == 'true'\n";
+    const jobs = more(leftOut) + more(leftOut).replace("  more:\n", "  last:\n");
+    const only = (text, part) => {
+      const found = findingsOf(text);
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain(part);
+    };
 
-    it("accepts a skip for the job that carries a condition", () => {
-      const text = TWO.replace("          JOBS: work more\n", "          JOBS: work more\n          SKIPS: more\n");
-      expect(findingsOf(text + conditional)).toEqual([]);
+    it("accepts a skip for the jobs that carry a condition", () => {
+      expect(findingsOf(THREE + jobs)).toEqual([]);
+    });
+
+    it("accepts the skips in another order", () => {
+      expect(findingsOf(THREE.replace("SKIPS: more last\n", "SKIPS: last more\n") + jobs)).toEqual([]);
     });
 
     it("rejects a conditional job whose skip the gate does not accept", () => {
-      const found = findingsOf(TWO + conditional);
-      expect(found).toHaveLength(1);
-      expect(found[0]).toContain(
-        "accepts a skip for `SKIPS: `, and the jobs it waits for that carry an `if:` are `more`",
+      only(
+        THREE.replace("SKIPS: more last\n", "SKIPS: more\n") + jobs,
+        "accepts a skip for `SKIPS: more`, and the jobs the gate waits for that carry an `if:` are `more last`",
       );
     });
 
+    it("rejects a conditional job named twice in place of another", () => {
+      only(THREE.replace("SKIPS: more last\n", "SKIPS: more more\n") + jobs, "accepts a skip for `SKIPS: more more`");
+    });
+
     it("rejects a skip accepted for a job with no condition", () => {
-      const text = TWO.replace(
-        "          JOBS: work more\n",
-        "          JOBS: work more\n          SKIPS: work more\n",
+      only(
+        THREE.replace("SKIPS: more last\n", "SKIPS: work more last\n") + jobs,
+        "accepts a skip for `SKIPS: work more last`",
       );
-      const found = findingsOf(text + conditional);
-      expect(found).toHaveLength(1);
-      expect(found[0]).toContain("accepts a skip for `SKIPS: work more`");
+    });
+
+    it("rejects `SKIPS` handed to another step", () => {
+      const text = THREE.replace("          SKIPS: more last\n", "").replace(
+        "  work:\n",
+        "      - name: later\n        env:\n          SKIPS: more last\n        run: echo later\n  work:\n",
+      );
+      only(text + jobs, "accepts a skip for `SKIPS: `");
+    });
+
+    describe("the answer a skip is accepted on", () => {
+      const SWITCH = "          SWITCH: ${{ needs.work.outputs.go }}\n";
+
+      it("accepts an output read with the index form", () => {
+        const text = THREE.replace(SWITCH, "          SWITCH: ${{ needs['work'].outputs.go }}\n");
+        expect(findingsOf(text + jobs)).toEqual([]);
+      });
+
+      it("rejects a verdict that is handed no answer", () => {
+        only(THREE.replace(SWITCH, "") + jobs, "carries `SWITCH: `");
+      });
+
+      it("rejects an answer handed to another step", () => {
+        const text = THREE.replace(SWITCH, "").replace(
+          "  work:\n",
+          `      - name: later\n        env:\n${SWITCH}        run: echo later\n  work:\n`,
+        );
+        only(text + jobs, "carries `SWITCH: `");
+      });
+
+      it("rejects an answer read from a job the gate does not wait for", () => {
+        only(
+          THREE.replace(SWITCH, "          SWITCH: ${{ needs.other.outputs.go }}\n") + jobs,
+          "carries `SWITCH: ${{ needs.other.outputs.go }}`",
+        );
+      });
+
+      it("rejects an answer that is not an output of a job", () => {
+        only(THREE.replace(SWITCH, "          SWITCH: false\n") + jobs, "carries `SWITCH: false`");
+      });
     });
   });
 

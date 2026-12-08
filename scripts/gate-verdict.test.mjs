@@ -19,13 +19,22 @@ const STEP = "Fail unless every job that had to run ran and passed";
 const has = (command) => !spawnSync(command, ["--version"], { encoding: "utf8" }).error;
 const toolsAvailable = has("bash") && has("jq");
 
-/** One gate: its script, and the two lists its step hands the script. */
+/**
+ * One gate: its script, and the two lists its step hands the script. The lists are read
+ * from that step alone, up to the next step of the job: a variable written on another step
+ * is one GitHub does not hand this script.
+ */
 function gateOf(file) {
   const text = readFileSync(join(ROOT, ".github/workflows", file), "utf8").replace(/\r\n/g, "\n");
   const from = text.indexOf(STEP);
   if (from < 0) throw new Error(`${file} has no step named "${STEP}"`);
+  const item = /^( *)- /.exec(text.slice(text.lastIndexOf("\n", from) + 1));
+  if (!item) throw new Error(`${file}: "${STEP}" is not the first key of a step`);
+  const rest = text.slice(from);
+  const next = rest.search(new RegExp(`^${item[1]}- `, "m"));
+  const step = next < 0 ? rest : rest.slice(0, next);
   const listOf = (name) => {
-    const match = new RegExp(`^\\s*${name}: (.+)$`, "m").exec(text.slice(from));
+    const match = new RegExp(`^\\s*${name}: (.+)$`, "m").exec(step);
     if (!match) throw new Error(`${file}: the step carries no ${name}`);
     return match[1].trim().split(/\s+/);
   };
@@ -70,6 +79,11 @@ describe.skipIf(!toolsAvailable).each([
     expect(always.length).toBeGreaterThan(0);
     expect(gate.skips.length).toBeGreaterThan(0);
     expect(gate.jobs).toEqual(expect.arrayContaining(gate.skips));
+  });
+
+  it("names no job twice in either list", () => {
+    expect(new Set(gate.jobs).size).toBe(gate.jobs.length);
+    expect(new Set(gate.skips).size).toBe(gate.skips.length);
   });
 
   it("passes a run in which every job ran and passed", () => {
@@ -135,7 +149,7 @@ describe.skipIf(!toolsAvailable).each([
   ])("fails a run that skipped the jobs it may leave out when the answer was %s", (_, flag) => {
     const r = verdict(gate, leftOut(), flag);
     expect(r.status).toBe(1);
-    expect(names(r.stdout)).toEqual(gate.skips);
+    expect(names(r.stdout)).toEqual(gate.jobs.filter((job) => gate.skips.includes(job)));
   });
 
   it("fails a run whose context cannot be read", () => {

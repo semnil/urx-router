@@ -653,18 +653,16 @@ function checkJob(workflow, id, job, context) {
   if (cond === "always()") checkGateVerdict(workflow, id, job, context, needs);
 }
 
-// `NAME: a b c` among a job's lines, as the list it is; null when the job carries no such
-// line. Read from the text because the reader keeps no node for a step's `env:`.
-function envList(root, job, name) {
-  const pattern = new RegExp(`^\\s*${name}:(?:\\s+(.*))?$`);
-  for (let n = job.from; n < job.to; n++) {
-    const match = pattern.exec(stripComment(root.lines[n]).trimEnd());
-    if (!match) continue;
-    const words = unquote(match[1] ?? "");
-    return words.split(/\s+/).filter(Boolean);
-  }
-  return null;
+// `NAME: a b c` in a step's own `env:`, as the list it is; null when the step carries no
+// such variable. A variable written on another step never reaches this one's script.
+function envList(step, name) {
+  const value = step.env.get(name);
+  return value === undefined ? null : unquote(value).split(/\s+/).filter(Boolean);
 }
+
+const NEEDS_JSON = /^\$\{\{\s*toJSON\(\s*needs\s*\)\s*\}\}$/;
+const NEEDS_OUTPUT =
+  /^\$\{\{\s*needs(?:\.([A-Za-z_][\w-]*)|\[\s*['"]([^'"]+)['"]\s*\])\.outputs\.[A-Za-z_][\w-]*\s*\}\}$/;
 
 const RAN_OUTPUT = /^\$\{\{\s*steps\.([A-Za-z_][\w-]*)\.outputs\.ran\s*\}\}$/;
 
@@ -687,20 +685,30 @@ function ranGap(root, job) {
   return null;
 }
 
-const sameSet = (a, b) => a.length === b.length && a.every((item) => b.includes(item));
+// `listed` names every member of `expected` once, in any order, and nothing else.
+const sameSet = (listed, expected) => {
+  const names = new Set(listed);
+  const wanted = new Set(expected);
+  return names.size === listed.length && names.size === wanted.size && listed.every((item) => wanted.has(item));
+};
 
 // The verdict of a required context's gate. A job cancelled before any runner took it
 // reaches `needs` with a result that is neither `failure` nor `cancelled`, so the result is
 // not what says a job ran. The gate asks each job for two things, a result of `success` and
 // the `ran` output, and accepts a skip only for the jobs the workflow leaves out by design.
-// Four parts hold that, and each is read here from the text:
+// Five parts hold that. The step's variables are read from that step's own `env:`, since a
+// variable written on another step never reaches its script:
 //
-//   - one step reads `toJSON(needs)` and runs `exit 1`, and carries no `if:` — a verdict
-//     behind a condition is skipped whenever the condition misses a case;
-//   - that step's `JOBS` is the gate's `needs:`, since the script walks `JOBS`;
-//   - its `SKIPS` is the needed jobs that carry an `if:` of their own, no more and no fewer:
-//     a conditional job outside the list fails every run that leaves it out, and an
-//     unconditional job inside it may be skipped;
+//   - one step runs `exit 1`, is handed `NEEDS: ${{ toJSON(needs) }}` and carries no `if:` —
+//     a verdict behind a condition is skipped whenever the condition misses a case;
+//   - that step's `JOBS` names every job in the gate's `needs:` once, since the script walks
+//     `JOBS`;
+//   - its `SKIPS` names once every needed job that carries an `if:` of its own, no more and
+//     no fewer: a conditional job outside the list fails every run that leaves it out, and
+//     an unconditional job inside it may be skipped;
+//   - where a job may be skipped, its `SWITCH` reads an output of a job the gate waits for:
+//     the script accepts a skip on the answer `false` alone, so a step without the variable
+//     fails every run that leaves those jobs out;
 //   - every needed job writes `ran` (see ranGap).
 //
 // Coarse where it reads the script: what the script does with those values is held by
@@ -708,13 +716,13 @@ const sameSet = (a, b) => a.length === b.length && a.every((item) => b.includes(
 function checkGateVerdict(workflow, id, job, context, needs) {
   const where = `${workflow.path} (${id})`;
   const root = workflow.root;
-  const body = root.lines.slice(job.from, job.to).map(stripComment).join("\n");
   const verdict = stepsOf(root, job).find((step) => /\bexit 1\b/.test(step.run.join("\n")));
-  if (!verdict || !/toJSON\(\s*needs\s*\)/.test(body)) {
+  if (!verdict || !NEEDS_JSON.test(unquote(verdict.env.get("NEEDS") ?? ""))) {
     finding(
       where,
-      `gate \`${context}\` never reads \`toJSON(needs)\` or never runs \`exit 1\` — with \`if: always()\` it reports success ` +
-        `whatever its dependencies did, which makes it a required check that cannot fail`,
+      `gate \`${context}\` has no step that runs \`exit 1\` and is handed \`NEEDS: \${{ toJSON(needs) }}\` in its own ` +
+        `\`env:\` — with \`if: always()\` it reports success whatever its dependencies did, which makes it a required ` +
+        `check that cannot fail`,
     );
     return;
   }
@@ -725,23 +733,35 @@ function checkGateVerdict(workflow, id, job, context, needs) {
         `condition does not name skips the verdict and the gate passes. Run the step on every run and decide in its script`,
     );
   }
-  const jobs = envList(root, job, "JOBS");
+  const jobs = envList(verdict, "JOBS");
   if (!jobs || !sameSet(jobs, needs)) {
     finding(
       where,
-      `gate \`${context}\` judges \`JOBS: ${(jobs ?? []).join(" ")}\` and waits for \`needs: ${needs.join(" ")}\`; ` +
-        `the two lists have to name the same jobs, or a job the gate waits for is one it never judges`,
+      `the verdict step of gate \`${context}\` judges \`JOBS: ${(jobs ?? []).join(" ")}\` and the gate waits for ` +
+        `\`needs: ${needs.join(" ")}\`; the step's list has to name each of those jobs once, or a job the gate waits ` +
+        `for is one it never judges`,
     );
   }
-  const skips = envList(root, job, "SKIPS") ?? [];
+  const skips = envList(verdict, "SKIPS") ?? [];
   const conditional = needs.filter((dep) => workflow.jobs.get(dep)?.children.has("if"));
   if (!sameSet(skips, conditional)) {
     finding(
       where,
-      `gate \`${context}\` accepts a skip for \`SKIPS: ${skips.join(" ")}\`, and the jobs it waits for that carry an ` +
-        `\`if:\` are \`${conditional.join(" ")}\`; the two have to match, or a skip by design fails the gate, or a job ` +
-        `with no condition may be skipped`,
+      `the verdict step of gate \`${context}\` accepts a skip for \`SKIPS: ${skips.join(" ")}\`, and the jobs the gate ` +
+        `waits for that carry an \`if:\` are \`${conditional.join(" ")}\`; the step's list has to name each of those ` +
+        `once and no other, or a skip by design fails the gate, or a job with no condition may be skipped`,
     );
+  }
+  if (conditional.length > 0) {
+    const read = NEEDS_OUTPUT.exec(unquote(verdict.env.get("SWITCH") ?? ""));
+    if (!read || !needs.includes(read[1] ?? read[2])) {
+      finding(
+        where,
+        `the verdict step of gate \`${context}\` carries \`SWITCH: ${verdict.env.get("SWITCH") ?? ""}\`; its script ` +
+          `accepts a skip on the answer \`false\` alone, so the step has to be handed an output of a job the gate ` +
+          `waits for (\`SWITCH: \${{ needs.<job>.outputs.<name> }}\`), or every run that leaves a job out fails the gate`,
+      );
+    }
   }
   for (const dep of needs) {
     const other = workflow.jobs.get(dep);
@@ -928,8 +948,9 @@ const BLOCK_SCALAR = /^[|>][-+0-9]*$/;
  * The steps of one job, each as the keys written at its own column — read here from the
  * job's `steps:` lines, since the reader above keeps no node for a sequence item. A key's
  * nested lines (`with:`, `env:`) belong to that key and are not the step's; `run:` keeps
- * its whole script, inline or as a block. A step written as a flow mapping is returned
- * with `flow` set rather than read.
+ * its whole script, inline or as a block, and `env:` its entries, the variables that step
+ * alone is handed. A step written as a flow mapping is returned with `flow` set rather
+ * than read.
  */
 function stepsOf(root, job) {
   const node = job.children.get("steps");
@@ -939,6 +960,7 @@ function stepsOf(root, job) {
   let step = null;
   let column = -1;
   let key = null;
+  let envIndent = -1;
   for (let n = node.from + 1; n < node.to; n++) {
     const raw = root.lines[n];
     if (!raw.trim()) continue;
@@ -950,14 +972,21 @@ function stepsOf(root, job) {
     const line = stripComment(raw);
     if (!line.trim()) continue;
     const body = line.trim();
+    if (step && key === "env" && indent > column) {
+      if (envIndent === -1) envIndent = indent;
+      const entry = indent === envIndent ? KEY.exec(body) : null;
+      if (entry) step.env.set(unquote(entry[1]), (entry[2] ?? "").trim());
+      continue;
+    }
     const isItem = body === "-" || body.startsWith("- ");
     if (isItem && (itemIndent === -1 || indent === itemIndent)) {
       itemIndent = indent;
       const content = body.slice(1).trimStart();
-      step = { line: n + 1, keys: new Map(), run: [], flow: content.startsWith("{") };
+      step = { line: n + 1, keys: new Map(), env: new Map(), run: [], flow: content.startsWith("{") };
       steps.push(step);
       column = indent + (body.length - content.length);
       key = null;
+      envIndent = -1;
       if (!content || step.flow) continue;
       const match = KEY.exec(content);
       if (!match) continue;
@@ -971,6 +1000,7 @@ function stepsOf(root, job) {
     const match = KEY.exec(body);
     if (!match) continue;
     key = unquote(match[1]);
+    envIndent = -1;
     const value = (match[2] ?? "").trim();
     step.keys.set(key, value);
     if (key === "run" && !BLOCK_SCALAR.test(value)) step.run.push(value);
