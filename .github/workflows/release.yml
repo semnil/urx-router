@@ -196,8 +196,8 @@ jobs:
   # below. A matrix job's result, as release-gate reads it in `needs`, does not come out
   # `cancelled` when one platform's entry is cancelled before any runner takes it while the
   # other passes — GitHub's macOS arm64 queue does that under capacity limits — so a tag whose
-  # macOS build never ran had release-gate report a complete draft. A job of its own reports
-  # that cancellation as its own result.
+  # macOS build never ran had release-gate report a complete draft. A job of its own carries
+  # its own result, which release-gate asks to be `success`.
   #
   # The compile and the signing run on separate runners. This job holds no secret and runs
   # every piece of third-party build code — the frontend toolchain through beforeBuildCommand,

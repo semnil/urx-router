@@ -64,11 +64,19 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      ran: ${{ steps.ran.outputs.ran }}
       code: ${{ steps.scope.outputs.code }}
       image: ${{ steps.pw.outputs.image }}
       tree: ${{ steps.tree.outputs.tree }}
       cache: ${{ steps.cache.outputs.state }}
     steps:
+      # The proof `ci-required` asks every job for beside its result: an output, which only a
+      # step on a runner writes. The first step of each job, so it says that a runner took
+      # the job and nothing about what the job then did. `shell: bash` is on the step, so the
+      # line does not depend on the job's default shell, which is `sh` inside a container.
+      - id: ran
+        shell: bash
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -196,7 +204,12 @@ jobs:
         shard: [1, 2, 3]
     permissions:
       contents: read
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
     steps:
+      - id: ran
+        shell: bash
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -266,12 +279,12 @@ jobs:
   # Free either way on a public repository. Each platform compiles the code the other's
   # `cfg` leaves out, and runs the cases the other gates off.
   #
-  # One job per platform rather than a matrix over the two. A matrix job's result, as the
-  # gate reads it in `needs`, does not come out `cancelled` when one platform's entry is
-  # cancelled before any runner takes it and the other passes — GitHub's macOS arm64 queue
-  # does that under capacity limits — so the gate passed runs that compiled nothing on
-  # macOS. A job of its own reports that cancellation as its own result, which the gate
-  # fails on. `pnpm check:gates` refuses a gated job that takes its runner from a matrix.
+  # One job per platform rather than a matrix over the two. GitHub's macOS arm64 queue,
+  # under capacity limits, cancels a job before any runner takes it. A matrix reaches the
+  # gate as one result and one set of outputs for all of its entries, so an entry that never
+  # ran is hidden behind the one that passed. A job of its own carries its own result and
+  # its own `ran` output, and `ci-required` asks for both. `pnpm check:gates` refuses a
+  # gated job that takes its runner from a matrix.
   rust-macos:
     needs: preflight
     if: needs.preflight.outputs.code == 'true'
@@ -304,7 +317,12 @@ jobs:
     # rather than a budget of its own. rust-windows's cargo test with no cache to restore
     # runs well inside it.
     timeout-minutes: 30
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
     steps:
+      - id: ran
+        shell: bash
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -350,7 +368,12 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     timeout-minutes: 30
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
     steps:
+      - id: ran
+        shell: bash
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -419,7 +442,12 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
     steps:
+      - id: ran
+        shell: bash
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -483,7 +511,12 @@ jobs:
     # WebKit is the browser those reasons were written about.
     container: ${{ needs.preflight.outputs.image }}
     timeout-minutes: 15
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
     steps:
+      - id: ran
+        shell: bash
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -528,7 +561,12 @@ jobs:
       run:
         shell: bash
     timeout-minutes: 30
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
     steps:
+      - id: ran
+        shell: bash
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -560,7 +598,12 @@ jobs:
       run:
         shell: bash
     timeout-minutes: 30
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
     steps:
+      - id: ran
+        shell: bash
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -606,7 +649,12 @@ jobs:
     # Above the six upload bounds together, so a stalled upload is reported by its own step
     # rather than as a cancelled job.
     timeout-minutes: 40
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
     steps:
+      - id: ran
+        shell: bash
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
       # The uploader matches the reports' paths against the checked-out tree and applies its
       # file fixes from the sources there.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -703,40 +751,60 @@ jobs:
   # job skipped by a failed dependency reports SUCCESS to a required check. With `needs:`
   # alone this gate would be skipped by that same rule and the ruleset would read the red
   # run as green.
+  #
+  # The gate passes a job on two things together: its result is `success`, and it wrote the
+  # `ran` output. The result alone does not say that the job ran. A job cancelled before
+  # any runner took it reaches `needs` with a result that is neither `failure` nor
+  # `cancelled`, so a gate that looks for those two words passes it. An output is written
+  # by a step, and a step runs on a runner.
   ci-required:
-    # `e2e` is one entry here whatever the matrix does: a matrix job's result is the
-    # aggregate, failure if any shard failed, so the gate needs no per-shard knowledge and
-    # a fourth shard does not have to be remembered here. The aggregate does NOT come out
-    # `cancelled` when one entry is cancelled before any runner takes it while the others
-    # pass: the shards here run on one image each, and a job whose entries are different
-    # platforms is two jobs instead (rust-macos, rust-windows), which `pnpm check:gates`
-    # holds.
+    # `e2e` is one entry here whatever the matrix does: a matrix job reaches the gate as one
+    # result, failure if any shard failed, and one `ran`, written by whichever shard ran, so
+    # the gate needs no per-shard knowledge and a fourth shard does not have to be
+    # remembered here. That also means a shard no runner took is not seen here while
+    # another shard passes: the shards run on one image each, and a job whose entries are
+    # different platforms is two jobs instead (rust-macos, rust-windows), which
+    # `pnpm check:gates` holds.
     needs: [preflight, frontend, rust-macos, rust-windows, e2e, e2e-webkit, unit-windows, e2e-windows, coverage]
     if: always()
     runs-on: ubuntu-26.04
     permissions: {}
     timeout-minutes: 5
     steps:
-      - name: Fail unless every job passed or skipped by design
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        # Named one by one rather than joined: `needs.*.result` is a bare list of results
-        # whose order is not this file's to promise, and a message that pairs the wrong
-        # job with the wrong verdict sends the reader to the wrong log.
+      # No `if:` on this step: it reads every job on every run and prints what it read, so
+      # the log of a green run says which jobs passed and which were left out. The whole
+      # context is in that log as well, since a step's log opens with its `env:`.
+      #
+      # `JOBS` repeats `needs:` because the verdict walks a list of its own: a job missing
+      # from the `needs` context is then a job that did not pass, where a walk over the
+      # context's own keys would not meet it. `SKIPS` names the jobs `preflight` leaves out,
+      # and a skip is accepted for those alone, and only when `preflight` said `code=false`.
+      # `pnpm check:gates` holds both lists to the jobs above.
+      - name: Fail unless every job that had to run ran and passed
         env:
-          PREFLIGHT: ${{ needs.preflight.result }}
-          FRONTEND: ${{ needs.frontend.result }}
-          RUST_MACOS: ${{ needs['rust-macos'].result }}
-          RUST_WINDOWS: ${{ needs['rust-windows'].result }}
-          E2E: ${{ needs.e2e.result }}
-          # Bracketed, not dotted: a hyphen is not a legal character in an expression's
-          # property path, and `needs.e2e-webkit.result` parses as a subtraction.
-          E2E_WEBKIT: ${{ needs['e2e-webkit'].result }}
-          UNIT_WINDOWS: ${{ needs['unit-windows'].result }}
-          E2E_WINDOWS: ${{ needs['e2e-windows'].result }}
-          COVERAGE: ${{ needs.coverage.result }}
+          NEEDS: ${{ toJSON(needs) }}
+          JOBS: preflight frontend rust-macos rust-windows e2e e2e-webkit unit-windows e2e-windows coverage
+          SKIPS: rust-macos rust-windows e2e-webkit unit-windows e2e-windows
+          SWITCH: ${{ needs.preflight.outputs.code }}
         run: |
-          echo "::error::CI did not pass — preflight=${PREFLIGHT} frontend=${FRONTEND} rust-macos=${RUST_MACOS} rust-windows=${RUST_WINDOWS} e2e=${E2E} e2e-webkit=${E2E_WEBKIT} unit-windows=${UNIT_WINDOWS} e2e-windows=${E2E_WINDOWS} coverage=${COVERAGE}"
-          exit 1
+          failed=''
+          for job in ${JOBS}; do
+            result=$(jq -r --arg job "${job}" '.[$job].result // "" | tostring' <<< "${NEEDS}") || result='unreadable'
+            ran=$(jq -r --arg job "${job}" '.[$job].outputs.ran // "" | tostring' <<< "${NEEDS}") || ran='unreadable'
+            if [[ "${result}" == 'success' && "${ran}" == 'true' ]]; then
+              verdict='passed'
+            elif [[ "${result}" == 'skipped' && "${SWITCH}" == 'false' && " ${SKIPS} " == *" ${job} "* ]]; then
+              verdict='left out by design'
+            else
+              verdict='did not pass'
+              failed="${failed} ${job}"
+            fi
+            echo "${job}: result='${result}' ran='${ran}' (${verdict})"
+          done
+          if [[ -n "${failed}" ]]; then
+            echo "::error::CI did not pass. Neither passed nor left out by design:${failed}"
+            exit 1
+          fi
       # The marker `preflight` looks for when this tree is pushed to main
       # (scripts/tested-tree.mjs): an artifact whose NAME is what it says, the tree this run
       # passed on. Reached only past the step above, and only on a pull request whose run

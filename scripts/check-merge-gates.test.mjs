@@ -17,7 +17,21 @@ import { inspect, PatternError, refMatches } from "./check-merge-gates.mjs";
 const MANIFEST = JSON.stringify({ integration_id: 15368, contexts: ["gate"] });
 
 // A workflow that satisfies every rule: no trigger filter, one gate that waits for the
-// only other job, `if: always()`, and a step that reads the results and exits non-zero.
+// only other job, `if: always()`, a step that reads what the gate waited for on every run
+// and exits non-zero, and a job that writes the output the gate asks it for.
+const VERDICT = `      - name: fail unless every job passed
+        env:
+          NEEDS: \${{ toJSON(needs) }}
+          JOBS: work
+        run: |
+          exit 1
+`;
+const RAN = `    outputs:
+      ran: \${{ steps.ran.outputs.ran }}
+    steps:
+      - id: ran
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
+`;
 const HEALTHY = `name: A
 on:
   pull_request:
@@ -30,15 +44,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: fail unless every job passed
-        if: contains(needs.*.result, 'failure')
-        run: |
-          exit 1
-  work:
+${VERDICT}  work:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    steps:
-      - run: echo work
+${RAN}      - run: echo work
 `;
 
 const run = (text, { manifest = MANIFEST } = {}) =>
@@ -284,11 +293,217 @@ describe("the arrangement a merge condition needs", () => {
 
   // Rule 7. The worst outcome: a required check that is green by construction.
   it("rejects a gate whose step cannot fail", () => {
-    const text = HEALTHY.replace(
-      "      - name: fail unless every job passed\n        if: contains(needs.*.result, 'failure')\n        run: |\n          exit 1\n",
-      "      - run: echo ok\n",
-    );
+    const text = HEALTHY.replace(VERDICT, "      - run: echo ok\n");
     expect(findingsOf(text).join("\n")).toContain("cannot fail");
+  });
+
+  it("rejects a gate that exits without reading what it waited for", () => {
+    const text = HEALTHY.replace("          NEEDS: ${{ toJSON(needs) }}\n", "");
+    expect(findingsOf(text).join("\n")).toContain("cannot fail");
+  });
+
+  // A job cancelled before any runner took it reaches `needs` with a result that is neither
+  // `failure` nor `cancelled`, so a verdict behind a condition naming those two is skipped.
+  it("rejects a verdict behind a step condition", () => {
+    const text = HEALTHY.replace(
+      "      - name: fail unless every job passed\n",
+      "      - name: fail unless every job passed\n        if: contains(needs.*.result, 'failure')\n",
+    );
+    const found = findingsOf(text);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain("carries `if: contains(needs.*.result, 'failure')`");
+  });
+
+  // The step's script reads its own `env:` and nothing of another step's.
+  describe("a variable of the verdict written on another step", () => {
+    const later = (line) => `      - name: later\n        env:\n${line}        run: echo later\n`;
+    const moved = (text, line) => text.replace(line, "").replace("  work:\n", `${later(line)}  work:\n`);
+
+    it("rejects `NEEDS` handed to another step", () => {
+      const found = findingsOf(moved(HEALTHY, "          NEEDS: ${{ toJSON(needs) }}\n"));
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain("cannot fail");
+    });
+
+    it("rejects a `NEEDS` that is not the whole of what the gate waited for", () => {
+      const text = HEALTHY.replace("NEEDS: ${{ toJSON(needs) }}", "NEEDS: ${{ toJSON(needs.work) }}");
+      expect(findingsOf(text).join("\n")).toContain("cannot fail");
+    });
+
+    it("rejects `JOBS` handed to another step", () => {
+      const found = findingsOf(moved(HEALTHY, "          JOBS: work\n"));
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain("judges `JOBS: ` and the gate waits for `needs: work`");
+    });
+  });
+
+  describe("the lists a gate's verdict walks", () => {
+    const TWO = HEALTHY.replace("    needs: [work]\n", "    needs: [work, more]\n").replace(
+      "          JOBS: work\n",
+      "          JOBS: work more\n",
+    );
+    const more = (keys) =>
+      `  more:\n${keys}    runs-on: ubuntu-latest\n    timeout-minutes: 5\n${RAN}      - run: echo more\n`;
+
+    it("accepts a second job the gate both waits for and judges", () => {
+      expect(findingsOf(TWO + more(""))).toEqual([]);
+    });
+
+    it("accepts the jobs in another order than `needs:` names them", () => {
+      expect(findingsOf(TWO.replace("          JOBS: work more\n", "          JOBS: more work\n") + more(""))).toEqual(
+        [],
+      );
+    });
+
+    it("rejects a job the gate waits for and does not judge", () => {
+      const found = findingsOf(TWO.replace("          JOBS: work more\n", "          JOBS: work\n") + more(""));
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain("judges `JOBS: work` and the gate waits for `needs: work more`");
+    });
+
+    it("rejects a job named twice in place of one the gate waits for", () => {
+      const found = findingsOf(TWO.replace("          JOBS: work more\n", "          JOBS: work work\n") + more(""));
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain("judges `JOBS: work work` and the gate waits for `needs: work more`");
+    });
+
+    it("rejects a job named twice beside every job the gate waits for", () => {
+      const found = findingsOf(
+        TWO.replace("          JOBS: work more\n", "          JOBS: work more more\n") + more(""),
+      );
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain("judges `JOBS: work more more`");
+    });
+
+    it("rejects a verdict with no list of jobs", () => {
+      const found = findingsOf(HEALTHY.replace("          JOBS: work\n", ""));
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain("judges `JOBS: ` and the gate waits for `needs: work`");
+    });
+
+    // Three jobs, two of which the workflow may leave out on `work`'s answer.
+    const THREE = TWO.replace("    needs: [work, more]\n", "    needs: [work, more, last]\n").replace(
+      "          JOBS: work more\n",
+      "          JOBS: work more last\n          SKIPS: more last\n          SWITCH: ${{ needs.work.outputs.go }}\n",
+    );
+    const leftOut = "    needs: work\n    if: needs.work.outputs.go == 'true'\n";
+    const jobs = more(leftOut) + more(leftOut).replace("  more:\n", "  last:\n");
+    const only = (text, part) => {
+      const found = findingsOf(text);
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain(part);
+    };
+
+    it("accepts a skip for the jobs that carry a condition", () => {
+      expect(findingsOf(THREE + jobs)).toEqual([]);
+    });
+
+    it("accepts the skips in another order", () => {
+      expect(findingsOf(THREE.replace("SKIPS: more last\n", "SKIPS: last more\n") + jobs)).toEqual([]);
+    });
+
+    it("rejects a conditional job whose skip the gate does not accept", () => {
+      only(
+        THREE.replace("SKIPS: more last\n", "SKIPS: more\n") + jobs,
+        "accepts a skip for `SKIPS: more`, and the jobs the gate waits for that carry an `if:` are `more last`",
+      );
+    });
+
+    it("rejects a conditional job named twice in place of another", () => {
+      only(THREE.replace("SKIPS: more last\n", "SKIPS: more more\n") + jobs, "accepts a skip for `SKIPS: more more`");
+    });
+
+    it("rejects a skip accepted for a job with no condition", () => {
+      only(
+        THREE.replace("SKIPS: more last\n", "SKIPS: work more last\n") + jobs,
+        "accepts a skip for `SKIPS: work more last`",
+      );
+    });
+
+    it("rejects `SKIPS` handed to another step", () => {
+      const text = THREE.replace("          SKIPS: more last\n", "").replace(
+        "  work:\n",
+        "      - name: later\n        env:\n          SKIPS: more last\n        run: echo later\n  work:\n",
+      );
+      only(text + jobs, "accepts a skip for `SKIPS: `");
+    });
+
+    describe("the answer a skip is accepted on", () => {
+      const SWITCH = "          SWITCH: ${{ needs.work.outputs.go }}\n";
+
+      it("accepts an output read with the index form", () => {
+        const text = THREE.replace(SWITCH, "          SWITCH: ${{ needs['work'].outputs.go }}\n");
+        expect(findingsOf(text + jobs)).toEqual([]);
+      });
+
+      it("rejects a verdict that is handed no answer", () => {
+        only(THREE.replace(SWITCH, "") + jobs, "carries `SWITCH: `");
+      });
+
+      it("rejects an answer handed to another step", () => {
+        const text = THREE.replace(SWITCH, "").replace(
+          "  work:\n",
+          `      - name: later\n        env:\n${SWITCH}        run: echo later\n  work:\n`,
+        );
+        only(text + jobs, "carries `SWITCH: `");
+      });
+
+      it("rejects an answer read from a job the gate does not wait for", () => {
+        only(
+          THREE.replace(SWITCH, "          SWITCH: ${{ needs.other.outputs.go }}\n") + jobs,
+          "carries `SWITCH: ${{ needs.other.outputs.go }}`",
+        );
+      });
+
+      it("rejects an answer that is not an output of a job", () => {
+        only(THREE.replace(SWITCH, "          SWITCH: false\n") + jobs, "carries `SWITCH: false`");
+      });
+    });
+  });
+
+  describe("the output a gated job proves its run with", () => {
+    const only = (text, part) => {
+      const found = findingsOf(text);
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain(part);
+    };
+
+    it("rejects a gated job with no `ran` output", () => {
+      only(
+        HEALTHY.replace("    outputs:\n      ran: ${{ steps.ran.outputs.ran }}\n", ""),
+        "`work` declares no `ran` output",
+      );
+    });
+
+    it("rejects a `ran` that is not read from a step", () => {
+      only(
+        HEALTHY.replace("      ran: ${{ steps.ran.outputs.ran }}\n", "      ran: true\n"),
+        "`work` declares no `ran` output",
+      );
+    });
+
+    it("rejects a `ran` read from a step the job does not have", () => {
+      only(
+        HEALTHY.replace("      - id: ran\n", "      - id: other\n"),
+        "reads `ran` from a step `ran` it does not have",
+      );
+    });
+
+    it("rejects a `ran` written behind a condition", () => {
+      only(
+        HEALTHY.replace("      - id: ran\n", "      - id: ran\n        if: github.event_name == 'push'\n"),
+        "writes `ran` in a step that carries `if:`",
+      );
+    });
+
+    it("rejects a step that writes something else", () => {
+      only(HEALTHY.replace('echo "ran=true"', 'echo "ran=false"'), "does not write `ran=true` to `$GITHUB_OUTPUT`");
+    });
+
+    it("rejects a gated call to a reusable workflow", () => {
+      const text = HEALTHY.replace(/ {2}work:\n[\s\S]*$/, "  work:\n    uses: ./.github/workflows/b.yml\n");
+      only(text, "`work` calls a reusable workflow");
+    });
   });
 
   // Rule 8. An entry GitHub never finds a runner for is cancelled without making the matrix
@@ -470,13 +685,19 @@ jobs:
     timeout-minutes: 5
     steps:
     - name: fail unless every job passed
-      if: contains(needs.*.result, 'failure')
+      env:
+        NEEDS: \${{ toJSON(needs) }}
+        JOBS: work
       run: |
         exit 1
   work:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      ran: \${{ steps.ran.outputs.ran }}
     steps:
+    - id: ran
+      run: echo "ran=true" >> "$GITHUB_OUTPUT"
     - run: echo work
 `;
 
@@ -486,7 +707,7 @@ jobs:
 
   it("still catches a gate that cannot fail in that style", () => {
     const text = LEVEL_INDENTED.replace(
-      "    - name: fail unless every job passed\n      if: contains(needs.*.result, 'failure')\n      run: |\n        exit 1\n",
+      "    - name: fail unless every job passed\n      env:\n        NEEDS: ${{ toJSON(needs) }}\n        JOBS: work\n      run: |\n        exit 1\n",
       "    - run: echo ok\n",
     );
     expect(findingsOf(text).join("\n")).toContain("cannot fail");

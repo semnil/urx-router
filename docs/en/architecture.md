@@ -6246,13 +6246,19 @@ the only place that list is written down outside GitHub's own settings. Two prop
 shape all of it: a required context that a trigger filter skips sits at "Expected" for good, so **every
 pull-request workflow triggers unfiltered and every path-dependent skip is a job condition**; and a job
 skipped because something it needed failed reports success, so **the two gates are `if: always()` jobs
-that read `needs.*.result` themselves** — wired with a bare `needs:`, a gate would be skipped by its own
-failed dependency and the ruleset would read a red run as green. A gate also has to wait for *every* job
-in its workflow, or a new job's failure blocks nothing. **A job whose entries are different platforms is a
-job per platform, never a matrix**: a matrix job's result in `needs` does not come out `cancelled` when
-one entry is cancelled before any runner takes it while another passes — GitHub's macOS arm64 queue
-does that under capacity limits — so the gate would pass a platform that never ran; shards on one image
-stay a matrix. `pnpm check:gates` holds all of that from the
+that read what they waited for themselves** — wired with a bare `needs:`, a gate would be skipped by its
+own failed dependency and the ruleset would read a red run as green. A gate also has to wait for *every*
+job in its workflow, or a new job's failure blocks nothing. **A gate passes a job on two things together:
+its result is `success`, and it wrote an output named `ran`**, which a step of the job writes on every
+run. The result alone does not say that the job ran: a job cancelled before any runner took it — GitHub's
+macOS arm64 queue does that under capacity limits — reaches `needs` with a result that is neither
+`failure` nor `cancelled`, and an output is written only by a step on a runner. The verdict is one step
+with no condition of its own, so it reads every job on every run and prints what it read; it accepts a
+skip only for the jobs a run leaves out by design, and only when the job that decides the run's scope
+said so. **A job whose entries are different platforms is a job per platform, never a matrix**: a matrix
+reaches `needs` as one result and one set of outputs for all of its entries, so an entry no runner took
+is hidden behind one that passed; shards on one image stay a matrix, and a shard no runner took is not
+seen by the gate while another shard passes. `pnpm check:gates` holds all of that from the
 workflow side, and runs in both `preflight` and `docs.yml` so a change to either one's trigger is still
 caught by the other. The ruleset itself it can only check with `--ruleset` from an admin's machine:
 `permissions:` has no administration scope, so **no token available to CI can read a ruleset** — and
