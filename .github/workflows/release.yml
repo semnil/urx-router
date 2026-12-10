@@ -228,7 +228,7 @@ jobs:
           cache: pnpm
       # SHA pin drops the branch-name toolchain shorthand, so the channel is
       # passed explicitly. No version tags; Dependabot moves the pin to master's tip.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         timeout-minutes: 5 # hang detector, not a budget — see .github/actions/install-browsers
         with:
           toolchain: stable
@@ -287,7 +287,7 @@ jobs:
           cache: pnpm
       # SHA pin drops the branch-name toolchain shorthand, so the channel is
       # passed explicitly. No version tags; Dependabot moves the pin to master's tip.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         timeout-minutes: 5 # hang detector, not a budget — see .github/actions/install-browsers
         with:
           toolchain: stable
