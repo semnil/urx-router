@@ -5303,7 +5303,7 @@ Windows のコンソールウィンドウは `src-tauri/src/main.rs` の
 SHA とコメントを一緒にバンプする。例外は `dtolnay/rust-toolchain` で、バージョンタグを持たず
 チャンネルブランチが force-push されるため、append-only な `master` コミットにピン留めし
 (チャンネルは `toolchain:` 入力で明示)。コメントはバージョンでなくブランチ名 (`# master`) を指し、
-Dependabot がピンをそのブランチの先頭へ進める。
+Dependabot がピンをそのブランチの先頭へ進める。この更新は自動でマージされる (後述)。
 
 Dependabot は互いに依存する crate とパッケージをまとめる。`tauri`・`tauri-build`・`tauri-plugin-*`
 の patch と minor の更新は 1 つのプルリクエストにまとめて届き、`serde` と `serde_json`、`vitest` と
@@ -5325,11 +5325,14 @@ Dependabot はこれを semver-minor と付ける。除くのは cargo だけで
 cooldown なしで進める。更新はコミットで、fetch-metadata は semver の種別を付けない。
 `vendor/urx-device` の submodule は例外である: 公開済みのリリースへ、人か Claude のセッションが開く採用のプルリクエストでだけ進めるので、
 `.github/dependabot.yml` はこれを無視し、ワークフローはこれに自動マージを有効にしない。
+`dtolnay/rust-toolchain` のピンの更新も自動でマージされる。更新はこのアクションの `master` ブランチのコミットで、
+fetch-metadata は semver の種別を付けない。例外はこのアクションだけで、更新に種別が付いていない間に限る。
+版番号の付いた更新は、他と同じ条件で判定する。
 `.github/workflows/dependabot-auto-merge.yml` が `dependabot/fetch-metadata` で更新する依存を 1 つずつ
 読み、すべてが条件に合い、かつプルリクエストのコミットが head の 1 つだけ (`dependabot[bot]` が書き、
 GitHub (web-flow) がコミットし、署名が検証済み) のときに、読んだ head コミットに固定して自動マージ (merge commit) を予約する。この
-アクションは最初のコミットしか読まず、amend では作者が残るため。それ以外 (major の更新、submodule 以外の版番号の無い更新 =
-`dtolnay/rust-toolchain` のピンのような commit SHA、読めなかったメタデータ、fetch-metadata が失敗した実行
+アクションは最初のコミットしか読まず、amend では作者が残るため。それ以外 (major の更新、submodule と
+`dtolnay/rust-toolchain` のピン以外の版番号の無い更新 (commit SHA)、読めなかったメタデータ、fetch-metadata が失敗した実行
 (このときもチェックは通るので、人がマージできる)、それ以外のコミットの並び)
 では、前の head で予約された自動マージを解除する。push では予約が外れず、rebase や足されたコミットで
 更新の中身が変わることがあるため。head がプルリクエストの head でなくなった実行は何も変えず、
