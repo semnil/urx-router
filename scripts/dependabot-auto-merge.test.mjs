@@ -1,6 +1,7 @@
 // Pins which Dependabot pull requests .github/workflows/dependabot-auto-merge.yml lets merge on
 // their own: every updated dependency a semver patch or a semver minor update, a minor update
-// of a cargo crate below 1.0 excepted, or a git submodule other than vendor/urx-device, in a pull request that is one commit, the head, which
+// of a cargo crate below 1.0 excepted, a git submodule other than vendor/urx-device, or the
+// dtolnay/rust-toolchain pin with no update type, in a pull request that is one commit, the head, which
 // dependabot[bot] wrote, GitHub (web-flow) committed and GitHub verified the signature of.
 //
 // It RUNS the workflow's own `run:` block rather than reading it, against a stub `gh` that
@@ -86,6 +87,8 @@ const TUNGSTENITE_MINOR = dependency("tungstenite", "cargo", MINOR, "0.29.0", "0
 const MIDIR_MINOR = dependency("midir", "cargo", MINOR, "0.10.4", "0.11.0");
 const SETUP_NODE_MINOR = dependency("actions/setup-node", "github_actions", MINOR, "7.0.0", "7.1.0");
 const JSDOM_MAJOR = dependency("jsdom", "npm_and_yarn", MAJOR, "29.1.1", "30.0.0");
+// The rust-toolchain pin: a commit of the action's master branch, which has no version tags, so
+// fetch-metadata gives it no type and no previous version.
 const TOOLCHAIN_SHA = dependency(
   "dtolnay/rust-toolchain",
   "github_actions",
@@ -93,6 +96,8 @@ const TOOLCHAIN_SHA = dependency(
   "",
   "683b588c487a69d01f6c6ddf40f036ff682cc2c8",
 );
+// Any other action pinned to a commit with no version: the rust-toolchain exception is that action's alone.
+const OTHER_ACTION_SHA = { ...TOOLCHAIN_SHA, dependencyName: "someone/unversioned-action" };
 // A submodule's update is a commit: fetch-metadata gives it no type and no previous version.
 const LCD_SIM_COMMIT = dependency(
   "vendor/urx-lcd-sim",
@@ -217,6 +222,9 @@ describe.skipIf(!toolsAvailable)("the decision", () => {
     ["a minor update of an action", [SETUP_NODE_MINOR]],
     ["several updates that each qualify", [UPDATER_MINOR, LIBC_PATCH, JSDOM_PATCH]],
     ["a submodule update", [LCD_SIM_COMMIT]],
+    ["the rust-toolchain pin", [TOOLCHAIN_SHA]],
+    ["the rust-toolchain pin whose type fetch-metadata writes as null", [{ ...TOOLCHAIN_SHA, updateType: null }]],
+    ["the rust-toolchain pin beside a patch update", [TOOLCHAIN_SHA, JSDOM_PATCH]],
   ];
   it.each(enables)("enables auto-merge for %s", (_, updated) => {
     const result = run(updated);
@@ -227,7 +235,13 @@ describe.skipIf(!toolsAvailable)("the decision", () => {
   const disables = [
     ["a minor update of a crate below 1.0", [TUNGSTENITE_MINOR]],
     ["a major update", [JSDOM_MAJOR]],
-    ["an update with no version", [TOOLCHAIN_SHA]],
+    ["an update with no version", [OTHER_ACTION_SHA]],
+    // The exception is the action's, in the actions ecosystem, and only while it carries no version.
+    ["the rust-toolchain name in another ecosystem", [{ ...TOOLCHAIN_SHA, packageEcosystem: "npm_and_yarn" }]],
+    [
+      "a major update of rust-toolchain",
+      [{ ...TOOLCHAIN_SHA, updateType: MAJOR, prevVersion: "1.0.0", newVersion: "2.0.0" }],
+    ],
     // The submodule exception is the ecosystem's, not the missing type's.
     [
       "an update with no version whose ecosystem is not a submodule's",
@@ -237,7 +251,7 @@ describe.skipIf(!toolsAvailable)("the decision", () => {
     ["an update of the urx-device submodule", [URX_DEVICE_COMMIT]],
     ["an update of the urx-device submodule beside a qualifying one", [LCD_SIM_COMMIT, URX_DEVICE_COMMIT]],
     // fetch-metadata's `update-type` reads patch here: a dependency with no type is not counted.
-    ["a patch update beside one with no version", [JSDOM_PATCH, TOOLCHAIN_SHA]],
+    ["a patch update beside one with no version", [JSDOM_PATCH, OTHER_ACTION_SHA]],
     // fetch-metadata's `previous-version` reads 2.13.3 here: it is the first dependency's.
     ["a qualifying minor update beside a minor of a crate below 1.0", [UPDATER_MINOR, MIDIR_MINOR]],
     ["a minor update of a crate whose previous version is missing", [{ ...UPDATER_MINOR, prevVersion: "" }]],

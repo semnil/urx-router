@@ -1,9 +1,11 @@
 name: Dependabot auto-merge
 
 # Decides whether a Dependabot pull request merges on its own. For a Dependabot pull
-# request in which every updated dependency is a semver patch or a semver minor update, or a
+# request in which every updated dependency is a semver patch or a semver minor update, a
 # git submodule other than vendor/urx-device (vendor/urx-lcd-sim, whose update is a commit and
-# carries no version; urx-device moves only in an adoption pull request a person or a Claude session opens), it
+# carries no version; urx-device moves only in an adoption pull request a person or a Claude session opens),
+# or the dtolnay/rust-toolchain pin (a commit of its master branch, which has no version tags;
+# only while fetch-metadata gives it no update type: a versioned update of it is judged like any other), it
 # enables auto-merge (merge commit) pinned to the head commit it read, so a run for an older
 # head cannot enable it for a newer one. A minor update of a cargo crate below 1.0 does not
 # count: Cargo treats a 0.x minor as incompatible, while Dependabot labels it semver-minor.
@@ -12,7 +14,7 @@ name: Dependabot auto-merge
 # event names, dependabot[bot] wrote it, GitHub (web-flow) committed it and GitHub verified its
 # signature: fetch-metadata reads the first commit alone, and an amend keeps the author while it
 # makes the amending person the committer. For anything else — a major update, an update with no version (a
-# commit SHA) outside a submodule, one fetch-metadata cannot read, a run in which fetch-metadata fails, and any other
+# commit SHA) outside a submodule and the rust-toolchain pin, one fetch-metadata cannot read, a run in which fetch-metadata fails, and any other
 # commit history — it turns off an auto-merge an earlier head enabled: a push leaves auto-merge
 # on, and a rebase or an added commit can change what the update is. On every other pull request
 # both steps are skipped.
@@ -62,9 +64,9 @@ jobs:
     steps:
       - id: metadata
         if: github.event.pull_request.user.login == 'dependabot[bot]'
-        continue-on-error: true # the deciding step keeps auto-merge off and the check passes (dependabot-auto-merge.test.mjs:349)
+        continue-on-error: true # the deciding step keeps auto-merge off and the check passes (dependabot-auto-merge.test.mjs:363)
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-      - name: Enable auto-merge for a patch, minor or submodule update Dependabot alone wrote, disable it otherwise
+      - name: Enable auto-merge for a patch, minor, submodule or rust-toolchain update Dependabot alone wrote, disable it otherwise
         if: github.event.pull_request.user.login == 'dependabot[bot]'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,6 +103,8 @@ jobs:
             eligible=$(printf '%s' "$UPDATED" | jq -r '
               length > 0 and all(.[];
                 (.packageEcosystem == "submodules" and .dependencyName != "vendor/urx-device")
+                or (.packageEcosystem == "github_actions" and .dependencyName == "dtolnay/rust-toolchain"
+                  and (.updateType // "") == "")
                 or .updateType == "version-update:semver-patch"
                 or (.updateType == "version-update:semver-minor"
                   and (.packageEcosystem // "") != ""

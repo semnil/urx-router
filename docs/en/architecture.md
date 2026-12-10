@@ -6113,7 +6113,7 @@ in CI. Dependabot's `github-actions` ecosystem (`.github/dependabot.yml`) bumps 
 comment together. `dtolnay/rust-toolchain` is the exception: it has no version tags and its channel
 branches are force-pushed, so it is pinned to an append-only `master` commit with the channel passed
 as an explicit `toolchain:` input. Its comment names the branch (`# master`) rather than a version, and
-Dependabot moves the pin to that branch's current tip.
+Dependabot moves the pin to that branch's current tip; that update merges on its own (below).
 
 Dependabot groups the dependencies that depend on one another: patch and minor updates of `tauri`,
 `tauri-build` and the `tauri-plugin-*` crates arrive together in one pull request, and so do those of `serde`
@@ -6135,12 +6135,15 @@ an npm package below 1.0, such as esbuild, merges on its own like any other. So 
 default branch with no cooldown: the update is a commit, and fetch-metadata gives it no semver type.
 The `vendor/urx-device` submodule is the exception: it moves only to a published release, in an adoption pull
 request a person or a Claude session opens, so `.github/dependabot.yml` ignores it and the workflow never enables auto-merge for it.
+The `dtolnay/rust-toolchain` pin merges on its own as well: its update is a commit of the action's `master`
+branch, and fetch-metadata gives it no semver type. The exception is that action's alone, and holds only while
+the update carries no type; a versioned update of it is judged like any other.
 `.github/workflows/dependabot-auto-merge.yml` reads each updated dependency with
 `dependabot/fetch-metadata` and, when all of them qualify and the pull request is one commit — the head,
 written by `dependabot[bot]`, committed by GitHub (web-flow) and with a verified signature, since the
 action reads the first commit alone and an amend keeps the author —
 enables auto-merge (merge commit) pinned to the head commit it read; otherwise — a major update, an update
-with no version outside a submodule (a commit SHA, such as the `dtolnay/rust-toolchain` pin), metadata it cannot read, a run in
+with no version (a commit SHA) outside a submodule and the `dtolnay/rust-toolchain` pin, metadata it cannot read, a run in
 which fetch-metadata fails (its check still passes, so a person can merge the pull request), or any other
 commit history — it turns off an auto-merge an earlier head enabled, since a push leaves auto-merge
 on and a rebase or an added commit can change what the update is. A run whose head is no longer the head
