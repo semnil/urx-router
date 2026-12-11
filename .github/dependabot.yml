@@ -1,6 +1,7 @@
 version: 2
-# Every entry runs every day at 00:00 JST on a cron schedule; `interval: daily`
-# runs on weekdays only.
+# Every entry with a schedule of its own runs every day at 00:00 JST on a cron schedule;
+# `interval: daily` runs on weekdays only. The runs of the `playwright` group, which carry the two
+# entries at the end of `updates`, come at about 00:00 UTC instead, under the same schedule.
 
 # @playwright/test and the image the Ubuntu E2E jobs run in move in one pull request:
 # `.github/actions/playwright-version` fails CI when the tag in e2e/image/Dockerfile
