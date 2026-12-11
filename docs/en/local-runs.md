@@ -275,11 +275,11 @@ run writes to the unit are in `AGENTS.md` "Development".
   unset, and Vite then turns forwarding on from that detection alone. A launch from an ordinary
   terminal sets `AI_AGENT` (any name, `AI_AGENT=self-test pnpm tauri dev -- -- --self-test`) to read
   the run's lines there.
-- **An HMR reload while a run is writing to the unit** is a page load, and each page load starts
-  another destructive sweep over the one already running. The `take_launch_action` latch stops a
-  one-shot flag from re-firing, but the run itself still restarts, and a sweep killed before it
-  reaches its restore leaves the unit perturbed with the original state it captured living only in
-  the dead page's memory: unrecoverable, not merely interrupted. Stop the app before editing.
+- **An HMR reload while a run is writing to the unit** is a page load, and a page load ends the run
+  in flight. The `take_launch_action` latch keeps the one-shot flag from starting it again, so
+  nothing picks the run back up, and a sweep killed before it reaches its restore leaves the unit
+  perturbed with the original state it captured living only in the dead page's memory:
+  unrecoverable, not merely interrupted. Stop the app before editing.
 
 ## After a merge: `pnpm sync:merged`
 
