@@ -385,11 +385,10 @@ export function walk(dir, out = []) {
 if (isEntry(import.meta.url)) {
   const HOOK = process.argv.includes("--hook");
 
-  // Fail closed everywhere but the hook: an infrastructure failure (git unavailable, an
-  // unreadable package.json) must not read as a pass. The hook is the exception — it
-  // fires on every edit, so a broken checker there must not block the operator's work.
+  // Fail closed: an infrastructure failure (git unavailable, an unreadable package.json) must
+  // not read as a pass. In the hook too, where md-hook.sh hands Claude the exit 1 as a check
+  // that did not run on that edit, and refuses nothing: the edit has already been made.
   process.on("uncaughtException", (e) => {
-    if (HOOK) process.exit(0);
     console.error(`${INDEX}: the check could not run — ${e.message}`);
     process.exit(1);
   });
