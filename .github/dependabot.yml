@@ -1,6 +1,7 @@
 version: 2
-# Every entry runs every day at 00:00 JST on a cron schedule; `interval: daily`
-# runs on weekdays only.
+# Every entry with a schedule of its own runs every day at 00:00 JST on a cron schedule;
+# `interval: daily` runs on weekdays only. The runs of the `playwright` group, which carry the two
+# entries at the end of `updates`, come at about 00:00 UTC instead, under the same schedule.
 
 # @playwright/test and the image the Ubuntu E2E jobs run in move in one pull request:
 # `.github/actions/playwright-version` fails CI when the tag in e2e/image/Dockerfile
@@ -90,15 +91,20 @@ updates:
   # patterns name; every other npm dependency stays with the npm entry at the top, which
   # ignores @playwright/test. The docker entry moves the FROM line's tag and digest together; its
   # directory is outside .github/, where Dependabot's docker update could not open its pull request.
-  # The docker entry is excluded from Dependabot's default cooldown: Dependabot reads an image's
-  # publication date from Docker Hub alone, and this image is on mcr.microsoft.com, so a cooldown
-  # cannot be applied to it and a run that tries records a warning saying so. A new Playwright still
-  # waits out the npm entry's cooldown, since CI fails while the tag and the lockfile name different
-  # versions; a new digest under the same tag is offered on the next daily run.
+  # Both entries are excluded from Dependabot's default cooldown, so that a new Playwright version
+  # and its image are offered on the same run and arrive in one pull request; CI fails while the tag
+  # and the lockfile name different versions. A cooldown could not hold the docker entry in any case:
+  # Dependabot reads an image's publication date from Docker Hub alone, and this image is on
+  # mcr.microsoft.com, so a run that tries records a warning saying so. A run that falls after the
+  # npm release and before the image is published offers the npm half alone, which CI fails as well.
+  # A new digest under the same tag is offered on the next daily run.
   - package-ecosystem: npm
     directory: /
     multi-ecosystem-group: playwright
     patterns: ["@playwright/test"]
+    cooldown:
+      exclude:
+        - "*"
   - package-ecosystem: docker
     directory: /e2e/image
     multi-ecosystem-group: playwright
