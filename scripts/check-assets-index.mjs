@@ -385,11 +385,10 @@ export function walk(dir, out = []) {
 if (isEntry(import.meta.url)) {
   const HOOK = process.argv.includes("--hook");
 
-  // Fail closed everywhere but the hook: an infrastructure failure (git unavailable, an
-  // unreadable package.json) must not read as a pass. The hook is the exception — it
-  // fires on every edit, so a broken checker there must not block the operator's work.
+  // Fail closed: an infrastructure failure (git unavailable, an unreadable package.json) must
+  // not read as a pass. In the hook too, where md-hook.sh hands Claude the exit 1 as a check
+  // that did not run on that edit, and refuses nothing: the edit has already been made.
   process.on("uncaughtException", (e) => {
-    if (HOOK) process.exit(0);
     console.error(`${INDEX}: the check could not run — ${e.message}`);
     process.exit(1);
   });
@@ -907,8 +906,8 @@ if (isEntry(import.meta.url)) {
         break;
       // A kind classifyToken returns that nothing here handles. Named rather than folded into
       // the case above, which would report "add a classifier" about the one thing already done.
-      // The uncaughtException handler turns this into exit 1 on a full run and exit 0 in the
-      // hook, which is the same fail-closed rule as every other infrastructure failure here.
+      // The uncaughtException handler turns this into exit 1, on a full run and in the hook
+      // alike, which is the same fail-closed rule as every other infrastructure failure here.
       default:
         throw new Error(`classifyToken returned "${kind}", which the check has no branch for`);
     }

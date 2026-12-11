@@ -433,6 +433,13 @@ since a background command reports only when it exits and the app exits when its
 and runs the registered command to show it is wired. What the check answers, and why neither the log
 nor `pgrep -f` can: [local-runs.md](local-runs.md) "Whether the dev app is up".
 
+A check that does not run on an edit is said so to Claude. A `PostToolUse` hook's message reaches
+Claude only when the hook exits 2, and that exit refuses nothing, since the edit has already been
+made: when node is not found, or a checker ends with any status other than 0 or 2 (node exits 1 on
+an uncaught throw), `scripts/md-hook.sh` returns 2 and names the check that did not run to the end.
+The `PreToolUse` wrapper exits 1 instead when node is not found, since a 2 there would refuse every
+Bash call it matches. `pnpm test md-hook` holds both.
+
 ## The displayed-item inventory
 
 **Every dialog, window, menu and popover shows everything its messages say it does, and that stays

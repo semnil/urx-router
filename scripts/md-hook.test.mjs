@@ -7,7 +7,16 @@
 // session normally works from, and the hook that runs there is the worktree's own copy.
 import { afterAll, describe, expect, it } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -173,6 +182,7 @@ describe("the document hook and the private ledgers", () => {
 
   // Only an exit 2 reaches Claude, so a refusal has to survive whatever the checks after it, or
   // before it, return — a crash is exit 1, which the harness shows the operator and not Claude.
+  // The hook returns 2 for the crash too, naming the check that did not run.
   it("returns a refusal even when a later check crashes", () => {
     const { main } = checkout({
       reference: true,
@@ -208,7 +218,7 @@ describe("the document hook and the private ledgers", () => {
     }
   });
 
-  it("returns a crash as a non-zero status when nothing refused", () => {
+  it("hands Claude a crash as an edit that went unchecked when nothing refused", () => {
     const { main } = checkout({
       reference: true,
       ledger: VALID_LEDGER,
@@ -216,6 +226,70 @@ describe("the document hook and the private ledgers", () => {
     });
     const res = run(main, join(main, "src", "a.ts"));
     expect(res.stderr).toContain("gates crashed");
+    expect(res.stderr).toContain("did not run to the end: check-merge-gates (exit 1).");
+    expect(res.status).toBe(2);
+  });
+
+  it("names every check that did not run, beside a refusal", () => {
+    const { main, worktree } = checkout({ reference: true, refusingPublic: true, anchors: CRASHING("anchors") });
+    const res = run(worktree, ledgerOf(main));
+    expect(res.stderr).toContain("public check refused");
+    expect(res.stderr).toContain("did not run to the end: check-ledger-anchors (exit 1).");
+    expect(res.status).toBe(2);
+  });
+
+  it("says nothing about unchecked edits when every check ran", () => {
+    const { main } = checkout({ reference: true, ledger: VALID_LEDGER, refusingPublic: true });
+    const res = run(main, join(main, "src", "a.ts"));
+    expect(res.stderr).not.toContain("did not run to the end");
+    expect(res.status).toBe(2);
+  });
+});
+
+// hook-node.sh looks in fixed directories before PATH, so a machine's own node in /opt/homebrew
+// or /usr/local is found there whatever PATH says. The copy here keeps only the first of them,
+// under a HOME that has none, and PATH holds nothing but a stand-in for dirname, which each
+// wrapper calls before it sources hook-node.sh. POSIX only: the stand-in is a shell script run
+// from a PATH of its own, and the shell is /bin/sh.
+describe.skipIf(process.platform === "win32")("a hook wrapper with no node to run", () => {
+  const SEARCH = '"$HOME/.anyenv/envs/nodenv/shims" /opt/homebrew/bin /usr/local/bin';
+  const STARTUP_WAIT = fileURLToPath(new URL("./startup-wait-hook.sh", import.meta.url));
+
+  function noNode() {
+    const { main } = checkout({ reference: false });
+    const source = readFileSync(HOOK_NODE, "utf8");
+    expect(source).toContain(SEARCH);
+    writeFileSync(join(main, "scripts", "hook-node.sh"), source.replace(SEARCH, '"$HOME/.anyenv/envs/nodenv/shims"'));
+    copyFileSync(STARTUP_WAIT, join(main, "scripts", "startup-wait-hook.sh"));
+    const bin = scratch("md-hook-bin-");
+    writeFileSync(join(bin, "dirname"), "#!/bin/sh\ncase $1 in */*) printf '%s\\n' \"${1%/*}\" ;; *) echo . ;; esac\n");
+    chmodSync(join(bin, "dirname"), 0o755);
+    const env = { PATH: bin, HOME: scratch("md-hook-home-") };
+    const wrapper = (name, payload) =>
+      spawnSync("/bin/sh", [join(main, "scripts", name)], { input: JSON.stringify(payload), encoding: "utf8", env });
+    return { main, wrapper };
+  }
+
+  it("tells Claude that the edit went unchecked", () => {
+    const { main, wrapper } = noNode();
+    const res = wrapper("md-hook.sh", {
+      tool_name: "Edit",
+      cwd: main,
+      tool_input: { file_path: join(main, "src", "a.ts") },
+    });
+    expect(res.stderr).toContain("md-hook: node not found, checks skipped");
+    expect(res.status).toBe(2);
+  });
+
+  // A PreToolUse hook that exits 2 refuses the call, so this wrapper lets every Bash call go ahead.
+  it("lets the startup-wait wrapper's calls go ahead", () => {
+    const { wrapper } = noNode();
+    const res = wrapper("startup-wait-hook.sh", {
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "ls" },
+    });
+    expect(res.stderr).toContain("startup-wait-hook: node not found, checks skipped");
     expect(res.status).toBe(1);
   });
 });

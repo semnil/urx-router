@@ -9,9 +9,10 @@
 //                                                      when that cannot be told
 //   ... --pid <tree> --wait                            poll until it runs; exit 2 still stops it
 //
-// PreToolUse, Bash: a command that waits for the app by reading the dev server's log — a
-// `while` / `until` loop that sleeps with a grep for the lines cargo prints inside it, or a grep
-// for them downstream of a followed `tail` — is refused, and so is `pgrep -f` naming the binary.
+// PreToolUse, Bash: a command that waits on a log for the lines a cargo run writes there — a
+// `while` / `until` loop that sleeps with a grep for them inside it, or a grep for them
+// downstream of a followed `tail` — is refused whatever it waits for, which is how a wait for the
+// app on the dev server's log looks, and so is `pgrep -f` naming the binary.
 // The command line is read as shell: a word inside quotes is an argument rather than a command,
 // and a grep after the loop's `done` is outside the loop. The log carries an SGR reset between
 // `Running` and the binary's path, so no fixed string matches that line; the binary is started
@@ -34,7 +35,9 @@ import { fileURLToPath } from "node:url";
 
 const APP = "urx-router";
 const GREPS = new Set(["grep", "egrep", "fgrep", "rg"]);
-const LOG_MARKER = /Running|Finished|target\/debug|panicked/;
+// Words of the lines a cargo run writes to its log, which a refused wait greps for.
+const LOG_WORDS = ["Running", "Finished", "target/debug", "panicked"];
+const LOG_MARKER = new RegExp(LOG_WORDS.join("|"));
 const FULL_ARGV = /^-[a-zA-Z]*f|^--full$/;
 const FOLLOW = /^-[a-zA-Z]*[fF]|^--follow/;
 const LEADING = new Set(["!", "{", "}", "do", "then", "else", "elif", "fi", "if", "time"]);
@@ -49,8 +52,8 @@ const CHECK = [
   "`<tree>/src-tauri/target` — exits 1 while that tree's app is not running — an app another tree built",
   "does not count — and exits 2 with the reason when it cannot tell. To wait, run the same command with `--wait`",
   "in the background, after that one check has shown the app is not already up: it polls while the answer is",
-  "not running, prints the PID and exits 0 once the app is up, and exits 2 as soon as it cannot tell. Act on",
-  "the PID it prints.",
+  "not running, prints the PID and exits 0 once the app is up, and exits 2 as soon as it cannot tell. It sets",
+  "itself no time limit, so when the launch ends before the app comes up, stop the wait. Act on the PID it prints.",
 ].join(" ");
 
 /** The simple commands of a shell command line: each one's words with quoting removed, and the
@@ -203,7 +206,14 @@ function closingParen(command, from) {
   return -1;
 }
 
-const LOG_WAIT = `startup-wait: this waits on the dev server's log, whose \`Running\` line carries an SGR reset before the binary's path, so no pattern written here matches it, and the app being up is not a log line. ${CHECK}`;
+const LOG_WAIT = [
+  `startup-wait: this waits for a line a cargo run writes to its log (${LOG_WORDS.map((w) => `\`${w}\``).join(", ")}), in a`,
+  "`while` / `until` loop that sleeps or downstream of a followed `tail`, and is refused whatever it waits for.",
+  "For the dev app, the log's `Running` line carries an SGR reset before the binary's path, so no pattern",
+  `written here matches it, and the app being up is not a log line. ${CHECK}`,
+  "For a build or a test run started in the background, the report it makes when it exits is the signal.",
+  "For a line the app writes once it is up, take the check above first, then read the log for that line.",
+].join(" ");
 
 /** The reason `command` cannot see the dev app come up, or null when it is not such a wait. */
 export function startupWaitFinding(command) {

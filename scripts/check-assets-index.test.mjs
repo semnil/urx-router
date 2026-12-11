@@ -10,7 +10,7 @@
 // inside the test worker — which is why the classifier could only ever be measured by
 // mutating the repository and reading a count.
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -210,5 +210,41 @@ describe("running the checker through a link", () => {
       { cwd: repo, encoding: "utf8" },
     );
     expect(out).toBe("");
+  });
+});
+
+// A throw inside the hook's run is reported as a check that could not run, with exit 1, which
+// md-hook.sh hands Claude as an edit that went unchecked. The throw comes from a read of the
+// edited document that fails, injected by a preload.
+describe("the hook, when the check throws", () => {
+  it("exits 1 and says the check could not run", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "assets-throw-"));
+    const preload = join(tmp, "eio.cjs");
+    writeFileSync(
+      preload,
+      `const fs = require("node:fs");
+const real = fs.readFileSync;
+fs.readFileSync = function (p, ...rest) {
+  if (String(p).split("\\\\").join("/").endsWith("docs/en/local-runs.md")) throw new Error("EIO: i/o error, read");
+  return real.call(this, p, ...rest);
+};
+require("node:module").syncBuiltinESMExports();
+`,
+    );
+    const res = spawnSync(
+      process.execPath,
+      ["--require", preload, join(repo, "scripts", "check-assets-index.mjs"), "--hook"],
+      {
+        cwd: repo,
+        input: JSON.stringify({
+          tool_name: "Edit",
+          tool_input: { file_path: join(repo, "docs", "en", "local-runs.md") },
+        }),
+        encoding: "utf8",
+      },
+    );
+    rmSync(tmp, { recursive: true, force: true });
+    expect(res.stderr).toContain("the check could not run — EIO: i/o error, read");
+    expect(res.status).toBe(1);
   });
 });

@@ -81,9 +81,34 @@ describe("what a command may wait on", () => {
   });
 });
 
+// A sleeping loop around a grep for one of these words is refused whatever log it reads — a
+// background cargo test run's, a self-test's verdict beside `panicked` — so the refusal says that,
+// names the word, and says where such a wait reads its answer instead.
+describe("what a refused log wait is told", () => {
+  it.each(["Running", "Finished", "target/debug", "panicked"])("names `%s` for a loop on any log", (word) => {
+    const finding = startupWaitFinding(`until grep -q "${word}" work/cargo-test.log; do sleep 5; done`);
+    expect(finding).toContain(`\`${word}\``);
+    expect(finding).toContain("is refused whatever it waits for");
+  });
+  it("points a wait on something other than the app coming up at its own signal", () => {
+    const finding = startupWaitFinding(
+      'until grep -qE "\\[self-test\\] (PASS|FAIL)|panicked" work/self-test.log; do sleep 5; done',
+    );
+    expect(finding).toMatch(/--pid <tree>/);
+    expect(finding).toContain("started in the background, the report it makes when it exits is the signal");
+    expect(finding).toContain("take the check above first, then read the log for that line");
+  });
+});
+
 describe("what a launch is answered with", () => {
   it("answers a background tauri dev launch with the process check", () => {
     expect(launchReminder("pnpm tauri dev -- -- --self-test > work/dev.log 2>&1", true)).toMatch(/--pid <tree>/);
+  });
+  // `--wait` polls for as long as the app is not up, so a launch that fails leaves it running.
+  it("says to stop the wait when the launch ends first", () => {
+    expect(launchReminder("pnpm tauri dev > work/dev.log 2>&1", true)).toContain(
+      "so when the launch ends before the app comes up, stop the wait",
+    );
   });
   it("says nothing about a foreground launch or another background command", () => {
     expect(launchReminder("pnpm tauri dev", false)).toBeNull();

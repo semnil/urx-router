@@ -2,24 +2,27 @@
 # Claude Code PostToolUse wrapper for the repository's own file checks (documents, and
 # the workflow arrangement the branch ruleset depends on).
 hook_name=md-hook
+missing_node_status=2
 . "$(dirname "$0")/hook-node.sh"
 # Each checker reads the whole PostToolUse payload from fd 0 and decides for itself
 # whether the edited file is one it cares about, so the payload is read once here and
 # replayed. Piping the hook's own stdin through them in sequence would leave the second
 # one reading a drained fd, where it parses nothing and exits 0 — wired, and checking
 # nothing. Each exits 2 on a finding, and 2 is what the hook has to return for the
-# message to reach Claude, so a 2 from any check is what the hook returns, whatever the
-# checks before or after it return; otherwise it returns the first non-zero status.
+# message to reach Claude. Any other non-zero status is a check that did not run to the
+# end — node exits 1 on an uncaught throw — and the hook names it and returns 2 as well,
+# so an edit that went unchecked never reads to Claude as one that passed. Nothing is
+# refused either way: the edit has already been made.
 payload=$(cat)
 self=$(dirname "$0")
 status=0
+unchecked=
 record() {
-  if [ "$1" -eq 2 ] || [ "$status" -eq 0 ]; then
-    status=$1
-  fi
+  status=2
+  [ "$1" -eq 2 ] || unchecked="$unchecked${unchecked:+, }$2 (exit $1)"
 }
 for check in check-md-tables check-assets-index check-merge-gates check-comment-provenance; do
-  printf '%s' "$payload" | node "$self/$check.mjs" --hook || record $?
+  printf '%s' "$payload" | node "$self/$check.mjs" --hook || record $? "$check"
 done
 # The private ledgers under reference/ (a checkout of another repository, ignored here) carry
 # their own anchor check, and an edit made from this repository reaches them through this hook
@@ -55,8 +58,11 @@ const real = (p) => {
 const edited = relative(real(reference), real(resolve(typeof payload.cwd === "string" ? payload.cwd : process.cwd(), file)));
 if (!edited || edited === ".." || edited.startsWith(`..${sep}`) || isAbsolute(edited)) process.exit(0);
 process.stdout.write(checker);
-' "$main") || record $?
+' "$main") || record $? "the lookup of the private anchor check"
 if [ -n "$anchors" ]; then
-  printf '%s' "$payload" | node "$anchors" --hook || record $?
+  printf '%s' "$payload" | node "$anchors" --hook || record $? "check-ledger-anchors"
+fi
+if [ -n "$unchecked" ]; then
+  echo "md-hook: this edit went unchecked by what did not run to the end: $unchecked. Any output it left is above; the edit itself stands." >&2
 fi
 exit $status
