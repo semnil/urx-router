@@ -52,8 +52,8 @@ const CHECK = [
   "`<tree>/src-tauri/target` — exits 1 while that tree's app is not running — an app another tree built",
   "does not count — and exits 2 with the reason when it cannot tell. To wait, run the same command with `--wait`",
   "in the background, after that one check has shown the app is not already up: it polls while the answer is",
-  "not running, prints the PID and exits 0 once the app is up, and exits 2 as soon as it cannot tell. Act on",
-  "the PID it prints.",
+  "not running, prints the PID and exits 0 once the app is up, and exits 2 as soon as it cannot tell. It sets",
+  "itself no time limit, so when the launch ends before the app comes up, stop the wait. Act on the PID it prints.",
 ].join(" ");
 
 /** The simple commands of a shell command line: each one's words with quoting removed, and the

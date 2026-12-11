@@ -104,6 +104,12 @@ describe("what a launch is answered with", () => {
   it("answers a background tauri dev launch with the process check", () => {
     expect(launchReminder("pnpm tauri dev -- -- --self-test > work/dev.log 2>&1", true)).toMatch(/--pid <tree>/);
   });
+  // `--wait` polls for as long as the app is not up, so a launch that fails leaves it running.
+  it("says to stop the wait when the launch ends first", () => {
+    expect(launchReminder("pnpm tauri dev > work/dev.log 2>&1", true)).toContain(
+      "so when the launch ends before the app comes up, stop the wait",
+    );
+  });
   it("says nothing about a foreground launch or another background command", () => {
     expect(launchReminder("pnpm tauri dev", false)).toBeNull();
     expect(launchReminder("pnpm test > work/t.log 2>&1", true)).toBeNull();
