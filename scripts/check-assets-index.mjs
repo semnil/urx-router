@@ -906,8 +906,8 @@ if (isEntry(import.meta.url)) {
         break;
       // A kind classifyToken returns that nothing here handles. Named rather than folded into
       // the case above, which would report "add a classifier" about the one thing already done.
-      // The uncaughtException handler turns this into exit 1 on a full run and exit 0 in the
-      // hook, which is the same fail-closed rule as every other infrastructure failure here.
+      // The uncaughtException handler turns this into exit 1, on a full run and in the hook
+      // alike, which is the same fail-closed rule as every other infrastructure failure here.
       default:
         throw new Error(`classifyToken returned "${kind}", which the check has no branch for`);
     }
