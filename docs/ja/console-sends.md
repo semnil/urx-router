@@ -105,6 +105,7 @@ STEREO と MONITOR Bus は → STEREO send を持たないため MUTE チップ�
 - CH → FX の tap はデバイスに書けない: ライブ接続中は `inspector.prePostLcdOnly`
   ツールチップ付きで read-only 表示 (`sendTapWritable`)。セッションの前はプランを切り替え、
   ツールチップの pre-fader の行の下に `inspector.prePostUnsent` を足すので、理由は最初から出る。
+  FX 2 を使えなくするレートでは、FX 2 への send は、セッションの有無にかかわらず `inspector.fx2RateLocked` を代わりに出す。
 - FIXED の MIX バスへの send は ON だけを持つ。実機の SEND TO 画面も PRE の場所を空け、レベルを
   `Fixed` と表示する: PRE の場所は空けたまま残し (幅は保つので列は揃ったまま)、フェーダーは溝だけを
   残してつまみを出さず、`aria-valuetext` は `"Fixed"` で値を持たない。計画は持っているタップとレベルを

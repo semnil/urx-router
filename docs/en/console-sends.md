@@ -107,7 +107,8 @@ still claims is given back — and that is the state an operator most needs to r
 - CH → FX taps cannot be written to the device: while live-connected the button renders read-only
   with the `inspector.prePostLcdOnly` tooltip (`sendTapWritable`). Before a session it still
   switches the plan, and its tooltip adds `inspector.prePostUnsent` under the pre-fader line, so
-  the reason is there from the start.
+  the reason is there from the start. A send into FX 2 at a rate that takes FX 2 away carries
+  `inspector.fx2RateLocked` instead, with or without a session.
 - A send into a FIXED MIX bus has its ON alone, as on the unit's SEND TO screen, which leaves the
   PRE place empty and prints the level `Fixed`: the PRE place stays empty (its width kept, so the
   columns stay aligned), and the fader keeps its groove with no cap, `aria-valuetext` `"Fixed"` and
