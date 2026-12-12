@@ -9,9 +9,12 @@ import { planParamZ } from "./plan-param";
 import {
   deviceValueOf,
   dialogsOf,
+  heldReadsOf,
   LIVE_COMMANDS,
   notifyParam,
+  savedFilesOf,
   setDeviceValue,
+  setHeldReads,
   stubTauriDevice,
   writesOf,
 } from "./tauri-stub";
@@ -43,6 +46,14 @@ async function eqSection(page: Page, id: string): Promise<Locator> {
 }
 
 const closeScreen = (page: Page) => page.locator("#dyn-screen-modal .consent-btn-secondary").click();
+
+/** Save the plan and read back the document written; the stub must answer the save. */
+async function savePlan(page: Page): Promise<{ nodeParams: Record<string, Record<string, unknown>> }> {
+  const before = (await savedFilesOf(page)).length;
+  await page.evaluate(() => (document.getElementById("btn-save") as HTMLButtonElement).click());
+  await expect.poll(async () => (await savedFilesOf(page)).length).toBe(before + 1);
+  return JSON.parse((await savedFilesOf(page)).at(-1)!) as { nodeParams: Record<string, Record<string, unknown>> };
+}
 
 /** The CONSOLE's EQ Type popover, which an output bus's EQ disclosure opens. */
 const typePop = (page: Page) => page.locator(".con-ifxpop");
@@ -298,6 +309,70 @@ test("live, STEREO's bands above 20 Hz show the unit's value, follow it, and are
   for (const y of [0, 1]) await setDeviceValue(page, STEREO_TYPE, y, 0);
   await notifyParam(page, STEREO_TYPE, 0, 0);
   await expect(box(page)).toContainText(en.dynTuning.geq.notSelected);
+});
+
+// A switch to Flex12GEQ on the unit's own panel puts STEREO's 4band PEQ Q and frequencies, its LOW
+// band's filter type and the EQ 1-knob's type back to their factory values, and announces the EQ
+// Type alone. The bus is read back on that announcement, so the plan takes what the unit now holds —
+// from that read, not from the whole-device read the quiet after it sets off, which is held here.
+test("live, a switch to Flex12GEQ on the unit brings the 4band PEQ values it reset into the plan", async ({ page }) => {
+  // PARAMS names STEREO's LOW band; each band is five params on (ON, type, Q, frequency, gain), and
+  // the 1-knob type sits three after the EQ ON.
+  const ONE_KNOB_TYPE = STEREO_EQ_ON + 3;
+  const LOW_TYPE = PARAMS.EQ_BAND_TYPE.id;
+  const Q = [0, 1, 2, 3].map((b) => PARAMS.EQ_BAND_Q.id + 5 * b);
+  const FREQ = [0, 1, 2, 3].map((b) => PARAMS.EQ_BAND_FREQ.id + 5 * b);
+  // In the unit's own units: Q × 100, frequency × 10 Hz. Loudness, a Peaking LOW band, Q 2.00 and
+  // 250 Hz / 500 Hz / 2 kHz / 5 kHz before the switch.
+  const unitBefore: Record<number, number> = { [ONE_KNOB_TYPE]: 2, [LOW_TYPE]: 0 };
+  for (const id of Q) unitBefore[id] = 200;
+  for (const [b, id] of FREQ.entries()) unitBefore[id] = [2500, 5000, 20000, 50000][b]!;
+  await stubTauriDevice(page, {
+    commands: { ...LIVE_COMMANDS, pick_save_path: "/tmp/urx-e2e-plan.urxr", write_text_file: null },
+    values: { 766: 48000, 848: 0, [STEREO_TYPE]: 0, [STEREO_EQ_ON]: 1, ...unitBefore },
+  });
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  await page.click("#btn-device");
+  await page.click("#btn-live");
+  await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+  const stereo = async () => (await savePlan(page)).nodeParams["bus.stereo"];
+  expect(await stereo(), "the premise: the plan holds the unit's settings").toMatchObject({
+    eqType: 0,
+    eqOneKnob: { type: 2 },
+    eqBands: [
+      { type: 0, q: 2, freq: 250 },
+      { q: 2, freq: 500 },
+      { q: 2, freq: 2000 },
+      { q: 2, freq: 5000 },
+    ],
+  });
+  // A write the unit leaves unannounced also sets off the whole-device read; the start made none.
+  expect(await writesOf(page), "the premise: the start wrote nothing").toEqual([]);
+  await setHeldReads(page, [PARAMS.CH_FADER.id]);
+
+  for (const y of [0, 1]) await setDeviceValue(page, STEREO_TYPE, y, 2);
+  await setDeviceValue(page, ONE_KNOB_TYPE, 0, 0);
+  await setDeviceValue(page, LOW_TYPE, 0, 1);
+  for (const id of Q) await setDeviceValue(page, id, 0, 71);
+  for (const [b, id] of FREQ.entries()) await setDeviceValue(page, id, 0, [1250, 10000, 40000, 100000][b]!);
+  await notifyParam(page, STEREO_TYPE, 0, 2);
+  await expect
+    .poll(stereo, "Intensity, a Shelving LOW band, Q 0.71 and 125 Hz / 1 kHz / 4 kHz / 10 kHz")
+    .toMatchObject({
+      eqType: 2,
+      eqOneKnob: { type: 0 },
+      eqBands: [
+        { type: 1, q: 0.71, freq: 125 },
+        { q: 0.71, freq: 1000 },
+        { q: 0.71, freq: 4000 },
+        { q: 0.71, freq: 10000 },
+      ],
+    });
+  await expect
+    .poll(() => heldReadsOf(page), "the whole-device read started, and is still waiting at CH 1's fader")
+    .toBeGreaterThan(0);
+  await setHeldReads(page, []);
 });
 
 test("live, the CONSOLE's EQ Type popover writes the type to the unit", async ({ page }) => {
