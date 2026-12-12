@@ -34,7 +34,7 @@ import {
 } from "./processing-factory.test-util";
 import { getModel } from "../../models";
 import { refusedAnnouncement } from "./device-settings";
-import { decodeLcdSelection, encodeStereoSide } from "./lcd-selection";
+import { decodeLcdElement, encodeLcdElement, type LcdElement } from "./lcd-selection";
 import { stereoIndexMap } from "./translate";
 
 const gain: PackageSetting = { model: "URX44V", id: "input.gain", target: { input: 3 } };
@@ -555,25 +555,37 @@ describe("the device controls", () => {
     );
   });
 
-  // The LCD's stereo selection, as the router encodes a stereo channel's side (`encodeStereoSide`) and decodes a
-  // selection (`decodeLcdSelection`): the same raw for every stereo channel and side on every model, and the same
-  // reading of every raw — a side, or nothing where the package reads "unmapped".
-  it("agree with the router's own stereo selection, both ways", () => {
+  // The LCD selection, as the router encodes an element (`encodeLcdElement`) and decodes a selection
+  // (`decodeLcdElement`): the same raw for every channel, side and bus the selection names on every model, and the same
+  // reading of every raw, where the package reads "unmapped" for one the router names nothing at.
+  it("agree with the router's own LCD selection, both ways", () => {
+    // The package's token of each bus the selection names.
+    const bus: Record<string, string> = {
+      "bus.fx1": "fx-1",
+      "bus.fx2": "fx-2",
+      "bus.stereo": "stereo",
+      "bus.stream": "stream",
+      "bus.mix1": "mix-1",
+      "bus.mix2": "mix-2",
+    };
+    const tokenOf = ({ node, side }: LcdElement) =>
+      bus[node] ?? `channel-${channelOf(node)}${side === null ? "" : side === "L" ? "-left" : "-right"}`;
     for (const id of MODELS) {
       const model = getModel(id);
       const setting: PackageSetting = { model: id, id: "panel.stereo-selection", target: {} };
-      for (const [node] of stereoIndexMap(model))
-        for (const side of ["L", "R"] as const) {
-          const token = `channel-${channelOf(node)}-${side === "L" ? "left" : "right"}`;
-          expect(encodeSetting(setting, token), `${id} ${node} ${side}`).toBe(encodeStereoSide(model, node, side));
-        }
-      for (let raw = 0; raw <= 1024; raw++) {
+      let named = 0;
+      for (let raw = 0; raw <= 0x7ff; raw++) {
         const value = decodeSetting(setting, raw);
-        const sel = decodeLcdSelection(model, raw);
-        expect(value === "unmapped" ? null : value, `${id} ${raw}`).toBe(
-          sel ? `channel-${channelOf(sel.channel)}-${sel.side === "L" ? "left" : "right"}` : null,
-        );
+        const element = decodeLcdElement(model, raw);
+        expect(value === "unmapped" ? null : value, `${id} ${raw}`).toBe(element ? tokenOf(element) : null);
+        if (!element) continue;
+        named++;
+        expect(encodeSetting(setting, tokenOf(element)), `${id} ${tokenOf(element)}`).toBe(raw);
+        expect(encodeLcdElement(model, element.node, element.side ?? "L"), `${id} ${element.node}`).toBe(raw);
       }
+      // Every mono channel, both sides of every fixed stereo channel, and the six buses.
+      const channels = model.nodes.filter((n) => channelOf(n.id) !== undefined);
+      expect(named, id).toBe(channels.length + stereoIndexMap(model).size + 6);
       expect(decodeSetting(setting, 65536), "outside the selection's domain").toBeUndefined();
       expect(() => encodeSetting(setting, "unmapped"), "no one raw").toThrow();
     }

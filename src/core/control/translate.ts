@@ -4517,16 +4517,16 @@ export const UNVERIFIED_MAPPINGS: UnverifiedMapping[] = [
       ),
   },
   {
-    // Which stereo channel and side each block-1 value of the LCD selection names on URX44:
-    // 2 × the channel's stereo position, plus 1 for R, as on the URX44V and the URX22. The unit
-    // keeps any value written there, so a round trip says nothing about where its LCD moved.
-    key: "lcd-side",
-    label: "LCD side link: 762 index = 2 × stereo position, +1 for R",
+    // Which element each value of the LCD selection names on URX44 (lcd-selection.ts): every
+    // element numbered as on the URX44V and the URX22. The unit keeps any value written there, so
+    // a round trip says nothing about where its LCD moved.
+    key: "lcd-selection",
+    label: "LCD selection: 762 = (block << 8) | index, the URX44V's numbering",
     models: ["URX44"],
     guessedIds: [],
     roundTripSettles: false,
     howToSettle:
-      "switch the side of each stereo channel in the app while Live sync is on, and read which channel and side the unit's LCD shows",
+      "select each strip on the SIM view's HOME while Live sync is on, and read which strip and side the unit's LCD selects",
     addresses: () => [[PARAMS.LCD_SELECTION.id, 0]],
   },
   {

@@ -455,10 +455,12 @@ carries a one-line map of the same directories and points here.
       index from 76 on
     - `firmware.ts` validated System firmware version gate (matches against `SUPPORTED_SYSTEM_FIRMWARE` and
       warns before read/write/live-sync on a version mismatch; an empty version skips the check)
-    - `lcd-selection.ts` the unit's LCD selection as a stereo channel's displayed side: the block-1
-      encode / decode (2 × the stereo position, plus 1 for R) and `LcdEchoes`, which tells the unit's answer
-      to the app's own write from a selection made on the panel. `main.ts` reads the selection at a Live-sync
-      start, takes its notifies through the follow `intercept`, and writes it from `switchSide`
+    - `lcd-selection.ts` the unit's LCD selection: the element each value names — a mono channel, a stereo
+      channel with the side it shows (2 × the stereo position, plus 1 for R), an FX channel, STEREO, STREAMING or
+      a MIX bus — and `LcdEchoes`, which tells the unit's answer to the app's own write from a selection made on
+      the panel. `main.ts` reads the selection at a Live-sync start, takes its notifies through the follow
+      `intercept`, writes it from `switchSide` and from a strip selected on the SIM view, and gives it to the
+      SIM view's LCD
     - `device-write.ts` the one funnel every parameter write goes through (`sendCommands`, Live sync's flush): a
       command the control package owns (`VdCommand.setting`: the input stage and the basic channel controls, a
       channel's processing, the sends and the bus controls, the Insert FX and the FX returns, the outputs, the
@@ -2547,6 +2549,13 @@ sync, what it can only read is shown from the unit and takes no write, and what 
   announced from the panel in between does not end the wait — or the settle bound has passed, where nothing announces
   it. A read that finds a newer choice of the LCD's still to be written, or that a choice announced by the unit
   overtook while it was out, leaves the display as it is. With no session the LCD keeps a destination of its own, which reaches nothing.
+- **The unit's LCD selection** is the strip the LCD's HOME selects (`lcd-selection.ts`). While Live sync is up the
+  LCD selects the strip the unit selects, with the side the unit shows on a stereo channel, and a selection made on
+  the unit's panel brings the LCD's channel screens onto that strip and turns HOME to its bank. A strip selected on
+  the LCD, or the side of a stereo channel switched there, is written to the unit, and a stereo channel's side is shown
+  on the CONSOLE, as a side switched on the CONSOLE moves the LCD's selection. A value of the unit's that names no
+  strip of the LCD leaves the LCD's selection as it is. The side of a stereo channel the unit has not selected is the LCD's own, since the unit announces the selected one's
+  alone. With no session the LCD keeps the selection it shows.
 - **SETUP > Software Integration** is the unit's setting rather than the plan's (`daw-integration.ts`). The unit opens
   it only while a compatible DAW (Cubase, Nuendo, MixKey) holds it, a state the unit publishes, and the LCD
   opens it only then and only while Live sync is up: during Live sync the session tells the LCD whether one does, and
@@ -3166,7 +3175,8 @@ written at all:
   out as one write of the latest side, and not at all when that is the side the write sent — the unit leaves
   most of two writes 20 ms apart unannounced, so the answers cannot be counted. A selection the unit makes itself
   drops the switches still waiting, and a session's release waits for its write on the wire before it disconnects,
-  so that write's answer lands before another session can start. No plan key moves either way.
+  so that write's answer lands before another session can start. A stereo channel selected on the SIM view's LCD,
+  or its side switched there, is written the same way and shows its side here. No plan key moves either way.
 
 - **CUE: the unit changes state it does not announce, outside the plan.** The [CUE] of a mono channel, a stereo
   channel, an FX channel, STEREO, a MIX bus or STREAMING is cleared at power-off and kept in no scene and no

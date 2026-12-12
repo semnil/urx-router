@@ -245,8 +245,8 @@ that write to the source's other instance are registered as unverified mappings
 (`jack-axis`, `dgain-source`). A read or
 write that fails at one of those addresses names the mapping, and the self-test says
 it cannot settle them and what would. The link between a stereo channel's displayed
-side and the unit's LCD selection uses the URX44V numbering there, registered as
-`lcd-side`, and so does the [CUE] flag of each strip, registered as `cue-flags`, and the row each
+side and the unit's LCD selection, and the strip the SIM view's LCD selects with it, use the
+URX44V numbering there, registered as `lcd-selection`, and so does the [CUE] flag of each strip, registered as `cue-flags`, and the row each
 RECALL SAFE selection is written to, registered as `recall-safe-rows`.
 Offline planning, the plan JSON and image export are unaffected; this concerns only
 live sync on the URX44.

@@ -286,6 +286,81 @@ test("keeps the LCD's selected channel when Live sync ends", async ({ page }) =>
   await expect(selected).toHaveText("CH 2");
 });
 
+// The unit's LCD selection is the strip the glass's HOME selects while Live sync is up: a selection
+// on the unit's panel moves the glass to that strip, its bank and its side, and a stereo channel
+// selected on the glass, or its side switched there, is written to the unit, whose CONSOLE side
+// goes with it, and so is any other strip selected there.
+test("the LCD's selected strip is the unit's LCD selection while Live sync is up", async ({ page }) => {
+  const LCD: number = PARAMS.LCD_SELECTION.id;
+  await stubTauriDevice(page, { values: { [LCD]: 0x0302 }, experimental: true, commands: LIVE_COMMANDS });
+  await page.goto("/");
+  await page.click("#btn-view-sim");
+  const selected = glass(page).locator(".strip.is-selected .strip-id");
+  await expect(selected).toHaveText("CH 1");
+  const lcdWrites = async (): Promise<number[]> => (await writesOf(page)).flatMap(([id, v]) => (id === LCD ? [v] : []));
+
+  await page.click("#btn-device");
+  await page.click("#btn-live");
+  await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+  await expect(selected, "the session shows the unit's selection, on its bank").toHaveText("FX2");
+
+  // FX 1 selected on the glass: an element other than a stereo channel is written as well.
+  await glass(page)
+    .locator(".strip")
+    .filter({ has: page.locator(".strip-id", { hasText: /^FX1$/ }) })
+    .locator(".strip-name")
+    .click();
+  await expect(selected).toHaveText("FX1");
+  await expect.poll(lcdWrites).toEqual([0x0300]);
+
+  // A selection on the unit's panel: CH 5/6 showing CH 6.
+  await setDeviceValue(page, LCD, 0, 0x0101);
+  await notifyParam(page, LCD, 0, 0x0101);
+  await expect(selected).toHaveText("CH 5/6");
+  await expect(selected.locator("span:not(.is-other)")).toHaveText("6");
+  expect(await lcdWrites(), "the unit's own selection is not written back").toEqual([0x0300]);
+
+  // CH 7/8 selected on the glass, then its side switched there.
+  const ch78 = glass(page)
+    .locator(".strip")
+    .filter({ has: page.locator(".strip-id", { hasText: /^CH 7\/8$/ }) })
+    .locator(".strip-name");
+  await ch78.click();
+  await expect(selected).toHaveText("CH 7/8");
+  await expect.poll(lcdWrites).toEqual([0x0300, 0x0102]);
+  await ch78.click();
+  await expect(selected.locator("span:not(.is-other)")).toHaveText("8");
+  await expect.poll(lcdWrites).toEqual([0x0300, 0x0102, 0x0103]);
+
+  await page.click("#btn-view-console");
+  const side = page.locator(".con-strip", { has: page.getByText("CH 7/8", { exact: true }) }).locator(".con-side");
+  await expect(side.locator(".shown")).toHaveText("8");
+});
+
+// A SIM view first opened once Live sync is up shows the unit's selection on its bank too, and writes
+// nothing back for it.
+for (const [raw, strip, side] of [
+  [0x0101, "CH 5/6", "6"],
+  [0x0302, "FX2", null],
+  [0x0400, "STEREO", null],
+  [0x0502, "MIX 2", null],
+  [0x0000, "CH 1", null],
+] as const) {
+  test(`a SIM view first opened during Live sync selects ${strip} as the unit does`, async ({ page }) => {
+    const LCD: number = PARAMS.LCD_SELECTION.id;
+    await stubTauriDevice(page, { values: { [LCD]: raw }, experimental: true, commands: LIVE_COMMANDS });
+    await page.goto("/");
+    await page.click("#btn-device");
+    await page.click("#btn-live");
+    await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+    await page.click("#btn-view-sim");
+    const selected = glass(page).locator(".strip.is-selected .strip-id");
+    await expect(selected).toHaveText(strip);
+    if (side) await expect(selected.locator("span:not(.is-other)")).toHaveText(side);
+    expect((await writesOf(page)).filter(([id]) => id === LCD)).toEqual([]);
+  });
+}
+
 test("keeps the LCD's bank and knob mode when Live sync ends", async ({ page }) => {
   await stubTauriDevice(page, { experimental: true, commands: LIVE_COMMANDS });
   await page.goto("/");

@@ -393,6 +393,143 @@ describe("the SIM view over a live session", () => {
     expect(before?.isConnected, "the glass the first model drew is gone").toBe(false);
   });
 
+  // The unit's LCD selection is the glass's selected strip, and the side its stereo channel shows,
+  // while a session holds it: the unit's moves reach the glass, a selection on the glass reaches
+  // the unit, and the CONSOLE's side of that channel goes with both.
+  describe("the unit's LCD selection on the glass", () => {
+    const LCD = PARAMS.LCD_SELECTION.id;
+    const store = () => {
+      const glass = simMounted.glasses.at(-1);
+      if (!glass) throw new Error("the glass is not mounted");
+      return glass.store;
+    };
+    const selected = (): unknown => store().get("ui.selectedStrip", "");
+    const lane = (strip: string): unknown => store().get(`ui.lane.${strip}`, 0);
+    const lcdWrites = (shell: TauriShell): number[] =>
+      deviceWriteLog(shell).flatMap((w) => (w.paramId === LCD ? [w.value] : []));
+    const announce = async (shell: TauriShell, value: number): Promise<void> => {
+      notifyChannel(shell).onmessage([{ param_id: LCD, x: 0, y: 0, value }]);
+      await shell.delivered();
+    };
+    const sideShown = (name: string): string =>
+      [...$("console-host").querySelectorAll<HTMLElement>(".con-strip")]
+        .find((s) => s.getAttribute("aria-label") === spoken(name))
+        ?.querySelector<HTMLElement>(".con-side")
+        ?.getAttribute("aria-label") ?? "";
+    const boot = async (raw: number): Promise<TauriShell> => {
+      const shell = (await bootApp({
+        experimental: true,
+        tauri: deviceCommands({ "plugin:dialog|message": "Ok" }, { [`${LCD}/0/0`]: raw }),
+      }))!;
+      await openSim();
+      await goLive();
+      return shell;
+    };
+    const WAIT = { timeout: 10_000 };
+    const end = async (shell: TauriShell): Promise<void> => {
+      $("btn-live").click();
+      await invoked(shell, "vd_disconnect");
+    };
+
+    it("selects the strip the unit selects, from the session's start on", SLOW, async () => {
+      const shell = await boot(0x0302);
+      await vi.waitFor(() => expect(selected()).toBe("fx2"), WAIT);
+      await announce(shell, 0x0101);
+      await vi.waitFor(() => expect(selected()).toBe("ch_5_6"), WAIT);
+      expect(lane("ch_5_6"), "the side the unit shows").toBe(1);
+      await announce(shell, 0x0402);
+      await vi.waitFor(() => expect(selected()).toBe("bus.stream"), WAIT);
+      await announce(shell, 0x0001);
+      await vi.waitFor(() => expect(selected()).toBe("ch2"), WAIT);
+      expect(lcdWrites(shell), "nothing the unit chose is written back").toEqual([]);
+      await end(shell);
+    });
+
+    it(
+      "writes a stereo channel selected on the glass, and its side, and the CONSOLE shows that side",
+      SLOW,
+      async () => {
+        const shell = await boot(0x0000);
+        await vi.waitFor(() => expect(selected()).toBe("ch1"), WAIT);
+        // The answer window runs on `Date.now()`, held still from the first write to the last answer,
+        // so every answer lands inside it however long the steps between take. Polled on a real
+        // timer rather than `vi.waitFor`, which moves a faked clock forward on every poll.
+        const writes = async (n: number): Promise<void> => {
+          for (let i = 0; i < 1000 && lcdWrites(shell).length < n; i++) await new Promise((r) => setTimeout(r, 10));
+        };
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+          await store().set("ui.selectedStrip", "ch_7_8");
+          await writes(1);
+          expect(lcdWrites(shell)).toEqual([0x0102]);
+          await store().set("ui.lane.ch_7_8", 1);
+          await writes(2);
+          expect(lcdWrites(shell)).toEqual([0x0102, 0x0103]);
+          // The unit's answers to the two writes move nothing.
+          await announce(shell, 0x0102);
+          await announce(shell, 0x0103);
+          expect(selected()).toBe("ch_7_8");
+          expect(lane("ch_7_8")).toBe(1);
+        } finally {
+          vi.useRealTimers();
+        }
+        $("btn-view-console").click();
+        await vi.waitFor(() => expect(sideShown("CH 7/8")).toBe("C H 7 slash 8, showing C H 8 (R)"), WAIT);
+        // The positive control: a side the unit shows on its own moves both.
+        await announce(shell, 0x0102);
+        await vi.waitFor(() => expect(sideShown("CH 7/8")).toBe("C H 7 slash 8, showing C H 7 (L)"), WAIT);
+        expect(lane("ch_7_8")).toBe(0);
+        await end(shell);
+      },
+    );
+
+    it("moves the glass's selection with a side switched on the CONSOLE", SLOW, async () => {
+      const shell = await boot(0x0000);
+      await vi.waitFor(() => expect(selected()).toBe("ch1"), WAIT);
+      $("btn-view-console").click();
+      [...$("console-host").querySelectorAll<HTMLElement>(".con-strip")]
+        .find((s) => s.getAttribute("aria-label") === spoken("CH 5/6"))!
+        .querySelector<HTMLElement>(".con-side")!
+        .click();
+      await vi.waitFor(() => expect(lcdWrites(shell)).toEqual([0x0101]), WAIT);
+      await vi.waitFor(() => expect(selected()).toBe("ch_5_6"), WAIT);
+      expect(lane("ch_5_6")).toBe(1);
+      await end(shell);
+    });
+
+    // Every strip of the glass is an element the unit selects, a mono channel and a bus included;
+    // a value that names none of them leaves the glass where it is, until the unit's selection moves.
+    it(
+      "writes a mono channel or a bus selected on the glass, and keeps a selection the unit names no strip for",
+      SLOW,
+      async () => {
+        const shell = await boot(0x0101);
+        await vi.waitFor(() => expect(selected()).toBe("ch_5_6"), WAIT);
+        await store().set("ui.selectedStrip", "bus.mix2");
+        await vi.waitFor(() => expect(lcdWrites(shell)).toEqual([0x0502]), WAIT);
+        await store().set("ui.selectedStrip", "ch3");
+        await vi.waitFor(() => expect(lcdWrites(shell)).toEqual([0x0502, 0x0002]), WAIT);
+        await announce(shell, 0x0600);
+        await new Promise((r) => setTimeout(r, 50));
+        expect(selected(), "the glass keeps its own").toBe("ch3");
+        await announce(shell, 0x0102);
+        await vi.waitFor(() => expect(selected()).toBe("ch_7_8"), WAIT);
+        await end(shell);
+      },
+    );
+
+    it("leaves the glass on its own selection once the session ends", SLOW, async () => {
+      const shell = await boot(0x0300);
+      await vi.waitFor(() => expect(selected()).toBe("fx1"), WAIT);
+      await end(shell);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(selected()).toBe("fx1");
+      await store().set("ui.selectedStrip", "ch3");
+      expect(selected()).toBe("ch3");
+      expect(lcdWrites(shell)).toEqual([]);
+    });
+  });
+
   // The values a case writes to the unit, in order.
   /** The writes of `paramId` the shell received, as [y, value], whichever way they went (`deviceWriteAt`). */
   const setsOf = (shell: TauriShell, paramId: number): [number, number][] =>

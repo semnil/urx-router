@@ -2702,19 +2702,27 @@ describe("unverified-guess workflow (URX44)", () => {
   // Every guess registered today asks which instance an address reaches or what a value
   // means there, and writing y and reading y back passes whichever one it is. So a faithful
   // device round-trips every guess a pass writes and confirms none: a CONFIRMED here would be
-  // the promotion to "verified on hardware" for a question the run never asked. The LCD side
-  // link's address is one no pass writes, so the run leaves it unexercised.
+  // the promotion to "verified on hardware" for a question the run never asked. The LCD
+  // selection's address is one no pass writes, so the run leaves it unexercised.
   it("reports every unverified guess as round-tripped, not confirmed, on a faithful device", async () => {
     installMock44(seed44());
     const report = await runSelfTest(m44, 0);
     expect(report.device).toBe("URX44");
     expect(report.collisions).toEqual([]);
     expect(report.unverified.map((u) => u.key).sort()).toEqual(
-      ["cue-flags", "dgain-source", "input-ports", "jack-axis", "lcd-side", "recall-safe-rows", "stereo-block"].sort(),
+      [
+        "cue-flags",
+        "dgain-source",
+        "input-ports",
+        "jack-axis",
+        "lcd-selection",
+        "recall-safe-rows",
+        "stereo-block",
+      ].sort(),
     );
     // None of the LCD selection, a [CUE] flag and a RECALL SAFE selection is in the plan, so no
     // pass writes any of them.
-    const unwritten = new Set(["lcd-side", "cue-flags", "recall-safe-rows"]);
+    const unwritten = new Set(["lcd-selection", "cue-flags", "recall-safe-rows"]);
     for (const u of report.unverified)
       expect(u.outcome, u.key).toBe(unwritten.has(u.key) ? "unexercised" : "roundTripped");
     expect(report.restored).toBe(true);
