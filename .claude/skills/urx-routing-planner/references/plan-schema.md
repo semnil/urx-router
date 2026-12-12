@@ -263,12 +263,14 @@ or inside a group — is written `true` / `false`: a number there loads converte
   below**: keep 0 in a plan whose `sampleRate` is higher — the unit offers no Flex12GEQ there,
   the app holds the type read-only and writes no type, and a rate raised in the app puts the
   bus back to 0 with every `geq` band at 0. Switching the type on the unit, either way, also
-  turns `eqOn` and every `geq.sides[].on` on and, on a MIX, `geq.link` to 0. On `bus.stereo` the
-  unit's switch to 2 also sets `eqOneKnob.type` to 0 and each `eqBands` entry's `q` and `freq`, and
-  the LOW band's `type`, to their factory values (0.71; 125, 1000, 4000 and 10000 Hz; 1), and a
-  switch back to 0 written over the control link leaves them there (measured with `eqOneKnob.on`
-  false; a switch back on the unit, and a MIX, are unconfirmed). A plan meant to
-  match the unit after a switch to 2 writes those too. After a switch to 0 its `eqOn`, `eqOneKnob`
+  turns `eqOn` and every `geq.sides[].on` on and, on a MIX, `geq.link` to 0, and puts each
+  `eqBands` entry's `on`, `q`, `freq` and `gain`, the LOW and HIGH bands' `type`, and
+  `eqOneKnob.type` and `eqOneKnob.level` back to their factory values (true; 0.71; 125, 1000, 4000
+  and 10000 Hz; 0; 1; 0; 0); a switch to 2 made with `eqOneKnob.on` true also turns it false. A
+  switch back to 0 written over the control link moves none of them. (Measured on a URX44V with
+  System 1.5.0.1: `bus.stereo` both ways with `eqOneKnob.on` false and the switch to 2 with it
+  true; `bus.mix1` the switch to 2 with it false.) A plan meant to match the unit after a switch
+  on the unit writes those too. After a switch to 0 its `eqOn`, `eqOneKnob`
   and `eqBands` still reach the unit (`eqBands` only while `eqOneKnob.on` is false) and its `geq`
   does not, since `geq` is sent only for a Flex12GEQ bus (see `geq`). The app's own switch to 2
   turns `eqOn` on and, on a MIX, `geq.link` to 0; its switch back to 0 moves nothing, and

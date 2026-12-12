@@ -466,10 +466,12 @@ L に STEREO の R 側・R に L 側、L にチャンネル・R に MIX 1 の R 
   (±15 dB・±12 dB・±6 dB・−24〜0 dB)・バンドを持ち、GEQ Link が片側をもう片側へ写す (L → R か R → L)。
   実機の画面で 0 dB から動かせるのは、片側につき 12 バンドまで。実機で Bus の EQ Type を切り替えると、どちらの
   向きでも、その EQ と左右の [GEQ] が ON になり、EQ 1-knob の元になるカーブが平らになり、MIX では GEQ Link が切に
-  なる (URX44V・System 1.5.0.1 で確認)。STEREO では、実機で 4band PEQ から Flex12GEQ へ切り替えると、EQ 1-knob の type も
-  Intensity になり、4band PEQ の Q・周波数・LOW のフィルターの種類も工場出荷時の値 (Q 0.71。125 Hz・1 kHz・4 kHz・10 kHz。
-  Shelving) になる。制御リンクから 4band PEQ へ戻しても、そのまま残る (URX44V・System 1.5.0.1・EQ 1-knob が
-  オフのときに確認。実機の画面での戻しと MIX では未確認)。ツール自身の切り替えが動かすものは少ない: Flex12GEQ へ切り替えると EQ を
+  なる (URX44V・System 1.5.0.1 で確認)。実機での切り替えは、その Bus の 4band PEQ の全項目 (各バンドの ON、LOW と HIGH の
+  フィルターの種類、Q、周波数、ゲイン) と EQ 1-knob の type・level も工場出荷時の値 (バンドはすべて ON。Shelving。Q 0.71。
+  125 Hz・1 kHz・4 kHz・10 kHz。0 dB。Intensity・level 0) に戻し、EQ 1-knob が ON のまま Flex12GEQ へ切り替えると、
+  EQ 1-knob も OFF になる。制御リンクから 4band PEQ へ戻す書き込みは、どれも動かさない (URX44V・System 1.5.0.1。STEREO は
+  EQ 1-knob が OFF のときに両方の向きと、ON のときの Flex12GEQ への切り替え。MIX 1 は EQ 1-knob が OFF のときの Flex12GEQ への
+  切り替えで確認)。ツール自身の切り替えが動かすものは少ない: Flex12GEQ へ切り替えると EQ を
   ON にし、MIX では GEQ Link を切にする。4band PEQ へ戻すときは何も動かさない。どちらの向きでも、計画の [GEQ] は元のまま残る。
   入力チャンネルは GEQ を持たない。Flex12GEQ が動くのは 48 kHz 以下
   (「サンプルレート依存の制約」)。制御リンクがそのうち何を書けるかは [known-issues.md](known-issues.md) にある。
