@@ -311,22 +311,37 @@ test("live, STEREO's bands above 20 Hz show the unit's value, follow it, and are
   await expect(box(page)).toContainText(en.dynTuning.geq.notSelected);
 });
 
-// A switch to Flex12GEQ on the unit's own panel puts STEREO's 4band PEQ Q and frequencies, its LOW
-// band's filter type and the EQ 1-knob's type back to their factory values, and announces the EQ
-// Type alone. The bus is read back on that announcement, so the plan takes what the unit now holds —
-// from that read, not from the whole-device read the quiet after it sets off, which is held here.
+// A switch to Flex12GEQ on the unit's own panel puts STEREO's whole 4band PEQ — each band's ON, the
+// LOW and HIGH filter types, Q, frequency and gain — and the EQ 1-knob's type and level back to their
+// factory values, turns an EQ 1-knob that was on off, and announces the EQ Type alone. The bus is read
+// back on that announcement, so the plan takes what the unit now holds — from that read, not from the
+// whole-device read the quiet after it sets off, which is held here.
 test("live, a switch to Flex12GEQ on the unit brings the 4band PEQ values it reset into the plan", async ({ page }) => {
   // PARAMS names STEREO's LOW band; each band is five params on (ON, type, Q, frequency, gain), and
-  // the 1-knob type sits three after the EQ ON.
+  // the 1-knob's ON, type and level sit two, three and four after the EQ ON.
+  const ONE_KNOB_ON = STEREO_EQ_ON + 2;
   const ONE_KNOB_TYPE = STEREO_EQ_ON + 3;
-  const LOW_TYPE = PARAMS.EQ_BAND_TYPE.id;
-  const Q = [0, 1, 2, 3].map((b) => PARAMS.EQ_BAND_Q.id + 5 * b);
-  const FREQ = [0, 1, 2, 3].map((b) => PARAMS.EQ_BAND_FREQ.id + 5 * b);
-  // In the unit's own units: Q × 100, frequency × 10 Hz. Loudness, a Peaking LOW band, Q 2.00 and
-  // 250 Hz / 500 Hz / 2 kHz / 5 kHz before the switch.
-  const unitBefore: Record<number, number> = { [ONE_KNOB_TYPE]: 2, [LOW_TYPE]: 0 };
+  const ONE_KNOB_LEVEL = STEREO_EQ_ON + 4;
+  const band = (first: number) => [0, 1, 2, 3].map((b) => first + 5 * b);
+  const ON = band(PARAMS.EQ_BAND_ON.id);
+  const [LOW_TYPE, , , HIGH_TYPE] = band(PARAMS.EQ_BAND_TYPE.id);
+  const Q = band(PARAMS.EQ_BAND_Q.id);
+  const FREQ = band(PARAMS.EQ_BAND_FREQ.id);
+  const GAIN = band(PARAMS.EQ_BAND_GAIN.id);
+  // In the unit's own units: Q × 100, frequency × 10 Hz, gain in hundredths of a dB. Before the
+  // switch: the 1-knob on with Loudness at level 10, every band off, Peaking LOW and HIGH bands,
+  // Q 2.00, 250 Hz / 500 Hz / 2 kHz / 5 kHz and +2.0 / −2.0 / +0.5 / −0.5 dB.
+  const unitBefore: Record<number, number> = {
+    [ONE_KNOB_ON]: 1,
+    [ONE_KNOB_TYPE]: 2,
+    [ONE_KNOB_LEVEL]: 10,
+    [LOW_TYPE!]: 0,
+    [HIGH_TYPE!]: 0,
+  };
+  for (const id of ON) unitBefore[id] = 0;
   for (const id of Q) unitBefore[id] = 200;
   for (const [b, id] of FREQ.entries()) unitBefore[id] = [2500, 5000, 20000, 50000][b]!;
+  for (const [b, id] of GAIN.entries()) unitBefore[id] = [200, -200, 50, -50][b]!;
   await stubTauriDevice(page, {
     commands: { ...LIVE_COMMANDS, pick_save_path: "/tmp/urx-e2e-plan.urxr", write_text_file: null },
     values: { 766: 48000, 848: 0, [STEREO_TYPE]: 0, [STEREO_EQ_ON]: 1, ...unitBefore },
@@ -339,12 +354,12 @@ test("live, a switch to Flex12GEQ on the unit brings the 4band PEQ values it res
   const stereo = async () => (await savePlan(page)).nodeParams["bus.stereo"];
   expect(await stereo(), "the premise: the plan holds the unit's settings").toMatchObject({
     eqType: 0,
-    eqOneKnob: { type: 2 },
+    eqOneKnob: { on: true, type: 2, level: 10 },
     eqBands: [
-      { type: 0, q: 2, freq: 250 },
-      { q: 2, freq: 500 },
-      { q: 2, freq: 2000 },
-      { q: 2, freq: 5000 },
+      { on: false, type: 0, q: 2, freq: 250, gain: 2 },
+      { on: false, q: 2, freq: 500, gain: -2 },
+      { on: false, q: 2, freq: 2000, gain: 0.5 },
+      { on: false, type: 0, q: 2, freq: 5000, gain: -0.5 },
     ],
   });
   // A write the unit leaves unannounced also sets off the whole-device read; the start made none.
@@ -352,21 +367,26 @@ test("live, a switch to Flex12GEQ on the unit brings the 4band PEQ values it res
   await setHeldReads(page, [PARAMS.CH_FADER.id]);
 
   for (const y of [0, 1]) await setDeviceValue(page, STEREO_TYPE, y, 2);
-  await setDeviceValue(page, ONE_KNOB_TYPE, 0, 0);
-  await setDeviceValue(page, LOW_TYPE, 0, 1);
+  for (const id of [ONE_KNOB_ON, ONE_KNOB_TYPE, ONE_KNOB_LEVEL]) await setDeviceValue(page, id, 0, 0);
+  for (const id of ON) await setDeviceValue(page, id, 0, 1);
+  for (const id of [LOW_TYPE!, HIGH_TYPE!]) await setDeviceValue(page, id, 0, 1);
   for (const id of Q) await setDeviceValue(page, id, 0, 71);
   for (const [b, id] of FREQ.entries()) await setDeviceValue(page, id, 0, [1250, 10000, 40000, 100000][b]!);
+  for (const id of GAIN) await setDeviceValue(page, id, 0, 0);
   await notifyParam(page, STEREO_TYPE, 0, 2);
   await expect
-    .poll(stereo, "Intensity, a Shelving LOW band, Q 0.71 and 125 Hz / 1 kHz / 4 kHz / 10 kHz")
+    .poll(
+      stereo,
+      "the 1-knob off at Intensity, level 0; every band on at 0 dB, Shelving LOW and HIGH bands, Q 0.71 and 125 Hz / 1 kHz / 4 kHz / 10 kHz",
+    )
     .toMatchObject({
       eqType: 2,
-      eqOneKnob: { type: 0 },
+      eqOneKnob: { on: false, type: 0, level: 0 },
       eqBands: [
-        { type: 1, q: 0.71, freq: 125 },
-        { q: 0.71, freq: 1000 },
-        { q: 0.71, freq: 4000 },
-        { q: 0.71, freq: 10000 },
+        { on: true, type: 1, q: 0.71, freq: 125, gain: 0 },
+        { on: true, q: 0.71, freq: 1000, gain: 0 },
+        { on: true, q: 0.71, freq: 4000, gain: 0 },
+        { on: true, type: 1, q: 0.71, freq: 10000, gain: 0 },
       ],
     });
   await expect
