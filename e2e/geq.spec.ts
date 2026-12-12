@@ -15,6 +15,7 @@ import {
   savedFilesOf,
   setDeviceValue,
   setHeldReads,
+  setWriteEffect,
   stubTauriDevice,
   writesOf,
 } from "./tauri-stub";
@@ -415,6 +416,118 @@ test("live, the CONSOLE's EQ Type popover writes the type to the unit", async ({
   await closeScreen(page);
   await expect(busEqFace(page, "bus.stereo")).toHaveText(en.console.geq);
 });
+
+// The unit puts a bus's 4band PEQ and EQ 1-knob back to their factory values when Flex12GEQ is written to its EQ
+// Type over the control link — both sides of a MIX — and announces the type alone; a switch back to 4band PEQ
+// written over the link moves neither. The app's own switch puts them back in the plan either way, so the converge
+// after the type sends nothing over what the unit reset, and the way back sends the factory values. Each case waits
+// for a later edit, MIX 2's EQ ON, to land: Live sync sends one flush at a time, so once that edit is on the unit,
+// the flush that carried the type has ended, its converge included.
+const MIX_TYPE = PARAMS.OUT_EQ_TYPE.id;
+const MIX_EQ_ON = PARAMS.OUT_EQ_ON.id;
+
+/** A bus's EQ 1-knob (ON, type, level) and its four bands' ON, LOW and HIGH filter types, Q, frequency and gain,
+ *  by their place after the bus's EQ ON, each with its factory value and the value the case starts from, in the
+ *  unit's own units (Q × 100, frequency × 10 Hz, gain in hundredths of a dB). */
+function peqValues(eqOn: number): Array<{ id: number; factory: number; tuned: number }> {
+  const band = (b: number, k: number) => eqOn + 5 + 5 * b + k;
+  const out = [
+    { id: eqOn + 2, factory: 0, tuned: 0 },
+    { id: eqOn + 3, factory: 0, tuned: 2 },
+    { id: eqOn + 4, factory: 0, tuned: 30 },
+  ];
+  for (const b of [0, 1, 2, 3]) {
+    out.push({ id: band(b, 0), factory: 1, tuned: 0 });
+    if (b === 0 || b === 3) out.push({ id: band(b, 1), factory: 1, tuned: 0 });
+    out.push({ id: band(b, 2), factory: 71, tuned: 200 });
+    out.push({ id: band(b, 3), factory: [1250, 10000, 40000, 100000][b]!, tuned: [2000, 6300, 25000, 80000][b]! });
+    out.push({ id: band(b, 4), factory: 0, tuned: [50, -50, 50, -50][b]! });
+  }
+  return out;
+}
+
+for (const c of [
+  { bus: "bus.stereo", type: STEREO_TYPE, eqOn: STEREO_EQ_ON, ys: [0], from: 0, to: 2, via: "CONSOLE" },
+  { bus: "bus.mix1", type: MIX_TYPE, eqOn: MIX_EQ_ON, ys: [0, 1], from: 0, to: 2, via: "Inspector" },
+  { bus: "bus.mix1", type: MIX_TYPE, eqOn: MIX_EQ_ON, ys: [0, 1], from: 2, to: 0, via: "CONSOLE" },
+] as const)
+  test(`live, ${c.bus} switched to ${c.to === 2 ? "Flex12GEQ" : "4band PEQ"} from the ${c.via} ends with its 4band PEQ and EQ 1-knob at their factory values`, async ({
+    page,
+  }) => {
+    const peq = peqValues(c.eqOn);
+    const tuned = Object.fromEntries(peq.map((p) => [p.id, p.tuned]));
+    await stubTauriDevice(page, {
+      commands: { ...LIVE_COMMANDS, pick_save_path: "/tmp/urx-e2e-plan.urxr", write_text_file: null },
+      values: { 766: 48000, 848: 0, [c.type]: c.from, [c.eqOn]: 1, [MIX_EQ_ON]: 1, ...tuned },
+    });
+    await page.goto("/");
+    await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+    await page.click("#btn-device");
+    await page.click("#btn-live");
+    await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+    const planned = async () => (await savePlan(page)).nodeParams[c.bus];
+    expect(await planned(), "the premise: the plan holds the unit's settings").toMatchObject({
+      eqType: c.from,
+      eqOneKnob: { on: false, type: 2, level: 30 },
+      eqBands: [
+        { on: false, type: 0, q: 2, freq: 200, gain: 0.5 },
+        { on: false, q: 2, freq: 630, gain: -0.5 },
+        { on: false, q: 2, freq: 2500, gain: 0.5 },
+        { on: false, type: 0, q: 2, freq: 8000, gain: -0.5 },
+      ],
+    });
+    // What the unit holds, at the addresses the check below reads back.
+    for (const y of c.ys) for (const p of peq) await setDeviceValue(page, p.id, y, p.tuned);
+    // The unit's own move on Flex12GEQ written over the link: the factory values on every side, EQ ON on.
+    if (c.to === 2)
+      await setWriteEffect(
+        page,
+        c.type,
+        c.ys[0],
+        2,
+        c.ys.flatMap((y) => [
+          ...peq.map((p) => [p.id, y, p.factory] as const),
+          [c.eqOn, y, 1] as const,
+          [c.type, y, 2] as const,
+        ]),
+      );
+
+    const label = c.to === 2 ? "Flex12GEQ" : "4band PEQ";
+    if (c.via === "CONSOLE") {
+      await page.click("#btn-view-console");
+      await busEqOpener(page, c.bus).click();
+      await typePop(page).locator(".irow", { hasText: label }).click();
+      await closeScreen(page);
+    } else {
+      await chooseOption(eqType(await eqSection(page, c.bus)), String(c.to));
+      await page.click("#btn-view-console");
+    }
+    await expect.poll(() => deviceValueOf(page, c.type, c.ys[0])).toBe(c.to);
+    // The unit announces the type it took on that first side, as it does after a write over the link.
+    if (c.to === 2) await notifyParam(page, c.type, c.ys[0], 2);
+    await busEqFace(page, "bus.mix2").click();
+    await expect.poll(() => deviceValueOf(page, MIX_EQ_ON, 2), "the later edit landed").toBe(0);
+
+    // At the first side: the app writes a MIX's 4band PEQ and 1-knob there alone, and the unit carries them to the
+    // second, which the stub does not.
+    const unit: Record<number, number | undefined> = {};
+    const factory: Record<number, number> = {};
+    for (const p of peq) {
+      unit[p.id] = await deviceValueOf(page, p.id, c.ys[0]);
+      factory[p.id] = p.factory;
+    }
+    expect(unit, "the unit holds the factory values").toEqual(factory);
+    expect(await planned(), "and so does the plan").toMatchObject({
+      eqType: c.to,
+      eqOneKnob: { on: false, type: 0, level: 0 },
+      eqBands: [
+        { on: true, type: 1, q: 0.71, freq: 125, gain: 0 },
+        { on: true, q: 0.71, freq: 1000, gain: 0 },
+        { on: true, q: 0.71, freq: 4000, gain: 0 },
+        { on: true, type: 1, q: 0.71, freq: 10000, gain: 0 },
+      ],
+    });
+  });
 
 // The control package reads the unit's EQ Type before each GEQ write: a bus the unit has put back on 4band PEQ before
 // it announced so takes no band, and the session stops with what the unit holds, as on any write that fails.
