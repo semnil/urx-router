@@ -2368,7 +2368,9 @@ drag lands on the nearest.
   again — Tauri resends a request whose response the page could not read, when its custom protocol fails over to
   `postMessage`, and that resend would otherwise take the runs after the ones lost. A number out of sequence is
   refused. A fetch that fails, or takes longer than 5 s (`NOTIFICATION_FETCH_DEADLINE_MS`; the shell answers within
-  its one-second wait), loses the connection's notifications: a change the unit announced may not have reached the
+  its one-second wait), loses the connection's notifications. The last second of the 5 s runs on a timer of its own,
+  so an answer that reached a page stalled across the deadline is taken ahead of it rather than counted lost. Losing
+  them means this: a change the unit announced may not have reached the
   page, so every later write on that connection is refused before it is sent (`notifications-lost`), whichever
   operation sends it, and a live session ends with that code — through its link watch, at once if the watch is
   registered after the loss. An operation running on the connection stops with that cause at its next command, as

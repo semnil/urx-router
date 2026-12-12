@@ -604,6 +604,27 @@ describe("notification fetch", () => {
     }
   });
 
+  it("takes an answer that came in while the page was not running across the deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { harness, outbox } = await connected();
+      const seen: number[] = [];
+      const drops: string[] = [];
+      await platform.vdParamsSubscribe([[1, 0, 0]], (p) => seen.push(p.value));
+      await platform.vdWatchLink((reason) => drops.push(reason));
+      const [handler] = handlersOf(harness, "vd_params_subscribe");
+      // The answer is due at the deadline itself and was queued after the fetch began: the order an
+      // answer that reached a stalled page is handed over in, behind the overdue timers.
+      setTimeout(() => outbox.put(params(handler, 1)), platform.NOTIFICATION_FETCH_DEADLINE_MS);
+      await vi.advanceTimersByTimeAsync(platform.NOTIFICATION_FETCH_DEADLINE_MS);
+      expect(seen).toEqual([1]);
+      expect(drops).toEqual([]);
+      expect(outbox.fetches, "and the next fetch goes out").toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("refuses every write on a connection whose notifications were lost, and writes on the next", async () => {
     const { harness, outbox } = await connected();
     await platform.vdParamsSubscribe([[1, 0, 0]], vi.fn());

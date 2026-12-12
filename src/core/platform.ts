@@ -304,6 +304,9 @@ export const NOTIFICATIONS_LOST = "notifications-lost";
  *  shell answers within its one-second wait, so one this late is not coming. */
 export const NOTIFICATION_FETCH_DEADLINE_MS = 5_000;
 
+/** The last stretch of that deadline, timed by a timer of its own (`fetchDeadline`). */
+const NOTIFICATION_FETCH_LAST_STRETCH_MS = 1_000;
+
 // The connection whose notifications the page fetches, by its epoch; null while none is connected.
 let connectionEpoch: number | null = null;
 // Each subscription's handler, by the number the page gave it. Kept until its kind is unsubscribed or
@@ -441,11 +444,18 @@ function markUnsent<T>(write: Promise<T>): Promise<T> {
   });
 }
 
-/** Rejects with `NOTIFICATIONS_LOST` once `NOTIFICATION_FETCH_DEADLINE_MS` has passed. */
+/** Rejects with `NOTIFICATIONS_LOST` once `NOTIFICATION_FETCH_DEADLINE_MS` has passed, in two timers.
+ *  A page that was not running across the deadline — its process starved of CPU, a long task — runs
+ *  its overdue timers ahead of an answer that came in meanwhile, so one timer would count a fetch the
+ *  shell answered in time as lost, and end the live session over a link that never failed. The first
+ *  timer only starts the last stretch: the answer is then queued ahead of the second, and settles the
+ *  fetch first. */
 function fetchDeadline(): { readonly passed: Promise<never>; clear(): void } {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const passed = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(NOTIFICATIONS_LOST)), NOTIFICATION_FETCH_DEADLINE_MS);
+    timer = setTimeout(() => {
+      timer = setTimeout(() => reject(new Error(NOTIFICATIONS_LOST)), NOTIFICATION_FETCH_LAST_STRETCH_MS);
+    }, NOTIFICATION_FETCH_DEADLINE_MS - NOTIFICATION_FETCH_LAST_STRETCH_MS);
   });
   return { passed, clear: () => clearTimeout(timer) };
 }
