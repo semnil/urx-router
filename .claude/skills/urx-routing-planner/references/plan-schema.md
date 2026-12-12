@@ -263,7 +263,11 @@ or inside a group — is written `true` / `false`: a number there loads converte
   below**: keep 0 in a plan whose `sampleRate` is higher — the unit offers no Flex12GEQ there,
   the app holds the type read-only and writes no type, and a rate raised in the app puts the
   bus back to 0 with every `geq` band at 0. Switching the type on the unit, either way, also
-  turns `eqOn` and every `geq.sides[].on` on and, on a MIX, `geq.link` to 0. A plan meant to
+  turns `eqOn` and every `geq.sides[].on` on and, on a MIX, `geq.link` to 0. On `bus.stereo` the
+  unit's switch to 2 also sets `eqOneKnob.type` to 0 and each `eqBands` entry's `q` and `freq`, and
+  the LOW band's `type`, to their factory values (0.71; 125, 1000, 4000 and 10000 Hz; 1), and a
+  switch back to 0 written over the control link leaves them there (measured with `eqOneKnob.on`
+  false; a switch back on the unit, and a MIX, are unconfirmed). A plan meant to
   match the unit after a switch to 2 writes those too; after a switch to 0 only `eqOn` reaches
   the unit, since `geq` is sent only for a Flex12GEQ bus (see `geq`). The app's own switch to 2
   turns `eqOn` on and, on a MIX, `geq.link` to 0; its switch back to 0 moves nothing, and

@@ -497,7 +497,11 @@ one (a file, a `?plan=` link) is refused at load.
   (±15 dB, ±12 dB, ±6 dB or −24 to 0 dB) and bands, a GEQ Link copies one side onto the other (L → R or R → L), and
   the unit's own screen lets at most twelve bands of a side away from 0 dB. Switching a bus's EQ Type on the unit,
   either way, turns its EQ and both sides' [GEQ] on, flattens the base curve its EQ 1-knob works from and, on a MIX,
-  turns the GEQ Link off (confirmed on a URX44V, System 1.5.0.1). The tool's own switch moves less: to Flex12GEQ it
+  turns the GEQ Link off (confirmed on a URX44V, System 1.5.0.1). On the STEREO, the unit's switch from 4band PEQ to
+  Flex12GEQ also sets its EQ 1-knob type to Intensity and the 4band PEQ's Q, frequencies and LOW filter type to their
+  factory values (Q 0.71; 125 Hz, 1 kHz, 4 kHz and 10 kHz; Shelving), and a switch back to 4band PEQ written over
+  the control link leaves them there (URX44V, System 1.5.0.1, with the EQ 1-knob off; a switch back on the unit,
+  and a MIX, are unconfirmed). The tool's own switch moves less: to Flex12GEQ it
   turns the EQ on and, on a MIX, the GEQ Link off, back to 4band PEQ it moves nothing, and either way the
   plan's [GEQ] switches stay as they were. The input channels have no GEQ. Flex12GEQ runs at 48 kHz and below
   ("Sample-rate-dependent constraints"), and what the control connection writes of it is in
