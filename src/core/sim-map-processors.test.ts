@@ -600,7 +600,9 @@ describe("an insert effect's rows, which the plan holds as the engine's raws", (
       "M.B.Comp",
       "oneKnobOn",
       true,
-      { 6: 1, 7: 0, 8: 17, 12: 0, 13: 19, 17: 0, 18: 9, 22: 0, 23: 37, 24: 94, 25: 7, 26: 68 },
+      // The switch alone: the simulator's own switch writes the Level and the rows the unit resets, each through
+      // its own path.
+      { 6: 1 },
     ],
   ];
 

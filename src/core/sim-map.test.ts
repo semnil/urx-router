@@ -149,8 +149,11 @@ describe.each(["URX22", "URX44", "URX44V"] as ModelId[])("an edit on the SIM of 
 
   // The unit's 1-knob switch sets attack, release, Auto Makeup and the level, so the SIM's does too,
   // and names each key it wrote; a switch to off writes the switch alone.
-  it("takes COMP attack, release, Auto Makeup and the level to the knob's values as 1-knob comes on", () => {
+  // The simulator's own switch puts in the values the unit gives the knob, each through its own path, and a
+  // CH Paste writes only the copy's values the channel does not already hold: the switch's write moves nothing else.
+  it("writes COMP's 1-knob switch alone, either way, and moves nothing else", () => {
     const knob = bindings.get("ch.ch1.comp.oneKnob.on")!;
+    expect(knob.moves).toBeUndefined();
     const plan = defaultPlan(modelId);
     plan.nodeParams.ch1 = {
       ...plan.nodeParams.ch1,
@@ -165,15 +168,15 @@ describe.each(["URX22", "URX44", "URX44V"] as ModelId[])("an edit on the SIM of 
     };
     const on = knob.write!(plan, true);
     if (isRefusal(on) || on.kind !== "node") throw new Error("the switch was refused");
-    expect(on.written).toEqual(["comp.attack", "comp.release", "comp.autoMakeup", "comp.oneKnobLevel", "comp.oneKnob"]);
+    expect(on.written).toEqual(["comp.oneKnob"]);
     apply(model, plan, on);
     const read = (key: string): SimValue | undefined => bindings.get(`ch.ch1.comp.${key}`)!.read(plan);
     expect([read("oneKnob.on"), read("attack"), read("release"), read("autoMakeup"), read("oneKnob.level")]).toEqual([
       true,
-      24.87,
-      295.5,
-      false,
-      0,
+      10,
+      100,
+      true,
+      60,
     ]);
     const off = knob.write!(plan, false);
     if (isRefusal(off) || off.kind !== "node") throw new Error("the switch was refused");

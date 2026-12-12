@@ -15,7 +15,6 @@ import { effectiveInsertFx, insertFxControl } from "./control/translate";
 import {
   BUS_TYPE_OPTIONS,
   COMP_EQ_OPTIONS,
-  compOneKnobPatch,
   EQ_ONE_KNOB_TYPE_OPTIONS,
   INSERT_FX_NONE,
   insertFxEngaged,
@@ -95,7 +94,6 @@ import {
   PITCH_SCALE_PENTATONIC,
   PITCH_SCALE_SINGLE,
   PITCH_SCALE_SLOT,
-  mbcOneKnobSwitch,
   reKeyInsertFxParams,
   seedInsertFxParams,
   type InsertFxFamily,
@@ -470,17 +468,6 @@ const printed =
   (raw: number): number =>
     Number.parseFloat(format(raw));
 
-/** The M.B.Comp rows its 1-knob switch moves besides itself: the Level and the values it holds
- *  fixed (`mbcOneKnobSwitch`). */
-const MBC_ONE_KNOB_MOVES: readonly string[] = [
-  "oneKnobLevel",
-  ...MBC_BANDS.flatMap((b) => [`${b.band}Attack`, `${b.band}Bypass`]),
-  "release",
-  "xoverLowMid",
-  "xoverMidHigh",
-  "outGain",
-];
-
 /** The rows of each family the simulator names on an insert, by its key. */
 function familyRows(family: InsertFxFamily): Record<string, InsertRow> {
   const at = (slot: number, law: InsertLaw) => slotRow(family, slot, law);
@@ -608,13 +595,7 @@ function insertFxParam(model: DeviceModel, id: string, key: string, families: re
       if (insertFxRateLock(insertFxMenu(model, plan, id), h.sel).locked) return refused("rate");
       const locked = insertFxLockedSlots(h.family, h.params);
       if (Object.keys(own).some((slot) => locked.has(Number(slot)))) return refused("locked");
-      // The multi-band compressor's 1-knob, switched on, also sets the Level and the values it
-      // holds fixed, as the unit does.
-      const raws =
-        h.family === "mbc" && key === "oneKnobOn"
-          ? mbcOneKnobSwitch(h.params, (own[MBC_GLOBAL.oneKnobOn] ?? 0) !== 0)
-          : own;
-      const all = h.row.patch ? h.row.patch(v, h.raw) : raws;
+      const all = h.row.patch ? h.row.patch(v, h.raw) : own;
       if (!all) return refused("value");
       const slots = Object.keys(all).map(Number);
       return {
@@ -820,29 +801,6 @@ function fxEffectBindings(id: string, fxIndex: number, out: Map<string, SimBindi
   for (const key of keys) out.set(`${base}.${key}`, fxEffectValue(id, fxIndex, key, families));
 }
 
-/** A mono channel's COMP 1-knob switch. Switched on, it also takes the group's attack, release,
- *  Auto Makeup and level to the values the unit gives them (`compOneKnobPatch`), so those paths
- *  move with it. */
-function compOneKnobOn(id: string, moves: readonly string[]): SimBinding {
-  const read = groupValue(id, "comp", "oneKnob", "boolean").read;
-  return {
-    read,
-    write: (plan, v) => {
-      const on = bool(v);
-      if (on === null) return refused("value");
-      const held = np(plan, id).comp ?? {};
-      const patch = compOneKnobPatch(held, on);
-      return {
-        kind: "node",
-        id,
-        patch: { comp: { ...held, ...patch } },
-        written: Object.keys(patch).map((k) => `comp.${k}`),
-      };
-    },
-    moves,
-  };
-}
-
 /** Add the processor paths the plan of `model` answers to `out`. */
 export function processorBindings(model: DeviceModel, out: Map<string, SimBinding>): void {
   for (const node of model.nodes) {
@@ -860,15 +818,11 @@ export function processorBindings(model: DeviceModel, out: Map<string, SimBindin
     }
 
     if (isMonoChannel(id)) {
-      out.set(
-        `${ch}.comp.oneKnob.on`,
-        compOneKnobOn(id, [
-          `${ch}.comp.oneKnob.level`,
-          `${ch}.comp.attack`,
-          `${ch}.comp.release`,
-          `${ch}.comp.autoMakeup`,
-        ]),
-      );
+      // The switch alone: switched on on the LCD, the simulator puts in the attack, release, Auto Makeup and level
+      // the unit gives them itself, each through its own path. A CH Paste writes the switch and then only the copy's
+      // values the channel does not already hold, so a switch applied here would leave its own level where the
+      // copy's matched the channel's.
+      out.set(`${ch}.comp.oneKnob.on`, groupValue(id, "comp", "oneKnob", "boolean"));
       out.set(`${ch}.comp.oneKnob.level`, groupValue(id, "comp", "oneKnobLevel", "number"));
       out.set(`${ch}.compEqOrder`, optionValue(id, "compEqType", COMP_EQ_OPTIONS, COMP_EQ_OPTIONS[0].value));
       ssmcsBindings(id, ch, out);
@@ -884,10 +838,7 @@ export function processorBindings(model: DeviceModel, out: Map<string, SimBindin
       });
       out.set(`${ch}.insFx.on`, insertFxOn(model, id));
       for (const key of keys) {
-        const binding = insertFxParam(model, id, key, families);
-        // The M.B.Comp 1-knob switch moves the Level and the values it holds fixed as well.
-        const moves = key === "oneKnobOn" ? MBC_ONE_KNOB_MOVES.map((k) => `${ch}.insFx.${k}`) : undefined;
-        out.set(`${ch}.insFx.${key}`, moves ? { ...binding, moves } : binding);
+        out.set(`${ch}.insFx.${key}`, insertFxParam(model, id, key, families));
       }
     }
 
