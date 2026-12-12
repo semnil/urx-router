@@ -705,17 +705,29 @@ describe("a bus's EQ opener", () => {
     expect(h.changes(), "opening a screen writes nothing").toBe(0);
   });
 
-  it("writes Flex12GEQ with the EQ ON and a MIX's GEQ Link, renames the face and opens the GEQ screen", () => {
+  it("writes Flex12GEQ with the EQ ON, the [GEQ] and a MIX's GEQ Link, renames the face and opens the GEQ screen", () => {
     const plan = defaultPlan("URX44V");
-    for (const id of ["bus.mix1", "bus.stereo"])
-      plan.nodeParams[id] = { ...plan.nodeParams[id], eqOn: false, geq: { ...plan.nodeParams[id]?.geq, link: 1 } };
+    const sides = ["geq.sides.0.on", "geq.sides.1.on"];
+    for (const id of ["bus.mix1", "bus.stereo"]) {
+      const geq = plan.nodeParams[id]?.geq;
+      plan.nodeParams[id] = {
+        ...plan.nodeParams[id],
+        eqOn: false,
+        geq: { ...geq, link: 1, sides: geq?.sides?.map((s) => ({ ...s, on: false })) },
+      };
+    }
     h = consoleHost({ plan });
     opener("bus.mix1").click();
     row(EQ_TYPE_GEQ).click();
     const mix = h.plan.nodeParams["bus.mix1"]!;
-    expect([mix.eqType, mix.eqOn, mix.geq?.link]).toEqual([EQ_TYPE_GEQ, true, 0]);
+    expect([mix.eqType, mix.eqOn, mix.geq?.sides?.map((s) => s.on), mix.geq?.link]).toEqual([
+      EQ_TYPE_GEQ,
+      true,
+      [true, true],
+      0,
+    ]);
     expect(h.changeKeys().at(-1)).toEqual(
-      ["eqType", "eqOn", "geq.link"].map((k) => nodeParamContestPath("bus.mix1", k)),
+      ["eqType", "eqOn", ...sides, "geq.link"].map((k) => nodeParamContestPath("bus.mix1", k)),
     );
     expect(pop().hidden).toBe(true);
     expect(face("bus.mix1").textContent).toBe(t().console.geq);
@@ -726,13 +738,17 @@ describe("a bus's EQ opener", () => {
     opener("bus.stereo").click();
     row(EQ_TYPE_GEQ).click();
     expect(h.plan.nodeParams["bus.stereo"]!.geq?.link).toBe(1);
-    expect(h.changeKeys().at(-1)).toEqual(["eqType", "eqOn"].map((k) => nodeParamContestPath("bus.stereo", k)));
+    expect(h.changeKeys().at(-1)).toEqual(
+      ["eqType", "eqOn", ...sides].map((k) => nodeParamContestPath("bus.stereo", k)),
+    );
 
-    // And back: the type alone, and the 4-band screen.
+    // And back: the same switches, and the 4-band screen.
     opener("bus.mix1").click();
     row(EQ_TYPE_PEQ).click();
     expect(h.plan.nodeParams["bus.mix1"]!.eqType).toBe(EQ_TYPE_PEQ);
-    expect(h.changeKeys().at(-1)).toEqual([nodeParamContestPath("bus.mix1", "eqType")]);
+    expect(h.changeKeys().at(-1)).toEqual(
+      ["eqType", "eqOn", ...sides, "geq.link"].map((k) => nodeParamContestPath("bus.mix1", k)),
+    );
     expect(face("bus.mix1").textContent).toBe(t().console.eq);
     expect(h.opened.at(-1)).toEqual({ kind: "eq", id: "bus.mix1" });
   });

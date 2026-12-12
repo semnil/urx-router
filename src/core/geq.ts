@@ -261,12 +261,11 @@ export function flattenGeqSide(np: NodeParams | undefined, nodeId: string, side:
 }
 
 /**
- * Set the EQ Type. A switch either way puts the bus's 4band PEQ and EQ 1-knob back to `factory`'s, the
- * bus's params in a new plan: the unit's own panel does that whichever way the type goes, and the
- * control link on a switch to Flex12GEQ. A switch back to 4band PEQ written over the link moves neither,
- * so the factory values the plan then holds are sent like any other edit. Switching to Flex12GEQ also
- * turns the bus's EQ ON on and, on a MIX, the GEQ Link off, as the unit does when the type is switched
- * on its panel or over the link. The type the bus already runs changes nothing.
+ * Set the EQ Type, as the unit's own panel switches it. A switch either way puts the bus's 4band PEQ and
+ * EQ 1-knob back to `factory`'s, the bus's params in a new plan, and turns the bus's EQ ON and both
+ * sides' [GEQ] on and, on a MIX, the GEQ Link off. The control link puts the 4band PEQ and EQ 1-knob
+ * back only on a switch to Flex12GEQ, so the factory values a switch back to 4band PEQ leaves in the
+ * plan are sent like any other edit. The type the bus already runs changes nothing.
  */
 export function setEqType(
   np: NodeParams | undefined,
@@ -280,17 +279,21 @@ export function setEqType(
   delete next.eqOneKnob;
   if (factory?.eqBands) next.eqBands = structuredClone(factory.eqBands);
   if (factory?.eqOneKnob) next.eqOneKnob = structuredClone(factory.eqOneKnob);
-  if (type !== EQ_TYPE_GEQ) return next;
   next.eqOn = true;
-  return nodeId === "bus.stereo" ? next : { ...next, geq: { ...next.geq, link: GEQ_LINK_OFF } };
+  if (!next.geq && nodeId === "bus.stereo") return next;
+  const geq: GeqParams = { ...next.geq };
+  if (geq.sides) geq.sides = geq.sides.map((side) => ({ ...side, on: true }));
+  if (nodeId !== "bus.stereo") geq.link = GEQ_LINK_OFF;
+  return { ...next, geq };
 }
 
-/** What `setEqType` asserts, as the dotted paths an edit names: the type, and the EQ ON and GEQ
- *  Link it switches with it where it does. The 4band PEQ and EQ 1-knob it puts back are groups, which
- *  the plan's own diff names where they moved. */
+/** What `setEqType` asserts, as the dotted paths an edit names: the type, and the EQ ON, [GEQ] and
+ *  GEQ Link it switches with it where the type moves. The 4band PEQ and EQ 1-knob it puts back are
+ *  groups, which the plan's own diff names where they moved. */
 export function eqTypeWritten(np: NodeParams | undefined, nodeId: string, type: number): string[] {
-  if (type !== EQ_TYPE_GEQ || eqTypeOf(np) === EQ_TYPE_GEQ) return ["eqType"];
-  return nodeId === "bus.stereo" ? ["eqType", "eqOn"] : ["eqType", "eqOn", "geq.link"];
+  if (type === eqTypeOf(np)) return ["eqType"];
+  const written = ["eqType", "eqOn", "geq.sides.0.on", "geq.sides.1.on"];
+  return nodeId === "bus.stereo" ? written : [...written, "geq.link"];
 }
 
 /** The buses a move to `rate` would take from Flex12GEQ back to 4band PEQ — what `geqOffAtRate`

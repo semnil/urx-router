@@ -38,9 +38,9 @@ describe("the SIM's EQ Type and Flex12GEQ", () => {
       "eqType",
       "geq",
     ]);
-    // The way back puts the 4band PEQ and 1-knob back too, and leaves EQ ON.
+    // The way back puts the 4band PEQ and 1-knob back too, and turns EQ ON on.
     const onGeq: Plan = { ...bare, nodeParams: { "bus.stereo": { eqType: 2 } } };
-    expect(patch(onGeq, "ch.bus.stereo.eqType", "4band PEQ")).toEqual({ eqType: 0, eqBands, eqOneKnob });
+    expect(patch(onGeq, "ch.bus.stereo.eqType", "4band PEQ")).toEqual({ eqType: 0, eqOn: true, eqBands, eqOneKnob });
     // The type the bus already runs changes nothing else.
     expect(patch(bare, "ch.bus.stereo.eqType", "4band PEQ")).toEqual({ eqType: 0 });
   });
@@ -54,6 +54,10 @@ describe("the SIM's EQ Type and Flex12GEQ", () => {
     );
     expect(peq.length).toBeGreaterThan(0);
     expect(moves).toEqual(expect.arrayContaining(peq));
+    // And the EQ ON, both sides' [GEQ] and the Link the switch turns with it.
+    expect(moves).toEqual(
+      expect.arrayContaining(["eq.on", "geq.l.on", "geq.r.on", "geq.link"].map((p) => `ch.bus.mix2.${p}`)),
+    );
   });
 
   it("refuses Flex12GEQ above 48 kHz", () => {

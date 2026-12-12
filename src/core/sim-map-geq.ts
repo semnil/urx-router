@@ -44,8 +44,8 @@ const GEQ_LIMITS = ["±15dB", "±12dB", "±6dB", "-24dB"] as const;
 const GEQ_LINKS = ["Off", "L>R", "R>L"] as const;
 const SIDES = ["l", "r"] as const;
 
-/** The EQ Type's edit, as the patch `setEqType` makes: the type, the 4band PEQ and EQ 1-knob it puts back
- *  where the type changes, and the EQ ON and GEQ Link it switches with it where it does. */
+/** The EQ Type's edit, as the patch `setEqType` makes: the type, and where the type changes, the 4band PEQ
+ *  and EQ 1-knob it puts back and the EQ ON, [GEQ] and GEQ Link it switches with it. */
 function eqTypeEdit(id: string, prev: NodeParams | undefined, next: NodeParams): SimEdit {
   const patch: NodeParams = { eqType: next.eqType };
   const moved =
@@ -135,11 +135,12 @@ export function geqBindings(model: DeviceModel, out: Map<string, SimBinding>): v
 
     out.set(`${base}.eqType`, {
       values: EQ_TYPES,
-      // Switching either way puts the 4band PEQ and EQ 1-knob back to their factory values, and
-      // switching to Flex12GEQ turns EQ ON on and, on a MIX, the GEQ Link off.
+      // Switching either way puts the 4band PEQ and EQ 1-knob back to their factory values, and turns
+      // EQ ON and both sides' [GEQ] on and, on a MIX, the GEQ Link off.
       moves: [
         `${base}.eq.on`,
         `${base}.geq.link`,
+        ...SIDES.map((side) => `${base}.geq.${side}.on`),
         ...["on", "type", "level"].map((f) => `${base}.eq.oneKnob.${f}`),
         ...["low", "lowMid", "highMid", "high"].flatMap((band) =>
           ["freq", "gain", "q", "on", ...(band === "low" || band === "high" ? ["shape"] : [])].map(
