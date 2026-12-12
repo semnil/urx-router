@@ -373,7 +373,8 @@ does not send them (`compDeviceDriven`, below).
 
 **The switch moves the plan the way it moves the unit.** Switched on, the knob also leaves attack and
 release at that pair, Auto Makeup off and the level at 0, so the plan takes those four at the same
-press (`compOneKnobPatch`) — from this screen, a MIDI control and the SIM view alike — and the rows read
+press — from this screen and a MIDI control through `compOneKnobPatch`, and from the SIM view through the
+simulator's own switch, which writes each of the four itself — and the rows read
 what the unit holds with Live sync off too. Threshold / ratio / gain / knee are not written there: the
 level moves them again, at values this app does not model. Switched off, only the switch moves. A loaded
 document that carries another attack, release or Auto Makeup beside a knob that is on is set to the
@@ -1597,8 +1598,9 @@ app stops writing it and locks its row with the rest.
 
 **The switch moves the plan the way it moves the unit.** Switched on, the knob sets the Level to 0 and
 each band's Attack and Bypass, the Release, both crossovers and the Out Gain to the type's own values,
-so the plan takes those at the same press (`mbcOneKnobSwitch`) — from this screen, a MIDI control and
-the SIM view alike — and names every slot it wrote, since any of them can already hold the value. The
+so the plan takes those at the same press — from this screen and a MIDI control through `mbcOneKnobSwitch`,
+which names every slot it wrote, since any of them can already hold the value, and from the SIM view through
+the simulator's own switch, which writes each of them itself. The
 band Thresholds, Ratios and Gains are not written there: the Level recomputes them. A loaded document
 that carries other fixed values beside a knob that is on is set to them (architecture.md "Source
 layout", `plan-validate.ts`).
@@ -1653,7 +1655,11 @@ and finds it at the factory.
 **One predicate decides every lock on this screen, and the MIDI surface asks it too.**
 `insertFxLockedSlots` answers, for a family holding a set of values, which slots no surface may
 write: the eighteen while the 1-knob is on, the Level while it is off, and the mask while Pitch Fix's
-MIDI Control is on. A guitar amp locks nothing — its Speed and Depth carry a tag
+MIDI Control is on. The SIM view takes the eighteen while the knob is on, as it takes COMP's rows under
+its 1-knob: the simulator's own screens hold those rows still, so only its Paste, Compare and Default
+write them, and a Paste that switches the knob on writes the switch ahead of the rows the copy carries,
+which a refusal would leave where the bus had them. The writer still leaves them out while the knob is
+on. A guitar amp locks nothing — its Speed and Depth carry a tag
 and stay writable, for the reason above. A MIDI mapping outlives the state that locked the control it names — nothing re-reads the
 screen when the state moves — so a mapping made before the lock applied would otherwise write the
 plan while the writer is suppressing the slot, which parts the plan from the unit silently and sends

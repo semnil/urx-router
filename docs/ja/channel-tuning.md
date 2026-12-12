@@ -337,9 +337,9 @@ Auto Makeup ON では gain を実機が算出する。再計算はアドレス�
 それらを送らない (下記の `compDeviceDriven`)。
 
 **スイッチは実機を動かすのと同じようにプランを動かす。** ノブを入れると実機は attack と release をその組に、
-Auto Makeup を OFF に、レベルを 0 にもするので、プランも同じ押下でその 4 つを取る (`compOneKnobPatch`) — この画面
-からでも、MIDI のコントロールからでも、SIM ビューからでも同じ — ので、ライブ同期が切れていても行は実機が持つ値を
-読む。threshold / ratio / gain / knee はそこでは書かない: レベルがまた動かし、その値はこのアプリが再現しないため。
+Auto Makeup を OFF に、レベルを 0 にもするので、プランも同じ押下でその 4 つを取る — この画面と MIDI のコントロール
+からは `compOneKnobPatch` で、SIM ビューからはシミュレーター自身のスイッチが 4 つを 1 つずつ書いて — ので、ライブ同期が
+切れていても行は実機が持つ値を読む。threshold / ratio / gain / knee はそこでは書かない: レベルがまた動かし、その値はこのアプリが再現しないため。
 切ったときはスイッチだけが動く。ノブが入っていて別の attack・release・Auto Makeup を持つ文書は、読み込み時に
 ノブの値へそろえる (architecture.md の「ソース構成」の `plan-validate.ts`)。
 
@@ -1411,9 +1411,9 @@ Threshold / Ratio / Gain (Level が再計算する) と、3 本の Attack・3 �
 画面でも回せないので `mbcDeviceDriven` に入る — アプリは書き込みを止め、ほかの行と一緒にロックする。
 
 **スイッチは実機を動かすのと同じようにプランを動かす。** ノブを ON にすると実機は Level を 0 に、各バンドの Attack と
-Bypass・Release・クロスオーバー 2 つ・Out Gain をタイプ固有の値にするので、プランも同じ押下でそれらを取り
-(`mbcOneKnobSwitch`。この画面からでも、MIDI のコントロールからでも、SIM ビューからでも同じ)、書いたスロットを
-すべて名指す (どれも既にその値を持っていることがあるため)。各バンドの Threshold / Ratio / Gain はそこでは書かない:
+Bypass・Release・クロスオーバー 2 つ・Out Gain をタイプ固有の値にするので、プランも同じ押下でそれらを取る。
+この画面と MIDI のコントロールからは `mbcOneKnobSwitch` で取り、書いたスロットをすべて名指す (どれも既にその値を
+持っていることがあるため)。SIM ビューからはシミュレーター自身のスイッチがそれらを 1 つずつ書く。各バンドの Threshold / Ratio / Gain はそこでは書かない:
 Level が計算し直すため。ノブが ON で別の固定値を持つ文書は、読み込み時にその値へそろえる (architecture.md の
 「ソース構成」の `plan-validate.ts`)。
 
@@ -1456,7 +1456,10 @@ family** の下へ退避し、読んだ family 自身の保存済みの写しは
 
 **この画面のロックはすべて 1 つの述語が決め、MIDI 面も同じものを引く。**`insertFxLockedSlots` は、ある
 family がある値を保持しているとき、どのスロットもどの面も書いてはならないかを答える: 1-knob ON 中の 18 個、
-OFF 中の Level、Pitch Fix の MIDI Control ON 中のマスク。**ギターアンプは何もロックしない** —
+OFF 中の Level、Pitch Fix の MIDI Control ON 中のマスク。SIM ビューは、COMP の 1-knob が押さえる行と同じく、
+ノブが ON の間も 18 個を受ける: シミュレーターの画面がその行を自分で動かさないので、書くのは Paste・Compare・
+Default だけになる。ノブを ON にする Paste はコピーの行より先にスイッチを書くので、断るとコピーの行がバスの
+値のまま残る。ノブが ON の間、writer はそれらを送らないままである。**ギターアンプは何もロックしない** —
 Speed と Depth はタグを持つだけで書き込み可能である (理由は上記)。**MIDI マッピングはそれをロックした状態
 より長く生き残る** — 状態が動いても画面を
 読み直すものは無い — ので、ロック前に作られたマッピングは、writer が抑止しているスロットへプランを書いて
