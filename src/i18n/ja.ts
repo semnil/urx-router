@@ -632,11 +632,12 @@ export const ja: Messages = {
       gainFlat: "Gain Flat",
       linkOff: "Off",
       side: "表示する側",
-      hint: "本体と同じく、0 dB から離せるバンドは同時に 12 個までです。",
+      hint: "本体と同じく、31 バンドのうち 0 dB から動かせるのは 12 バンドまでです。0 dB のバンドは数に入りません。",
+      stereoHint:
+        "20 Hz より上のバンドは本体が書き込みを受け付けないので、アプリから送りません。本体の GEQ 画面で動かしてください。",
       full: "12 バンドを使用中 — どれかを 0 dB に戻すと動かせます",
-      unwritable: "本体はこのバンドへの制御リンクからの書き込みを受け付けません — 本体で動かしてください",
-      flatUnwritable:
-        "本体は 20 Hz より上のバンドへの制御リンクからの書き込みを受け付けません — 本体の Gain Flat を使ってください",
+      unwritable: "変更できません (本体が受け付けません)",
+      flatUnwritable: "本体は 20 Hz より上のバンドへの書き込みを受け付けません — 本体の Gain Flat を使ってください",
       notSelected: "EQ Type が 4band PEQ です: この値は保持されますが、音には効きません。",
       sideOff: "この側の GEQ がオフです: バンドは音に効きません。",
     },

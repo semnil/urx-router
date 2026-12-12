@@ -818,10 +818,16 @@ export const en = {
       // The link's off state: the unit's own wording for it was not read off its screen.
       linkOff: fixed("Off"),
       side: tr("Side"),
-      hint: tr("Twelve bands at most can be away from 0 dB at once, as on the unit."),
+      hint: tr("As on the unit, at most 12 of the 31 bands can be moved from 0 dB. A band at 0 dB does not count."),
+      // STEREO's in place of `hint`, with or without a session: the write never sends the bands
+      // above 20 Hz, since the unit refuses them, so the screen says so before anyone moves one.
+      stereoHint: tr(
+        "The unit takes no write to the bands above 20 Hz, so the app never sends them: move them on the unit's GEQ screen.",
+      ),
       full: tr("Twelve bands are in use — return one to 0 dB to move this one"),
-      unwritable: tr("The unit takes no write to this band over the link — move it on the unit"),
-      flatUnwritable: tr("The unit takes no write over the link to the bands above 20 Hz — use Gain Flat on the unit"),
+      // The words of the CH → FX Pre/Post's lock, which the unit refuses the same way.
+      unwritable: tr("Cannot be changed (the device does not accept it)"),
+      flatUnwritable: tr("The unit takes no write to the bands above 20 Hz — use Gain Flat on the unit"),
       notSelected: tr("EQ Type is 4band PEQ: these values are kept but do not reach the signal."),
       sideOff: tr("This side's GEQ is off: its bands do not reach the signal."),
     },

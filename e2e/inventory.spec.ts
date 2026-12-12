@@ -912,11 +912,18 @@ test("the channel tuning screens show every processor, both displays and their n
   await inv.take(page, "#dyn-screen-modal");
   await page.locator("#dyn-screen-modal .consent-btn-secondary").click();
 
-  // …and STEREO's during Live sync, where its bands above 20 Hz are the unit's alone, and where
-  // the unit can put the bus back on 4band PEQ under the open screen.
+  // …and STEREO's during Live sync, where its bands above 20 Hz are the unit's alone and its note
+  // says so (its side's [GEQ] on, or the side-off note would stand in its place), and where the
+  // unit can put the bus back on 4band PEQ under the open screen.
   await stubTauriDevice(page, {
     commands: LIVE_COMMANDS,
-    values: { 766: 48000, 848: 0, [PARAMS.STEREO_EQ_TYPE.id]: 2, [PARAMS.STEREO_EQ_ON.id]: 1 },
+    values: {
+      766: 48000,
+      848: 0,
+      [PARAMS.STEREO_EQ_TYPE.id]: 2,
+      [PARAMS.STEREO_EQ_ON.id]: 1,
+      [PARAMS.STEREO_GEQ_ON.id]: 1,
+    },
   });
   await page.addInitScript(() => localStorage.setItem("urx-disclaimer-accepted", "1"));
   await page.goto("/");

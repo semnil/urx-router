@@ -75,6 +75,9 @@ function linkOptions(nodeId: string, off: string): { value: number; label: strin
 
 const np = (ctx: DynCtx): NodeParams | undefined => ctx.plan.nodeParams[ctx.nodeId];
 
+/** Whether the bus has bands the control link refuses: STEREO's above 20 Hz (`geqBandWritable`). */
+const holdsUnwritable = (nodeId: string): boolean => GEQ_BAND_LABELS.some((_, x) => !geqBandWritable(nodeId, x));
+
 /** One band as a field, on the side's limit: the fader's travel is the range the unit allows. */
 function bandField(x: number, limit: number): DynField {
   const [min, max] = geqLimitRange(limit);
@@ -146,7 +149,10 @@ export const GEQ_DYN: DynProcessor = {
     if (eqTypeOf(np(ctx)) !== EQ_TYPE_GEQ) return ctx.m.dynTuning.geq.notSelected;
     return geqSideState(np(ctx), ctx.sel).on ? null : ctx.m.dynTuning.geq.sideOff;
   },
-  hint: (ctx) => ctx.m.dynTuning.geq.hint,
+  // STEREO's bands above 20 Hz never reach the unit, with or without a session, so its screen says
+  // that from the start, in place of the twelve-band rule: there the rule bounds the 20 Hz band and
+  // values the write leaves out, and a fader it shuts still says why in its tooltip.
+  hint: (ctx) => (holdsUnwritable(ctx.nodeId) ? ctx.m.dynTuning.geq.stereoHint : ctx.m.dynTuning.geq.hint),
 
   read: (ctx) => {
     const s = geqSideState(np(ctx), ctx.sel);
@@ -186,7 +192,7 @@ export const GEQ_DYN: DynProcessor = {
     const gains = GEQ_BAND_LABELS.map((_, x) => vals[bandKey(x)] as number);
     // Gain Flat writes every band of the side, and during Live sync the link takes none of
     // STEREO's above 20 Hz: run here it would flatten the plan's and leave the unit's as they are.
-    if (ctx.liveSync && GEQ_BAND_LABELS.some((_, x) => !geqBandWritable(ctx.nodeId, x)))
+    if (ctx.liveSync && holdsUnwritable(ctx.nodeId))
       out.set("flat", { tag: m.dynTuning.geq.flatUnwritable, locked: true });
     GEQ_BAND_LABELS.forEach((_, x) => {
       if (ctx.liveSync && !geqBandWritable(ctx.nodeId, x))

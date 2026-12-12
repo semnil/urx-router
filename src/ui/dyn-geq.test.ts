@@ -144,6 +144,18 @@ describe("what shuts a fader", () => {
     expect(Array.from({ length: GEQ_BAND_COUNT }, (_, x) => fader(x).disabled).some(Boolean)).toBe(false);
   });
 
+  it("STEREO's note says from the start that its bands above 20 Hz are never sent; a MIX's states the rule", () => {
+    const note = () => host!.box.querySelector(".gt-note")?.textContent;
+    for (const live of [false, true]) {
+      open("bus.stereo", { live });
+      expect(note(), live ? "during a session" : "before one").toBe(t().dynTuning.geq.stereoHint);
+      screen!.close();
+      host!.restore();
+    }
+    open("bus.mix1");
+    expect(note()).toBe(t().dynTuning.geq.hint);
+  });
+
   it("a rate above 48 kHz shuts every fader and every row", () => {
     open("bus.mix1", { rate: 96000 });
     expect(Array.from({ length: GEQ_BAND_COUNT }, (_, x) => fader(x).disabled).every(Boolean)).toBe(true);

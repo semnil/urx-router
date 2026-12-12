@@ -161,6 +161,8 @@ URX Router therefore treats those thirty bands the way it treats the CH → FX s
 - **Write to device** leaves them out, and the unit keeps its own values there.
 - **During Live sync** their faders on STEREO's GEQ screen are read-only and show the unit's
   value. A change made on the unit's own GEQ screen reaches the app, since the unit announces it
+- STEREO's GEQ screen says so from the start: with or without a session, its note says that the bands
+  above 20 Hz are never sent and are moved on the unit's GEQ screen.
   and the app subscribes to those bands although it never writes them. A MIDI control mapped to
   one of them takes no value while the session is up, and Gain Flat on STEREO's screen is held,
   since the bands it would flatten are those the link does not take.
