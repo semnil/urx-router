@@ -1145,7 +1145,14 @@ test.describe("comp, dragging while the device follows", () => {
     await openFromInspector(page, "ch1", "comp");
     await oneKnobSwitch(page).locator("button", { hasText: "ON" }).click();
     const slider = page.locator("#dyn-oneknob-level");
-    const box = (await slider.boundingBox()) as { x: number; y: number; width: number; height: number };
+    await expect(slider).toBeEnabled();
+    // The switch's write comes back as a follow that rebuilds the column, so the slider can be
+    // replaced while a locator reads its box, and boundingBox() then answers null. Read in one
+    // task in the page, the box is the slider on screen at that moment.
+    const box = await page.evaluate(() => {
+      const r = document.querySelector("#dyn-oneknob-level")!.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    });
 
     await page.mouse.move(box.x + 4, box.y + box.height / 2);
     await page.mouse.down();
