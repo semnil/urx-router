@@ -105,7 +105,8 @@ import { copyText, focusables, preserveFocus } from "./ui/dom";
 import { setSaid, setSpokenText, setTip, spoken } from "./ui/glyph";
 import { ownsNativeUndo } from "./ui/keys";
 import { Console } from "./ui/console";
-import { SimView } from "./ui/sim-view";
+import { lanePath, nodeOf, SELECTED_STRIP_PATH, SimView } from "./ui/sim-view";
+import { simStripId } from "./core/sim-map-base";
 import type { SimEdit, SimValue } from "./core/sim-map";
 import { fxHeldWrites } from "./core/sim-map-processors";
 import { rateHold, rateHoldReason, simLocks, type SimLockReasons, type SimLockState } from "./core/sim-locks";
@@ -248,10 +249,17 @@ import {
   splitReceivers,
   splitReceiversMoved,
   unnamedNodes,
+  stereoIndexMap,
   unverifiedGuessAt,
   unverifiedGuessNote,
 } from "./core/control/translate";
-import { decodeLcdSelection, encodeStereoSide, LcdEchoes } from "./core/control/lcd-selection";
+import {
+  decodeLcdElement,
+  decodeLcdSelection,
+  encodeLcdElement,
+  encodeStereoSide,
+  LcdEchoes,
+} from "./core/control/lcd-selection";
 import {
   decodeSendsTarget,
   encodeSendsTarget,
@@ -1202,6 +1210,73 @@ let sendsVersion = 0;
 const SENDS_REREAD_AFTER_RATE_MS = 1000;
 let sendsRereadTimer: ReturnType<typeof setTimeout> | null = null;
 
+// The unit's LCD selection (core/control/lcd-selection.ts) as the session knows it: read at its
+// start, announced since, or written by this app. The SIM view's glass shows it as the strip its
+// HOME has selected and the side that strip shows, and a strip selected on the glass is written to
+// the unit. Null with no session.
+let unitLcd: number | null = null;
+// Whether a selection made on the glass is already queued to be taken this turn.
+let lcdGlassQueued = false;
+// A count of the selections the unit announced, which a read taken while one lands does not override.
+let lcdVersion = 0;
+
+/** Take a 762 value the unit holds, or that this app has just written. */
+function takeUnitLcd(raw: number): void {
+  if (raw === unitLcd) return;
+  unitLcd = raw;
+  simView?.unitStateChanged();
+}
+
+/** The glass paths the unit's LCD selection answers while a session holds it: the selected strip,
+ *  and the side each stereo channel's strip shows. */
+function isLcdGlassPath(path: string): boolean {
+  if (!liveSessionUp || unitLcd === null) return false;
+  if (path === SELECTED_STRIP_PATH) return true;
+  return [...stereoIndexMap(getModel(modelId)).keys()].some((id) => path === lanePath(simStripId(id)));
+}
+
+/** The glass's selection: what the glass shows, and over it the unit's while a session holds it.
+ *  Each stereo channel the unit has not selected keeps the side the glass shows, as the unit does
+ *  not say which it holds, and a value that names no strip leaves the glass on its own. With no
+ *  session the glass keeps what it shows rather than going back to the unit as it ships. */
+function lcdGlassValues(out: Map<string, SimValue>): void {
+  const model = getModel(modelId);
+  const paths = [SELECTED_STRIP_PATH, ...[...stereoIndexMap(model).keys()].map((id) => lanePath(simStripId(id)))];
+  for (const path of paths) {
+    const shown = simView?.glassValue(path);
+    if (shown !== undefined) out.set(path, shown);
+  }
+  if (!liveSessionUp || unitLcd === null) return;
+  const el = decodeLcdElement(model, unitLcd);
+  if (!el) return;
+  const strip = simStripId(el.node);
+  out.set(SELECTED_STRIP_PATH, strip);
+  if (el.side) out.set(lanePath(strip), el.side === "R" ? 1 : 0);
+}
+
+/** A selection made on the glass — a strip selected, or the side of the selected stereo channel
+ *  switched — taken once the glass has made all of its writes this turn: written to the unit, and
+ *  shown on the CONSOLE where it is a stereo channel's side. */
+function takeGlassLcd(): void {
+  if (lcdGlassQueued) return;
+  lcdGlassQueued = true;
+  queueMicrotask(() => {
+    lcdGlassQueued = false;
+    if (!liveSessionUp || unitLcd === null) return;
+    const model = getModel(modelId);
+    const strip = simView?.glassValue(SELECTED_STRIP_PATH);
+    if (typeof strip !== "string") return;
+    const side: JackSide = simView?.glassValue(lanePath(strip)) === 1 ? "R" : "L";
+    const raw = encodeLcdElement(model, nodeOf(strip), side);
+    if (raw === null || raw === unitLcd) return;
+    takeUnitLcd(raw);
+    const sel = decodeLcdSelection(model, raw);
+    if (sel) switchSide(sel.channel, sel.side, "device");
+    const [id, , y] = LCD_SELECTION_ADDR;
+    writeLcd(raw, unverifiedGuessAt(model, id, y));
+  });
+}
+
 /** Take a 763 value the unit holds. */
 function takeSendsTarget(raw: number): void {
   const next = decodeSendsTarget(getModel(modelId), raw);
@@ -1404,6 +1479,7 @@ function unitGlassValues(): Map<string, SimValue> {
   if (unitCardIn !== null) out.set("sd.mounted", unitCardIn);
   // MONITOR's [CUE Mode] (System firmware V1.5) is live-session state, as the [CUE] flags are.
   if (liveSessionUp) out.set(SIM_CUE_MODE, cues.mode === "last" ? "Last CUE" : "Mix CUE");
+  lcdGlassValues(out);
   return out;
 }
 
@@ -1420,6 +1496,10 @@ function writeUnitGlassValue(path: string, value: SimValue): Promise<SimValue> {
   // compatible DAW holds it.
   // Console Lock: nothing on the glass is written to the unit.
   if (refusedForLock()) return Promise.reject(new Error("refused"));
+  if (isLcdGlassPath(path)) {
+    takeGlassLcd();
+    return Promise.resolve(value);
+  }
   // RECALL SAFE's selections are the session's, written row by row; its [Safe] the unit does not
   // take from the link.
   const safeEdit = unitRecallSafe ? recallSafeGlassEdit(getModel(modelId), unitRecallSafe, path) : null;
@@ -1965,6 +2045,7 @@ function resetUnitSessionState(): void {
   linkHeard.clear();
   recallSafeLastSent.clear();
   unitCardIn = null;
+  unitLcd = null;
   clipSafeEngaged.clear();
   paintClipSafe();
   simView?.unitStateChanged();
@@ -2149,6 +2230,7 @@ const buildSimView = (): SimView =>
         integrationSlotAt(path) !== null ||
         // RECALL SAFE's rows while a session holds the unit's: the glass's own the rest of the time.
         (unitRecallSafe !== null && isRecallSafeUnitPath(getModel(modelId), path)) ||
+        isLcdGlassPath(path) ||
         isSetupGlassPath(getModel(modelId), path),
       writeUnitValue: writeUnitGlassValue,
       clipSafeEngaged: (jack) => liveSessionUp && clipSafeEngaged.has(jack),
@@ -2753,6 +2835,8 @@ const follow =
             // the unit holds, and a switch still waiting to be written is older than this one.
             lcdLast = null;
             lcdNext = null;
+            lcdVersion++;
+            takeUnitLcd(p.value);
             const sel = decodeLcdSelection(getModel(modelId), p.value);
             if (sel) switchSide(sel.channel, sel.side, "device");
             return true;
@@ -3962,9 +4046,11 @@ function writeLcd(raw: number, guess: string | undefined): void {
   const write = writeLcdSelection(getModel(modelId), raw);
   lcdInFlight = write;
   write
-    .catch((err: unknown) =>
-      sessionWriteFailed(err, errorText(err) + (guess ? ` — ${t().status.unverifiedGuess(guess)}` : "")),
-    )
+    .catch((err: unknown) => {
+      sessionWriteFailed(err, errorText(err) + (guess ? ` — ${t().status.unverifiedGuess(guess)}` : ""));
+      // The selection the lock kept from the unit: what the unit holds is shown again.
+      if (stoppedByConsoleLock(err)) rereadLcd();
+    })
     .finally(() => {
       if (lcdInFlight === write) lcdInFlight = null;
       lcdWriting = false;
@@ -3972,6 +4058,22 @@ function writeLcd(raw: number, guess: string | undefined): void {
       lcdNext = null;
       if (next !== null && next !== lcdLast && liveSessionUp) writeLcd(next, guess);
     });
+}
+
+/** Read 762 again and take what the unit holds, unless it announced a selection while the read was
+ *  out or a selection of this app's is still to be written: that one lands last. */
+function rereadLcd(): void {
+  if (!liveSessionUp) return;
+  const since = lcdVersion;
+  readLcdSelection(getModel(modelId)).then(
+    (raw) => {
+      if (!liveSessionUp || lcdVersion !== since || lcdWriting) return;
+      takeUnitLcd(raw);
+      const sel = decodeLcdSelection(getModel(modelId), raw);
+      if (sel) switchSide(sel.channel, sel.side, "device");
+    },
+    (err: unknown) => stopLiveOnError(errorText(err)),
+  );
 }
 
 /** Show `side` of a stereo channel: the one funnel both views' switches and the unit's own
@@ -3991,6 +4093,8 @@ function switchSide(channelId: string, side: JackSide, origin: "app" | "device")
   const model = getModel(modelId);
   const raw = encodeStereoSide(model, channelId, side);
   if (raw === null) return;
+  // The glass shows the unit's selection, which this write moves.
+  takeUnitLcd(raw);
   const [id, , y] = LCD_SELECTION_ADDR;
   writeLcd(raw, unverifiedGuessAt(model, id, y));
 }
@@ -6598,6 +6702,7 @@ if (!DEMO) {
         resetSendsTarget();
         sendsTarget = sendsRead === null ? null : decodeSendsTarget(getModel(modelId), sendsRead);
         resetUnitSessionState();
+        unitLcd = lcdSelection;
         if (setupRead) unitSetup = setupRead;
         unitOperationMode = modeRead;
         unitScene = { current: sceneRead.current, cursor: null, tab: null };

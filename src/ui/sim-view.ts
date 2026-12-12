@@ -88,6 +88,11 @@ type TransportHooks = Pick<
 /** The glass's path for HOME's [Sends] destination, which the unit holds outside the plan. */
 export const SENDS_TARGET_PATH = "ui.sendsTarget";
 
+/** The glass's path for the strip its HOME has selected, which the unit holds outside the plan. */
+export const SELECTED_STRIP_PATH = "ui.selectedStrip";
+/** The glass's path for the channel a two-channel strip's screens show: 0 for L, 1 for R. */
+export const lanePath = (strip: string): string => `ui.lane.${strip}`;
+
 /** The simulator's own state, kept by the view rather than the plan: which channel a linked pair's
  *  compressors hear (written with the pair's link or COMP / EQ type), the recorder's playback (which
  *  a rate change stops), the output cues its CUE rule remembers to put back, and what a screen has
@@ -129,7 +134,7 @@ const TAP_KEYS: Record<string, string> = {
 };
 
 /** The plan's node id of a simulator strip id. */
-const nodeOf = (strip: string): string => (strip === "fx1" || strip === "fx2" ? `bus.${strip}` : strip);
+export const nodeOf = (strip: string): string => (strip === "fx1" || strip === "fx2" ? `bus.${strip}` : strip);
 
 /** The glass's path for a strip's [CUE], which the unit holds outside the plan. */
 const cuePath = (node: string): string => `ch.${simStripId(node)}.cue`;
@@ -438,6 +443,12 @@ export class SimView {
     this.visible = false;
     this.host.hidden = true;
     this.stopMeters();
+  }
+
+  /** What the glass holds at `path`, or undefined with no glass mounted or nothing there. */
+  glassValue(path: string): SimValue | undefined {
+    const store = this.sim?.store;
+    return store?.has(path) ? store.get(path, 0) : undefined;
   }
 
   setScale(scale: SimScale): void {

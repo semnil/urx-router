@@ -175,14 +175,14 @@ export const FOLLOW_USB_ADDR: [number, number, number] = [PARAMS.FOLLOW_USB.id, 
 const lcdSetting = (model: DeviceModel): PackageSetting => deviceSetting(model.id, "panel.stereo-selection");
 
 /** Read the unit's LCD selection (params.ts LCD_SELECTION) through the control package: the
- *  value the unit answered, which the package read as a stereo channel's side or as anything
- *  else the LCD selects (`decodeLcdSelection` tells them apart). A value outside the
- *  selection's domain rejects. */
+ *  value the unit answered, which the package read as an element the LCD selects or as one it
+ *  does not name (`decodeLcdElement` tells them apart). A value outside the selection's domain
+ *  rejects. */
 export async function readLcdSelection(model: DeviceModel): Promise<number> {
   return (await deviceReadRaw(lcdSetting(model), ...LCD_SELECTION_ADDR)).raw;
 }
 
-/** Move the unit's LCD selection to the stereo channel side `raw` names (`encodeStereoSide`):
+/** Move the unit's LCD selection to the element `raw` names (`encodeLcdElement`):
  *  a single write, outside the plan, through the control package. The caller must have
  *  connected first. */
 export function writeLcdSelection(model: DeviceModel, raw: number): Promise<void> {

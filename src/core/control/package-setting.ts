@@ -9,6 +9,7 @@ import {
   decodeSwitch,
   INPUT_GAIN_DB,
   isModel,
+  MONO_CHANNELS,
   planOnGrid,
   settingDefinitions,
   SOURCE_GAIN_DB,
@@ -177,7 +178,7 @@ export type OscillatorSettingId =
 /** The device controls, integration and panel selection the package reads and writes (K35 "Device
  *  controls, integration and panel selection"): SETUP > GENERAL, the clock, Console Lock, the User
  *  Defined Knobs and their bank, Software Integration, HOME's [Sends] destination and the LCD's
- *  stereo selection, and the input Guitar engine's On while no input holds the engine (URX44 / URX44V).
+ *  selection, and the input Guitar engine's On while no input holds the engine (URX44 / URX44V).
  *  Console Lock, the knob bank and whether a DAW holds the unit are read only. */
 export type DeviceControlSettingId =
   | "device.brightness"
@@ -456,11 +457,16 @@ function encodeRule(rule: ValueRule, value: PackageValue, model: string): string
       // Any integer but 0 reads as set; a set flag is handed on as 1.
       return typeof value === "boolean" ? (value ? "1" : "0") : undefined;
     case "stereo-selection": {
-      // A fixed stereo channel's side, as the package names the channel by its first number. "unmapped" stands
-      // for every other element of the LCD, and so for no one raw.
-      const match = typeof value === "string" ? /^channel-([1-9][0-9]*)-(left|right)$/.exec(value) : null;
-      const channel = match && isModel(model) ? channelIndex(model, Number(match[1])) : undefined;
-      if (!match || channel?.kind !== "stereo") return undefined;
+      // An element of the LCD as the package names it: a bus by its token, a mono channel by its number, and a fixed
+      // stereo channel by its first number and the side shown. "unmapped" stands for every other value, and so for no
+      // one raw.
+      const bus = rule.buses.find((each) => each.token === value);
+      if (bus) return bus.raw;
+      const match = typeof value === "string" ? /^channel-([1-9][0-9]*)(?:-(left|right))?$/.exec(value) : null;
+      if (!match || !isModel(model)) return undefined;
+      const channel = channelIndex(model, Number(match[1]));
+      if (!channel || (channel.kind === "stereo") !== (match[2] !== undefined)) return undefined;
+      if (channel.kind === "mono") return String(rule.monoBase + MONO_CHANNELS[model].indexOf(Number(match[1])));
       return String(rule.base + 2 * channel.index + (match[2] === "right" ? 1 : 0));
     }
     case "port-choice": {
