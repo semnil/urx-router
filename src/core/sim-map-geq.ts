@@ -48,12 +48,9 @@ const SIDES = ["l", "r"] as const;
  *  where the type changes, and the EQ ON and GEQ Link it switches with it where it does. */
 function eqTypeEdit(id: string, prev: NodeParams | undefined, next: NodeParams): SimEdit {
   const patch: NodeParams = { eqType: next.eqType };
-  if (next.eqType !== eqTypeOf(prev)) {
-    if (next.eqBands !== undefined) patch.eqBands = next.eqBands;
-    if (next.eqOneKnob !== undefined) patch.eqOneKnob = next.eqOneKnob;
-  }
-  if (next.eqOn !== undefined) patch.eqOn = next.eqOn;
-  if (next.geq !== undefined) patch.geq = next.geq;
+  const moved =
+    next.eqType === eqTypeOf(prev) ? (["eqOn", "geq"] as const) : (["eqBands", "eqOneKnob", "eqOn", "geq"] as const);
+  for (const key of moved) if (next[key] !== undefined) Object.assign(patch, { [key]: next[key] });
   return { kind: "node", id, patch };
 }
 

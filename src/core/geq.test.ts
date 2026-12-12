@@ -240,6 +240,18 @@ describe("setEqType", () => {
       peq.eqOneKnob,
     );
   });
+
+  it("a switch with no factory group to put back keeps none of the bus's own in its place", () => {
+    const tuned: NodeParams = {
+      eqType: EQ_TYPE_PEQ,
+      eqOneKnob: { on: true, type: 2, level: 30 },
+      eqBands: [{ on: false, q: 2, freq: 200, gain: 0.5, type: 0 }],
+    };
+    for (const missing of [undefined, {}] as (NodeParams | undefined)[]) {
+      const next = setEqType(tuned, "bus.mix1", EQ_TYPE_GEQ, missing);
+      expect([next.eqOneKnob, next.eqBands], JSON.stringify(missing)).toEqual([undefined, undefined]);
+    }
+  });
   // An edit names what it asserted, the values it set to what they already held included, so
   // the names are asked of the switch itself: EQ ON already on and a MIX link already off are
   // still named when the type moves to Flex12GEQ, and nothing past the type when it does not.
