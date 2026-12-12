@@ -19,45 +19,32 @@ function write(plan: Plan, path: string, value: number | string | boolean): Plan
 const read = (plan: Plan, path: string) => bindings.get(path)!.read(plan);
 
 describe("the SIM's EQ Type and Flex12GEQ", () => {
-  it("switches a MIX to Flex12GEQ with EQ ON on and the link off, as the unit does", () => {
-    const plan = write(defaultPlan("URX44V"), "ch.bus.mix1.eqType", "Flex12GEQ");
-    expect([read(plan, "ch.bus.mix1.eqType"), read(plan, "ch.bus.mix1.geq.link")]).toEqual(["Flex12GEQ", "Off"]);
-  });
-
-  it("carries the 4band PEQ, EQ 1-knob, EQ ON and GEQ Link with the EQ Type only where the switch moves them", () => {
-    const bare: Plan = { ...defaultPlan("URX44V"), nodeParams: {} };
+  // What a switch moves with the type, the simulator writes itself, path by path; a CH Paste writes the type
+  // and then only the copy's values the bus does not already hold. So the type's own write moves nothing else.
+  it("writes the EQ Type alone, either way, and moves nothing else", () => {
+    const off = (plan: Plan, id: string): Plan => {
+      const f = factoryNodeParams("URX44V", id)!;
+      const geq = { ...f.geq, link: 1, sides: f.geq?.sides?.map((side) => ({ ...side, on: false })) };
+      const eqBands = f.eqBands!.map((b, i) => (i === 0 ? { ...b, gain: 3 } : b));
+      return {
+        ...plan,
+        nodeParams: { ...plan.nodeParams, [id]: { ...plan.nodeParams[id], eqOn: false, geq, eqBands } },
+      };
+    };
     const patch = (plan: Plan, path: string, v: string) =>
       (bindings.get(path)!.write!(plan, v) as Extract<SimEdit, { kind: "node" }>).patch;
-    const { eqBands, eqOneKnob } = factoryNodeParams("URX44V", "bus.stereo")!;
-    // STEREO keeps its link, so the switch to Flex12GEQ carries EQ ON and the factory 4band PEQ and 1-knob.
-    expect(patch(bare, "ch.bus.stereo.eqType", "Flex12GEQ")).toEqual({ eqType: 2, eqOn: true, eqBands, eqOneKnob });
-    expect(Object.keys(patch(bare, "ch.bus.mix1.eqType", "Flex12GEQ")).sort()).toEqual([
-      "eqBands",
-      "eqOn",
-      "eqOneKnob",
-      "eqType",
-      "geq",
-    ]);
-    // The way back puts the 4band PEQ and 1-knob back too, and turns EQ ON on.
-    const onGeq: Plan = { ...bare, nodeParams: { "bus.stereo": { eqType: 2 } } };
-    expect(patch(onGeq, "ch.bus.stereo.eqType", "4band PEQ")).toEqual({ eqType: 0, eqOn: true, eqBands, eqOneKnob });
-    // The type the bus already runs changes nothing else.
-    expect(patch(bare, "ch.bus.stereo.eqType", "4band PEQ")).toEqual({ eqType: 0 });
-  });
-
-  it("lists every 4band PEQ and EQ 1-knob path of the bus among the ones the EQ Type moves", () => {
-    const moves = bindings.get("ch.bus.mix2.eqType")!.moves!;
-    // Past the EQ ON: the bands and the 1-knob, less what holds one value whatever the plan says (the
-    // mid bands' shape, the 1-knob's base curve).
-    const peq = [...bindings.keys()].filter(
-      (p) => /^ch\.bus\.mix2\.eq\.(?!on$)/.test(p) && !p.includes(".base.") && !/Mid\.shape$/.test(p),
-    );
-    expect(peq.length).toBeGreaterThan(0);
-    expect(moves).toEqual(expect.arrayContaining(peq));
-    // And the EQ ON, both sides' [GEQ] and the Link the switch turns with it.
-    expect(moves).toEqual(
-      expect.arrayContaining(["eq.on", "geq.l.on", "geq.r.on", "geq.link"].map((p) => `ch.bus.mix2.${p}`)),
-    );
+    for (const id of ["bus.stereo", "bus.mix1"]) {
+      const peq = off(defaultPlan("URX44V"), id);
+      const path = `ch.${id}.eqType`;
+      expect(patch(peq, path, "Flex12GEQ"), `${id} to Flex12GEQ`).toEqual({ eqType: 2 });
+      const geq = write(peq, path, "Flex12GEQ");
+      expect(patch(geq, path, "4band PEQ"), `${id} back to 4band PEQ`).toEqual({ eqType: 0 });
+      expect(write(geq, path, "4band PEQ").nodeParams[id], `${id} round trip`).toEqual({
+        ...peq.nodeParams[id],
+        eqType: 0,
+      });
+    }
+    expect(bindings.get("ch.bus.mix2.eqType")!.moves, "no path for the glass to read back").toBeUndefined();
   });
 
   it("refuses Flex12GEQ above 48 kHz", () => {

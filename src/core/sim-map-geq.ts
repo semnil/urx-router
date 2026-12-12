@@ -6,7 +6,6 @@
 // Paste, a Compare, Gain Flat, Default — is one edit, decided on the state it leaves.
 
 import type { DeviceModel } from "../models/types";
-import { factoryNodeParams } from "../models/initial-state";
 import {
   EQ_TYPE_OPTIONS,
   GEQ_BAND_COUNT,
@@ -17,7 +16,6 @@ import {
   geqSideState,
   geqUnavailable,
   hasGeq,
-  setEqType,
   setGeqGains,
   setGeqLimit,
   setGeqLink,
@@ -26,33 +24,13 @@ import {
 } from "./geq";
 import { geqBandWritable } from "./control/translate";
 import type { NodeParams, Plan } from "./plan";
-import {
-  bool,
-  np,
-  num,
-  refused,
-  simStripId,
-  type SimBinding,
-  type SimEdit,
-  type SimGroup,
-  type SimValue,
-} from "./sim-map-base";
+import { bool, np, num, refused, simStripId, type SimBinding, type SimGroup, type SimValue } from "./sim-map-base";
 
 /** The simulator's spelling of each, in the order of the plan's numbers. */
 const EQ_TYPES = ["4band PEQ", "Flex12GEQ"] as const;
 const GEQ_LIMITS = ["±15dB", "±12dB", "±6dB", "-24dB"] as const;
 const GEQ_LINKS = ["Off", "L>R", "R>L"] as const;
 const SIDES = ["l", "r"] as const;
-
-/** The EQ Type's edit, as the patch `setEqType` makes: the type, and where the type changes, the 4band PEQ
- *  and EQ 1-knob it puts back and the EQ ON, [GEQ] and GEQ Link it switches with it. */
-function eqTypeEdit(id: string, prev: NodeParams | undefined, next: NodeParams): SimEdit {
-  const patch: NodeParams = { eqType: next.eqType };
-  const moved =
-    next.eqType === eqTypeOf(prev) ? (["eqOn", "geq"] as const) : (["eqBands", "eqOneKnob", "eqOn", "geq"] as const);
-  for (const key of moved) if (next[key] !== undefined) Object.assign(patch, { [key]: next[key] });
-  return { kind: "node", id, patch };
-}
 
 /** The plan's number of a simulator label, or -1. */
 function numberOf(labels: readonly string[], values: readonly { value: number }[], v: SimValue): number {
@@ -135,27 +113,18 @@ export function geqBindings(model: DeviceModel, out: Map<string, SimBinding>): v
 
     out.set(`${base}.eqType`, {
       values: EQ_TYPES,
-      // Switching either way puts the 4band PEQ and EQ 1-knob back to their factory values, and turns
-      // EQ ON and both sides' [GEQ] on and, on a MIX, the GEQ Link off.
-      moves: [
-        `${base}.eq.on`,
-        `${base}.geq.link`,
-        ...SIDES.map((side) => `${base}.geq.${side}.on`),
-        ...["on", "type", "level"].map((f) => `${base}.eq.oneKnob.${f}`),
-        ...["low", "lowMid", "highMid", "high"].flatMap((band) =>
-          ["freq", "gain", "q", "on", ...(band === "low" || band === "high" ? ["shape"] : [])].map(
-            (f) => `${base}.eq.${band}.${f}`,
-          ),
-        ),
-      ],
+      // The type alone. What a switch on the glass moves with it — the 4band PEQ and EQ 1-knob back to their
+      // factory values, the EQ ON and both sides' [GEQ] on, a MIX's GEQ Link off — the simulator writes
+      // itself, each through its own path, as it would to the unit. A CH Paste writes the type and then
+      // the copy's values, sending none the bus already holds, so a switch applied here would leave the
+      // bus with the switch's values where the copy's were the same as the bus's.
       read: (plan) => EQ_TYPES[EQ_TYPE_OPTIONS.findIndex((o) => o.value === eqTypeOf(np(plan, id)))],
       write: (plan, v) => {
         const type = numberOf(EQ_TYPES, EQ_TYPE_OPTIONS, v);
         if (type < 0) return refused("value");
         // The unit takes Flex12GEQ only up to 48 kHz, as the toolbar's rate picker and the GEQ screen hold it.
         if (type === EQ_TYPE_GEQ && geqUnavailable(plan.sampleRate)) return refused("rate");
-        const prev = plan.nodeParams[id];
-        return eqTypeEdit(id, prev, setEqType(prev, id, type, factoryNodeParams(model.id, id)));
+        return { kind: "node", id, patch: { eqType: type } };
       },
     });
 

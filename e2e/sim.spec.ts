@@ -692,9 +692,10 @@ test("BUS Type FIXED leaves the same plan from the LCD as from the Inspector", a
   expect(fromLcd).toEqual(mix(await save(page)));
 });
 
-// The unit's own switch, either way, turns the bus's EQ and both sides' [GEQ] on and a MIX's GEQ Link off; the LCD's
-// switch and the Inspector's leave the plan there alike. The plan starts with the EQ on, as the Inspector shows the
-// EQ Type only then, and with both [GEQ] off and the Link on.
+// The unit's own switch, either way, turns the bus's EQ and both sides' [GEQ] on and a MIX's GEQ Link off, and puts
+// the 4band PEQ back to its factory values; the LCD's switch and the Inspector's leave the plan there alike, and one
+// undo takes the LCD's back whole. The plan starts with the EQ on, as the Inspector shows the EQ Type only then, with
+// both [GEQ] off, the Link on and the LOW band at +3 dB.
 for (const [type, value] of [
   ["Flex12GEQ", 2],
   ["4band PEQ", 0],
@@ -705,7 +706,11 @@ for (const [type, value] of [
       let np = p.nodeParams[id]!;
       if (value === 0) np = setEqType(np, id, EQ_TYPE_GEQ, factoryNodeParams("URX44V", id));
       const geq = np.geq!;
-      p.nodeParams[id] = { ...np, geq: { ...geq, link: 1, sides: geq.sides!.map((s) => ({ ...s, on: false })) } };
+      p.nodeParams[id] = {
+        ...np,
+        geq: { ...geq, link: 1, sides: geq.sides!.map((s) => ({ ...s, on: false })) },
+        eqBands: np.eqBands!.map((b, i) => (i === 0 ? { ...b, gain: 3 } : b)),
+      };
     });
     await openSimSaving(page, { path });
     await lcd(page)
@@ -727,7 +732,8 @@ for (const [type, value] of [
     const mix = (p: SavedPlan) => {
       const np = p.nodeParams["bus.mix1"];
       const geq = np?.geq as { link?: number; sides?: { on?: boolean }[] } | undefined;
-      return { eqType: np?.eqType, eqOn: np?.eqOn, geqOn: geq?.sides?.map((s) => s.on), link: geq?.link };
+      const low = (np?.eqBands as { gain?: number }[] | undefined)?.[0]?.gain;
+      return { eqType: np?.eqType, eqOn: np?.eqOn, geqOn: geq?.sides?.map((s) => s.on), link: geq?.link, low };
     };
     const fromLcd = mix(await save(page));
     expect(fromLcd, "the LCD's switch, as the unit's").toEqual({
@@ -735,6 +741,15 @@ for (const [type, value] of [
       eqOn: true,
       geqOn: [true, true],
       link: 0,
+      low: 0,
+    });
+    await page.keyboard.press("ControlOrMeta+z");
+    expect(mix(await save(page)), "one undo takes the LCD's switch back whole").toEqual({
+      eqType: 2 - value,
+      eqOn: true,
+      geqOn: [false, false],
+      link: 1,
+      low: 3,
     });
 
     await inspect(page, "bus.mix1", path);
@@ -850,6 +865,68 @@ for (const via of [undefined, "Incoming Sends"])
         const np = (await save(page)).nodeParams[to]!;
         expect({ eqType: np.eqType, eqOneKnob: np.eqOneKnob, eqBands: np.eqBands }).toEqual({ eqType: 0, ...copy });
       });
+
+// A CH Paste that switches a MIX bus's EQ Type leaves the bus with the copy's own values even where the copy's
+// are the bus's already, which the paste does not send again: the type's write moves nothing by itself. Both
+// buses hold their EQ on, both [GEQ] off, the Link on and the LOW band at +3 dB, none of which a switch keeps.
+for (const [fromType, toType] of [
+  [0, 2],
+  [2, 0],
+] as const)
+  test(`a CH Paste of a MIX on EQ Type ${fromType} onto one on ${toType} leaves it with the copy's [GEQ], GEQ Link and LOW gain`, async ({
+    page,
+  }) => {
+    await openSimSaving(page, {
+      path: planLink("URX44V", (p) => {
+        for (const [id, type] of [
+          ["bus.mix1", fromType],
+          ["bus.mix2", toType],
+        ] as const) {
+          let np = p.nodeParams[id]!;
+          if (type === EQ_TYPE_GEQ) np = setEqType(np, id, EQ_TYPE_GEQ, factoryNodeParams("URX44V", id));
+          const geq = np.geq!;
+          p.nodeParams[id] = {
+            ...np,
+            eqOn: true,
+            geq: { ...geq, link: 1, sides: geq.sides!.map((s) => ({ ...s, on: false })) },
+            eqBands: np.eqBands!.map((b, i) => (i === 0 ? { ...b, gain: 3 } : b)),
+          };
+        }
+      }),
+    });
+    const menu = lcd(page).getByRole("menu", { name: "Submenu" });
+    const press = async (label: string) => {
+      const box = (await lcd(page).locator(".submenu-tab").boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x - 60, box.y + box.height / 2, { steps: 5 });
+      await page.mouse.up();
+      await expect(menu).toBeVisible();
+      await menu.getByRole("button", { name: label, exact: true }).click();
+    };
+    await lcd(page)
+      .getByRole("button", { name: /channel bank/ })
+      .click();
+    await lcd(page).getByRole("button", { name: "MIX, ST STREAMING", exact: true }).click();
+    await tapInto(page, lcd(page).getByRole("button", { name: "MIX 1 settings", exact: true }), "channel-view");
+    await press("CH Copy");
+    await lcd(page).getByRole("button", { name: "Close the submenu" }).click();
+    // MIX 1 is a pair: two steps go from it to MIX 2.
+    await lcd(page).getByRole("button", { name: "Next channel" }).click();
+    await lcd(page).getByRole("button", { name: "Next channel" }).click();
+    await press("CH Paste");
+    await expect(lcd(page).getByRole("status")).toHaveText("MIX 2 Parameters Pasted.");
+    const np = (await save(page)).nodeParams["bus.mix2"];
+    const geq = np?.geq as { link?: number; sides?: { on?: boolean }[] } | undefined;
+    const low = (np?.eqBands as { gain?: number }[] | undefined)?.[0]?.gain;
+    expect({ eqType: np?.eqType, eqOn: np?.eqOn, geqOn: geq?.sides?.map((s) => s.on), link: geq?.link, low }).toEqual({
+      eqType: fromType,
+      eqOn: true,
+      geqOn: [false, false],
+      link: 1,
+      low: 3,
+    });
+  });
 
 // While Live sync is up, an EFFECT TYPE chosen on any surface leaves the incoming type's factory
 // value on the unit — what the unit's own refill puts there — and does not carry over a value the

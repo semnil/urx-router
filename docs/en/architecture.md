@@ -2508,7 +2508,11 @@ sync, what it can only read is shown from the unit and takes no write, and what 
   output bus's EQ Type and Flex12GEQ (the GEQ Link, and each side's [GEQ], GEQ Limit and bands), through the GEQ tuning
   screen's own helpers, so the link's mirror, the limit's clamp and the twelve-band rule hold on the LCD as there;
   Flex12GEQ is refused above 48 kHz, and during Live sync a STEREO band the link takes no write at (any but 20 Hz) is
-  left as the unit holds it, as the GEQ tuning screen leaves it. The GEQ's paths are one group (`SimGroup` in
+  left as the unit holds it, as the GEQ tuning screen leaves it. The EQ Type's write carries the type alone: what a
+  switch on the LCD moves with it — the 4band PEQ and EQ 1-knob back to their factory values, the EQ ON and both
+  sides' [GEQ] on, a MIX's GEQ Link off — the simulator writes itself, each through its own path, as it would to the
+  unit. A CH Paste writes the type and then only the copy's values the bus does not already hold, so a switch applied
+  with the type would leave the switch's values where the copy's matched the bus's. The GEQ's paths are one group (`SimGroup` in
   `sim-map-base.ts`): the view holds the writes one press makes to them (a Paste, a Compare, Gain Flat, Default write
   every band at once) and takes them as one edit decided on the state they leave — the Link first, then each side's
   [GEQ] and Limit, then the bands — or refuses them together, so the twelve-band rule is met where the press ends
