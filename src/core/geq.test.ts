@@ -175,22 +175,39 @@ describe("the [GEQ] button and Gain Flat", () => {
 describe("setEqType", () => {
   const factory = (nodeId: string) => factoryNodeParams("URX44V", nodeId);
 
-  it("switching to Flex12GEQ turns EQ ON on, and on a MIX turns the link off", () => {
-    const off: NodeParams = { eqType: EQ_TYPE_PEQ, eqOn: false, geq: geqFactory("bus.mix1") };
-    const mix = setEqType(off, "bus.mix1", EQ_TYPE_GEQ, factory("bus.mix1"));
-    expect([mix.eqType, mix.eqOn, mix.geq?.link]).toEqual([EQ_TYPE_GEQ, true, GEQ_LINK_OFF]);
-    const st = setEqType(
-      { ...off, geq: { ...geqFactory("bus.stereo"), link: GEQ_LINK_R_TO_L } },
-      "bus.stereo",
-      EQ_TYPE_GEQ,
-      factory("bus.stereo"),
-    );
-    expect([st.eqOn, st.geq?.link], "STEREO's link is left as it was").toEqual([true, GEQ_LINK_R_TO_L]);
+  // The unit's own panel turns the EQ and both sides' [GEQ] on and a MIX's GEQ Link off on a switch either
+  // way, and the plan does the same on the app's.
+  it("switching either way turns EQ ON and both [GEQ] on, and on a MIX turns the link off", () => {
+    const off = (nodeId: string, type: number, link: number): NodeParams => {
+      const f = geqFactory(nodeId);
+      return { eqType: type, eqOn: false, geq: { ...f, link, sides: f.sides!.map((s) => ({ ...s, on: false })) } };
+    };
+    const sidesOn = (np: NodeParams) => np.geq?.sides?.map((s) => s.on);
+    for (const [from, to] of [
+      [EQ_TYPE_PEQ, EQ_TYPE_GEQ],
+      [EQ_TYPE_GEQ, EQ_TYPE_PEQ],
+    ]) {
+      const mix = setEqType(off("bus.mix1", from, GEQ_LINK_L_TO_R), "bus.mix1", to, factory("bus.mix1"));
+      expect([mix.eqType, mix.eqOn, sidesOn(mix), mix.geq?.link], `MIX ${from} → ${to}`).toEqual([
+        to,
+        true,
+        [true, true],
+        GEQ_LINK_OFF,
+      ]);
+      const st = setEqType(off("bus.stereo", from, GEQ_LINK_R_TO_L), "bus.stereo", to, factory("bus.stereo"));
+      expect([st.eqOn, sidesOn(st), st.geq?.link], `STEREO ${from} → ${to}: its link is left as it was`).toEqual([
+        true,
+        [true, true],
+        GEQ_LINK_R_TO_L,
+      ]);
+    }
+    // A STEREO with no Flex12GEQ in the plan gets none: absent is the factory's, both sides on.
+    expect(setEqType({ eqType: EQ_TYPE_PEQ }, "bus.stereo", EQ_TYPE_GEQ, factory("bus.stereo")).geq).toBeUndefined();
   });
 
-  it("switching back to 4band PEQ leaves the EQ ON and the Flex12GEQ as they were", () => {
+  it("switching back to 4band PEQ keeps the Flex12GEQ's bands", () => {
     const np = setEqType(bus("bus.mix1", { 7: -3 }), "bus.mix1", EQ_TYPE_PEQ, factory("bus.mix1"));
-    expect([np.eqType, np.eqOn, gains(np, 0)[7]]).toEqual([EQ_TYPE_PEQ, true, -3]);
+    expect([np.eqType, gains(np, 0)[7]]).toEqual([EQ_TYPE_PEQ, -3]);
   });
 
   // The unit's own panel puts the 4band PEQ and the EQ 1-knob back to their factory values on a
@@ -253,26 +270,32 @@ describe("setEqType", () => {
     }
   });
   // An edit names what it asserted, the values it set to what they already held included, so
-  // the names are asked of the switch itself: EQ ON already on and a MIX link already off are
-  // still named when the type moves to Flex12GEQ, and nothing past the type when it does not.
-  it("names the type, and the EQ ON and GEQ Link it switches with it", () => {
+  // the names are asked of the switch itself: EQ ON and [GEQ] already on and a MIX link already off
+  // are still named when the type moves, and nothing past the type when it does not.
+  it("names the type, and the EQ ON, [GEQ] and GEQ Link it switches with it", () => {
     const peq: NodeParams = { eqType: EQ_TYPE_PEQ, eqOn: true, geq: geqFactory("bus.mix1") };
     const on: NodeParams = { ...peq, eqType: EQ_TYPE_GEQ };
-    expect(eqTypeWritten(peq, "bus.mix1", EQ_TYPE_GEQ)).toEqual(["eqType", "eqOn", "geq.link"]);
-    expect(eqTypeWritten(peq, "bus.stereo", EQ_TYPE_GEQ)).toEqual(["eqType", "eqOn"]);
+    const sides = ["geq.sides.0.on", "geq.sides.1.on"];
+    expect(eqTypeWritten(peq, "bus.mix1", EQ_TYPE_GEQ)).toEqual(["eqType", "eqOn", ...sides, "geq.link"]);
+    expect(eqTypeWritten(peq, "bus.stereo", EQ_TYPE_GEQ)).toEqual(["eqType", "eqOn", ...sides]);
+    expect(eqTypeWritten(on, "bus.mix1", EQ_TYPE_PEQ)).toEqual(["eqType", "eqOn", ...sides, "geq.link"]);
     expect(eqTypeWritten(on, "bus.mix1", EQ_TYPE_GEQ), "already on Flex12GEQ").toEqual(["eqType"]);
-    expect(eqTypeWritten(on, "bus.mix1", EQ_TYPE_PEQ)).toEqual(["eqType"]);
-    // Every path `setEqType` moves is named: from an EQ ON off and a linked MIX, each one moves.
+    expect(eqTypeWritten(peq, "bus.mix1", EQ_TYPE_PEQ), "already on 4band PEQ").toEqual(["eqType"]);
+    // Every path `setEqType` moves is named: from an EQ ON off, both [GEQ] off and a linked MIX, each one
+    // moves.
     const at = (np: NodeParams, path: string): unknown =>
       path.split(".").reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], np);
     for (const [from, id, type] of [
       [peq, "bus.mix1", EQ_TYPE_GEQ],
       [peq, "bus.stereo", EQ_TYPE_GEQ],
       [on, "bus.mix1", EQ_TYPE_PEQ],
+      [on, "bus.stereo", EQ_TYPE_PEQ],
     ] as const) {
-      const was: NodeParams = { ...from, eqOn: false, geq: { ...from.geq, link: GEQ_LINK_L_TO_R } };
+      const sidesOff = from.geq!.sides!.map((s) => ({ ...s, on: false }));
+      const was: NodeParams = { ...from, eqOn: false, geq: { ...from.geq, link: GEQ_LINK_L_TO_R, sides: sidesOff } };
       const next = setEqType(was, id, type, factory(id));
-      const moved = ["eqType", "eqOn", "geq.link"].filter((k) => at(next, k) !== at(was, k));
+      const moved = ["eqType", "eqOn", ...sides, "geq.link"].filter((k) => at(next, k) !== at(was, k));
+      expect(moved, `${id} → ${type}: the case moves the [GEQ]`).toEqual(expect.arrayContaining(sides));
       expect(eqTypeWritten(was, id, type), `${id} → ${type}`).toEqual(expect.arrayContaining(moved));
     }
   });

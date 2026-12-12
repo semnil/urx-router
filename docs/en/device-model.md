@@ -497,20 +497,22 @@ one (a file, a `?plan=` link) is refused at load.
   (±15 dB, ±12 dB, ±6 dB or −24 to 0 dB) and bands, a GEQ Link copies one side onto the other (L → R or R → L), and
   the unit's own screen lets at most twelve bands of a side away from 0 dB. Switching a bus's EQ Type on the unit,
   either way, turns its EQ and both sides' [GEQ] on, flattens the base curve its EQ 1-knob works from and, on a MIX,
-  turns the GEQ Link off (confirmed on a URX44V, System 1.5.0.1). The unit's switch also puts the bus's 4band PEQ —
+  turns the GEQ Link off (confirmed on a URX44V, System 1.5.0.1); a switch written over the control link does the same,
+  either way (confirmed on a URX44V, System 1.5.0.1, on the STEREO, MIX 1 and MIX 2). The unit's switch also puts
+  the bus's 4band PEQ —
   each band's ON, the LOW and HIGH filter types, Q, frequency and gain — and its EQ 1-knob type and level back to
   their factory values (every band on; Shelving; Q 0.71; 125 Hz, 1 kHz, 4 kHz and 10 kHz; 0 dB; Intensity, level 0),
   on both sides of a MIX, and a switch to Flex12GEQ made with the EQ 1-knob on turns the 1-knob off as well. A switch
-  to Flex12GEQ written over the control link does the same; a switch back to 4band PEQ written over it moves none of
-  them. (Confirmed with the EQ 1-knob off: on a URX44V, System 1.5.0.1, the unit's own switch both ways on the
+  to Flex12GEQ written over the control link puts the same values back; a switch back to 4band PEQ written over it
+  puts none of them back. (Confirmed with the EQ 1-knob off: on a URX44V, System 1.5.0.1, the unit's own switch both ways on the
   STEREO and on MIX 1 and to Flex12GEQ on MIX 2, and the control link's switch to Flex12GEQ on the STEREO and on
   MIX 1; on a URX22, System 1.5.0.1, the unit's own switch to Flex12GEQ on the STEREO and on MIX 1. With the EQ
   1-knob on — the URX44V's STEREO switched by the unit and over the control link and its MIX 1 switched by the
   unit, each to Flex12GEQ — every band's ON and the HIGH filter type already held their factory values, so whether
-  the switch puts those back then is unconfirmed.) The tool's own switch puts the 4band PEQ and EQ 1-knob back to
-  the same factory values either way, so the plan ends where the unit's own switch leaves the unit; the factory
-  values a switch back to 4band PEQ leaves in the plan are sent like any other edit. To Flex12GEQ it also turns the EQ
-  on and, on a MIX, the GEQ Link off, and either way the plan's [GEQ] switches stay as they were. The input channels have no GEQ. Flex12GEQ runs at 48 kHz and below
+  the switch puts those back then is unconfirmed.) The tool's own switch does what the unit's own does, either
+  way: it turns the EQ and both sides' [GEQ] on and, on a MIX, the GEQ Link off, and puts the 4band PEQ and EQ
+  1-knob back to the same factory values, so the plan ends where the unit's own switch leaves the unit; the factory
+  values a switch back to 4band PEQ leaves in the plan are sent like any other edit. The input channels have no GEQ. Flex12GEQ runs at 48 kHz and below
   ("Sample-rate-dependent constraints"), and what the control connection writes of it is in
   [known-issues.md](known-issues.md).
 - The mono CH and stereo CH structure is fixed (only the count varies per model). A MONO IN pair

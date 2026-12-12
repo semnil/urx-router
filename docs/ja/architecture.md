@@ -218,7 +218,7 @@ flowchart TD
   保存のための capture / apply / strip。書込側の対応物は `control/params.ts` の `sceneExternal` フラグであり、
   `scene-scope.test.ts` が 2 つのエンコードを互いにピン留めする) / `geq.ts` 出力バスが 4-band PEQ の代わりに使える Flex12GEQ。
   その値と、本体が自分で行う変更 — GEQ Limit を狭めるとバンドを範囲へ寄せる、GEQ Link を入れると片側を写す、0 dB から動かせる
-  バンドは 12 個まで、EQ Type を切り替えると 4band PEQ と EQ 1-knob を工場出荷時の値に戻す、48 kHz より上では 4band PEQ に戻す — を持ち、ここでの編集は、本体で同じ操作をしたあとの状態にプランを置く。
+  バンドは 12 個まで、EQ Type を切り替えると 4band PEQ と EQ 1-knob を工場出荷時の値に戻し、EQ と左右の [GEQ] を ON に、MIX の GEQ Link を切にする、48 kHz より上では 4band PEQ に戻す — を持ち、ここでの編集は、本体で同じ操作をしたあとの状態にプランを置く。
   ゲインと Limit の編集は共通の厳密な丸めを使い、同距離なら低い値を選ぶ。その値を左右への反映と 12 本制限の判定に使う
   / `input-lock.ts` 全ての面が読む +48V / HI-Z の
   規則 (片方がオンの間にもう片方をオンにする操作は拒否し、HI-Z がオンの間 A.Gain は +40 dB で止まる — known-issues.md
@@ -2046,7 +2046,10 @@ SETUP → Version は APP Version に、ビルドがバンドルする urx-lcd-s
   `sim-map-geq.ts` は出力バスの EQ Type と Flex12GEQ (GEQ Link と、左右それぞれの [GEQ]・GEQ Limit・帯域) を、GEQ の調整画面と
   同じ関数で足す。そのため、リンクによる反対側への写し、Limit による切り詰め、12 帯域の決まりは、LCD でも同じに効く。Flex12GEQ は
   48 kHz を超えると断り、ライブ同期中は、リンクが書き込みを受けない STEREO の帯域 (20 Hz 以外) を、GEQ の調整画面と同じく本体が
-  持つ値のままにする。GEQ のパスは 1 つのグループ (`sim-map-base.ts` の `SimGroup`) になっている。ビューは 1 回の押下がそれらへ書く
+  持つ値のままにする。EQ Type の書き込みが運ぶのは種類だけ。LCD での切り替えが一緒に動かすもの (4band PEQ と EQ 1-knob を
+  工場出荷時の値に戻す、EQ ON と左右の [GEQ] をオンにする、MIX の GEQ Link を切にする) は、シミュレーターが本体へ書くときと同じく、
+  それぞれのパスで自分で書く。CH Paste は種類を書いてから、コピーの値のうちバスがまだ持っていないものだけを書く。そのため
+  種類と一緒に切り替えを当てると、コピーの値がバスの値と同じだったところに、切り替えの値が残ってしまう。GEQ のパスは 1 つのグループ (`sim-map-base.ts` の `SimGroup`) になっている。ビューは 1 回の押下がそれらへ書く
   値 (Paste・Compare・Gain Flat・Default は全帯域を一度に書く) をまとめて受け、押下が終わったときの状態で決める 1 つの編集として
   反映するか (先に GEQ Link、次に左右の [GEQ] と Limit、最後に帯域)、まとめて断る。そのため 12 帯域の決まりは 1 帯域ずつではなく
   押下の終わりの状態で判定され、ライブ同期中の STEREO のリセットは丸ごと断られ、アンドゥ 1 回で押下全体が戻る。

@@ -529,6 +529,76 @@ for (const c of [
     });
   });
 
+// The unit turns a bus's EQ ON and both sides' [GEQ] on and a MIX's GEQ Link off when its EQ Type is written over
+// the control link, either way, and announces none of them. The app's own switch does the same to the plan, so the
+// flush after the type writes nothing back over what the unit switched.
+const MIX_GEQ_ON = PARAMS.OUT_GEQ_ON.id;
+const MIX_GEQ_LINK = PARAMS.OUT_GEQ_LINK.id;
+
+for (const c of [
+  { from: 0, to: 2 },
+  { from: 2, to: 0 },
+] as const)
+  test(`live, MIX 1 switched to ${c.to === 2 ? "Flex12GEQ" : "4band PEQ"} ends with its EQ ON and both [GEQ] on and its GEQ Link off, on the unit and in the plan`, async ({
+    page,
+  }) => {
+    await stubTauriDevice(page, {
+      commands: { ...LIVE_COMMANDS, pick_save_path: "/tmp/urx-e2e-plan.urxr", write_text_file: null },
+      values: { 766: 48000, 848: 0, [MIX_TYPE]: c.from, [MIX_EQ_ON]: 0, [MIX_GEQ_ON]: 0, [MIX_GEQ_LINK]: 1 },
+    });
+    await page.goto("/");
+    await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+    await page.click("#btn-device");
+    await page.click("#btn-live");
+    await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+    const planned = async () => {
+      const np = (await savePlan(page)).nodeParams["bus.mix1"];
+      const geq = np?.geq as { link?: number; sides?: { on?: boolean }[] } | undefined;
+      return { eqType: np?.eqType, eqOn: np?.eqOn, geqOn: geq?.sides?.map((s) => s.on), link: geq?.link };
+    };
+    expect(await planned(), "the premise: the plan holds the unit's settings").toEqual({
+      eqType: c.from,
+      eqOn: false,
+      geqOn: [false, false],
+      link: 1,
+    });
+    // The unit's own move on the type written over the link, either way.
+    await setWriteEffect(page, MIX_TYPE, 0, c.to, [
+      ...[0, 1].flatMap((y) => [
+        [MIX_EQ_ON, y, 1] as const,
+        [MIX_GEQ_ON, y, 1] as const,
+        [MIX_GEQ_LINK, y, 0] as const,
+      ]),
+      [MIX_TYPE, 1, c.to] as const,
+    ]);
+    await page.click("#btn-view-console");
+    await busEqOpener(page, "bus.mix1").click();
+    await typePop(page)
+      .locator(".irow", { hasText: c.to === 2 ? "Flex12GEQ" : "4band PEQ" })
+      .click();
+    await closeScreen(page);
+    await expect.poll(() => deviceValueOf(page, MIX_TYPE, 0)).toBe(c.to);
+    await notifyParam(page, MIX_TYPE, 0, c.to);
+    await busEqFace(page, "bus.mix2").click();
+    await expect.poll(() => deviceValueOf(page, MIX_EQ_ON, 2), "the later edit landed").toBe(1);
+
+    const unit = [];
+    for (const [id, y] of [
+      [MIX_EQ_ON, 0],
+      [MIX_GEQ_ON, 0],
+      [MIX_GEQ_ON, 1],
+      [MIX_GEQ_LINK, 0],
+    ])
+      unit.push(await deviceValueOf(page, id!, y!));
+    expect(unit, "the unit keeps what its switch turned: EQ ON, both [GEQ], the Link").toEqual([1, 1, 1, 0]);
+    expect(await planned(), "and the plan holds the same").toEqual({
+      eqType: c.to,
+      eqOn: true,
+      geqOn: [true, true],
+      link: 0,
+    });
+  });
+
 // The control package reads the unit's EQ Type before each GEQ write: a bus the unit has put back on 4band PEQ before
 // it announced so takes no band, and the session stops with what the unit holds, as on any write that fails.
 test("live, a GEQ band the unit's EQ Type refuses stops the session with the reason, and nothing is sent", async ({
