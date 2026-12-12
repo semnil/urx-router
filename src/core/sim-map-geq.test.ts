@@ -2,7 +2,7 @@
 // tuning screen's helpers, with the link's mirror, the limit's clamp and the rate's ceiling.
 import { describe, expect, it } from "vitest";
 import { getModel } from "../models";
-import { defaultPlan } from "../models/initial-state";
+import { defaultPlan, factoryNodeParams } from "../models/initial-state";
 import { isRefusal, simBindings, type SimEdit } from "./sim-map";
 import type { Plan } from "./plan";
 
@@ -24,15 +24,36 @@ describe("the SIM's EQ Type and Flex12GEQ", () => {
     expect([read(plan, "ch.bus.mix1.eqType"), read(plan, "ch.bus.mix1.geq.link")]).toEqual(["Flex12GEQ", "Off"]);
   });
 
-  it("carries EQ ON and the GEQ Link with the EQ Type only where the switch moves them", () => {
+  it("carries the 4band PEQ, EQ 1-knob, EQ ON and GEQ Link with the EQ Type only where the switch moves them", () => {
     const bare: Plan = { ...defaultPlan("URX44V"), nodeParams: {} };
     const patch = (plan: Plan, path: string, v: string) =>
       (bindings.get(path)!.write!(plan, v) as Extract<SimEdit, { kind: "node" }>).patch;
-    // STEREO keeps its link, so the switch to Flex12GEQ carries EQ ON alone.
-    expect(patch(bare, "ch.bus.stereo.eqType", "Flex12GEQ")).toEqual({ eqType: 2, eqOn: true });
-    expect(Object.keys(patch(bare, "ch.bus.mix1.eqType", "Flex12GEQ")).sort()).toEqual(["eqOn", "eqType", "geq"]);
-    // The way back changes nothing else.
+    const { eqBands, eqOneKnob } = factoryNodeParams("URX44V", "bus.stereo")!;
+    // STEREO keeps its link, so the switch to Flex12GEQ carries EQ ON and the factory 4band PEQ and 1-knob.
+    expect(patch(bare, "ch.bus.stereo.eqType", "Flex12GEQ")).toEqual({ eqType: 2, eqOn: true, eqBands, eqOneKnob });
+    expect(Object.keys(patch(bare, "ch.bus.mix1.eqType", "Flex12GEQ")).sort()).toEqual([
+      "eqBands",
+      "eqOn",
+      "eqOneKnob",
+      "eqType",
+      "geq",
+    ]);
+    // The way back puts the 4band PEQ and 1-knob back too, and leaves EQ ON.
+    const onGeq: Plan = { ...bare, nodeParams: { "bus.stereo": { eqType: 2 } } };
+    expect(patch(onGeq, "ch.bus.stereo.eqType", "4band PEQ")).toEqual({ eqType: 0, eqBands, eqOneKnob });
+    // The type the bus already runs changes nothing else.
     expect(patch(bare, "ch.bus.stereo.eqType", "4band PEQ")).toEqual({ eqType: 0 });
+  });
+
+  it("lists every 4band PEQ and EQ 1-knob path of the bus among the ones the EQ Type moves", () => {
+    const moves = bindings.get("ch.bus.mix2.eqType")!.moves!;
+    // Past the EQ ON: the bands and the 1-knob, less what holds one value whatever the plan says (the
+    // mid bands' shape, the 1-knob's base curve).
+    const peq = [...bindings.keys()].filter(
+      (p) => /^ch\.bus\.mix2\.eq\.(?!on$)/.test(p) && !p.includes(".base.") && !/Mid\.shape$/.test(p),
+    );
+    expect(peq.length).toBeGreaterThan(0);
+    expect(moves).toEqual(expect.arrayContaining(peq));
   });
 
   it("refuses Flex12GEQ above 48 kHz", () => {

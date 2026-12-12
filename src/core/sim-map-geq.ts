@@ -6,6 +6,7 @@
 // Paste, a Compare, Gain Flat, Default — is one edit, decided on the state it leaves.
 
 import type { DeviceModel } from "../models/types";
+import { factoryNodeParams } from "../models/initial-state";
 import {
   EQ_TYPE_OPTIONS,
   GEQ_BAND_COUNT,
@@ -43,10 +44,14 @@ const GEQ_LIMITS = ["±15dB", "±12dB", "±6dB", "-24dB"] as const;
 const GEQ_LINKS = ["Off", "L>R", "R>L"] as const;
 const SIDES = ["l", "r"] as const;
 
-/** The EQ Type's edit, as the patch `setEqType` makes: the type, and the EQ ON and GEQ Link it
- *  switches with it where it does. */
-function eqTypeEdit(id: string, next: NodeParams): SimEdit {
+/** The EQ Type's edit, as the patch `setEqType` makes: the type, the 4band PEQ and EQ 1-knob it puts back
+ *  where the type changes, and the EQ ON and GEQ Link it switches with it where it does. */
+function eqTypeEdit(id: string, prev: NodeParams | undefined, next: NodeParams): SimEdit {
   const patch: NodeParams = { eqType: next.eqType };
+  if (next.eqType !== eqTypeOf(prev)) {
+    if (next.eqBands !== undefined) patch.eqBands = next.eqBands;
+    if (next.eqOneKnob !== undefined) patch.eqOneKnob = next.eqOneKnob;
+  }
   if (next.eqOn !== undefined) patch.eqOn = next.eqOn;
   if (next.geq !== undefined) patch.geq = next.geq;
   return { kind: "node", id, patch };
@@ -133,15 +138,26 @@ export function geqBindings(model: DeviceModel, out: Map<string, SimBinding>): v
 
     out.set(`${base}.eqType`, {
       values: EQ_TYPES,
-      // Switching to Flex12GEQ turns EQ ON on and, on a MIX, the GEQ Link off.
-      moves: [`${base}.eq.on`, `${base}.geq.link`],
+      // Switching either way puts the 4band PEQ and EQ 1-knob back to their factory values, and
+      // switching to Flex12GEQ turns EQ ON on and, on a MIX, the GEQ Link off.
+      moves: [
+        `${base}.eq.on`,
+        `${base}.geq.link`,
+        ...["on", "type", "level"].map((f) => `${base}.eq.oneKnob.${f}`),
+        ...["low", "lowMid", "highMid", "high"].flatMap((band) =>
+          ["freq", "gain", "q", "on", ...(band === "low" || band === "high" ? ["shape"] : [])].map(
+            (f) => `${base}.eq.${band}.${f}`,
+          ),
+        ),
+      ],
       read: (plan) => EQ_TYPES[EQ_TYPE_OPTIONS.findIndex((o) => o.value === eqTypeOf(np(plan, id)))],
       write: (plan, v) => {
         const type = numberOf(EQ_TYPES, EQ_TYPE_OPTIONS, v);
         if (type < 0) return refused("value");
         // The unit takes Flex12GEQ only up to 48 kHz, as the toolbar's rate picker and the GEQ screen hold it.
         if (type === EQ_TYPE_GEQ && geqUnavailable(plan.sampleRate)) return refused("rate");
-        return eqTypeEdit(id, setEqType(plan.nodeParams[id], id, type));
+        const prev = plan.nodeParams[id];
+        return eqTypeEdit(id, prev, setEqType(prev, id, type, factoryNodeParams(model.id, id)));
       },
     });
 

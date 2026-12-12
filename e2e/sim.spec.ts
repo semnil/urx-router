@@ -17,7 +17,7 @@ import {
 } from "./tauri-stub";
 import { COLOR_PALETTE, PARAMS } from "../src/core/control/params";
 import { fxParams } from "../src/core/control/fx-effect";
-import { defaultPlan } from "../src/models/initial-state";
+import { defaultPlan, factoryNodeParams } from "../src/models/initial-state";
 import { serialize, type Plan } from "../src/core/plan";
 import { EQ_TYPE_GEQ, setEqType, setGeqGains } from "../src/core/geq";
 import type { ModelId } from "../src/models/types";
@@ -730,7 +730,7 @@ test("a GEQ Paste on the LCD leaves MIX 2 with MIX 1's bands, and one undo puts 
   const mid = Array.from({ length: 31 }, (_, x) => (x >= 12 && x < 24 ? -4 : 0));
   const seed = (p: Plan, id: string, gains: number[]) => {
     const np = setGeqGains(
-      setEqType(p.nodeParams[id], id, EQ_TYPE_GEQ),
+      setEqType(p.nodeParams[id], id, EQ_TYPE_GEQ, factoryNodeParams("URX44V", id)),
       id,
       gains.map((g, x) => [0, x, g] as const),
     );
