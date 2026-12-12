@@ -617,11 +617,10 @@ export function renderInspector(
         actions.onUpdateNodeParams(node.id, { sdRecTrackCount: v }),
       );
       host.append(trackRow);
-      // Held the way every row the session holds is: the reason on the row, and said beside it.
-      if (liveActive) {
-        holdRow(trackRow, m.inspector.sdRecTrackCountLive);
-        host.append(hint(m.inspector.sdRecTrackCountLive));
-      }
+      // The write never sends Track Count, so the reason stands beside the row from the start; a
+      // session holds the row the way it holds every row it holds, with the reason on the row too.
+      if (liveActive) holdRow(trackRow, m.inspector.sdRecTrackCountUnsent);
+      host.append(hint(m.inspector.sdRecTrackCountUnsent));
       // Why the menu is short. Without this the missing entries read as a defect, and the
       // one fact the operator needs — that going back down does not bring them back — has
       // nowhere else to appear on this panel.
@@ -783,7 +782,8 @@ export function renderInspector(
             actions.onUpdateNodeParams(node.id, { hpfFreq: v }),
           ),
         );
-        if (liveActive) input.append(hint(m.inspector.hpfFreqLive));
+        // From the start: the write leaves a value outside the window out, whether or not a session is up.
+        input.append(hint(m.inspector.hpfFreqUnsent));
       }
       // COMP/EQ type (COMP->EQ vs SSMCS) — the CH SETTING bank selector that drives
       // which COMP/EQ controls appear below. MONO IN channels only. Each type's bank
@@ -1256,8 +1256,11 @@ export function renderInspector(
       // turned read-only only while live-connected and the device cannot accept the
       // write — CH → FX taps (the device rejects a software PRE write); shown
       // disabled with an explanatory tooltip so the value is visible but unchangeable.
-      const tapEditable = !liveActive || sendTapWritable(model, from, to);
+      // The write never sends such a tap, so the reason stands under the rows from the start.
+      const tapUnsent = fields.includes("tap") && !sendTapWritable(model, from, to);
+      const tapEditable = !liveActive || !tapUnsent;
       for (const f of fields) host.append(paramControl(f, conn, actions.onUpdateParams, panLabel, tapEditable));
+      if (tapUnsent && !rateGone) host.append(hint(m.inspector.prePostUnsent));
       if (rateGone)
         for (const row of [...host.children].slice(at)) holdRow(row as HTMLElement, m.inspector.fx2RateLocked);
     } else {

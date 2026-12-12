@@ -456,6 +456,11 @@ export const en = {
     balance: dev("Balance"),
     prePost: tr("Pre/Post"),
     prePostLcdOnly: tr("Cannot be changed (the device does not accept it)"),
+    // Under a send into FX, with or without a session: the write never sends its Pre/Post, since
+    // the unit refuses it, so the row says so before anyone switches it.
+    prePostUnsent: tr(
+      "The unit takes no write to the Pre/Post of a send into FX, so the app never sends it: switch it on the unit.",
+    ),
     eqRateLocked: tr("Stereo channel EQ is disabled at 176.4 / 192 kHz — forced off."),
     eqType: dev("EQ Type"),
     geqRateLocked: tr("Flex12GEQ runs at 48 kHz and below"),
@@ -482,8 +487,10 @@ export const en = {
     toSt: dev("TO ST"),
     hpf: dev("HPF"),
     hpfFreq: dev("HPF Freq"),
-    hpfFreqLive: tr(
-      "During Live sync this takes 40 to 118 Hz — the device's control connection refuses a value outside 40 to 120 Hz. The unit's own knob sets 20 to 600 Hz.",
+    // With or without a session: the write leaves a value outside the window out, and a session
+    // offers only the stops inside it.
+    hpfFreqUnsent: tr(
+      "The unit takes no write outside 40 to 120 Hz, so the app never sends a value there; during Live sync this offers 40 to 118 Hz. The unit's own knob sets 20 to 600 Hz.",
     ),
     phantom: dev("+48V"),
     phase: dev("Ф"),
@@ -698,8 +705,9 @@ export const en = {
     ),
     panLinked: tr("Pan is the source's own PAN / BAL (Pan Link): turning it here moves the source."),
     sdRecTrackCount: dev("Track Count"),
-    sdRecTrackCountLive: tr(
-      "Track Count is set on the device only — the broker exposes just one of its eight settings.",
+    // With or without a session: the write never sends Track Count, so the row says so from the start.
+    sdRecTrackCountUnsent: tr(
+      "Track Count cannot be set over the unit's control connection, so the app never sends it: set it on the unit's microSD screen, RECORDER menu, [Track Count].",
     ),
     sdRecTrackCountRate: (ceiling: number): string =>
       `This sample rate allows ${ceiling} tracks. Lowering the rate again does not raise the recorder back — the way back is the unit's own microSD screen, RECORDER menu, [Track Count].`,

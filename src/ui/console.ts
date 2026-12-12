@@ -1309,8 +1309,8 @@ export class Console {
     // id matches no rule and `sendTapWritable` answers false for every send — which while
     // live locked every PRE chip (and dropped its MIDI binding), including the CH → MIX
     // and FX-channel → MIX taps the device does accept.
-    const tapReadonly =
-      this.live && !sendTapWritable(this.hooks.getModel(), portRef(m.id, "out"), portRef(target, "in"));
+    const tapUnsent = !sendTapWritable(this.hooks.getModel(), portRef(m.id, "out"), portRef(target, "in"));
+    const tapReadonly = this.live && tapUnsent;
     const preBtn = fixedLevel
       ? vacantPre()
       : this.buildChip(
@@ -1334,7 +1334,8 @@ export class Console {
               : {
                   cls: "con-slp",
                   midiId: isMix ? controlId(m.id, "tap", target) : undefined,
-                  title: t().console.preHint,
+                  // A tap the write never sends says so from the start; the chip has no room for a line.
+                  title: tapUnsent ? `${t().console.preHint}\n${t().inspector.prePostUnsent}` : t().console.preHint,
                 },
         );
 

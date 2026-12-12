@@ -791,6 +791,18 @@ describe("read-only columns", () => {
   // and those are keyed by `node:port` — asking with a bare node id matches no rule
   // and answers "not writable" for EVERY send, which reads exactly like the FX column
   // being right. The FX assertion alone was green through that, for two years.
+  // Before a session the FX column's PRE still switches the plan, and its tooltip says from the
+  // start that the write never sends it; the MIX column's says nothing of the kind.
+  it("says on the FX column's PRE, before a session, that the write never sends it", () => {
+    h = consoleHost();
+    const preOf = (target: string): HTMLElement =>
+      h.sendCol("ch1", target).fader.parentElement!.querySelector<HTMLElement>(".con-slp")!;
+    const fx = preOf("bus.fx1");
+    expect(tipOf(fx)).toBe(`${t().console.preHint}\n${t().inspector.prePostUnsent}`);
+    expect(fx.classList.contains("readonly")).toBe(false);
+    expect(tipOf(preOf("bus.mix1"))).toBe(t().console.preHint);
+  });
+
   it("locks the PRE button while live only where the unit refuses the write", () => {
     // Learn is on so the MIDI half is visible too: the read-only branch passes no
     // `midiId`, so a wrongly locked chip also silently stops being assignable.

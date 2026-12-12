@@ -336,6 +336,8 @@ export const ja: Messages = {
     balance: "Balance",
     prePost: "PRE/POST",
     prePostLcdOnly: "変更できません (本体が受け付けません)",
+    prePostUnsent:
+      "FX への send の PRE/POST は本体が書き込みを受け付けないので、アプリから送りません。本体で切り替えてください。",
     eqRateLocked: "176.4 / 192 kHz ではステレオ ch の EQ は無効 — 強制的に OFF。",
     eqType: "EQ Type",
     geqRateLocked: "Flex12GEQ は 48 kHz 以下で使えます",
@@ -352,8 +354,8 @@ export const ja: Messages = {
     toSt: "TO ST",
     hpf: "HPF",
     hpfFreq: "HPF Freq",
-    hpfFreqLive:
-      "ライブ同期中にここで設定できるのは 40〜118 Hz です。デバイスの制御接続が 40〜120 Hz の外の値を受け付けないためです。20〜600 Hz は本体のノブで設定できます。",
+    hpfFreqUnsent:
+      "40〜120 Hz の外の値は本体が書き込みを受け付けないので、アプリから送りません。ライブ同期中にここで設定できるのは 40〜118 Hz です。20〜600 Hz は本体のノブで設定できます。",
     phantom: "+48V",
     phase: "Ф",
     phaseName: "フェーズ",
@@ -548,7 +550,8 @@ export const ja: Messages = {
       "Send は ON のみ有効 (BUS Type: FIXED)。Send 元のフェーダーの後で固定レベルで取り出し、Send 元自身の PAN / BAL に従う。",
     panLinked: "パンは Send 元自身の PAN / BAL と同じです (Pan Link)。ここで回すと Send 元の位置が動きます。",
     sdRecTrackCount: "Track Count",
-    sdRecTrackCountLive: "Track Count はデバイス側でのみ設定できます (broker が公開するのは 8 段階のうち 1 つだけ)。",
+    sdRecTrackCountUnsent:
+      "Track Count は本体の制御接続からは設定できないので、アプリから送りません。本体の microSD 画面 → RECORDER メニュー → [Track Count] で設定してください。",
     sdRecTrackCountRate: (ceiling: number): string =>
       `このサンプルレートで使えるのは ${ceiling} トラックです。レートを下げ直してもレコーダーは戻りません — 戻す手段はデバイス本体の microSD 画面 → RECORDER メニュー → [Track Count] です。`,
     signalType: "Signal Type",

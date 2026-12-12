@@ -103,7 +103,8 @@ STEREO と MONITOR Bus は → STEREO send を持たないため MUTE チップ�
 - send 接続の `tap` (`pre` / `post`) をトグルする。点灯 = PRE。これが唯一のタップ表示で
   (追加マーカーは無い)、send が OFF の間も読める。
 - CH → FX の tap はデバイスに書けない: ライブ接続中は `inspector.prePostLcdOnly`
-  ツールチップ付きで read-only 表示 (`sendTapWritable`)。
+  ツールチップ付きで read-only 表示 (`sendTapWritable`)。セッションの前はプランを切り替え、
+  ツールチップの pre-fader の行の下に `inspector.prePostUnsent` を足すので、理由は最初から出る。
 - FIXED の MIX バスへの send は ON だけを持つ。実機の SEND TO 画面も PRE の場所を空け、レベルを
   `Fixed` と表示する: PRE の場所は空けたまま残し (幅は保つので列は揃ったまま)、フェーダーは溝だけを
   残してつまみを出さず、`aria-valuetext` は `"Fixed"` で値を持たない。計画は持っているタップとレベルを

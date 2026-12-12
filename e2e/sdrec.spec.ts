@@ -3,6 +3,7 @@ import { LIVE_COMMANDS, stubTauriDevice } from "./tauri-stub";
 import { selectWire } from "./graph-helpers";
 import { chooseOption } from "./choose-option";
 import { planParamZ } from "./plan-param";
+import { en } from "../src/i18n/en";
 
 // microSD Rec track-pair slots hang in a chain under the SD Rec header; Track Count
 // (read-only on the device) gates how many are shown. Uses the default factory
@@ -26,6 +27,8 @@ test("Track Count gates how many SD Rec track-pair slots are shown", async ({ pa
 
   await node(page, "out.sdrec").click();
   await expect(trackCount(page)).toHaveValue("16");
+  // The write never sends Track Count, so the row says so before any session.
+  await expect(page.locator("#inspector").getByText(en.inspector.sdRecTrackCountUnsent)).toBeVisible();
   await expect(trackCount(page).locator("option")).toHaveText(["2", "4", "6", "8", "10", "12", "14", "16"]);
 
   await chooseOption(trackCount(page), "8");

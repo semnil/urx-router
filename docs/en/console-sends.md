@@ -105,7 +105,9 @@ still claims is given back — and that is the state an operator most needs to r
 - Toggles the send connection's `tap` (`pre` / `post`); lit = PRE. This is the only tap indicator
   (no extra marker), and it stays readable while the send itself is off.
 - CH → FX taps cannot be written to the device: while live-connected the button renders read-only
-  with the `inspector.prePostLcdOnly` tooltip (`sendTapWritable`).
+  with the `inspector.prePostLcdOnly` tooltip (`sendTapWritable`). Before a session it still
+  switches the plan, and its tooltip adds `inspector.prePostUnsent` under the pre-fader line, so
+  the reason is there from the start.
 - A send into a FIXED MIX bus has its ON alone, as on the unit's SEND TO screen, which leaves the
   PRE place empty and prints the level `Fixed`: the PRE place stays empty (its width kept, so the
   columns stay aligned), and the fader keeps its groove with no cap, `aria-valuetext` `"Fixed"` and
