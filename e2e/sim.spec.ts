@@ -692,35 +692,55 @@ test("BUS Type FIXED leaves the same plan from the LCD as from the Inspector", a
   expect(fromLcd).toEqual(mix(await save(page)));
 });
 
-test("EQ Type Flex12GEQ on MIX 1 leaves the same plan from the LCD as from the Inspector", async ({ page }) => {
-  await openSimSaving(page);
-  await lcd(page)
-    .getByRole("button", { name: /channel bank/ })
-    .click();
-  await lcd(page).getByRole("button", { name: "MIX, ST STREAMING", exact: true }).click();
-  await tapInto(page, lcd(page).getByRole("button", { name: "MIX 1 settings", exact: true }), "channel-view");
-  await tapInto(
-    page,
-    lcd(page)
-      .getByRole("button", { name: /^MIX 1 / })
-      .first(),
-    "ch.setting",
-  );
-  await lcd(page)
-    .getByRole("button", { name: /EQ Type/ })
-    .click();
-  await sim(page).getByRole("option", { name: "Flex12GEQ", exact: true }).click();
-  const mix = (p: SavedPlan) => {
-    const np = p.nodeParams["bus.mix1"];
-    return { eqType: np?.eqType, eqOn: np?.eqOn, link: (np?.geq as { link?: number } | undefined)?.link };
-  };
-  const fromLcd = mix(await save(page));
-  expect(fromLcd.eqType, "the LCD's choice reached the plan").toBe(2);
+// The unit's own switch, either way, turns the bus's EQ and both sides' [GEQ] on and a MIX's GEQ Link off; the LCD's
+// switch and the Inspector's leave the plan there alike. The plan starts with the EQ on, as the Inspector shows the
+// EQ Type only then, and with both [GEQ] off and the Link on.
+for (const [type, value] of [
+  ["Flex12GEQ", 2],
+  ["4band PEQ", 0],
+] as const)
+  test(`EQ Type ${type} on MIX 1 leaves the same plan from the LCD as from the Inspector`, async ({ page }) => {
+    const path = planLink("URX44V", (p) => {
+      const id = "bus.mix1";
+      let np = p.nodeParams[id]!;
+      if (value === 0) np = setEqType(np, id, EQ_TYPE_GEQ, factoryNodeParams("URX44V", id));
+      const geq = np.geq!;
+      p.nodeParams[id] = { ...np, geq: { ...geq, link: 1, sides: geq.sides!.map((s) => ({ ...s, on: false })) } };
+    });
+    await openSimSaving(page, { path });
+    await lcd(page)
+      .getByRole("button", { name: /channel bank/ })
+      .click();
+    await lcd(page).getByRole("button", { name: "MIX, ST STREAMING", exact: true }).click();
+    await tapInto(page, lcd(page).getByRole("button", { name: "MIX 1 settings", exact: true }), "channel-view");
+    await tapInto(
+      page,
+      lcd(page)
+        .getByRole("button", { name: /^MIX 1 / })
+        .first(),
+      "ch.setting",
+    );
+    await lcd(page)
+      .getByRole("button", { name: /EQ Type/ })
+      .click();
+    await sim(page).getByRole("option", { name: type, exact: true }).click();
+    const mix = (p: SavedPlan) => {
+      const np = p.nodeParams["bus.mix1"];
+      const geq = np?.geq as { link?: number; sides?: { on?: boolean }[] } | undefined;
+      return { eqType: np?.eqType, eqOn: np?.eqOn, geqOn: geq?.sides?.map((s) => s.on), link: geq?.link };
+    };
+    const fromLcd = mix(await save(page));
+    expect(fromLcd, "the LCD's switch, as the unit's").toEqual({
+      eqType: value,
+      eqOn: true,
+      geqOn: [true, true],
+      link: 0,
+    });
 
-  await inspect(page, "bus.mix1");
-  await chooseOption(page.locator("#inspector .param", { hasText: "EQ Type" }).locator("select"), "2");
-  expect(fromLcd).toEqual(mix(await save(page)));
-});
+    await inspect(page, "bus.mix1", path);
+    await chooseOption(page.locator("#inspector .param", { hasText: "EQ Type" }).locator("select"), String(value));
+    expect(mix(await save(page)), "the Inspector's").toEqual(fromLcd);
+  });
 
 // A Paste on the GEQ screen writes every band of both sides in one press. MIX 1 L at +3 dB from
 // 20 Hz to 250 Hz and MIX 2 L at -4 dB from 315 Hz to 4 kHz: twelve bands each and none in common,
