@@ -648,9 +648,8 @@ Inspector and MIDI make the same move:
 - Turning the GEQ Link on copies the source side's bands and limit onto the other side, and while it is
   on, a band, the limit and Gain Flat on one side reach the other too. The [GEQ] button is per side and
   the link does not carry it.
-- Switching the EQ Type, either way, puts the bus's 4-band PEQ and EQ 1-knob back to their factory values, as
-  the unit's own switch does. Switching it to Flex12GEQ also turns the bus's EQ ON on, and on a MIX turns the
-  GEQ Link off.
+- Switching the EQ Type, either way, puts the bus's 4-band PEQ and EQ 1-knob back to their factory values, turns
+  the bus's EQ ON and both sides' [GEQ] on, and on a MIX turns the GEQ Link off, as the unit's own switch does.
 
 **Three things lock a fader**, each with its own tag:
 
