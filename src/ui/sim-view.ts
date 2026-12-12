@@ -240,10 +240,22 @@ export class PlanTransport implements DeviceTransport {
     this.glassReading = read;
   }
 
+  /** Whether no snapshot has been taken yet: the glass's first read of the transport. */
+  private firstRead = true;
+
   snapshot(): Promise<Map<ParamPath, ParamValue>> {
     if (this.closed) return Promise.reject(new Error("closed"));
     const given = this.given();
     this.held = new Map<string, SimValue>([...this.shipped, ...given]);
+    if (this.firstRead) {
+      // The glass's first read takes the strip selected as the unit ships it, and the unit's selection follows it
+      // as an announcement (`SimView.mount`): the glass brings HOME's bank onto a selection the unit announces, and
+      // onto none it reads.
+      this.firstRead = false;
+      const shipped = this.shipped.get(SELECTED_STRIP_PATH);
+      if (shipped === undefined) this.held.delete(SELECTED_STRIP_PATH);
+      else this.held.set(SELECTED_STRIP_PATH, shipped);
+    }
     const out = new Map<ParamPath, ParamValue>(this.held);
     const glass = this.glassReading;
     this.glassReading = null;
@@ -538,6 +550,8 @@ export class SimView {
     this.sim = sim;
     this.transport = transport;
     this.mounting = null;
+    // The unit's selected strip, which the first read left out.
+    this.planChanged();
   }
 
   private unmount(): void {

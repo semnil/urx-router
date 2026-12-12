@@ -337,6 +337,30 @@ test("the LCD's selected strip is the unit's LCD selection while Live sync is up
   await expect(side.locator(".shown")).toHaveText("8");
 });
 
+// A SIM view first opened once Live sync is up shows the unit's selection on its bank too, and writes
+// nothing back for it.
+for (const [raw, strip, side] of [
+  [0x0101, "CH 5/6", "6"],
+  [0x0302, "FX2", null],
+  [0x0400, "STEREO", null],
+  [0x0502, "MIX 2", null],
+  [0x0000, "CH 1", null],
+] as const) {
+  test(`a SIM view first opened during Live sync selects ${strip} as the unit does`, async ({ page }) => {
+    const LCD: number = PARAMS.LCD_SELECTION.id;
+    await stubTauriDevice(page, { values: { [LCD]: raw }, experimental: true, commands: LIVE_COMMANDS });
+    await page.goto("/");
+    await page.click("#btn-device");
+    await page.click("#btn-live");
+    await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+    await page.click("#btn-view-sim");
+    const selected = glass(page).locator(".strip.is-selected .strip-id");
+    await expect(selected).toHaveText(strip);
+    if (side) await expect(selected.locator("span:not(.is-other)")).toHaveText(side);
+    expect((await writesOf(page)).filter(([id]) => id === LCD)).toEqual([]);
+  });
+}
+
 test("keeps the LCD's bank and knob mode when Live sync ends", async ({ page }) => {
   await stubTauriDevice(page, { experimental: true, commands: LIVE_COMMANDS });
   await page.goto("/");
