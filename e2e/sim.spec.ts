@@ -1110,6 +1110,123 @@ test("COMP 1-knob switched on from the LCD sets the knob's values in the plan an
   expect(await attackInPlan(), "the knob holds Attack still").toBe(24.87);
 });
 
+/** Open the LCD's submenu with a swipe of its tab and press `label` there. */
+async function pressSubmenu(page: Page, label: string): Promise<void> {
+  const menu = lcd(page).getByRole("menu", { name: "Submenu" });
+  const box = (await lcd(page).locator(".submenu-tab").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 60, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect(menu).toBeVisible();
+  await menu.getByRole("button", { name: label, exact: true }).click();
+}
+
+// A CH Paste writes the copy's values one at a time and leaves out the ones the channel already holds. The
+// copy's COMP 1-knob, switched on there, moves nothing else by its own write, so the channel ends with the
+// copy's level even where it held that level before.
+test("a CH Paste of a channel with COMP 1-knob on onto one with it off leaves it with the copy's level", async ({
+  page,
+}) => {
+  const knob = { oneKnob: true, oneKnobLevel: 3, attack: 24.87, release: 295.5, autoMakeup: false };
+  await openSimSaving(page, {
+    path: planLink("URX44V", (p) => {
+      p.nodeParams.ch1 = { ...p.nodeParams.ch1, comp: { ...p.nodeParams.ch1?.comp, ...knob } };
+      p.nodeParams.ch2 = { ...p.nodeParams.ch2, comp: { ...p.nodeParams.ch2?.comp, oneKnob: false, oneKnobLevel: 3 } };
+    }),
+  });
+  await tapInto(page, lcd(page).getByRole("button", { name: "C H 1 settings", exact: true }), "channel-view");
+  await pressSubmenu(page, "CH Copy");
+  await lcd(page).getByRole("button", { name: "Close the submenu" }).click();
+  await lcd(page).getByRole("button", { name: "Next channel" }).click();
+  await pressSubmenu(page, "CH Paste");
+  await expect(lcd(page).getByRole("status")).toHaveText("CH 2 Parameter Pasted.");
+  expect((await save(page)).nodeParams.ch2?.comp).toMatchObject(knob);
+});
+
+// M.B.Comp's 1-knob, switched on from the LCD, takes the Level to 0 and the rows the unit puts back to the
+// type's own values there, whatever they held; one undo puts every one of them back.
+test("M.B.Comp 1-knob switched on from the LCD sets the values the unit gives it, and one undo takes them back", async ({
+  page,
+}) => {
+  const turned = { "mbc:7": 30, "mbc:8": 20, "mbc:12": 1, "mbc:23": 40, "mbc:25": 9, "mbc:26": 59 };
+  await openSimSaving(page, {
+    path: planLink("URX44V", (p) => {
+      p.nodeParams["bus.mix1"] = {
+        ...p.nodeParams["bus.mix1"],
+        insertFx: 1792,
+        insertFxOn: true,
+        insertFxParams: { "mbc:6": 0, ...turned },
+      };
+    }),
+  });
+  const engine = async () => insertOf(await save(page), "bus.mix1").insertFxParams;
+  await openInsert(page, "bus.mix1");
+  await lcd(page)
+    .getByRole("button", { name: /1-knob/ })
+    .first()
+    .click();
+  await expect.poll(engine).toMatchObject({
+    "mbc:6": 1,
+    "mbc:7": 0,
+    "mbc:8": 17,
+    "mbc:12": 0,
+    "mbc:13": 19,
+    "mbc:17": 0,
+    "mbc:18": 9,
+    "mbc:22": 0,
+    "mbc:23": 37,
+    "mbc:24": 94,
+    "mbc:25": 7,
+    "mbc:26": 68,
+  });
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(engine).toMatchObject({ "mbc:6": 0, ...turned });
+});
+
+// An effect's Paste writes its values the same way. Copied with M.B.Comp's 1-knob on and pasted back after
+// the knob went off and a row it holds was turned, the bus ends with the copy's switch, Level and row.
+test("an M.B.Comp Paste with its 1-knob on, back onto the bus that switched it off, leaves the copy's values", async ({
+  page,
+}) => {
+  await openSimSaving(page, {
+    path: planLink("URX44V", (p) => {
+      p.nodeParams["bus.mix1"] = {
+        ...p.nodeParams["bus.mix1"],
+        insertFx: 1792,
+        insertFxOn: true,
+        insertFxParams: { "mbc:6": 1, "mbc:7": 24 },
+      };
+    }),
+  });
+  const engine = async () =>
+    insertOf(await save(page), "bus.mix1").insertFxParams as Record<string, number> | undefined;
+  await openInsert(page, "bus.mix1");
+  const lowThreshold = (await engine())?.["mbc:9"];
+  expect(lowThreshold).toBeDefined();
+  await pressSubmenu(page, "Copy");
+  await expect(lcd(page).getByRole("status")).toHaveText("EFFECT Parameters Copied.");
+  const close = lcd(page).getByRole("button", { name: "Close the submenu" });
+  if (await close.isVisible()) await close.click();
+  await lcd(page)
+    .getByRole("button", { name: /1-knob/ })
+    .first()
+    .click();
+  await expect.poll(async () => (await engine())?.["mbc:6"]).toBe(0);
+  // A row the switch sets (Out Gain) and one the Level recomputes (LOW Threshold), each turned while the knob is off.
+  const outGain = lcd(page).getByRole("spinbutton", { name: "Out Gain", exact: true });
+  await outGain.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(async () => (await engine())?.["mbc:26"]).not.toBe(68);
+  await lcd(page).getByRole("button", { name: "Next page of settings" }).click();
+  await lcd(page).getByRole("slider", { name: "Threshold", exact: true }).first().focus();
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(async () => (await engine())?.["mbc:9"]).not.toBe(lowThreshold);
+  await pressSubmenu(page, "Paste");
+  await expect(lcd(page).getByRole("status")).toHaveText("EFFECT Parameters Pasted.");
+  await expect.poll(engine).toMatchObject({ "mbc:6": 1, "mbc:7": 24, "mbc:9": lowThreshold, "mbc:26": 68 });
+});
+
 test("an insert effect chosen again on the LCD keeps the values the plan holds for it, as the Inspector does", async ({
   page,
 }) => {
