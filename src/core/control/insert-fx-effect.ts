@@ -1153,7 +1153,10 @@ export function insertFxInactiveSlots(
 }
 
 /**
- * Every slot a surface must refuse to write, for this family holding these values.
+ * Every slot a surface must refuse to write, for this family holding these values. The SIM view
+ * asks it too, and takes the multi-band compressor's held rows while the 1-knob is on anyway
+ * (`insertFxParam` in sim-map-processors.ts): the simulator's own screens hold those rows still,
+ * so only its Paste, Compare and Default write them there.
  *
  * ONE seat for two consumers. The tuning screen draws these rows locked; a MIDI mapping
  * made before the lock applied reaches the same slots and has to refuse them there too.
