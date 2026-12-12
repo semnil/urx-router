@@ -1654,12 +1654,12 @@ and finds it at the factory.
 
 **One predicate decides every lock on this screen, and the MIDI surface asks it too.**
 `insertFxLockedSlots` answers, for a family holding a set of values, which slots no surface may
-write: the eighteen while the 1-knob is on, the Level while it is off, and the mask while Pitch Fix's
-MIDI Control is on. The SIM view takes the eighteen while the knob is on, as it takes COMP's rows under
-its 1-knob: the simulator's own screens hold those rows still, so only its Paste, Compare and Default
-write them, and a Paste that switches the knob on writes the switch ahead of the rows the copy carries,
-which a refusal would leave where the bus had them. The writer still leaves them out while the knob is
-on. A guitar amp locks nothing — its Speed and Depth carry a tag
+write: the eighteen and the Out Gain while the 1-knob is on, the Level while it is off, and the mask
+while Pitch Fix's MIDI Control is on. The SIM view takes those nineteen while the knob is on, as it takes
+COMP's rows under its 1-knob: the simulator's own screens hold those rows still, so only its Paste,
+Compare and Default write them, and a Paste that switches the knob on writes the switch ahead of the rows
+the copy carries, which a refusal would leave where the bus had them. The writer still leaves them out
+while the knob is on. A guitar amp locks nothing — its Speed and Depth carry a tag
 and stay writable, for the reason above. A MIDI mapping outlives the state that locked the control it names — nothing re-reads the
 screen when the state moves — so a mapping made before the lock applied would otherwise write the
 plan while the writer is suppressing the slot, which parts the plan from the unit silently and sends
@@ -1667,7 +1667,7 @@ the plan's copy the moment the lock lifts. Pitch Fix is the one family with no M
 scale is an enum row, which offers no control at all, and its twelve notes are a keyboard the screen
 builds by hand rather than descriptors the catalogue walks.
 
-**`mbcDeviceDriven` is one list for two consumers** — `translate` stops emitting those eighteen slots,
+**`mbcDeviceDriven` is one list for two consumers** — `translate` stops emitting those nineteen slots,
 and the screen locks exactly the rows the writer stopped sending — so the writer and the panel cannot
 disagree about who owns a row. Emitting them would not be merely redundant: anything re-sending the
 plan's copy after the knob has computed puts the operator's pre-knob values back on the unit, which
@@ -1677,7 +1677,7 @@ is what a converge sharing the flush does.
 the stored value rounded and bounded to the switch's 0..1, with a value the write does not send at
 all — a boolean, a string — counted as off. The driven sets, `insertFxLockedSlots`, the 1-knob's own
 switch on this screen and Pitch Fix's MIDI Control mode all take it from there, so a value the write
-sends as 0, or not at all, cannot lock eighteen rows the unit is not driving.
+sends as 0, or not at all, cannot lock nineteen rows the unit is not driving.
 
 The locked rows are **not tagged**, which is this screen's one departure from COMP's treatment. A tag
 says why THIS row cannot be touched and earns its space where some rows carry one and others do not;

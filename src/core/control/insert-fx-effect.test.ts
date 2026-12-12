@@ -689,7 +689,7 @@ describe("the multi-band compressor's 1-knob", () => {
 
   // Every reader of the switch asks what the WRITE sends there. A value the write sends as 0,
   // or does not send at all (a boolean, a string), drives nothing; one it sends as 1 drives the
-  // set. Read for truth instead, `true` and `-1` locked eighteen rows the writer then skipped
+  // set. Read for truth instead, `true` and `-1` locked nineteen rows the writer then skipped
   // while the unit never had the knob switched on.
   it.each([[true], [false], [-1], [0.4], [0.5], [1], [2], ["1"]])(
     "reads a switch holding %j the way the write sends it",
