@@ -896,7 +896,7 @@ export function renderInspector(
         // takes the item off its screen above 48 kHz, where only 4band PEQ runs.
         if (hasGeq(node.id)) {
           const row = enumSelect(m.inspector.eqType, [...EQ_TYPE_OPTIONS], eqTypeOf(np), (v) =>
-            actions.onUpdateNodeParams(node.id, setEqType(np, node.id, v)),
+            actions.onUpdateNodeParams(node.id, setEqType(np, node.id, v, factoryNodeParams(model.id, node.id))),
           );
           body.append(row);
           // Held the way every row a rate takes is: the reason on the row, and said beside it.

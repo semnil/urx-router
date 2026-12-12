@@ -11,7 +11,7 @@ import type { DeviceModel } from "../models/types";
 // Aliased: `ref` is a local in several builders here (a SendColRef), and the port-ref
 // helper has to stay reachable inside them.
 import { ref as portRef } from "../models/types";
-import { defaultPlan } from "../models/initial-state";
+import { defaultPlan, factoryNodeParams } from "../models/initial-state";
 import { sideLabel } from "../models";
 import {
   isPlainRecord,
@@ -2034,10 +2034,10 @@ export class Console {
   }
 
   /**
-   * Write an output bus's EQ Type, as the Inspector's row does (`setEqType`: Flex12GEQ also turns
-   * the EQ ON on, and on a MIX the GEQ Link off), then open the screen of the type chosen — what
-   * the INS FX and EFFECT TYPE popovers do after a selection. Each type keeps its own values, so
-   * nothing is lost by switching back. The row of the type the bus already runs writes nothing and
+   * Write an output bus's EQ Type, as the Inspector's row does (`setEqType`: either way the 4band
+   * PEQ and EQ 1-knob go back to their factory values, and Flex12GEQ also turns the EQ ON on, and on
+   * a MIX the GEQ Link off), then open the screen of the type chosen — what the INS FX and EFFECT
+   * TYPE popovers do after a selection. The row of the type the bus already runs writes nothing and
    * only opens its screen, as the EFFECT TYPE popover's does: the plan stays as it was saved.
    */
   private setEqTypeOf(id: string, value: number): void {
@@ -2048,7 +2048,7 @@ export class Console {
       return;
     }
     const written = eqTypeWritten(np, id, value);
-    Object.assign(np, setEqType(np, id, value));
+    Object.assign(np, setEqType(np, id, value, factoryNodeParams(this.hooks.getModel().id, id)));
     this.closeTypePop();
     this.commit(id, written);
     this.render();

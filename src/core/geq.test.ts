@@ -24,7 +24,7 @@ import {
   setGeqOn,
 } from "./geq";
 import type { NodeParams } from "./plan";
-import { defaultPlan } from "../models/initial-state";
+import { defaultPlan, factoryNodeParams } from "../models/initial-state";
 import { getModel } from "../models";
 import { planToCommands } from "./control/translate";
 
@@ -173,21 +173,84 @@ describe("the [GEQ] button and Gain Flat", () => {
 });
 
 describe("setEqType", () => {
+  const factory = (nodeId: string) => factoryNodeParams("URX44V", nodeId);
+
   it("switching to Flex12GEQ turns EQ ON on, and on a MIX turns the link off", () => {
     const off: NodeParams = { eqType: EQ_TYPE_PEQ, eqOn: false, geq: geqFactory("bus.mix1") };
-    const mix = setEqType(off, "bus.mix1", EQ_TYPE_GEQ);
+    const mix = setEqType(off, "bus.mix1", EQ_TYPE_GEQ, factory("bus.mix1"));
     expect([mix.eqType, mix.eqOn, mix.geq?.link]).toEqual([EQ_TYPE_GEQ, true, GEQ_LINK_OFF]);
     const st = setEqType(
       { ...off, geq: { ...geqFactory("bus.stereo"), link: GEQ_LINK_R_TO_L } },
       "bus.stereo",
       EQ_TYPE_GEQ,
+      factory("bus.stereo"),
     );
     expect([st.eqOn, st.geq?.link], "STEREO's link is left as it was").toEqual([true, GEQ_LINK_R_TO_L]);
   });
 
-  it("switching back to 4band PEQ changes only the type", () => {
-    const np = setEqType(bus("bus.mix1", { 7: -3 }), "bus.mix1", EQ_TYPE_PEQ);
+  it("switching back to 4band PEQ leaves the EQ ON and the Flex12GEQ as they were", () => {
+    const np = setEqType(bus("bus.mix1", { 7: -3 }), "bus.mix1", EQ_TYPE_PEQ, factory("bus.mix1"));
     expect([np.eqType, np.eqOn, gains(np, 0)[7]]).toEqual([EQ_TYPE_PEQ, true, -3]);
+  });
+
+  // The unit's own panel puts the 4band PEQ and the EQ 1-knob back to their factory values on a
+  // switch either way, and the plan does the same on the app's, from each model's factory bus.
+  it("switching either way puts the 4band PEQ and EQ 1-knob back to the bus's factory values", () => {
+    const tuned: NodeParams = {
+      eqOn: true,
+      eqOneKnob: { on: true, type: 2, level: 30 },
+      eqBands: [
+        { on: false, q: 2, freq: 200, gain: 0.5, type: 0 },
+        { on: false, q: 3, freq: 630, gain: -0.5 },
+        { on: false, q: 4, freq: 2500, gain: 0.5 },
+        { on: false, q: 5, freq: 8000, gain: -0.5, type: 0 },
+      ],
+    };
+    for (const modelId of ["URX44V", "URX22"] as const)
+      for (const nodeId of ["bus.stereo", "bus.mix1", "bus.mix2"])
+        for (const [from, to] of [
+          [EQ_TYPE_PEQ, EQ_TYPE_GEQ],
+          [EQ_TYPE_GEQ, EQ_TYPE_PEQ],
+        ]) {
+          const seed = factoryNodeParams(modelId, nodeId)!;
+          const next = setEqType({ ...tuned, eqType: from }, nodeId, to, seed);
+          expect([next.eqOneKnob, next.eqBands], `${modelId} ${nodeId} ${from} → ${to}`).toEqual([
+            seed.eqOneKnob,
+            seed.eqBands,
+          ]);
+          expect(next.eqBands, "a copy, not the factory's own").not.toBe(seed.eqBands);
+        }
+    // The factory's values, spelled out.
+    expect(factory("bus.stereo")).toMatchObject({
+      eqOneKnob: { on: false, type: 0, level: 0 },
+      eqBands: [
+        { on: true, type: 1, q: 0.71, freq: 125, gain: 0 },
+        { on: true, q: 0.71, freq: 1000, gain: 0 },
+        { on: true, q: 0.71, freq: 4000, gain: 0 },
+        { on: true, type: 1, q: 0.71, freq: 10000, gain: 0 },
+      ],
+    });
+  });
+
+  it("the type the bus already runs leaves its 4band PEQ and EQ 1-knob as they were", () => {
+    const tuned: NodeParams = { eqType: EQ_TYPE_GEQ, eqOneKnob: { on: false, type: 1, level: 20 } };
+    expect(setEqType(tuned, "bus.stereo", EQ_TYPE_GEQ, factory("bus.stereo")).eqOneKnob).toEqual(tuned.eqOneKnob);
+    const peq: NodeParams = { eqOneKnob: { on: false, type: 1, level: 20 } };
+    expect(setEqType(peq, "bus.stereo", EQ_TYPE_PEQ, factory("bus.stereo")).eqOneKnob, "absent = 4band PEQ").toEqual(
+      peq.eqOneKnob,
+    );
+  });
+
+  it("a switch with no factory group to put back keeps none of the bus's own in its place", () => {
+    const tuned: NodeParams = {
+      eqType: EQ_TYPE_PEQ,
+      eqOneKnob: { on: true, type: 2, level: 30 },
+      eqBands: [{ on: false, q: 2, freq: 200, gain: 0.5, type: 0 }],
+    };
+    for (const missing of [undefined, {}] as (NodeParams | undefined)[]) {
+      const next = setEqType(tuned, "bus.mix1", EQ_TYPE_GEQ, missing);
+      expect([next.eqOneKnob, next.eqBands], JSON.stringify(missing)).toEqual([undefined, undefined]);
+    }
   });
   // An edit names what it asserted, the values it set to what they already held included, so
   // the names are asked of the switch itself: EQ ON already on and a MIX link already off are
@@ -208,7 +271,7 @@ describe("setEqType", () => {
       [on, "bus.mix1", EQ_TYPE_PEQ],
     ] as const) {
       const was: NodeParams = { ...from, eqOn: false, geq: { ...from.geq, link: GEQ_LINK_L_TO_R } };
-      const next = setEqType(was, id, type);
+      const next = setEqType(was, id, type, factory(id));
       const moved = ["eqType", "eqOn", "geq.link"].filter((k) => at(next, k) !== at(was, k));
       expect(eqTypeWritten(was, id, type), `${id} → ${type}`).toEqual(expect.arrayContaining(moved));
     }

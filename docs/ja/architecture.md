@@ -218,7 +218,7 @@ flowchart TD
   保存のための capture / apply / strip。書込側の対応物は `control/params.ts` の `sceneExternal` フラグであり、
   `scene-scope.test.ts` が 2 つのエンコードを互いにピン留めする) / `geq.ts` 出力バスが 4-band PEQ の代わりに使える Flex12GEQ。
   その値と、本体が自分で行う変更 — GEQ Limit を狭めるとバンドを範囲へ寄せる、GEQ Link を入れると片側を写す、0 dB から動かせる
-  バンドは 12 個まで、48 kHz より上では 4band PEQ に戻す — を持ち、ここでの編集は、本体で同じ操作をしたあとの状態にプランを置く。
+  バンドは 12 個まで、EQ Type を切り替えると 4band PEQ と EQ 1-knob を工場出荷時の値に戻す、48 kHz より上では 4band PEQ に戻す — を持ち、ここでの編集は、本体で同じ操作をしたあとの状態にプランを置く。
   ゲインと Limit の編集は共通の厳密な丸めを使い、同距離なら低い値を選ぶ。その値を左右への反映と 12 本制限の判定に使う
   / `input-lock.ts` 全ての面が読む +48V / HI-Z の
   規則 (片方がオンの間にもう片方をオンにする操作は拒否し、HI-Z がオンの間 A.Gain は +40 dB で止まる — known-issues.md
