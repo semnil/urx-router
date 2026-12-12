@@ -648,14 +648,23 @@ describe("an insert effect's rows, which the plan holds as the engine's raws", (
     expect(refusal(binding(bindings, "ch.ch1.insFx.attack"), plan, "fast")).toBe("value");
   });
 
-  it("refuses a slot the unit drives itself, and the 1-knob Level while the knob is off", () => {
+  // The simulator holds the rows M.B.Comp's 1-knob drives still on its own screens, and writes them only in a
+  // Paste, a Compare or a Default; a Paste that switches the knob on writes the switch first.
+  it("refuses the 1-knob Level while the knob is off, takes the rows it holds while it is on, and refuses a slot the unit drives itself", () => {
     const mbc = holding("bus.mix1", 1792);
     expect(refusal(binding(bindings, "ch.bus.mix1.insFx.oneKnobLevel"), mbc, 20)).toBe("locked");
     mbc.nodeParams["bus.mix1"].insertFxParams = { ...mbc.nodeParams["bus.mix1"].insertFxParams, "mbc:6": 1 };
-    expect(refusal(binding(bindings, "ch.bus.mix1.insFx.lowThreshold"), mbc, -30)).toBe("locked");
-    expect(refusal(binding(bindings, "ch.bus.mix1.insFx.xoverLowMid"), mbc, 1000)).toBe("locked");
-    expect(refusal(binding(bindings, "ch.bus.mix1.insFx.outGain"), mbc, -6), "the switch set Out Gain").toBe("locked");
     expect(binding(bindings, "ch.bus.mix1.insFx.oneKnobLevel").write!(mbc, 20)).not.toHaveProperty("refused");
+    for (const [key, v] of [
+      ["lowThreshold", -30],
+      ["xoverLowMid", 1000],
+      ["outGain", -6],
+    ] as const) {
+      const b = binding(bindings, `ch.bus.mix1.insFx.${key}`);
+      const after = structuredClone(mbc);
+      after.nodeParams["bus.mix1"] = { ...after.nodeParams["bus.mix1"], ...patchOf(b, mbc, v) };
+      expect(b.read(after), key).toBe(v);
+    }
 
     const pitch = holding("ch1", 512);
     pitch.nodeParams.ch1.insertFxParams = { ...pitch.nodeParams.ch1.insertFxParams, "pitch:34": 1 };

@@ -73,6 +73,7 @@ import {
   MBC_BAND_PARAM,
   MBC_BANDS,
   MBC_GLOBAL,
+  insertFxDriverOn,
   MBC_RELEASE_MS,
   mbcXoverHz,
   parkOutgoingInsertFxParams,
@@ -567,7 +568,11 @@ function insertFamilies(model: DeviceModel, id: string): InsertFxFamily[] {
  * One row of a node's insert, which names a different engine slot under each effect. A row
  * the selected effect does not carry reads nothing and takes no edit, and neither does a slot
  * the app holds shut for the effect's current values (`insertFxLockedSlots`, which carries the
- * slots the unit drives itself) or an effect the rate takes out.
+ * slots the unit drives itself) or an effect the rate takes out. While M.B.Comp's 1-knob is on,
+ * the rows it holds take the simulator's writes, as COMP's rows do under its 1-knob: the
+ * simulator's screens hold those rows still themselves, so only a Paste, a Compare or a Default
+ * writes them, and a Paste that switches the knob on writes the switch ahead of the rows it
+ * carries. The writer still leaves them out while the knob is on.
  */
 function insertFxParam(model: DeviceModel, id: string, key: string, families: readonly InsertFxFamily[]): SimBinding {
   const held = (plan: Plan) => {
@@ -594,7 +599,8 @@ function insertFxParam(model: DeviceModel, id: string, key: string, families: re
       if (h.row.read(h.raw) === v) return UNCHANGED;
       if (insertFxRateLock(insertFxMenu(model, plan, id), h.sel).locked) return refused("rate");
       const locked = insertFxLockedSlots(h.family, h.params);
-      if (Object.keys(own).some((slot) => locked.has(Number(slot)))) return refused("locked");
+      const knobHolds = h.family === "mbc" && insertFxDriverOn(h.params, "mbc", MBC_GLOBAL.oneKnobOn);
+      if (!knobHolds && Object.keys(own).some((slot) => locked.has(Number(slot)))) return refused("locked");
       const all = h.row.patch ? h.row.patch(v, h.raw) : own;
       if (!all) return refused("value");
       const slots = Object.keys(all).map(Number);
