@@ -2,6 +2,7 @@ import { test, expect, heldThroughBlur, type Page } from "./fixtures";
 import { selectWire } from "./graph-helpers";
 import { chooseOption } from "./choose-option";
 import { levelToPos } from "../src/core/levels";
+import { en } from "../src/i18n/en";
 
 const node = (page: Page, id: string) => page.locator(`#graph-host g.node[data-id="${id}"]`);
 const param = (page: Page, label: string) => page.locator("#inspector .param", { hasText: label });
@@ -124,6 +125,19 @@ test("a send into an FX bus offers no Pan", async ({ page }) => {
   await selectWire(page, "ch1:out", "bus.fx1:in");
   await expect(paramExact(page, "Level")).toHaveCount(1);
   await expect(paramExact(page, "Pan")).toHaveCount(0);
+});
+
+// The write never sends the Pre/Post of a send into FX, so the wire says so before any session,
+// while the row still switches the plan. The same channel's send into a MIX, whose Pre/Post is
+// written, says nothing of the kind.
+test("a send into an FX bus says from the start that its Pre/Post is never sent", async ({ page }) => {
+  const note = page.locator("#inspector").getByText(en.inspector.prePostUnsent);
+  await selectWire(page, "ch1:out", "bus.mix1:in");
+  await expect(paramExact(page, "Pre/Post")).toHaveCount(1);
+  await expect(note).toHaveCount(0);
+  await selectWire(page, "ch1:out", "bus.fx1:in");
+  await expect(note).toBeVisible();
+  await expect(paramExact(page, "Pre/Post").locator("button").first()).toBeEnabled();
 });
 
 // A send's pan reads the way the CONSOLE's SEND PAN knob does: the side's letter against the

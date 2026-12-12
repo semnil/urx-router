@@ -665,7 +665,10 @@ status line, in the confirm a rate chosen during Live sync raises, and on the ad
 dialog.
 
 **The note over the screen** says, first matching first, that the bus's EQ ON is off, that the bus runs
-4band PEQ, or that the shown side's [GEQ] is off.
+4band PEQ, or that the shown side's [GEQ] is off. When none of them holds it states the twelve-band rule,
+except on STEREO: there it says, with or without a session, that the bands above 20 Hz are never sent and
+are moved on the unit's GEQ screen, since the write leaves them out and the link refuses them during a
+session ([known-issues.md](known-issues.md)).
 
 ## DUCKER
 

@@ -138,7 +138,13 @@ test.describe("language", () => {
     // sides of the switch became the same bytes and the assertion stopped proving
     // that the console re-rendered at all. It is kept as the terminology pin instead.
     await expect(page.locator(".con-power").first()).toHaveAttribute("aria-label", /on slash off$/);
-    await expect(page.locator(".con-slp").first()).toHaveAttribute("title", "Pre-fader send");
+    // A MIX send's PRE: one into FX adds a second line saying the write never sends it, which moves
+    // its tooltip off the button.
+    const mixPre = page
+      .locator(".con-strip", { has: page.getByText("CH 1", { exact: true }) })
+      .locator(".con-scol", { has: page.getByRole("button", { name: "M1", exact: true }) })
+      .locator(".con-slp");
+    await expect(mixPre).toHaveAttribute("title", "Pre-fader send");
 
     // The language dropdown lives in Preferences; picking 日本語 re-localizes the
     // open modal itself, the toolbar (static i18n), and the rendered console.
@@ -154,7 +160,7 @@ test.describe("language", () => {
     // The console re-rendered: its own string followed the language …
     await expect(page.locator(".con-power").first()).toHaveAttribute("aria-label", /オン スラッシュ オフ$/);
     // … while the product term did not, in the same rack, at the same moment.
-    await expect(page.locator(".con-slp").first()).toHaveAttribute("title", "Pre-fader send");
+    await expect(mixPre).toHaveAttribute("title", "Pre-fader send");
     // The separators do not follow the language: vertical writing mode makes a
     // full-width glyph move the rack's geometry, so they stay English everywhere.
     await expect(page.locator(".con-grouplabel").first()).toHaveText("INPUTS");

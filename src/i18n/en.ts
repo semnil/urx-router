@@ -456,6 +456,11 @@ export const en = {
     balance: dev("Balance"),
     prePost: tr("Pre/Post"),
     prePostLcdOnly: tr("Cannot be changed (the device does not accept it)"),
+    // Under a send into FX, with or without a session: the write never sends its Pre/Post, since
+    // the unit refuses it, so the row says so before anyone switches it.
+    prePostUnsent: tr(
+      "The unit takes no write to the Pre/Post of a send into FX, so the app never sends it: switch it on the unit.",
+    ),
     eqRateLocked: tr("Stereo channel EQ is disabled at 176.4 / 192 kHz — forced off."),
     eqType: dev("EQ Type"),
     geqRateLocked: tr("Flex12GEQ runs at 48 kHz and below"),
@@ -482,8 +487,10 @@ export const en = {
     toSt: dev("TO ST"),
     hpf: dev("HPF"),
     hpfFreq: dev("HPF Freq"),
-    hpfFreqLive: tr(
-      "During Live sync this takes 40 to 118 Hz — the device's control connection refuses a value outside 40 to 120 Hz. The unit's own knob sets 20 to 600 Hz.",
+    // With or without a session: the write leaves a value outside the window out, and a session
+    // offers only the stops inside it.
+    hpfFreqUnsent: tr(
+      "The unit takes no write outside 40 to 120 Hz, so the app never sends a value there; during Live sync this offers 40 to 118 Hz. The unit's own knob sets 20 to 600 Hz.",
     ),
     phantom: dev("+48V"),
     phase: dev("Ф"),
@@ -698,8 +705,9 @@ export const en = {
     ),
     panLinked: tr("Pan is the source's own PAN / BAL (Pan Link): turning it here moves the source."),
     sdRecTrackCount: dev("Track Count"),
-    sdRecTrackCountLive: tr(
-      "Track Count is set on the device only — the broker exposes just one of its eight settings.",
+    // With or without a session: the write never sends Track Count, so the row says so from the start.
+    sdRecTrackCountUnsent: tr(
+      "Track Count cannot be set over the unit's control connection, so the app never sends it: set it on the unit's microSD screen, RECORDER menu, [Track Count].",
     ),
     sdRecTrackCountRate: (ceiling: number): string =>
       `This sample rate allows ${ceiling} tracks. Lowering the rate again does not raise the recorder back — the way back is the unit's own microSD screen, RECORDER menu, [Track Count].`,
@@ -818,10 +826,16 @@ export const en = {
       // The link's off state: the unit's own wording for it was not read off its screen.
       linkOff: fixed("Off"),
       side: tr("Side"),
-      hint: tr("Twelve bands at most can be away from 0 dB at once, as on the unit."),
+      hint: tr("As on the unit, at most 12 of the 31 bands can be moved from 0 dB. A band at 0 dB does not count."),
+      // STEREO's in place of `hint`, with or without a session: the write never sends the bands
+      // above 20 Hz, since the unit refuses them, so the screen says so before anyone moves one.
+      stereoHint: tr(
+        "The unit takes no write to the bands above 20 Hz, so the app never sends them: move them on the unit's GEQ screen.",
+      ),
       full: tr("Twelve bands are in use — return one to 0 dB to move this one"),
-      unwritable: tr("The unit takes no write to this band over the link — move it on the unit"),
-      flatUnwritable: tr("The unit takes no write over the link to the bands above 20 Hz — use Gain Flat on the unit"),
+      // The words of the CH → FX Pre/Post's lock, which the unit refuses the same way.
+      unwritable: tr("Cannot be changed (the device does not accept it)"),
+      flatUnwritable: tr("The unit takes no write to the bands above 20 Hz — use Gain Flat on the unit"),
       notSelected: tr("EQ Type is 4band PEQ: these values are kept but do not reach the signal."),
       sideOff: tr("This side's GEQ is off: its bands do not reach the signal."),
     },

@@ -6,13 +6,14 @@ import { test, expect, type Page } from "./fixtures";
 import { planParamZ } from "./plan-param";
 import { LIVE_COMMANDS, notifyParam, setDeviceValue, stubTauriDevice, writesOf } from "./tauri-stub";
 import { PARAMS } from "../src/core/control/params";
+import { en } from "../src/i18n/en";
 
 const HPF = PARAMS.HPF_FREQ.id;
 const row = (page: Page) => page.locator('#inspector .param[data-param-label="HPF Freq"]');
 const readout = (page: Page) => row(page).locator(".param-val");
 const slider = (page: Page) => row(page).locator("input[type=range]");
 const node = (page: Page, id: string) => page.locator(`#graph-host g.node[data-id="${id}"]`);
-const hint = (page: Page) => page.locator("#inspector").getByText("During Live sync this takes 40 to 118 Hz");
+const hint = (page: Page) => page.locator("#inspector").getByText(en.inspector.hpfFreqUnsent);
 const hpfWrites = async (page: Page): Promise<number[]> =>
   (await writesOf(page)).filter(([id]) => id === HPF).map(([, v]) => v);
 
@@ -37,7 +38,8 @@ test("offline the row walks the knob's sixty stops, 20.0 to 600 Hz", async ({ pa
   await expect(readout(page)).toHaveText("20.0 Hz");
   await page.keyboard.press("ArrowUp");
   await expect(readout(page)).toHaveText("21.2 Hz");
-  await expect(hint(page)).toHaveCount(0);
+  // The write leaves a stop outside 40 … 120 Hz out, so the row says so before any session.
+  await expect(hint(page)).toBeVisible();
 });
 
 // 120 Hz was a detent before System 1.5 and is between two stops of the 1.5 knob.

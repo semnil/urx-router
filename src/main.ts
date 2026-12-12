@@ -2118,7 +2118,7 @@ const buildSimView = (): SimView =>
             notAccepted: t().inspector.prePostLcdOnly,
             unitOp: t().sim.lockUnitOp,
             ...rateHoldReasons(),
-            trackCountLive: t().inspector.sdRecTrackCountLive,
+            trackCountLive: t().inspector.sdRecTrackCountUnsent,
             integrationOff: t().sim.lockIntegrationOff,
             setupOffline: t().sim.lockSetupOffline,
           },

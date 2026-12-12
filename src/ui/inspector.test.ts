@@ -1241,7 +1241,8 @@ describe("the HPF frequency row", () => {
     set(59);
     expect(readout()).toBe("600 Hz");
     expect(sent()).toEqual([20, 21.2, 600]);
-    expect(panel.textContent).not.toContain(t().inspector.hpfFreqLive);
+    // The write leaves a value outside 40 … 120 Hz out, so the row says so before any session.
+    expect(panel.textContent).toContain(t().inspector.hpfFreqUnsent);
   });
 
   // During a session the row offers what the session can send: the control link refuses a
@@ -1254,7 +1255,7 @@ describe("the HPF frequency row", () => {
     set(19);
     expect(readout()).toBe("118 Hz");
     expect(sent()).toEqual([40, 118]);
-    expect(panel.textContent).toContain(t().inspector.hpfFreqLive);
+    expect(panel.textContent).toContain(t().inspector.hpfFreqUnsent);
   });
 
   // The unit's own knob can put the frequency outside the window; the session reads it, and the
@@ -1321,6 +1322,26 @@ describe("device screen row orders", () => {
     const m = t().inspector;
     const seen = rowLabels();
     expect(seen).toEqual([m.sendOn, m.prePost, m.balance, m.level]);
+  });
+
+  // The write never sends the Pre/Post of a send into FX, so its reason stands under the rows
+  // with or without a session; a send into a MIX, whose Pre/Post is written, carries none.
+  it("says from the start that a send into FX never has its Pre/Post sent", () => {
+    const model = getModel("URX44V");
+    const plan = defaultPlan("URX44V");
+    const note = t().inspector.prePostUnsent;
+    for (const live of [false, true]) {
+      renderInspector(panel, model, plan, connSel("ch1:out", "bus.fx1:in"), act, [], live);
+      const row = panel.querySelector<HTMLElement>(`[data-param-label="${t().inspector.prePost}"]`)!;
+      expect(row.querySelector("button")?.disabled, live ? "held in a session" : "free before one").toBe(live);
+      expect(panel.textContent, live ? "during a session" : "before one").toContain(note);
+    }
+    renderInspector(panel, model, plan, connSel("ch1:out", "bus.mix1:in"), act);
+    expect(
+      panel.querySelector(`[data-param-label="${t().inspector.prePost}"]`),
+      "the premise: a MIX send has one",
+    ).not.toBeNull();
+    expect(panel.textContent).not.toContain(note);
   });
 
   // The device's own name for each row, so a label that stopped resolving would
@@ -1460,14 +1481,18 @@ describe("node controls report their edits", () => {
     expect(panel.textContent).toContain(t().inspector.geqRateLocked);
   });
 
-  it("holds the microSD Rec Track Count during Live sync, and says why on the row", () => {
+  it("holds the microSD Rec Track Count during Live sync, and says why beside the row from the start", () => {
     renderInspector(panel, getModel("URX44V"), defaultPlan("URX44V"), nodeSel("out.sdrec"), act, [], true);
     const row = panel.querySelector<HTMLElement>(`[data-param-label="${t().inspector.sdRecTrackCount}"]`)!;
     expect(row.querySelector("select")?.disabled).toBe(true);
-    expect(row.title).toBe(t().inspector.sdRecTrackCountLive);
+    expect(row.title).toBe(t().inspector.sdRecTrackCountUnsent);
+    expect(panel.textContent).toContain(t().inspector.sdRecTrackCountUnsent);
     renderInspector(panel, getModel("URX44V"), defaultPlan("URX44V"), nodeSel("out.sdrec"), act);
     const free = panel.querySelector<HTMLElement>(`[data-param-label="${t().inspector.sdRecTrackCount}"]`)!;
     expect([free.querySelector("select")?.disabled, free.title]).toEqual([false, ""]);
+    expect(panel.textContent, "the write never sends it, session or not").toContain(
+      t().inspector.sdRecTrackCountUnsent,
+    );
   });
 
   it("offers no EQ Type on a channel", () => {

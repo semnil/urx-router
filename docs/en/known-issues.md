@@ -11,7 +11,11 @@ The Pre/Post of a channel's send to **FX 1 / FX 2** can be set freely in the
 planner — the plan records the intended value — but it cannot be written to the
 URX from software: the device only accepts this setting from its own front panel
 (LCD). While live sync is connected the control is therefore read-only and shows
-the device's own value.
+the device's own value. With or without a session, the Inspector says under the row
+that the app never sends it and that it is switched on the unit. The CONSOLE's PRE
+button says the same in its tooltip before a session; while live sync is connected,
+its tooltip says that the device does not accept the change. Where the sample rate
+takes FX 2 away, a send into FX 2 says that instead.
 
 A Pre/Post changed **on the unit while live sync is connected** does reach the
 app: the unit announces the change, and the app subscribes to these addresses
@@ -122,6 +126,8 @@ but writes only the twenty stops from 40 to 118 Hz:
 
 - **Write to device** leaves an HPF frequency outside 40–120 Hz out of the write. The status
   line names the channels, and the unit keeps its own value there.
+- With or without a session, the Inspector says under *HPF Freq* that a value outside 40–120 Hz
+  is never sent.
 - **During Live sync** the Inspector's *HPF Freq* offers 40 to 118 Hz. A frequency the unit's
   knob puts outside that range is shown and followed, and an undo that would put one back is
   held until the session ends.
@@ -157,6 +163,10 @@ the other thirty bands, on either side.
 
 URX Router therefore treats those thirty bands the way it treats the CH → FX send Pre/Post:
 
+- STEREO's GEQ screen says so from the start: with or without a session, its note says that the bands
+  above 20 Hz are never sent and are moved on the unit's GEQ screen. While the bus's EQ ON is off, the
+  bus uses 4band PEQ or the side on screen has its [GEQ] off, the note says that instead
+  ([channel-tuning.md](channel-tuning.md#geq)).
 - The plan records any value for them, and the GEQ screen edits them while no session is up.
 - **Write to device** leaves them out, and the unit keeps its own values there.
 - **During Live sync** their faders on STEREO's GEQ screen are read-only and show the unit's
@@ -357,7 +367,8 @@ leaves software two reachable values. One means two tracks. The other is outside
 the device's own range and leaves the unit's Track Count screen with nothing
 selected at all (verified on a real URX44V). A saved plan's Track Count is therefore not
 written to the device — the only settings within reach are one that says "two
-tracks" and one the device has no meaning for.
+tracks" and one the device has no meaning for. With or without a session, the
+Inspector says so under the Track Count row and names where it is set on the unit.
 
 A Track Count changed **on the unit while live sync is connected** does reach the
 app: the unit announces the change, and the app subscribes to Track Count even

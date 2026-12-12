@@ -21,12 +21,14 @@ import { en } from "../src/i18n/en";
 const STEREO_TYPE = PARAMS.STEREO_EQ_TYPE.id;
 const STEREO_EQ_ON = PARAMS.STEREO_EQ_ON.id;
 const STEREO_BAND = PARAMS.STEREO_GEQ_BAND.id;
+const STEREO_GEQ_ON = PARAMS.STEREO_GEQ_ON.id;
 
 const node = (page: Page, id: string) => page.locator(`#graph-host g.node[data-id="${id}"]`);
 const box = (page: Page) => page.locator("#dyn-screen-box");
 const card = (page: Page, x: number) => box(page).locator(`.gt-fader[data-dyn-fader="band${x}"]`);
 const fader = (page: Page, x: number) => card(page, x).locator("input");
 const reading = (page: Page, x: number) => card(page, x).locator(".gt-val");
+const note = (page: Page) => box(page).locator(".gt-note");
 const available = (page: Page) =>
   box(page).locator(".prefs-row", { hasText: en.dynTuning.geq.available }).locator(".param-val");
 const eqType = (sec: Locator) => sec.locator('.param[data-param-label="EQ Type"] select');
@@ -238,10 +240,30 @@ test("a rate above 48 kHz puts a bus back to 4band PEQ, says which, and holds th
   await expect(sec.locator("#btn-eq-screen")).toBeVisible();
 });
 
+// STEREO's bands above 20 Hz never reach the unit, so its screen says so before any session, where
+// they still move in the plan; a MIX's, every band of which is written, states the twelve-band rule.
+test("STEREO's screen says from the start that its bands above 20 Hz are never sent", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  const sec = await eqSection(page, "bus.stereo");
+  await chooseOption(eqType(sec), "2");
+  await sec.locator("#btn-geq-screen").click();
+  await expect(box(page)).toBeVisible();
+  await expect(note(page)).toHaveText(en.dynTuning.geq.stereoHint);
+  await expect(fader(page, 5), "with no session the plan's value still moves").toBeEnabled();
+  await closeScreen(page);
+
+  const mix = await eqSection(page, "bus.mix1");
+  await chooseOption(eqType(mix), "2");
+  await mix.locator("#btn-geq-screen").click();
+  await expect(box(page)).toBeVisible();
+  await expect(note(page)).toHaveText(en.dynTuning.geq.hint);
+});
+
 test("live, STEREO's bands above 20 Hz show the unit's value, follow it, and are never written", async ({ page }) => {
   await stubTauriDevice(page, {
     commands: LIVE_COMMANDS,
-    values: { 766: 48000, 848: 0, [STEREO_TYPE]: 2, [STEREO_EQ_ON]: 1 },
+    values: { 766: 48000, 848: 0, [STEREO_TYPE]: 2, [STEREO_EQ_ON]: 1, [STEREO_GEQ_ON]: 1 },
   });
   await page.goto("/");
   await expect(page.locator("#model-picker")).toHaveValue("URX44V");
@@ -258,6 +280,7 @@ test("live, STEREO's bands above 20 Hz show the unit's value, follow it, and are
   await expect(fader(page, 5)).toBeDisabled();
   await expect(card(page, 5)).toHaveAttribute("title", en.dynTuning.geq.unwritable);
   await expect(fader(page, 0), "the 20 Hz band takes a write").toBeEnabled();
+  await expect(note(page), "the same words as before a session").toHaveText(en.dynTuning.geq.stereoHint);
 
   // A move on the unit's own GEQ screen: the app writes nothing there, so only the follow
   // registration can carry it.
