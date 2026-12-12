@@ -236,7 +236,8 @@ carries a one-line map of the same directories and points here.
   fetch/save; the write-side mirror is the `sceneExternal` flags in `control/params.ts`, and
   `scene-scope.test.ts` pins the two encodings together) / `geq.ts` the Flex12GEQ an output bus can run instead of its 4-band
   PEQ: its values, and the edits the unit makes to them on its own — a narrower GEQ Limit pulls the bands in, turning the
-  GEQ Link on copies a side, at most twelve bands leave 0 dB, and above 48 kHz the bus goes back to 4band PEQ — so an edit
+  GEQ Link on copies a side, at most twelve bands leave 0 dB, a switch of the EQ Type puts the 4band PEQ and EQ 1-knob back
+  to their factory values, and above 48 kHz the bus goes back to 4band PEQ — so an edit
   here leaves the plan where the unit would be after the same operation. Gain and Limit edits use the shared exact
   grid rounding, with midpoint ties going to the lower value before linked-side updates and the twelve-band check
   / `input-lock.ts` the +48V / HI-Z rule every surface reads (turning

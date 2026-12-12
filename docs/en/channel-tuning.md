@@ -620,9 +620,9 @@ response is drawn sunk instead of left looking effective.
 
 **An output bus's Flex12GEQ** (STEREO, MIX 1, MIX 2; System firmware V1.5), the 31-band graphic EQ a
 bus runs in place of its 4-band PEQ when its EQ Type says Flex12GEQ — set in the Inspector's EQ section,
-or in the EQ Type popover the CONSOLE strip's EQ disclosure opens ([Entry points](#entry-points)). Each
-type keeps its values while the bus runs the other, and neither reaches the signal then — so the EQ
-section's launcher and the popover's launcher open the screen of the type the bus runs. The strip's EQ
+or in the EQ Type popover the CONSOLE strip's EQ disclosure opens ([Entry points](#entry-points)). The values
+of the type the bus does not run do not reach the signal — so the EQ section's launcher and the popover's
+launcher open the screen of the type the bus runs. The strip's EQ
 face reads `GEQ` while the bus runs Flex12GEQ; it is the bus's EQ ON either way.
 
 **The display is thirty-one vertical faders**, one per band from 20 Hz to 20 kHz on the
@@ -648,7 +648,9 @@ Inspector and MIDI make the same move:
 - Turning the GEQ Link on copies the source side's bands and limit onto the other side, and while it is
   on, a band, the limit and Gain Flat on one side reach the other too. The [GEQ] button is per side and
   the link does not carry it.
-- Switching the EQ Type to Flex12GEQ turns the bus's EQ ON on, and on a MIX turns the GEQ Link off.
+- Switching the EQ Type, either way, puts the bus's 4-band PEQ and EQ 1-knob back to their factory values, as
+  the unit's own switch does. Switching it to Flex12GEQ also turns the bus's EQ ON on, and on a MIX turns the
+  GEQ Link off.
 
 **Three things lock a fader**, each with its own tag:
 

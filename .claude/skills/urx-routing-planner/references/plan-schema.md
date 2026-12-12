@@ -267,14 +267,19 @@ or inside a group — is written `true` / `false`: a number there loads converte
   `eqBands` entry's `on`, `q`, `freq` and `gain`, the LOW and HIGH bands' `type`, and
   `eqOneKnob.type` and `eqOneKnob.level` back to their factory values (true; 0.71; 125, 1000, 4000
   and 10000 Hz; 0; 1; 0; 0); a switch to 2 made with `eqOneKnob.on` true also turns it false. A
-  switch back to 0 written over the control link moves none of them. (Measured on a URX44V with
-  System 1.5.0.1: `bus.stereo` both ways with `eqOneKnob.on` false and the switch to 2 with it
-  true; `bus.mix1` the switch to 2 with it false.) A plan meant to match the unit after a switch
-  on the unit writes those too. After a switch to 0 its `eqOn`, `eqOneKnob`
+  switch to 2 written over the control link puts back the same `eqBands` and `eqOneKnob` values
+  and turns `eqOn` on; a switch back to 0 written over it moves none of them. (Measured with System
+  1.5.0.1 and `eqOneKnob.on` false: on a URX44V, the unit's switch on `bus.stereo` and `bus.mix1`
+  both ways and on `bus.mix2` to 2, and the link's switch to 2 on `bus.stereo` and `bus.mix1`; on
+  a URX22, the unit's switch to 2 on `bus.stereo` and `bus.mix1`. With it true — the URX44V's
+  `bus.stereo` switched by the unit and over the link and its `bus.mix1` by the unit, each to 2 —
+  every band's `on` and the HIGH band's `type` already held their factory values, so whether those
+  are put back then is unmeasured.) A plan meant to match the unit after a switch on the unit
+  writes those too. After a switch to 0 its `eqOn`, `eqOneKnob`
   and `eqBands` still reach the unit (`eqBands` only while `eqOneKnob.on` is false) and its `geq`
-  does not, since `geq` is sent only for a Flex12GEQ bus (see `geq`). The app's own switch to 2
-  turns `eqOn` on and, on a MIX, `geq.link` to 0; its switch back to 0 moves nothing, and
-  neither touches `geq.sides[].on`.
+  does not, since `geq` is sent only for a Flex12GEQ bus (see `geq`). The app's own switch, either
+  way, puts `eqBands` and `eqOneKnob` back to those factory values as well; to 2 it also turns
+  `eqOn` on and, on a MIX, `geq.link` to 0, and neither way touches `geq.sides[].on`.
   While a bus runs one type, the other type's values stay in the plan and do not reach the
   signal; `eqBands` / `eqOneKnob` are the 4band PEQ's.
 - `geq` — that bus's Flex12GEQ: `{ link, sides: [L, R] }`, each side `{ on, limit, bands }`
