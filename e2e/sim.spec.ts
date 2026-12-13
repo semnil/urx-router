@@ -848,22 +848,23 @@ test("a GEQ Paste on the LCD leaves MIX 2 with MIX 1's bands, and one undo puts 
 
 // A MIX bus's CH Paste carries the copy's EQ Type with its EQ, and a switch of the type puts the
 // 4band PEQ and EQ 1-knob back to their factory values. Pasted onto a bus running Flex12GEQ, a copy
-// on 4band PEQ switches the type, and the bus still ends with the copy's own LOW gain and EQ 1-knob.
-// The two are tuned apart: while the EQ 1-knob is on, the plan's bands are left as they are.
+// on 4band PEQ switches the type, and the bus still ends with the copy's own LOW gain and EQ 1-knob,
+// its bands taken with the knob off and on alike.
 for (const via of [undefined, "Incoming Sends"])
   for (const [from, to] of [
     ["bus.mix1", "bus.mix2"],
     ["bus.mix2", "bus.mix1"],
   ] as const)
-    for (const tuned of ["LOW gain", "EQ 1-knob"] as const)
+    for (const tuned of ["LOW gain", "EQ 1-knob and LOW gain"] as const)
       test(`a CH Paste${via ? ` ${via}` : ""} from ${from} onto ${to} on Flex12GEQ leaves it with the copy's ${tuned}`, async ({
         page,
       }) => {
         const src = factoryNodeParams("URX44V", from)!;
-        const copy =
-          tuned === "LOW gain"
-            ? { eqOneKnob: src.eqOneKnob!, eqBands: src.eqBands!.map((b, i) => (i === 0 ? { ...b, gain: 3 } : b)) }
-            : { eqOneKnob: { on: true, type: 0, level: 30 }, eqBands: src.eqBands! };
+        const eqBands = src.eqBands!.map((b, i) => (i === 0 ? { ...b, gain: 3 } : b));
+        const copy = {
+          eqOneKnob: tuned === "LOW gain" ? src.eqOneKnob! : { on: true, type: 0, level: 30 },
+          eqBands,
+        };
         await openSimSaving(page, {
           path: planLink("URX44V", (p) => {
             p.nodeParams[from] = { ...p.nodeParams[from], ...structuredClone(copy) };
@@ -1180,6 +1181,58 @@ test("a CH Paste of a channel with COMP 1-knob on onto one with it off leaves it
   await expect(lcd(page).getByRole("status")).toHaveText("CH 2 Parameter Pasted.");
   expect((await save(page)).nodeParams.ch2?.comp).toMatchObject(knob);
 });
+
+// The unit's CH Paste gives the channel the copy's 1-knob EQ and the copy's own four bands, the curve its
+// knob works from, whether the knob is on at either end, and its EQ screen's Paste and Compare carry every
+// setting of the page. The SIM view takes the bands a paste carries, so they are the copy's after it;
+// switching the knob on and turning its level, as the paste does on the way, leaves them alone (the SIM
+// view's rule for a band the knob drives).
+const ONE_KNOB_COPY = {
+  eqOneKnob: { on: true, type: 1, level: 70 },
+  eqBands: [
+    { on: false, type: 0, freq: 200, q: 1.4, gain: 5 },
+    { on: true, freq: 2000, q: 2, gain: -3 },
+    { on: true, freq: 3150, q: 0.9, gain: 2 },
+    { on: true, type: 0, freq: 8000, q: 1, gain: -4 },
+  ],
+};
+for (const [act, screen] of [
+  ["CH Paste", "channel-view"],
+  ["Paste", "ch.eq"],
+  ["Compare", "ch.eq"],
+] as const) {
+  for (const [from, to] of [
+    [true, false],
+    [true, true],
+    ...(act === "CH Paste" ? ([[false, true]] as const) : []),
+  ] as const) {
+    test(`${act} on ${screen} of a channel with 1-knob EQ ${from ? "on" : "off"} onto one with it ${to ? "on" : "off"} gives it the copy's knob and bands`, async ({
+      page,
+    }) => {
+      const copy = { ...ONE_KNOB_COPY, eqOneKnob: { ...ONE_KNOB_COPY.eqOneKnob, on: from } };
+      await openSimSaving(page, {
+        path: planLink("URX44V", (p) => {
+          p.nodeParams.ch1 = { ...p.nodeParams.ch1, ...copy };
+          p.nodeParams.ch2 = { ...p.nodeParams.ch2, eqOneKnob: { on: to, type: 0, level: 20 } };
+        }),
+      });
+      const before = (await save(page)).nodeParams.ch2;
+      expect(before?.eqBands, "the channel's own bands differ from the copy's").not.toEqual(copy.eqBands);
+      await tapInto(page, lcd(page).getByRole("button", { name: "C H 1 settings", exact: true }), "channel-view");
+      if (screen === "ch.eq") await openBlock(page, /^EQ/, "ch.eq");
+      await pressSubmenu(page, screen === "ch.eq" ? "Copy" : "CH Copy");
+      await lcd(page).getByRole("button", { name: "Close the submenu" }).click();
+      await lcd(page).getByRole("button", { name: "Next channel" }).click();
+      await pressSubmenu(page, act);
+      await expect
+        .poll(async () => {
+          const ch2 = (await save(page)).nodeParams.ch2;
+          return { eqOneKnob: ch2?.eqOneKnob, eqBands: ch2?.eqBands };
+        })
+        .toEqual(copy);
+    });
+  }
+}
 
 // During Live sync the FX sends' PRE/POST is the unit's own and is not taken over the link, so the LCD holds
 // it: a CH Paste whose copy holds the PRE the channel holds goes through, and one whose copy would change it

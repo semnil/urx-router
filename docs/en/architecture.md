@@ -2535,7 +2535,11 @@ sync, what it can only read is shown from the unit and takes no write, and what 
   inside one undo entry. A value the plan already holds is taken and changes nothing (the plan is not marked
   changed), and so is the gain the 1-knob EQ keeps for each band, which the plan does not carry. While 1-knob EQ is on
   the unit drives the bands, so the band values the LCD writes then leave the plan's as they are — as the EQ tuning
-  screen, which offers no band while it is on, leaves them. A delay time the unit drives while a delay's tempo Sync
+  screen, which offers no band while it is on, leaves them. A copy's bands are the exception: the unit's CH Paste
+  gives the channel the copy's 1-knob EQ and the copy's own bands, the curve its knob works from, the knob on or off
+  at either end, and its EQ screen's Paste and Compare carry every setting of the page. So the plan takes the bands
+  the simulator writes as the copy's (its `WriteOrigin`) whichever way the knob stands, and what switching the knob on
+  or turning its level carries on the way leaves them alone. A delay time the unit drives while a delay's tempo Sync
   is on is turned by hand on the LCD as on the unit's own panel: the unit takes the value and keeps Sync on, so the
   plan takes it and, while Live sync is up, it is written to the unit once (the `deviceWrite` edit), since the plan's
   writer leaves that slot out (`fxRowOwners`). An undo or redo that moves a value written that way during the session

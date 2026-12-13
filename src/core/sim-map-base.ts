@@ -6,6 +6,10 @@ import type { NodeParams, Plan } from "./plan";
 
 export type SimValue = number | string | boolean;
 
+/** Where a write from the SIM takes its value from, where not from the screen: `"copy"` for a copy
+ *  a Paste or a Compare puts back, which carries the values the unit's own paste would put there. */
+export type SimWriteOrigin = "copy";
+
 /** What an edit made on the SIM writes, in the terms of the funnel that takes it. */
 export type SimEdit =
   | { kind: "node"; id: string; patch: NodeParams; written?: readonly string[]; defaults?: readonly string[] }
@@ -44,7 +48,7 @@ export interface SimRefusal {
 export interface SimBinding {
   read(plan: Plan): SimValue | undefined;
   /** Absent for a value the SIM shows and does not edit. */
-  write?(plan: Plan, value: SimValue): SimEdit | SimRefusal;
+  write?(plan: Plan, value: SimValue, origin?: SimWriteOrigin): SimEdit | SimRefusal;
   /** The labels an enumeration takes, in the simulator's spelling. */
   values?: readonly SimValue[];
   /** Other paths that read the same plan value, and so move with this one. */
