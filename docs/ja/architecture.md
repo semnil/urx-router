@@ -2184,7 +2184,8 @@ SETUP → Version は APP Version に、ビルドがバンドルする urx-lcd-s
   いくつもの値を一度に書く操作 (CH Paste・Compare・SEND FROM の All Pre) は、これらの値を変えるときに止め、書く値の
   うち止めた値がどれも変わらないときは通す: コピーの FX バスへの PRE / POST がチャンネルと同じ CH Paste は、ライブ同期中も
   貼り付ける。開いたままの確認や一覧は、本体が止めた値を動かすとそれに従う (シミュレーターの規則。
-  `vendor/urx-lcd-sim/docs/{en,ja}/device-integration.md`)。
+  `vendor/urx-lcd-sim/docs/{en,ja}/device-integration.md`)。開いたままの一覧やシートは、本体が動かした先の値を点灯させる
+  (`vendor/urx-lcd-sim/docs/{en,ja}/screen-inventory.md`)。
 - **メーター**: ライブ同期中にビューを表示している間は、調整画面と同じく CONSOLE からセッションに 1 つのメーター購読を
   借り、隠すと返す。シミュレーターのメーター id は CONSOLE のタップへ対応させる (`simMeterTap`)。ライブ同期が無いときは
   LCD のメーターは何も読まない。

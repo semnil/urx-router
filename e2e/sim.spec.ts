@@ -398,6 +398,34 @@ for (const locked of [false, true]) {
   });
 }
 
+// A list left up on the LCD lights the value the unit moves to under it: the unit links CH 1/2 while CH 1's
+// Signal Type list is open, and the list's lit option moves from MONO x 2 to STEREO.
+test("a Signal Type list left up on the LCD during Live sync lights the type the unit moves to", async ({ page }) => {
+  await stubTauriDevice(page, { experimental: true, commands: LIVE_COMMANDS });
+  await page.goto("/");
+  await page.click("#btn-device");
+  await page.click("#btn-live");
+  await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+  await page.click("#btn-view-sim");
+  await tapInto(page, lcd(page).getByRole("button", { name: "C H 1 settings", exact: true }), "channel-view");
+  await tapInto(
+    page,
+    lcd(page)
+      .getByRole("button", { name: /^C H 1(?: |$)/ })
+      .first(),
+    "ch.setting",
+  );
+  await lcd(page)
+    .getByRole("button", { name: /Signal Type/ })
+    .click();
+  const option = (type: string) => sim(page).getByRole("option", { name: type, exact: true });
+  await expect(option("MONO x 2")).toHaveAttribute("aria-selected", "true");
+  for (const y of [0, 1]) await setDeviceValue(page, PARAMS.SIGNAL_TYPE.id, y, 1);
+  await notifyParam(page, PARAMS.SIGNAL_TYPE.id, 0, 1);
+  await expect(option("STEREO")).toHaveAttribute("aria-selected", "true", { timeout: 10_000 });
+  await expect(option("MONO x 2")).toHaveAttribute("aria-selected", "false");
+});
+
 test("keeps the LCD's bank and knob mode when Live sync ends", async ({ page }) => {
   await stubTauriDevice(page, { experimental: true, commands: LIVE_COMMANDS });
   await page.goto("/");
