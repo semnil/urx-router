@@ -198,6 +198,10 @@ export interface ParamSource {
    *  `readSetting`: its text, or the preset the unit names it with. Absent where the source holds
    *  names as strings. */
   name?(setting: PackageSetting, paramId: number, y: number): Promise<HeldNameValue>;
+  /** True where a channel has never loaded a Sweet Spot preset: the unit answers its Sweet Spot Data with an empty
+   *  string, which names no preset, and the read leaves the preset out. Only the self-test's read of the side a strip
+   *  is not using reaches such a channel: a strip switched to SSMCS loads a preset. */
+  presetUnloaded?(paramId: number, y: number): Promise<boolean>;
   /** Under an overlay that answers the plan's value where the unit holds what was sent (`sentOverlay`): the
    *  source the unit's own values come from. A value read in another one's (REV-X Reverb Time, in its Room
    *  Size) is read by the control package in the unit's, so that is the one it is taken in. */
@@ -262,7 +266,8 @@ async function readPresetFrom(
   setting: PackageSetting,
   paramId: number,
   y: number,
-): Promise<number> {
+): Promise<number | undefined> {
+  if (await source.presetUnloaded?.(paramId, y)) return undefined;
   if (source.setting) return Number(await source.setting(setting, paramId, 0, y));
   return Number(valueOfText(setting, await source.getStr(paramId, 0, y)));
 }
@@ -1086,7 +1091,10 @@ async function readPass(
             PARAMS.SWEET_SPOT_DATA.id,
             dyn.y,
           );
-          update.ssmcs = { ...(await readSsmcs(proc, model, node.id, dyn.y)), sweetSpotData };
+          update.ssmcs = {
+            ...(await readSsmcs(proc, model, node.id, dyn.y)),
+            ...(sweetSpotData === undefined ? {} : { sweetSpotData }),
+          };
         }
       }
       // → STEREO bus assign ON (post-fader, V1.3) onto the main path connection's on.
