@@ -147,8 +147,9 @@ describe("plain-browser fallbacks", () => {
         platform.selfTestRequested(),
         platform.prepareModifiedRequested(),
         platform.resetStorageRequested(),
+        platform.launchModelRequested(),
       ]),
-    ).resolves.toEqual([false, false, false]);
+    ).resolves.toEqual([false, false, false, null]);
 
     await expect(platform.confirmDialog("continue?")).resolves.toBe(true);
     await platform.errorDialog("failed");
