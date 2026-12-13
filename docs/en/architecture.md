@@ -2504,7 +2504,12 @@ sync, what it can only read is shown from the unit and takes no write, and what 
   adds SSMCS, the 1-knob EQ and COMP, the ducker (its key a wire), an FX channel's effect, the insert FX (the patch
   and defaults the Inspector's selector builds, and every value of each effect a node's insert offers, read under
   the effect it holds; the simulator is mounted with `insertValuesFromPage`, so choosing an effect on the LCD keeps
-  the values the plan holds for it, as the Inspector does), BUS Type and the COMP / EQ order. `sim-map-geq.ts` adds an
+  the values the plan holds for it, as the Inspector does), BUS Type and the COMP / EQ order. COMP's and M.B.Comp's
+  1-knob write their switch alone: what a switch on the LCD sets with it — COMP's attack, release, Auto Makeup and
+  level, M.B.Comp's Level and the rows the unit puts back to the type's own values — the simulator writes itself, each
+  through its own path, the rows ahead of the switch and the level after it. A CH Paste or an effect's Paste writes
+  the switch and then only the copy's values the channel does not already hold, so a switch applied with them would
+  leave the switch's level where the copy's matched the channel's. `sim-map-geq.ts` adds an
   output bus's EQ Type and Flex12GEQ (the GEQ Link, and each side's [GEQ], GEQ Limit and bands), through the GEQ tuning
   screen's own helpers, so the link's mirror, the limit's clamp and the twelve-band rule hold on the LCD as there;
   Flex12GEQ is refused above 48 kHz, and during Live sync a STEREO band the link takes no write at (any but 20 Hz) is

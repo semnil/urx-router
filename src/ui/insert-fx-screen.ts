@@ -916,7 +916,7 @@ function insFxFace(): DynProcessor {
       // Locked and NOT tagged, which is the one place this screen departs from COMP's
       // treatment. A tag says why THIS row cannot be touched, and it earns its space where
       // some rows carry it and others do not; here it is every row for one reason, so
-      // eighteen copies of one word carry nothing a reader did not have from the first. The
+      // nineteen copies of one word carry nothing a reader did not have from the first. The
       // reason is on the panel's own line instead — the other way, the word wraps inside a
       // card and the panel grows, which is the resize under the pointer that "no row is ever
       // removed" exists to stop.
