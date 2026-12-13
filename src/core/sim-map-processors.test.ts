@@ -555,10 +555,6 @@ describe("an insert effect's rows, which the plan holds as the engine's raws", (
       expect(edit(binding(bindings, `ch.${e.node}.insFx.${key}`), plan, v), key).toEqual({ kind: "none" });
   });
 
-  /** Pitch Fix's twelve-note mask (slots 22-33, C first) with the given semitones on. */
-  const mask = (...on: number[]): Record<number, number> =>
-    Object.fromEntries(Array.from({ length: 12 }, (_, i) => [22 + i, on.includes(i) ? 1 : 0]));
-
   /** Writes of another value, and the raws each lands on, by slot. Pitch Fix ships Chromatic at
    *  C with MIDI Control off. */
   const WRITES: [string, string, SimValue, Record<number, number>][] = [
@@ -574,11 +570,13 @@ describe("an insert effect's rows, which the plan holds as the engine's raws", (
     ["Drive", "micPosition", "Edge", { 18: 1 }],
     ["Pitch Fix", "coarse", 3, { 6: 3, 9: 3 }],
     ["Pitch Fix", "formant", -10, { 8: 54, 11: 54 }],
-    ["Pitch Fix", "midiControl", "Real Time", { 34: 1, 35: 1, 16: 0, ...mask() }],
-    ["Pitch Fix", "midiControl", "Setting", { 34: 1, 35: 0, 16: 0, ...mask() }],
-    ["Pitch Fix", "scale", "Major", { 16: 2, ...mask(0, 2, 4, 5, 7, 9, 11) }],
+    // MIDI Control, the Scale and the Key alone: the simulator's own lists write the Scale and the mask the
+    // unit moves with them, each through its own path.
+    ["Pitch Fix", "midiControl", "Real Time", { 34: 1, 35: 1 }],
+    ["Pitch Fix", "midiControl", "Setting", { 34: 1, 35: 0 }],
+    ["Pitch Fix", "scale", "Major", { 16: 2 }],
     ["Pitch Fix", "note3", false, { 25: 0 }],
-    ["Pitch Fix", "key", "G", { 15: 7, 16: 7, ...mask(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11) }],
+    ["Pitch Fix", "key", "G", { 15: 7 }],
     ["Pitch Fix", "correction", false, { 13: 0 }],
     ["Pitch Fix", "limitHigh", 100, { 21: 100 }],
     ["Compander-H", "threshold", -12.5, { 6: -1250 }],
@@ -648,9 +646,10 @@ describe("an insert effect's rows, which the plan holds as the engine's raws", (
     expect(refusal(binding(bindings, "ch.ch1.insFx.attack"), plan, "fast")).toBe("value");
   });
 
-  // The simulator holds the rows M.B.Comp's 1-knob drives still on its own screens, and writes them only in a
-  // Paste, a Compare or a Default; a Paste that switches the knob on writes the switch first.
-  it("refuses the 1-knob Level while the knob is off, takes the rows it holds while it is on, and refuses a slot the unit drives itself", () => {
+  // The simulator holds the rows M.B.Comp's 1-knob drives, and Pitch Fix's mask under MIDI Control, still on its own
+  // screens, and writes them only through a switch of its own, a Paste, a Compare or a Default; a Paste that
+  // switches the knob or MIDI Control on writes the switch first.
+  it("refuses the 1-knob Level while the knob is off, and takes the rows the knob holds and Pitch Fix's mask under MIDI Control", () => {
     const mbc = holding("bus.mix1", 1792);
     expect(refusal(binding(bindings, "ch.bus.mix1.insFx.oneKnobLevel"), mbc, 20)).toBe("locked");
     mbc.nodeParams["bus.mix1"].insertFxParams = { ...mbc.nodeParams["bus.mix1"].insertFxParams, "mbc:6": 1 };
@@ -668,37 +667,37 @@ describe("an insert effect's rows, which the plan holds as the engine's raws", (
 
     const pitch = holding("ch1", 512);
     pitch.nodeParams.ch1.insertFxParams = { ...pitch.nodeParams.ch1.insertFxParams, "pitch:34": 1 };
-    expect(refusal(binding(bindings, "ch.ch1.insFx.note0"), pitch, false), "the mask, under Setting").toBe("locked");
+    const note0 = binding(bindings, "ch.ch1.insFx.note0");
+    const after = structuredClone(pitch);
+    after.nodeParams.ch1 = { ...after.nodeParams.ch1, ...patchOf(note0, pitch, false) };
+    expect(note0.read(after), "the mask, under Setting").toBe(false);
   });
 
-  // The unit's own list offers a scale under Setting, and choosing a named one fills the mask in
-  // at the Key on the unit too. The glass writes the scale and then the mask the unit derived, so
-  // the plan takes both from the scale and each note the glass then writes is one it holds.
-  it("takes a Pitch Fix scale under MIDI Control, and the notes it derives, as the unit does", () => {
+  // The simulator's own list moves the Scale and the mask with MIDI Control, and fills the mask in on a choice of
+  // Scale or Key, each through its own path; a Paste writes MIDI Control, the Key and the Scale ahead of the
+  // copy's mask, and sends no value the plugin already holds. So the plan takes each of the three alone, and
+  // the mask the simulator writes after it, MIDI Control on or off.
+  it("takes Pitch Fix's MIDI Control, Scale and Key alone, and the mask the simulator writes after them", () => {
     const plan = holding("ch1", 512);
     const take = (path: string, v: SimValue): void => {
       plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, ...patchOf(binding(bindings, `ch.ch1.insFx.${path}`), plan, v) };
     };
     const notes = (): boolean[] =>
       Array.from({ length: 12 }, (_, i) => binding(bindings, `ch.ch1.insFx.note${i}`).read(plan) as boolean);
+    const chromatic = Array(12).fill(true);
     take("midiControl", "Setting");
+    expect(binding(bindings, "ch.ch1.insFx.scale").read(plan), "the switch moves no Scale").toBe("Chromatic");
+    expect(notes(), "nor the mask").toEqual(chromatic);
     take("scale", "Major");
-    const major = [true, false, true, false, true, true, false, true, false, true, false, true];
-    expect(notes(), "Major at C, filled in by the scale").toEqual(major);
-    expect(edit(binding(bindings, "ch.ch1.insFx.note0"), plan, true), "a note the plan holds").toEqual({
-      kind: "none",
-    });
-    expect(refusal(binding(bindings, "ch.ch1.insFx.note1"), plan, true), "one it does not").toBe("locked");
-    // Onto Real Time a scale other than Single turns Custom and the mask empties.
+    take("key", "D");
+    expect(notes(), "the Scale and the Key fill nothing in").toEqual(chromatic);
+    const major = [false, true, true, false, true, false, true, true, false, true, false, true];
+    // The notes the chromatic mask already holds on are sent again by no one.
+    major.forEach((on, i) => on || take(`note${i}`, false));
+    expect(notes(), "Major at D, as the simulator writes it under Setting").toEqual(major);
     take("midiControl", "Real Time");
-    expect(binding(bindings, "ch.ch1.insFx.scale").read(plan)).toBe("Custom");
-    expect(notes()).toEqual(Array(12).fill(false));
-    // …and a scale chosen there fills nothing in.
-    take("scale", "Single");
-    expect(notes()).toEqual(Array(12).fill(false));
-    // Back onto Setting, the named scale fills the mask in again at the Key.
-    take("midiControl", "Setting");
-    expect(notes()).toEqual([true, ...Array(11).fill(false)]);
+    expect(binding(bindings, "ch.ch1.insFx.scale").read(plan), "onto Real Time").toBe("Major");
+    expect(notes(), "onto Real Time").toEqual(major);
   });
 
   it("refuses a row of an effect the rate takes out", () => {

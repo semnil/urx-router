@@ -77,11 +77,8 @@ import {
   MBC_RELEASE_MS,
   mbcXoverHz,
   parkOutgoingInsertFxParams,
-  pitchKeyChoice,
   pitchMidiMode,
-  pitchMidiModeChange,
   pitchMidiPatch,
-  pitchScaleChoice,
   PITCH_KEY_SLOT,
   PITCH_MIDI_ENABLE_SLOT,
   PITCH_MIDI_REALTIME_SLOT,
@@ -381,9 +378,6 @@ interface InsertRow {
   read(raw: (slot: number) => number): SimValue | undefined;
   /** The slots the row itself names, at the raws `v` reads as. */
   take(v: SimValue): Record<number, number> | null;
-  /** What the plan takes for `v`, where the row moves more than its own slots: the slots `take`
-   *  names and the ones the unit moves with them. */
-  patch?(v: SimValue, raw: (slot: number) => number): Record<number, number> | null;
 }
 
 /** A row that is one slot of `family`, writing the slot the catalogue mirrors it onto as well. */
@@ -424,6 +418,14 @@ const PITCH_MIDI_MODES = ["Off", "Setting", "Real Time"] as const;
 const pitchModeOf = (raw: (slot: number) => number): number =>
   pitchMidiMode(raw(PITCH_MIDI_ENABLE_SLOT), raw(PITCH_MIDI_REALTIME_SLOT));
 
+/**
+ * MIDI Control, the mode alone. What a change of it moves with it — the Scale to Custom, the
+ * mask emptied or filled in again — the simulator writes itself, each through its own row, as it
+ * would to the unit, and so does a choice of Scale or Key, which fills the mask in. A Paste writes
+ * the mode, the Key and the Scale ahead of the copy's mask and sends none the plugin already holds,
+ * so a move applied here would leave the plugin with the move's mask where the copy's was the same
+ * as the plugin's.
+ */
 const pitchMidiControl: InsertRow = {
   values: PITCH_MIDI_MODES,
   read: (raw) => PITCH_MIDI_MODES[pitchModeOf(raw)],
@@ -431,37 +433,7 @@ const pitchMidiControl: InsertRow = {
     const mode = PITCH_MIDI_MODES.indexOf(v as (typeof PITCH_MIDI_MODES)[number]);
     return mode < 0 ? null : pitchMidiPatch(mode);
   },
-  // The Scale and the mask move with the mode the way the unit moves them.
-  patch: (v, raw) => {
-    const mode = PITCH_MIDI_MODES.indexOf(v as (typeof PITCH_MIDI_MODES)[number]);
-    if (mode < 0) return null;
-    return pitchMidiModeChange(pitchModeOf(raw), mode, raw(PITCH_SCALE_SLOT), raw(PITCH_KEY_SLOT));
-  },
 };
-
-/** Pitch Fix's Scale: a named scale fills the mask in at the Key, except under Real Time. */
-function pitchScaleRow(): InsertRow {
-  const row = slotRow("pitch", PITCH_SCALE_SLOT, named(PITCH_SCALE_NAMES));
-  return {
-    ...row,
-    patch: (v, raw) => {
-      const own = row.take(v);
-      return own ? pitchScaleChoice(pitchModeOf(raw), own[PITCH_SCALE_SLOT]!, raw(PITCH_KEY_SLOT)) : null;
-    },
-  };
-}
-
-/** Pitch Fix's Key: it re-roots the mask of a named scale, except under Real Time. */
-function pitchKeyRow(): InsertRow {
-  const row = optionRow("pitch", PITCH_KEY_SLOT);
-  return {
-    ...row,
-    patch: (v, raw) => {
-      const own = row.take(v);
-      return own ? pitchKeyChoice(pitchModeOf(raw), raw(PITCH_SCALE_SLOT), own[PITCH_KEY_SLOT]!) : null;
-    },
-  };
-}
 
 /** A number the catalogue prints first in a slot's reading ("30 ms", "2.0:1"). */
 const printed =
@@ -510,8 +482,8 @@ function familyRows(family: InsertFxFamily): Record<string, InsertRow> {
         fine: at(7, WHOLE),
         formant: at(8, linear(1, 64)),
         midiControl: pitchMidiControl,
-        key: pitchKeyRow(),
-        scale: pitchScaleRow(),
+        key: optionRow("pitch", PITCH_KEY_SLOT),
+        scale: slotRow("pitch", PITCH_SCALE_SLOT, named(PITCH_SCALE_NAMES)),
         mix: at(14, WHOLE),
         limitLow: at(20, WHOLE),
         limitHigh: at(21, WHOLE),
@@ -569,10 +541,11 @@ function insertFamilies(model: DeviceModel, id: string): InsertFxFamily[] {
  * the selected effect does not carry reads nothing and takes no edit, and neither does a slot
  * the app holds shut for the effect's current values (`insertFxLockedSlots`, which carries the
  * slots the unit drives itself) or an effect the rate takes out. While M.B.Comp's 1-knob is on,
- * the rows it holds take the simulator's writes, as COMP's rows do under its 1-knob: the
- * simulator's screens hold those rows still themselves, so only a Paste, a Compare or a Default
- * writes them, and a Paste that switches the knob on writes the switch ahead of the rows it
- * carries. The writer still leaves them out while the knob is on.
+ * the rows it holds take the simulator's writes, as COMP's rows do under its 1-knob, and so does
+ * Pitch Fix's mask while MIDI Control is on: the simulator's screens hold those rows still
+ * themselves, so only a switch of the simulator's own, a Paste, a Compare or a Default writes them,
+ * and a Paste that switches the knob or MIDI Control on writes the switch ahead of the rows it
+ * carries. The writer still leaves them out while the unit holds them.
  */
 function insertFxParam(model: DeviceModel, id: string, key: string, families: readonly InsertFxFamily[]): SimBinding {
   const held = (plan: Plan) => {
@@ -599,15 +572,15 @@ function insertFxParam(model: DeviceModel, id: string, key: string, families: re
       if (h.row.read(h.raw) === v) return UNCHANGED;
       if (insertFxRateLock(insertFxMenu(model, plan, id), h.sel).locked) return refused("rate");
       const locked = insertFxLockedSlots(h.family, h.params);
-      const knobHolds = h.family === "mbc" && insertFxDriverOn(h.params, "mbc", MBC_GLOBAL.oneKnobOn);
-      if (!knobHolds && Object.keys(own).some((slot) => locked.has(Number(slot)))) return refused("locked");
-      const all = h.row.patch ? h.row.patch(v, h.raw) : own;
-      if (!all) return refused("value");
-      const slots = Object.keys(all).map(Number);
+      const unitHolds =
+        (h.family === "mbc" && insertFxDriverOn(h.params, "mbc", MBC_GLOBAL.oneKnobOn)) ||
+        (h.family === "pitch" && insertFxDriverOn(h.params, "pitch", PITCH_MIDI_ENABLE_SLOT));
+      if (!unitHolds && Object.keys(own).some((slot) => locked.has(Number(slot)))) return refused("locked");
+      const slots = Object.keys(own).map(Number);
       return {
         kind: "node",
         id,
-        patch: { insertFxParams: reKeyInsertFxParams(h.params ?? {}, h.family, all) },
+        patch: { insertFxParams: reKeyInsertFxParams(h.params ?? {}, h.family, own) },
         written: slots.flatMap((slot) => [
           `insertFxParams.${insertFxParamKey(h.family, slot)}`,
           `insertFxParams.${slot}`,

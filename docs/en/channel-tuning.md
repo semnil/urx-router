@@ -1412,8 +1412,10 @@ the notes the correction aims at arrive on a USB-MIDI port of the unit's own, an
 the Scale and the mask as the unit moves them when the mode is changed on its front panel
 (`pitchMidiModeChange`): onto Real Time the mask empties and a scale other than Single turns Custom;
 from Real Time onto Setting or Off a named scale fills the mask in again at the Key; from Off onto
-Setting a Custom or Chromatic scale empties the mask onto Custom. The screen, and the SIM view's row,
-write that whole change, so a plan written offline holds what the unit would.
+Setting a Custom or Chromatic scale empties the mask onto Custom. The screen writes that whole change,
+so a plan written offline holds what the unit would. The SIM view's row writes the mode alone: the
+simulator moves the Scale and the mask itself and writes each through its own row, and a Paste there
+writes the copy's mask after the mode, which a move applied to the mode would leave where the move put it.
 
 **Two bits for three modes, so a write names BOTH.** Setting the enable bit alone would leave
 whichever real-time bit was there and land on a mode nobody chose. `pitchMidiPatch` is the inverse of
@@ -1655,11 +1657,11 @@ and finds it at the factory.
 **One predicate decides every lock on this screen, and the MIDI surface asks it too.**
 `insertFxLockedSlots` answers, for a family holding a set of values, which slots no surface may
 write: the eighteen and the Out Gain while the 1-knob is on, the Level while it is off, and the mask
-while Pitch Fix's MIDI Control is on. The SIM view takes those nineteen while the knob is on, as it takes
-COMP's rows under its 1-knob: the simulator's own screens hold those rows still, so only its Paste,
-Compare and Default write them, and a Paste that switches the knob on writes the switch ahead of the rows
-the copy carries, which a refusal would leave where the bus had them. The writer still leaves them out
-while the knob is on. A guitar amp locks nothing — its Speed and Depth carry a tag
+while Pitch Fix's MIDI Control is on. The SIM view takes those nineteen while the knob is on, and the
+mask while MIDI Control is on, as it takes COMP's rows under its 1-knob: the simulator's own screens hold
+those rows still, so only a switch of its own, its Paste, Compare and Default write them, and a Paste that
+switches the knob or MIDI Control on writes the switch ahead of the rows the copy carries, which a refusal
+would leave where the plugin had them. The writer still leaves them out while the unit holds them. A guitar amp locks nothing — its Speed and Depth carry a tag
 and stay writable, for the reason above. A MIDI mapping outlives the state that locked the control it names — nothing re-reads the
 screen when the state moves — so a mapping made before the lock applied would otherwise write the
 plan while the writer is suppressing the slot, which parts the plan from the unit silently and sends
