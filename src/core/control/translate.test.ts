@@ -910,6 +910,132 @@ describe("planToCommands", () => {
     expect(planToCommands(model, plan).some((c) => c.name === "EQ_BAND_GAIN" && c.y === 0)).toBe(true);
   });
 
+  // The unit computes the bands from the base curve at a Level that changes, and ON and a type
+  // write replace the base: so the base goes after the type, the level after the base, and the
+  // level carries the neighbouring value a sender writes first once the base has gone out.
+  it("sends the 1-knob base curve between the type and the level while the knob is on at Intensity", () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    const base = { low: -6, lowMid: -4, highMid: 4, high: 6 };
+    plan.nodeParams.ch3 = { eqOneKnob: { on: true, type: 0, level: 50 }, eqOneKnobBase: base };
+    const chain = planToCommands(model, plan).filter((c) => c.name.startsWith("EQ_ONE_KNOB") && c.y === 2);
+    expect(chain.map((c) => [c.name, c.paramId, c.vdValue])).toEqual([
+      ["EQ_ONE_KNOB_ON", 46, 1],
+      ["EQ_ONE_KNOB_TYPE", 47, 0],
+      ["EQ_ONE_KNOB_BASE_GAIN", 73, -600],
+      ["EQ_ONE_KNOB_BASE_GAIN", 78, -400],
+      ["EQ_ONE_KNOB_BASE_GAIN", 83, 400],
+      ["EQ_ONE_KNOB_BASE_GAIN", 88, 600],
+      ["EQ_ONE_KNOB_LEVEL", 48, 50],
+    ]);
+    expect(new Set(chain.map((c) => c.group)).size).toBe(1);
+    expect(chain[0].group).toBeDefined();
+    for (const c of chain.slice(2, 6)) expect(c.resend).toEqual({ after: ["EQ_ONE_KNOB_ON", "EQ_ONE_KNOB_TYPE"] });
+    expect(chain[6].resend).toEqual({ after: ["EQ_ONE_KNOB_BASE_GAIN"], lead: 51 });
+    // At the top of the range the neighbour is below it.
+    plan.nodeParams.ch3 = { eqOneKnob: { on: true, type: 0, level: 100 }, eqOneKnobBase: base };
+    const top = planToCommands(model, plan).find((c) => c.name === "EQ_ONE_KNOB_LEVEL" && c.y === 2);
+    expect(top!.resend?.lead).toBe(99);
+    // A gain past the band's own window is sent at its edge.
+    plan.nodeParams.ch3 = { eqOneKnob: { on: true, type: 0, level: 50 }, eqOneKnobBase: { low: 30 } };
+    const edge = planToCommands(model, plan).find((c) => c.name === "EQ_ONE_KNOB_BASE_GAIN" && c.y === 2);
+    expect(edge!.vdValue).toBe(1800);
+  });
+
+  it("leaves the 1-knob base curve out while the knob is off, at a preset type, or with no base", () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    const base = { low: -6, lowMid: -4, highMid: 4, high: 6 };
+    for (const node of [
+      { eqOneKnob: { on: false, type: 0, level: 50 }, eqOneKnobBase: base },
+      { eqOneKnob: { on: true, type: 1, level: 50 }, eqOneKnobBase: base },
+      { eqOneKnob: { on: true, type: 0, level: 50 } },
+    ]) {
+      plan.nodeParams.ch3 = node;
+      const cmds = planToCommands(model, plan);
+      expect(
+        cmds.some((c) => c.name === "EQ_ONE_KNOB_BASE_GAIN"),
+        JSON.stringify(node),
+      ).toBe(false);
+      expect(cmds.find((c) => c.name === "EQ_ONE_KNOB_LEVEL" && c.y === 2)!.resend).toBeUndefined();
+    }
+  });
+
+  // The load bounds a base gain that is a number and leaves anything else where it is, since the
+  // factory carries no base: such a gain is not sent, and the rest of the base still goes out.
+  it("sends only the base gains that are numbers", () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    const base = { low: "x", lowMid: null, highMid: Number.NaN, high: 3 } as unknown as Record<string, number>;
+    plan.nodeParams.ch3 = { eqOneKnob: { on: true, type: 0, level: 50 }, eqOneKnobBase: base };
+    const cmds = planToCommands(model, plan).filter((c) => c.y === 2);
+    expect(cmds.filter((c) => c.name === "EQ_ONE_KNOB_BASE_GAIN").map((c) => [c.paramId, c.vdValue])).toEqual([
+      [88, 300],
+    ]);
+    expect(cmds.find((c) => c.name === "EQ_ONE_KNOB_LEVEL")!.resend?.lead).toBe(51);
+  });
+
+  it("addresses the 1-knob base curve 25 params past each EQ-ON anchor (stereo CH 238, STEREO 523, MIX 616)", () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    const base = { low: 1, lowMid: 2, highMid: 3, high: 4 };
+    plan.nodeParams.ch_5_6 = { eqOneKnob: { on: true, type: 0, level: 60 }, eqOneKnobBase: base };
+    plan.nodeParams["bus.stereo"] = { eqOneKnob: { on: true, type: 0, level: 60 }, eqOneKnobBase: base };
+    plan.nodeParams["bus.mix1"] = { eqOneKnob: { on: true, type: 0, level: 60 }, eqOneKnobBase: base };
+    const at = (ids: number[]) =>
+      planToCommands(model, plan)
+        .filter((c) => c.name === "EQ_ONE_KNOB_BASE_GAIN" && ids.includes(c.paramId))
+        .map((c) => [c.paramId, c.y, c.vdValue]);
+    expect(at([242, 247, 252, 257])).toEqual([
+      [242, 0, 100],
+      [247, 0, 200],
+      [252, 0, 300],
+      [257, 0, 400],
+    ]);
+    expect(at([527, 532, 537, 542]).map(([id]) => id)).toEqual([527, 532, 537, 542]);
+    // A MIX writes its first instance; the unit moves the second with it.
+    expect(at([620, 625, 630, 635])).toEqual([
+      [620, 0, 100],
+      [625, 0, 200],
+      [630, 0, 300],
+      [635, 0, 400],
+    ]);
+  });
+
+  // The base gains are the control package's settings, and a read of each address names the same one.
+  it("writes the 1-knob base curve through the package's base-gain settings, and reads it back as them", () => {
+    const plan = emptyPlan("URX44V");
+    ensureFixedConnections(model, plan);
+    const base = { low: 1, lowMid: 2, highMid: 3, high: 4 };
+    for (const id of ["ch3", "ch_5_6", "bus.stereo", "bus.mix1"])
+      plan.nodeParams[id] = { eqOneKnob: { on: true, type: 0, level: 60 }, eqOneKnobBase: base };
+    const sent = planToCommands(model, plan).filter((c) => c.name === "EQ_ONE_KNOB_BASE_GAIN");
+    expect(sent.map((c) => [c.paramId, c.setting?.id, c.setting?.target])).toEqual([
+      [73, "channel.eq.one-knob.base-gain", { channel: 3, band: "low" }],
+      [78, "channel.eq.one-knob.base-gain", { channel: 3, band: "low-mid" }],
+      [83, "channel.eq.one-knob.base-gain", { channel: 3, band: "high-mid" }],
+      [88, "channel.eq.one-knob.base-gain", { channel: 3, band: "high" }],
+      [242, "channel.eq.one-knob.base-gain", { channel: 5, band: "low" }],
+      [247, "channel.eq.one-knob.base-gain", { channel: 5, band: "low-mid" }],
+      [252, "channel.eq.one-knob.base-gain", { channel: 5, band: "high-mid" }],
+      [257, "channel.eq.one-knob.base-gain", { channel: 5, band: "high" }],
+      [527, "bus.peq.one-knob.base-gain", { bus: "stereo", band: "low" }],
+      [532, "bus.peq.one-knob.base-gain", { bus: "stereo", band: "low-mid" }],
+      [537, "bus.peq.one-knob.base-gain", { bus: "stereo", band: "high-mid" }],
+      [542, "bus.peq.one-knob.base-gain", { bus: "stereo", band: "high" }],
+      [620, "bus.peq.one-knob.base-gain", { bus: "mix-1", band: "low" }],
+      [625, "bus.peq.one-knob.base-gain", { bus: "mix-1", band: "low-mid" }],
+      [630, "bus.peq.one-knob.base-gain", { bus: "mix-1", band: "high-mid" }],
+      [635, "bus.peq.one-knob.base-gain", { bus: "mix-1", band: "high" }],
+    ]);
+    for (const c of sent) {
+      const read = c.node?.startsWith("bus.")
+        ? outputSettingAt(model, c.node, c.paramId, c.y)
+        : processingSettingAt(model, c.node!, c.paramId);
+      expect(read, `${c.paramId} on ${c.node}`).toEqual(c.setting);
+    }
+  });
+
   it("emits EQ 1-knob for output STEREO (500/501/502) and MIX (593-595, once at the first instance)", () => {
     const plan = emptyPlan("URX44V");
     ensureFixedConnections(model, plan);

@@ -84,6 +84,11 @@ since System firmware V1.5, but the device connection refuses a write outside th
 status line names the channels left out, and the unit keeps its own value there. During Live
 sync the Inspector offers 40–118 Hz for the same reason.
 
+An EQ 1-knob that is on at Intensity with an `eqOneKnobBase` (plan-schema.md) gets its base curve written
+before its level, and its level written twice — a neighbouring value first, then the plan's — since
+the unit computes the bands from the base only at a level that changes. Write to device and Live
+sync do the same.
+
 A unit under **Console Lock** (SETUP > [Console Lock], System firmware V1.5) gets no write from
 the app. Write to device reads the lock first and writes nothing to a locked unit; a lock that
 arrives while it writes stops it at the next command. Once the unit is unlocked, Write to device

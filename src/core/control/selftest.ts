@@ -266,10 +266,10 @@ export interface SelfTestReport {
    *  it (restoreUnsent) — the side of each mic strip the unit is not using among them (see
    *  `diag.unusedSide`), and slot 1 of an insert-FX engine no channel holds (see
    *  `diag.idleEngineOn`) — PLUS the node names and Sweet
-   *  Spot presets that still differ, or could not be read, after the string write-back. ⚠️ Still bounded by the app's
-   *  parameter catalogue: a run also perturbs the unit's 1-knob base save-off, which
-   *  has no entry and so cannot be read, written or counted; nothing is known to
-   *  restore from it (see diag). */
+   *  Spot presets that still differ, or could not be read, after the string write-back. ⚠️ Still bounded by what the
+   *  plan carries: a run also perturbs the unit's 1-knob base curve, whose gains the restore
+   *  writes back and counts only on a strip the capture held with 1-knob on at Intensity; a
+   *  base under a 1-knob that was off, or on at another type, is neither written nor counted. */
   restoreResidual: number;
   /** Non-fatal issues (read failures, send failures) collected along the way. */
   errors: string[];

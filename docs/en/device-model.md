@@ -491,6 +491,15 @@ one (a file, a `?plan=` link) is refused at load.
   the device recomputes the 4-band PEQ from the knob, so the tool does **not** author the band values
   (they are device-driven); the EQ tuning screen keeps the band rows reserved out of sight and the write skips the band
   commands.
+  At Intensity the level scales a **base curve**, a gain per band that the unit keeps beside the bands in effect:
+  each band's gain in effect is its base gain × level / 50, rounded to 0.1 dB and held within ±18 dB. The unit
+  computes the bands from the base only at a level that changes — a level written at the value it already holds
+  moves nothing — and it replaces the base with the gains in effect when the 1-knob goes on and when Intensity is
+  written as the type. The base gains take writes over the control link on mono, stereo, MIX and STEREO EQs, and a
+  write of one moves nothing else but, on a MIX, the same gain of its other side (confirmed on a URX44V and a URX22, System 1.5.0.1, the law above on the URX44V's
+  mono CH3 and the URX22's mono CH1; not confirmed on a URX44). The tool writes them while the 1-knob is on at
+  Intensity, after the type and before the level, and writes a neighbouring level just ahead of the level so that the
+  level changes.
 - Since System firmware V1.5 each output bus — STEREO, MIX 1 and MIX 2, the buses the official block diagram
   (revision D0) gives a GEQ block — selects an **EQ Type**: the 4band PEQ above or **Flex12GEQ**, a 31-band graphic
   EQ on the 1/3-octave series from 20 Hz to 20 kHz. Each side of the bus has its own [GEQ] switch, GEQ Limit

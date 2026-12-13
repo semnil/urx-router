@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
 import { test, expect, heldThroughBlur, type Page } from "./fixtures";
 import { pickPlot, screenBox } from "./dyn-helpers";
+import { planParamZ } from "./plan-param";
+import { setDeviceValue, stubTauriDevice, writesOf } from "./tauri-stub";
+import { PARAMS } from "../src/core/control/params";
 
 // The EQ 1-knob, on the tuning screen where it lives (the inspector keeps the section's
 // ON toggle and a launcher). On the device, writing a TYPE loads a preset and initialises
@@ -115,4 +119,79 @@ test("the 1-knob Level row is held inert when the window goes away", async ({ pa
   await openEq(page, "ch1");
   await oneKnob(page).locator("button", { hasText: "ON" }).click();
   await heldThroughBlur(page, row(page, "1-knob Level").locator("input[type=range]"));
+});
+
+// Switching the 1-knob on makes the unit replace its base curve with the bands in effect, so the
+// edit lets the plan's base go and the next read of the unit brings the unit's; a Level edit
+// leaves the base as it is.
+test("switching the 1-knob on lets the plan's base curve go, and a Level edit keeps it", async ({ page }, testInfo) => {
+  const linked = (on: boolean): string =>
+    planParamZ({
+      format: "urx-router-plan",
+      version: 1,
+      modelId: "URX44V",
+      connections: [],
+      nodeParams: { ch1: { eqOneKnob: { on, type: 0, level: 50 }, eqOneKnobBase: { low: -6 } } },
+    });
+  const baseSaved = async (name: string): Promise<unknown> => {
+    await page.click("#btn-file");
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click("#btn-save")]);
+    const file = testInfo.outputPath(name);
+    await download.saveAs(file);
+    return JSON.parse(readFileSync(file, "utf8")).nodeParams.ch1.eqOneKnobBase;
+  };
+
+  await page.goto(`/?plan=${linked(true)}`);
+  await openEq(page, "ch1");
+  await row(page, "1-knob Level").locator("input[type=range]").fill("80");
+  await expect(row(page, "1-knob Level").locator(".param-val")).toHaveText("80 %");
+  await screenBox(page).locator(".consent-btn-secondary").click();
+  expect(await baseSaved("level.json")).toEqual({ low: -6 });
+
+  await page.goto(`/?plan=${linked(false)}`);
+  expect(await baseSaved("off.json"), "the premise: the plan carries a base").toEqual({ low: -6 });
+  await openEq(page, "ch1");
+  await oneKnob(page).locator("button", { hasText: "ON" }).click();
+  await screenBox(page).locator(".consent-btn-secondary").click();
+  expect(await baseSaved("on.json")).toBeUndefined();
+});
+
+// At Intensity the Level scales the base curve the unit keeps, and the unit computes the bands
+// from it only at a Level that changes. A write of a plan whose base differs from the unit's
+// sends the base gains after the type and before the Level, and a neighbouring Level just ahead
+// of the plan's — here the unit already holds the plan's Level, which alone would move nothing.
+test("Write to device sends the 1-knob's base curve before its Level, with a neighbouring Level first", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("urx-disclaimer-accepted", "1"));
+  await stubTauriDevice(page, { values: { 766: 48000, 848: 0 }, confirm: "Ok" });
+  const nodeParams = {
+    ch1: { eqOneKnob: { on: true, type: 0, level: 60 }, eqOneKnobBase: { low: -6, highMid: 3.5 } },
+  };
+  await page.goto(
+    `/?plan=${planParamZ({ format: "urx-router-plan", version: 1, modelId: "URX44V", connections: [], nodeParams })}`,
+  );
+  await expect(page.locator("#model-picker")).toHaveValue("URX44V");
+  // CH 1's 1-knob on the unit: on, at Intensity, at the plan's Level, over a flat base.
+  const ON = PARAMS.EQ_ONE_KNOB_ON.id;
+  const TYPE = PARAMS.EQ_ONE_KNOB_TYPE.id;
+  const LEVEL = PARAMS.EQ_ONE_KNOB_LEVEL.id;
+  const BASE = [0, 1, 2, 3].map((i) => PARAMS.EQ_ONE_KNOB_BASE_GAIN.id + 5 * i);
+  await setDeviceValue(page, ON, 0, 1);
+  await setDeviceValue(page, TYPE, 0, 0);
+  await setDeviceValue(page, LEVEL, 0, 60);
+  for (const id of BASE) await setDeviceValue(page, id, 0, 0);
+
+  await page.click("#btn-device");
+  await page.click("#btn-write");
+  await expect(page.locator("#statusbar")).toHaveText(/^Wrote \d+ settings? to the device$/, { timeout: 20_000 });
+  const knob = new Set([ON, TYPE, LEVEL, ...BASE]);
+  expect((await writesOf(page)).filter(([id]) => knob.has(id))).toEqual([
+    [ON, 1],
+    [TYPE, 0],
+    [BASE[0], -600],
+    [BASE[2], 350],
+    [LEVEL, 61],
+    [LEVEL, 60],
+  ]);
 });

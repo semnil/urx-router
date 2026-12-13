@@ -30,7 +30,15 @@ import type { SharedOwners, NameWrite, VdCommand, WriteScope } from "./translate
 import type { HeldNameValue } from "./device-read";
 import { nameTick } from "./name-clock";
 import { normalizeNodeName } from "../plan";
-import { ClipSafeHold, followUsbHold, PrerequisiteHold, reachedAndFailed, sendConverging } from "./client";
+import {
+  ClipSafeHold,
+  followUsbHold,
+  noteGroupSent,
+  PrerequisiteHold,
+  reachedAndFailed,
+  resendDue,
+  sendConverging,
+} from "./client";
 import { SETTLE_TIMEOUT_MS, writeSettle } from "./settle";
 import type { PendingWrites } from "./settle";
 import { consoleLockAbort, stoppedByConsoleLock } from "./console-lock";
@@ -1373,6 +1381,8 @@ export class LiveSync {
       let fresh: Map<number, VdCommand> | null = null;
       // The frozen list's values by address, built the first time a command asks for another's.
       let frozen: Map<number, VdCommand> | null = null;
+      // Per group, the names of its members this flush has sent, for a member's `resend`.
+      const sentIn = new Map<string, Set<string>>();
       for (const c of commands) {
         // Console Lock arrived, or a hold behind it still stands: nothing more goes out, and what
         // is left stays a difference.
@@ -1391,7 +1401,10 @@ export class LiveSync {
         if (taken === undefined) continue;
         const value = taken.vdValue;
         const had = this.snapshot.get(k);
-        if (heldAsAsked(taken, had)) continue;
+        // A member whose `resend` an earlier member of its group in this flush calls for goes out
+        // whatever the snapshot holds: that earlier write moved what this value acts on.
+        const due = resendDue(taken, sentIn);
+        if (!due && heldAsAsked(taken, had)) continue;
         if (numericHead(c) && unwatched()) {
           this.pending = true;
           continue;
@@ -1447,6 +1460,22 @@ export class LiveSync {
           stoppedByLock();
           return;
         }
+        // The value written first where the unit acts only on a change (`resend`), kept as an
+        // acked write of its own, so its announcement is taken as one.
+        const lead = due ? taken.resend?.lead : undefined;
+        if (lead !== undefined) {
+          this.inFlight.set(k, lead);
+          try {
+            await deviceWrite(c, lead);
+          } catch (e) {
+            throw withGuess(e, unverifiedGuessAt(model, c.paramId, c.y));
+          } finally {
+            this.inFlight.delete(k);
+          }
+          if (this.sessionGen !== gen) return;
+          this.snapshot.set(k, lead);
+          if (!this.echoedInFlight.delete(k)) this.notePending(this.pendingValues, k, lead);
+        }
         // Taken before the send, not after it: a notify that lands while this very
         // vdSet is in flight cannot be placed on either side of it, and the safe
         // reading is that it is the answer to this write. Such a notify is also one
@@ -1472,6 +1501,7 @@ export class LiveSync {
         if (!this.echoedInFlight.delete(k)) this.notePending(this.pendingValues, k, value);
         writes.set(k, { mark, node: c.node, changed: had !== undefined, value });
         this.recentWrites.set(k, { mark, node: c.node, at: Date.now() });
+        noteGroupSent(sentIn, taken);
         sent++;
         if (CONVERGE.has(c.name)) {
           sideEffect = true;

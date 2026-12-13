@@ -610,6 +610,15 @@ on, whatever the bands held before. Turning 1-knob itself on leaves them alone. 
 turning 1-knob off hands back can be switched differently from how they were left: with a live session the refetch reads them back with the rest of the node, and without one the
 plan keeps the ONs it held.
 
+At Intensity the Level scales a **base curve**, one gain per band that the unit keeps beside the bands in
+effect ([device-model.md](device-model.md), "Fixed (non-wireable) elements"). The plan holds it while the
+1-knob is on, read from the unit with the rest of the node, and the write sends it while the 1-knob is on at
+Intensity — after the Type and before the Level, with a neighbouring Level written just ahead of the Level,
+since the unit computes the bands only at a Level that changes. Switching the 1-knob on makes the unit replace
+the base with the gains in effect, and so does choosing Intensity, so an edit that switches the 1-knob on or
+changes its Type lets the plan's base go: with a live session the refetch brings the unit's, and without one
+the next write leaves the unit's in place.
+
 ### Above 96 kHz
 
 A stereo channel's EQ is not merely locked in the app at 176.4 / 192 kHz: a 1 kHz high-pass that cuts

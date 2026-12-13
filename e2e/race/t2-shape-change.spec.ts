@@ -84,6 +84,12 @@ function ch1EqBandAddrs(): string[] {
   return out;
 }
 
+/** CH1's EQ 1-knob base curve, one gain per band: the second band bank 25 params past the
+ *  EQ-ON anchor (44), whose gains sit where the band bank's do. */
+function ch1OneKnobBaseAddrs(): string[] {
+  return [0, 1, 2, 3].map((i) => `${73 + 5 * i}:0:0`);
+}
+
 const regKeys = (addrs: Array<[number, number, number]>): Set<string> => new Set(addrs.map((a) => a.join(":")));
 
 /** Whole-device reconciles that began after `at` (see RATE_ADDR). */
@@ -151,15 +157,17 @@ test.describe("T2 shape-change", () => {
     // re-read, and 766 (full-read only) was not.
     expect(getsOf(trace).filter((g) => g.addr === BAND0_GAIN && g.start > on1).length).toBeGreaterThan(0);
     expect(fullReadsAfter(trace, on1)).toBe(0);
-    // …and the registration moved WITH the write set, in the same flush and by exactly
-    // the bands. Stated as the two differences rather than as a size, so an address
-    // that left and another that arrived cannot cancel out: nothing was added, and what
-    // left is the band block and nothing else.
+    // …and the registration moved WITH the write set, by exactly the bands out and the
+    // base curve in. Stated as the two differences rather than as a size, so an address
+    // that left and another that arrived cannot cancel out: what left is the band block
+    // and nothing else, and what came in is the 1-knob's base curve and nothing else —
+    // the refetch read it, the knob being on, and the write set carries it while the
+    // knob is on at Intensity.
     const wentOut = [...regBefore].filter((a) => !regAfterOn.has(a)).sort();
-    const cameIn = [...regAfterOn].filter((a) => !regBefore.has(a));
+    const cameIn = [...regAfterOn].filter((a) => !regBefore.has(a)).sort();
     console.log(`ON flush: registration ${regBefore.size} → ${regAfterOn.size}, ${wentOut.length} address(es) left`);
     expect(wentOut).toEqual([...bands].sort());
-    expect(cameIn).toEqual([]);
+    expect(cameIn).toEqual(ch1OneKnobBaseAddrs().sort());
 
     // Phase 2 — 1-knob OFF. The bands re-enter the write set and are all emitted,
     // because the snapshot taken while 1-knob was on holds no entry for them. The
@@ -232,9 +240,12 @@ test.describe("T2 shape-change", () => {
     expect(droppedCost).toBe(0);
     expect(keptCost).toBe(1);
     // The registration both probes were pushed against is the ON flush's own: no
-    // reconcile ran between them, and the bands are out of it from the flush onward.
+    // reconcile ran between them, and the bands are out of it from the flush onward —
+    // against the one before the first ON, the band block left and the base curve came
+    // in, as in phase 1.
     expect(stillRegistered).toEqual([]);
-    expect(regBefore.size - regAfterProbe.size).toBe(bands.length);
+    expect([...regBefore].filter((a) => !regAfterProbe.has(a)).sort()).toEqual([...bands].sort());
+    expect([...regAfterProbe].filter((a) => !regBefore.has(a)).sort()).toEqual(ch1OneKnobBaseAddrs().sort());
 
     // Phase 3c — the same recomputation announced the way the device actually announces
     // it, as a four-address burst, with the addresses registered so it is delivered.

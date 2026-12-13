@@ -44,6 +44,7 @@ import { eqResponse } from "../core/eq-response";
 import type { EqBandState } from "../core/eq-response";
 import { controlId, eqBandScope, EQ_SCOPE } from "../core/midi/controls";
 import type { ControlParam } from "../core/midi/controls";
+import { editEqOneKnob } from "../core/plan";
 import type { EqBand, NodeParams } from "../core/plan";
 import { el, onOff, settingsRow, settingsSection } from "./dom";
 import type { SettingsRowOptions } from "./dom";
@@ -177,7 +178,7 @@ export const EQ_DYN: DynPlotProcessor = {
       bands[ctx.sel] = { ...bands[ctx.sel], ...bandPatch };
       out.eqBands = bands;
     }
-    if (Object.keys(knobPatch).length) out.eqOneKnob = { ...(np?.eqOneKnob ?? {}), ...knobPatch };
+    if (Object.keys(knobPatch).length) Object.assign(out, editEqOneKnob(np, knobPatch));
     return out;
   },
 

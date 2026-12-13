@@ -720,16 +720,83 @@ describe("an insert effect's rows, which the plan holds as the engine's raws", (
 
 describe("the 1-knob EQ's kept band gains", () => {
   const bindings = simBindings(getModel("URX44V"));
+  const nodeOf: Record<string, string> = {
+    "ch.ch1": "ch1",
+    "ch.ch_5_6": "ch_5_6",
+    "ch.bus.mix1": "bus.mix1",
+    "ch.bus.stereo": "bus.stereo",
+  };
+  const BANDS = ["low", "lowMid", "highMid", "high"] as const;
 
-  it.each(["ch.ch1", "ch.ch_5_6", "ch.bus.mix1", "ch.bus.stereo"])(
-    "read nothing on %s and take a write as no edit",
-    (ch) => {
-      const plan = defaultPlan("URX44V");
-      for (const band of ["low", "lowMid", "highMid", "high"]) {
-        const base = binding(bindings, `${ch}.eq.oneKnob.base.${band}`);
-        expect(base.read(plan)).toBeUndefined();
-        expect(edit(base, plan, 3.5)).toEqual({ kind: "none" });
-      }
-    },
-  );
+  // Where the plan holds no base the simulator keeps its own, which its 1-knob rule writes: the
+  // bands' gains are not read in its place.
+  it.each(Object.keys(nodeOf))("read the plan's base on %s, and nothing where it holds none", (ch) => {
+    const plan = defaultPlan("URX44V");
+    const id = nodeOf[ch];
+    plan.nodeParams[id] = { ...plan.nodeParams[id], eqBands: [{ gain: 1 }, { gain: 2 }, { gain: 3 }, { gain: 4 }] };
+    const read = () => BANDS.map((band) => binding(bindings, `${ch}.eq.oneKnob.base.${band}`).read(plan));
+    expect(read()).toEqual([undefined, undefined, undefined, undefined]);
+    plan.nodeParams[id] = {
+      ...plan.nodeParams[id],
+      eqOneKnob: { on: true, type: 0, level: 50 },
+      eqOneKnobBase: { lowMid: -7 },
+    };
+    expect(read()).toEqual([undefined, -7, undefined, undefined]);
+    // A gain a hand-written document holds as anything but a number shows nothing either.
+    const odd = { low: "x", lowMid: null, highMid: Number.NaN, high: 2 } as unknown as Record<string, number>;
+    plan.nodeParams[id] = { ...plan.nodeParams[id], eqOneKnob: { on: true, type: 0, level: 50 }, eqOneKnobBase: odd };
+    expect(read()).toEqual([undefined, undefined, undefined, 2]);
+  });
+
+  // A copy's base is one only a write gives the unit; the simulator's own moves of it are the unit's.
+  it.each(Object.keys(nodeOf))("take a copy's write on %s into the plan, and no other write", (ch) => {
+    const plan = defaultPlan("URX44V");
+    const id = nodeOf[ch];
+    plan.nodeParams[id] = {
+      ...plan.nodeParams[id],
+      eqOneKnob: { on: true, type: 0, level: 50 },
+      eqOneKnobBase: { low: 1 },
+    };
+    const base = binding(bindings, `${ch}.eq.oneKnob.base.high`);
+    expect(base.write!(plan, 3.5)).toEqual({ kind: "none" });
+    expect(base.write!(plan, 3.5, "copy")).toStrictEqual({
+      kind: "node",
+      id,
+      patch: { eqOneKnobBase: { low: 1, high: 3.5 } },
+      written: ["eqOneKnobBase.high"],
+    });
+    expect(isRefusal(base.write!(plan, "x", "copy"))).toBe(true);
+  });
+
+  // The unit replaces the base when the knob goes on and when a type is written, so such an edit
+  // lets the plan's base go — naming it as undefined, which the node-params funnel takes as removing
+  // it — unless it is a copy's, which brings its own base. Strict, since a plain comparison reads a
+  // key held as undefined as no key at all.
+  it("let the base go with the switch going on or another type, and keep it with a copy's", () => {
+    const plan = defaultPlan("URX44V");
+    plan.nodeParams.ch1 = {
+      ...plan.nodeParams.ch1,
+      eqOneKnob: { on: false, type: 1, level: 0 },
+      eqOneKnobBase: { low: 1 },
+    };
+    const on = binding(bindings, "ch.ch1.eq.oneKnob.on");
+    const type = binding(bindings, "ch.ch1.eq.oneKnob.type");
+    expect(patchOf(on, plan, true)).toStrictEqual({
+      eqOneKnob: { on: true, type: 1, level: 0 },
+      eqOneKnobBase: undefined,
+    });
+    expect(patchOf(type, plan, "Intensity")).toStrictEqual({
+      eqOneKnob: { on: false, type: 0, level: 0 },
+      eqOneKnobBase: undefined,
+    });
+    expect(patchOf(type, plan, "Vocal")).toStrictEqual({ eqOneKnob: { on: false, type: 1, level: 0 } });
+    expect(patchOf(on, plan, false)).toStrictEqual({ eqOneKnob: { on: false, type: 1, level: 0 } });
+    const copied = (b: SimBinding, v: SimValue) => {
+      const e = b.write!(plan, v, "copy");
+      if (isRefusal(e) || e.kind !== "node") throw new Error("not a node edit");
+      return e.patch;
+    };
+    expect(copied(on, true)).toStrictEqual({ eqOneKnob: { on: true, type: 1, level: 0 } });
+    expect(copied(type, "Intensity")).toStrictEqual({ eqOneKnob: { on: false, type: 0, level: 0 } });
+  });
 });

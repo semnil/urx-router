@@ -460,6 +460,13 @@ L に STEREO の R 側・R に L 側、L にチャンネル・R に MIX 1 の R 
   MIX1・STEREO マスターでどの型の書き込みも受理され、TYPE 書き込みはその型の中立点へ level を初期化する。1-knob ON 中に Vocal か Loudness を書くと各バンドの ON も書き換わる (Loudness は 4 バンドとも ON、Vocal は LOW を OFF・残り 3 つを ON)。1-knob ON 時は実機がノブから 4-band PEQ を
   再計算するため、ツールはバンド値を**書き込まない** (実機駆動)。EQ 調整画面はバンドの行を見えないまま
   予約し、書込みもバンドコマンドをスキップする。
+  Intensity では、level は**ベースカーブ** (実機が、効いているバンドとは別にバンドごとに持つゲイン) を
+  拡大縮小する: 各バンドの効いているゲインは、ベースのゲイン × level / 50 を 0.1 dB に丸め、±18 dB に収めた値になる。
+  実機がベースからバンドを計算するのは、level が変わったときだけで、持っている値と同じ level を書いても何も
+  動かない。1-knob が ON になったときと、type に Intensity が書かれたときには、実機はベースを効いているゲインで
+  置き換える。ベースのゲインは mono・stereo・MIX・STEREO の EQ で制御リンクからの書き込みを受け付け、1 つ書いても
+  ほかは動かない。ただし MIX では、もう一方の側の同じゲインも動く (URX44V と URX22・System 1.5.0.1 で確認。上の計算は URX44V の mono の CH3 と URX22 の mono の CH1 で確認。URX44 では確認していない)。ツールは 1-knob が Intensity で
+  ON の間だけこれを書き、type の後・level の前に送り、level が変わるよう、level の直前に隣の値の level を書く。
 - System ファームウェア V1.5 からは、出力 Bus — STEREO・MIX 1・MIX 2。公式のブロックダイアグラム (D0 版) が
   GEQ のブロックを付けた Bus — が **EQ Type** を選ぶ: 上の 4band PEQ か、**Flex12GEQ** (20 Hz〜20 kHz の
   1/3 オクターブの 31 バンドのグラフィック EQ)。Bus の左右がそれぞれ [GEQ] のスイッチ・GEQ Limit

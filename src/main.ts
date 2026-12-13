@@ -3521,6 +3521,7 @@ function resetCompEqBank(id: string, newType: number): void {
     assignOrDelete(np, "comp", factory.comp);
     assignOrDelete(np, "eqBands", factory.eqBands);
     assignOrDelete(np, "eqOneKnob", factory.eqOneKnob);
+    assignOrDelete(np, "eqOneKnobBase", factory.eqOneKnobBase);
     np.compOn = processorOn(factory, "compOn");
     np.eqOn = processorOn(factory, "eqOn");
   }
@@ -3601,6 +3602,10 @@ const inspectorActions = {
     const prev = plan.nodeParams[id];
     const partner = partnerChannel(getModel(modelId), id);
     plan.nodeParams[id] = { ...prev, ...patch };
+    // An edit that lets the 1-knob's base curve go names it as undefined (editEqOneKnob): the key
+    // leaves the node rather than being held as undefined, which would outlive the edit through
+    // the history differ and the JSON round-trip.
+    if ("eqOneKnobBase" in patch && patch.eqOneKnobBase === undefined) delete plan.nodeParams[id].eqOneKnobBase;
     // Signal Type / PAN-BAL move the pair's pans — and PAN-BAL itself on a link —
     // the way the unit does. Applied before the pair mirror below, so the mirror
     // copies the settled values onto the partner. It names its own writes: every one

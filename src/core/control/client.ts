@@ -582,6 +582,8 @@ export async function sendCommands(
   const outcomes: SendOutcome[] = [];
   const hold = new ClipSafeHold(settleMs);
   const effects = new PrerequisiteHold(settleMs);
+  // Per group, the names of its members sent so far, for a member's `resend`.
+  const sentIn = new Map<string, Set<string>>();
   for (const command of commands) {
     signal?.throwIfAborted();
     await hold.before(command, command.vdValue, signal);
@@ -597,6 +599,8 @@ export async function sendCommands(
     onSending?.(command);
     let outcome: SendOutcome;
     try {
+      const lead = resendLead(command, sentIn);
+      if (lead !== undefined) await deviceWrite(command, lead);
       await deviceWrite(command, command.vdValue);
       outcome = outcomeOf(command, "accepted");
     } catch (e) {
@@ -615,10 +619,31 @@ export async function sendCommands(
     outcomes.push(outcome);
     onSent?.(outcome);
     if (!outcome.ok) break;
+    noteGroupSent(sentIn, command);
   }
   // Everything past the stop was never attempted.
   for (const command of commands.slice(outcomes.length)) outcomes.push(outcomeOf(command, "skipped"));
   return outcomes;
+}
+
+/** Record that `c` went out, under its group, for the members after it whose `resend` names it. */
+export function noteGroupSent(sentIn: Map<string, Set<string>>, c: VdCommand): void {
+  if (c.group === undefined) return;
+  let names = sentIn.get(c.group);
+  if (!names) sentIn.set(c.group, (names = new Set()));
+  names.add(c.name);
+}
+
+/** Whether a member of `c`'s group that its `resend` names went out ahead of it in this send. */
+export function resendDue(c: VdCommand, sentIn: ReadonlyMap<string, ReadonlySet<string>>): boolean {
+  if (!c.resend || c.group === undefined) return false;
+  const names = sentIn.get(c.group);
+  return names !== undefined && c.resend.after.some((n) => names.has(n));
+}
+
+/** The raw written to `c`'s address just before its own value, where its `resend` is due and carries one. */
+export function resendLead(c: VdCommand, sentIn: ReadonlyMap<string, ReadonlySet<string>>): number | undefined {
+  return resendDue(c, sentIn) ? c.resend?.lead : undefined;
 }
 
 /** A command the device saw and did not accept, as opposed to one the loop never tried.
