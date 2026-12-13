@@ -2680,7 +2680,8 @@ sync, what it can only read is shown from the unit and takes no write, and what 
   once — a CH Paste, a Compare, SEND FROM's All Pre — is held where it would change one of these, and goes through
   where every held value it writes would stay as it is: a CH Paste whose copy sends to an FX bus at the PRE / POST
   the channel already sends at pastes during Live sync. A question or a list left up follows the unit moving a held
-  value under it (the simulator's rule, `vendor/urx-lcd-sim/docs/{en,ja}/device-integration.md`).
+  value under it (the simulator's rule, `vendor/urx-lcd-sim/docs/{en,ja}/device-integration.md`), and a list or a
+  sheet left up lights the value the unit moves to (`vendor/urx-lcd-sim/docs/{en,ja}/screen-inventory.md`).
 - **Meters**: while Live sync is on and the view is up, it borrows the session's one meter subscription from the
   CONSOLE, as a tuning screen does, and gives it back when it is hidden. The simulator's meter ids are mapped onto
   the CONSOLE's taps (`simMeterTap`). Without Live sync the LCD's meters read nothing.
