@@ -1676,6 +1676,9 @@ async function unusedSideCommands(
       return valueOfRaw(setting, encodeSetting(setting, value) === COMP_EQ_SSMCS ? COMP_EQ_COMP_FIRST : COMP_EQ_SSMCS);
     },
     name: (setting, paramId, y) => deviceReadHeldName(setting, paramId, y),
+    // A strip that has never run SSMCS holds no preset on this side, and a pass that switches it loads one: the
+    // empty string cannot be written back (the unit keeps the preset), so there is nothing to hold for it.
+    presetUnloaded: async (paramId, y) => (await vdGetStr(paramId, 0, y)) === "",
   };
   const shadow = emptyPlan(model.id);
   const read = await applySourceState(model, shadow, otherSide, signal);

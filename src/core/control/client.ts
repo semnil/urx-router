@@ -518,6 +518,12 @@ function readsFirst(c: VdCommand, paramId: number, y: number): boolean {
   );
 }
 
+/** Whether address `paramId`/`y` is the Signal Type of the pair that Insert-FX selector `c` belongs to. The Signal
+ *  Type goes to the pair's first channel and the second is the next one (`channel.stereo-link` in translate.ts). */
+function pairLandsUnder(c: VdCommand, paramId: number, y: number): boolean {
+  return paramId === PARAMS.SIGNAL_TYPE.id && (c.y === y || c.y === y + 1);
+}
+
 /**
  * The prerequisite hold: `before` waits, ahead of an effect parameter's or a Flex12GEQ setting's write, until the unit
  * has announced each value that write's package check reads first and this hold saw sent — a selector, the FX type,
@@ -526,6 +532,11 @@ function readsFirst(c: VdCommand, paramId: number, y: number): boolean {
  * it goes out. A read straight after a write answers the value it replaced until the write's announcement (settle.ts),
  * every one of these among them, so without the wait the package would find the replaced effect, EQ Type or Limit and
  * refuse the write.
+ *
+ * A MONO IN channel's Insert-FX selector is held the same way behind a Signal Type sent to its pair. The unit links or
+ * unlinks the pair a beat after the write is acked, and as it does it clears both channels' Insert FX: a selector
+ * written in between is taken, announced, and then cleared, so the effect parameters after it find no effect and the
+ * package refuses them. The Signal Type's own announcement arrives as the pair lands, so the selector waits for it.
  * A sender that writes in one batch holds one per batch; Live sync holds one for the session.
  */
 export class PrerequisiteHold {
@@ -533,9 +544,11 @@ export class PrerequisiteHold {
   constructor(private readonly timeoutMs: number = SETTLE_TIMEOUT_MS) {}
 
   async before(c: VdCommand, signal?: AbortSignal): Promise<void> {
-    if (!c.setting || !(isEffectParameterSetting(c.setting.id) || isGeqSetting(c.setting.id))) return;
+    if (!c.setting) return;
+    const selector = c.setting.id === "channel.insert-fx.type";
+    if (!selector && !(isEffectParameterSetting(c.setting.id) || isGeqSetting(c.setting.id))) return;
     for (const [key, head] of this.sent) {
-      if (!readsFirst(c, head.paramId, head.y)) continue;
+      if (selector ? !pairLandsUnder(c, head.paramId, head.y) : !readsFirst(c, head.paramId, head.y)) continue;
       const left = this.timeoutMs - (Date.now() - head.at);
       if (left > 0) await writeSettle.announcement(key, head.mark, head.value, { timeoutMs: left, signal });
       // Announced, or past the bound: either way a read now answers what the unit took.
@@ -544,7 +557,7 @@ export class PrerequisiteHold {
   }
 
   sending(c: VdCommand, mark: number, value: number = c.vdValue): void {
-    if (c.setting && HEADS.has(c.setting.id))
+    if (c.setting && (HEADS.has(c.setting.id) || c.setting.id === "channel.stereo-link"))
       this.sent.set(cmdAddr(c), { paramId: c.paramId, y: c.y, mark, value, at: Date.now() });
   }
 }

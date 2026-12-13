@@ -2228,6 +2228,22 @@ describe("runSelfTest and the side of a mic strip the unit is not using", () => 
     expect(report.errors.some((e) => e.startsWith("refusing to sweep: the side"))).toBe(true);
   });
 
+  // A channel that has never run SSMCS answers its Sweet Spot Data with an empty string, which names no preset. The
+  // side holds no preset to put back, so the run reads the rest of it and goes on.
+  it("starts when the other side has never loaded a Sweet Spot preset", async () => {
+    installRefillingDevice();
+    const text = vi.mocked(vdGetStr).getMockImplementation()!;
+    vi.mocked(vdGetStr).mockImplementation((id, x, yy) =>
+      id === PARAMS.SWEET_SPOT_DATA.id ? Promise.resolve("") : text(id, x, yy),
+    );
+
+    const report = await runSelfTest(model, 0);
+
+    expect(report.errors.filter((e) => e.startsWith("unused-side read"))).toEqual([]);
+    expect(report.refusal).toBeUndefined();
+    expect(report.phase).toBe("done");
+  });
+
   // The read of the other side walks the whole unit again, so a cancel that does not reach
   // it holds the link (and every other device action) until that walk ends. The cancel lands
   // on the first SSMCS read of CH 1, which is a COMP → EQ channel: only this read asks there.

@@ -681,6 +681,43 @@ describe("sendCommands: an effect parameter behind what its package write reads 
     await sendCommands([coarse], undefined, undefined, undefined, 60_000);
     expect(sent()).toEqual(["679:0", "685:7", "701:6"]);
   });
+
+  // The unit links or unlinks a pair a beat after the Signal Type write is acked and clears both channels' Insert FX
+  // as it does: a selector sent in between is taken and then cleared.
+  const signalType = (y: number, value: number): VdCommand =>
+    ({
+      name: "SIGNAL_TYPE",
+      paramId: 23,
+      x: 0,
+      y,
+      vdValue: value,
+      setting: { model: "URX44V", id: "channel.stereo-link", target: { channel: y + 1 } },
+    }) as VdCommand;
+  const selectorOn = (y: number): VdCommand =>
+    at(135, y, 1794, { model: "URX44V", id: "channel.insert-fx.type", target: { channel: y + 1 } });
+
+  it("holds a channel's Insert-FX selector until its pair's Signal Type ahead of it is announced", async () => {
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    const done = sendCommands(
+      [signalType(0, 0), selectorOn(0), selectorOn(1)],
+      undefined,
+      undefined,
+      undefined,
+      60_000,
+    );
+    await ticks();
+    expect(sent(), "only the Signal Type has gone out").toEqual(["23:0"]);
+    writeSettle.note({ paramId: 23, x: 0, y: 0, value: 0 });
+    const outcomes = await done;
+    expect(sent()).toEqual(["23:0", "135:0", "135:1"]);
+    expect(outcomes.every((o) => o.ok)).toBe(true);
+  });
+
+  it("does not hold a selector behind another pair's Signal Type", async () => {
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    await sendCommands([signalType(2, 0), selectorOn(0), selectorOn(1)], undefined, undefined, undefined, 60_000);
+    expect(sent()).toEqual(["23:2", "135:0", "135:1"]);
+  });
 });
 
 // A Flex12GEQ write through the package reads its bus's EQ Type first, and a band gain its side's Limit, which the
