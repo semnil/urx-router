@@ -2672,7 +2672,11 @@ sync, what it can only read is shown from the unit and takes no write, and what 
   connected to the device" for a link held by anything but a Live sync session, during Live sync the Scene only
   device scope, which leaves the rate out (naming the Preferences Scope that puts it back), and a Follow USB not yet
   read ("Turn Follow USB off to change it during Live sync") — and the recorder's
-  Track Count while Live sync is up (the wording the Inspector already gives).
+  Track Count while Live sync is up (the wording the Inspector already gives). A press that writes several values at
+  once — a CH Paste, a Compare, SEND FROM's All Pre — is held where it would change one of these, and goes through
+  where every held value it writes would stay as it is: a CH Paste whose copy sends to an FX bus at the PRE / POST
+  the channel already sends at pastes during Live sync. A question or a list left up follows the unit moving a held
+  value under it (the simulator's rule, `vendor/urx-lcd-sim/docs/{en,ja}/device-integration.md`).
 - **Meters**: while Live sync is on and the view is up, it borrows the session's one meter subscription from the
   CONSOLE, as a tuning screen does, and gives it back when it is hidden. The simulator's meter ids are mapped onto
   the CONSOLE's taps (`simMeterTap`). Without Live sync the LCD's meters read nothing.

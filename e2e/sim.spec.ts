@@ -16,6 +16,8 @@ import {
   writesOf,
 } from "./tauri-stub";
 import { COLOR_PALETTE, PARAMS } from "../src/core/control/params";
+import { eqOneKnob, sendControl } from "../src/core/control/translate";
+import { getModel } from "../src/models";
 import { fxParams } from "../src/core/control/fx-effect";
 import { defaultPlan, factoryNodeParams } from "../src/models/initial-state";
 import { serialize, type Plan } from "../src/core/plan";
@@ -358,6 +360,41 @@ for (const [raw, strip, side] of [
     await expect(selected).toHaveText(strip);
     if (side) await expect(selected.locator("span:not(.is-other)")).toHaveText(side);
     expect((await writesOf(page)).filter(([id]) => id === LCD)).toEqual([]);
+  });
+}
+
+// A channel's screen steps on to the next channel during Live sync, and the unit's LCD selection goes
+// with it; under the unit's Console Lock the step writes nothing, and the screen stays on its channel
+// with the reason on the status bar.
+for (const locked of [false, true]) {
+  test(`Next channel on a channel's screen during Live sync ${locked ? "stays on CH 1 under Console Lock" : "shows CH 2 and selects it on the unit"}`, async ({
+    page,
+  }) => {
+    const LCD: number = PARAMS.LCD_SELECTION.id;
+    await stubTauriDevice(page, {
+      values: { [PARAMS.CONSOLE_LOCK.id]: locked ? 1 : 0 },
+      experimental: true,
+      commands: LIVE_COMMANDS,
+    });
+    await page.goto("/");
+    await page.click("#btn-device");
+    await page.click("#btn-live");
+    await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+    await page.click("#btn-view-sim");
+    await tapInto(page, lcd(page).getByRole("button", { name: "C H 1 settings", exact: true }), "channel-view");
+    const before = (await writesOf(page)).length;
+    await lcd(page).getByRole("button", { name: "Next channel" }).click();
+    const chip = lcd(page).locator(".ch-chip-id");
+    if (locked) {
+      await expect(page.locator("#statusbar")).toHaveText("The unit is under Console Lock, so nothing was sent");
+      await expect(chip).toHaveText("CH 1");
+      expect((await writesOf(page)).slice(before)).toEqual([]);
+    } else {
+      await expect(chip).toHaveText("CH 2");
+      await expect
+        .poll(async () => (await writesOf(page)).slice(before).flatMap(([id, v]) => (id === LCD ? [v] : [])))
+        .toEqual([0x0001]);
+    }
   });
 }
 
@@ -1143,6 +1180,60 @@ test("a CH Paste of a channel with COMP 1-knob on onto one with it off leaves it
   await expect(lcd(page).getByRole("status")).toHaveText("CH 2 Parameter Pasted.");
   expect((await save(page)).nodeParams.ch2?.comp).toMatchObject(knob);
 });
+
+// During Live sync the FX sends' PRE/POST is the unit's own and is not taken over the link, so the LCD holds
+// it: a CH Paste whose copy holds the PRE the channel holds goes through, and one whose copy would change it
+// is drawn shut with the reason as its tooltip and pastes nothing.
+for (const same of [true, false]) {
+  test(`a CH Paste on the LCD during Live sync ${same ? "goes through where the copy's FX 1 send holds the channel's PRE" : "is held shut where the copy's FX 1 send would change the channel's PRE"}`, async ({
+    page,
+  }) => {
+    const model = getModel("URX44V");
+    const [pre1, pre2] = [sendControl(model, "ch1", "bus.fx1")!, sendControl(model, "ch2", "bus.fx1")!];
+    const [knob1, knob2] = [eqOneKnob(model, "ch1", 0)!, eqOneKnob(model, "ch2", 0)!];
+    await stubTauriDevice(page, { experimental: true, commands: LIVE_COMMANDS });
+    await page.goto("/");
+    await setDeviceValue(page, pre1.tap, pre1.y, 1);
+    await setDeviceValue(page, pre2.tap, pre2.y, same ? 1 : 0);
+    // CH 1's 1-knob EQ level, which a paste carries onto CH 2.
+    await setDeviceValue(page, knob1.level, knob1.instances[0]!, 70);
+    await setDeviceValue(page, knob2.level, knob2.instances[0]!, 30);
+    await page.click("#btn-device");
+    await page.click("#btn-live");
+    await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+    await page.click("#btn-view-sim");
+    await tapInto(page, lcd(page).getByRole("button", { name: "C H 1 settings", exact: true }), "channel-view");
+    await pressSubmenu(page, "CH Copy");
+    await lcd(page).getByRole("button", { name: "Close the submenu" }).click();
+    await lcd(page).getByRole("button", { name: "Next channel" }).click();
+    await expect(lcd(page).locator(".ch-chip-id")).toHaveText("CH 2");
+    const level2 = () => deviceValueOf(page, knob2.level, knob2.instances[0]!);
+    if (same) {
+      await pressSubmenu(page, "CH Paste");
+      await expect(lcd(page).getByRole("status")).toHaveText("CH 2 Parameter Pasted.");
+      await expect.poll(level2).toBe(70);
+      return;
+    }
+    const before = (await writesOf(page)).length;
+    const menu = lcd(page).getByRole("menu", { name: "Submenu" });
+    const box = (await lcd(page).locator(".submenu-tab").boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 60, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+    const paste = menu.getByRole("button", { name: "CH Paste", exact: true });
+    await expect(paste).toHaveAttribute("aria-disabled", "true");
+    await expect(paste).toHaveAttribute("title", en.inspector.prePostLcdOnly);
+    // Pressed where it stands (Playwright declines to click a control marked out of reach), then the
+    // submenu closed: the close answered says the press before it was answered too, and wrote nothing.
+    const at = (await paste.boundingBox())!;
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    await lcd(page).getByRole("button", { name: "Close the submenu" }).click();
+    await expect(menu).toBeHidden();
+    expect((await writesOf(page)).slice(before)).toEqual([]);
+    expect(await level2()).toBe(30);
+  });
+}
 
 // M.B.Comp's 1-knob, switched on from the LCD, takes the Level to 0 and the rows the unit puts back to the
 // type's own values there, whatever they held; one undo puts every one of them back.
