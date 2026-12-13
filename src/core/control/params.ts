@@ -536,7 +536,7 @@ export const PARAMS = {
   EQ_ONE_KNOB_LEVEL: { id: 48, encoding: "raw", sideEffect: "refetch" },
   /** EQ 1-knob base curve, one band's gain: a second 4-band bank 25 params after the EQ-ON anchor,
    *  laid out as the bands in effect are, whose gains an Intensity Level scales. A write moves
-   *  nothing else, and the bands in effect follow it at the next Level that changes. The per-band /
+   *  nothing else but, on a MIX, the same gain of its other side, and the bands in effect follow it at the next Level that changes. The per-band /
    *  per-instance ids are computed in translate.ts (eqOneKnob); this names the mono LOW band. */
   EQ_ONE_KNOB_BASE_GAIN: { id: 73, encoding: "eqGain" },
   /** Monitor output ON (y = monitor 0..3): the MONITOR screen [ON] button toggles

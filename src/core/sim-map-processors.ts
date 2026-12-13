@@ -302,8 +302,8 @@ function eqOneKnobType(id: string): SimBinding {
 
 /** One band's gain of the 1-knob EQ's base curve, shown where the plan holds one: where it holds
  *  none, the simulator keeps its own, which its 1-knob rule writes as the unit does. Taken from a
- *  copy alone: the simulator's own moves of it (the switch, a type, a Paste's) are the unit's to
- *  make, and it makes them; a copy's base is one only a write can give the unit. */
+ *  copy alone: the moves the simulator's rules make of it (on the switch, a type, or a Paste's
+ *  switch) are the unit's to make, and it makes them; a copy's base is one only a write can give the unit. */
 function eqOneKnobBase(id: string, band: (typeof EQ_BAND_NAMES)[number]): SimBinding {
   return {
     read: (plan) => {

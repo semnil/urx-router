@@ -496,7 +496,7 @@ one (a file, a `?plan=` link) is refused at load.
   computes the bands from the base only at a level that changes — a level written at the value it already holds
   moves nothing — and it replaces the base with the gains in effect when the 1-knob goes on and when Intensity is
   written as the type. The base gains take writes over the control link on mono, stereo, MIX and STEREO EQs, and a
-  write of one moves nothing else (confirmed on a URX44V and a URX22, System 1.5.0.1, the law above on the URX44V's
+  write of one moves nothing else but, on a MIX, the same gain of its other side (confirmed on a URX44V and a URX22, System 1.5.0.1, the law above on the URX44V's
   mono CH3 and the URX22's mono CH1; not confirmed on a URX44). The tool writes them while the 1-knob is on at
   Intensity, after the type and before the level, and writes a neighbouring level just ahead of the level so that the
   level changes.

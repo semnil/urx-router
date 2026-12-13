@@ -465,7 +465,7 @@ L に STEREO の R 側・R に L 側、L にチャンネル・R に MIX 1 の R 
   実機がベースからバンドを計算するのは、level が変わったときだけで、持っている値と同じ level を書いても何も
   動かない。1-knob が ON になったときと、type に Intensity が書かれたときには、実機はベースを効いているゲインで
   置き換える。ベースのゲインは mono・stereo・MIX・STEREO の EQ で制御リンクからの書き込みを受け付け、1 つ書いても
-  ほかは動かない (URX44V と URX22・System 1.5.0.1 で確認。上の計算は URX44V の mono の CH3 と URX22 の mono の CH1 で確認。URX44 では確認していない)。ツールは 1-knob が Intensity で
+  ほかは動かない。ただし MIX では、もう一方の側の同じゲインも動く (URX44V と URX22・System 1.5.0.1 で確認。上の計算は URX44V の mono の CH3 と URX22 の mono の CH1 で確認。URX44 では確認していない)。ツールは 1-knob が Intensity で
   ON の間だけこれを書き、type の後・level の前に送り、level が変わるよう、level の直前に隣の値の level を書く。
 - System ファームウェア V1.5 からは、出力 Bus — STEREO・MIX 1・MIX 2。公式のブロックダイアグラム (D0 版) が
   GEQ のブロックを付けた Bus — が **EQ Type** を選ぶ: 上の 4band PEQ か、**Flex12GEQ** (20 Hz〜20 kHz の

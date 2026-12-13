@@ -2533,12 +2533,14 @@ sync, what it can only read is shown from the unit and takes no write, and what 
   step and the board in several — a USB output's mono pair or single channel, one side of the oscillator into a
   stereo bus, which the unit's screen has separate L and R buttons for — is applied as those board edits in order,
   inside one undo entry. A value the plan already holds is taken and changes nothing (the plan is not marked
-  changed), and so is the gain the 1-knob EQ keeps for each band, which the plan does not carry. While 1-knob EQ is on
+  changed), and so is a gain of the 1-knob EQ's base curve that the LCD writes as the unit's own move — switching the
+  knob on, choosing Intensity — since the unit makes that move itself. While 1-knob EQ is on
   the unit drives the bands, so the band values the LCD writes then leave the plan's as they are — as the EQ tuning
   screen, which offers no band while it is on, leaves them. A copy's bands are the exception: the unit's CH Paste
-  gives the channel the copy's 1-knob EQ and the copy's own bands, the curve its knob works from, the knob on or off
-  at either end, and its EQ screen's Paste and Compare carry every setting of the page. So the plan takes the bands
-  the simulator writes as the copy's (its `WriteOrigin`) whichever way the knob stands, and what switching the knob on
+  gives the channel the copy's 1-knob EQ, the copy's own bands and the base curve its knob works from, the knob on or
+  off at either end, and its EQ screen's Paste and Compare carry every setting of the page. So the plan takes the bands
+  and the base gains the simulator writes as the copy's (its `WriteOrigin`, the base into `eqOneKnobBase`) whichever
+  way the knob stands, and what switching the knob on
   or turning its level carries on the way leaves them alone. A delay time the unit drives while a delay's tempo Sync
   is on is turned by hand on the LCD as on the unit's own panel: the unit takes the value and keeps Sync on, so the
   plan takes it and, while Live sync is up, it is written to the unit once (the `deviceWrite` edit), since the plan's
@@ -4143,10 +4145,12 @@ listed here so they are not proposed as gaps:
    rest on how the unit behaves: a band written while 1-knob is on is accepted and still holds 1.5 s later, and what
    matters is the order — the 1-knob chain before the bands, which is the emit order.
 
-   **What it still cannot restore is what it cannot address.** A run also perturbs the unit's 1-knob base
-   save-off — the block it copies a channel's PEQ into when 1-knob goes on — which has no entry in the
-   parameter catalogue, so the app can neither read nor write it. `diag` reports what a run could not send; the
-   save-off is outside even that.
+   **What it still cannot restore is what the plan does not carry.** A run also perturbs the unit's 1-knob base
+   curve — the gains it copies a channel's bands into when 1-knob goes on or Intensity is written as the type. The
+   plan carries those gains only while 1-knob is on, and the app writes them only at Intensity, so the restore
+   writes them back, and counts them, only on a strip the capture held with 1-knob on at Intensity. A base under a
+   1-knob that was off, or on at another type, stays as the run left it. `diag` reports what a run could not send;
+   that base is outside even that.
 
    **And what a pass writes is not only values.** Every MONO IN pair's Signal Type is swept: the run is
    two blocks, unlinked first and STEREO-linked second, because a linked pair is a different device state
