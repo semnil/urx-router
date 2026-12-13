@@ -2535,7 +2535,11 @@ sync, what it can only read is shown from the unit and takes no write, and what 
   inside one undo entry. A value the plan already holds is taken and changes nothing (the plan is not marked
   changed), and so is the gain the 1-knob EQ keeps for each band, which the plan does not carry. While 1-knob EQ is on
   the unit drives the bands, so the band values the LCD writes then leave the plan's as they are — as the EQ tuning
-  screen, which offers no band while it is on, leaves them. A delay time the unit drives while a delay's tempo Sync
+  screen, which offers no band while it is on, leaves them. A copy's bands are the exception: the unit's CH Paste
+  gives the channel the copy's 1-knob EQ and the copy's own bands, the curve its knob works from, the knob on or off
+  at either end, and its EQ screen's Paste and Compare carry every setting of the page. So the plan takes the bands
+  the simulator writes as the copy's (its `WriteOrigin`) whichever way the knob stands, and what switching the knob on
+  or turning its level carries on the way leaves them alone. A delay time the unit drives while a delay's tempo Sync
   is on is turned by hand on the LCD as on the unit's own panel: the unit takes the value and keeps Sync on, so the
   plan takes it and, while Live sync is up, it is written to the unit once (the `deviceWrite` edit), since the plan's
   writer leaves that slot out (`fxRowOwners`). An undo or redo that moves a value written that way during the session
@@ -2672,7 +2676,11 @@ sync, what it can only read is shown from the unit and takes no write, and what 
   connected to the device" for a link held by anything but a Live sync session, during Live sync the Scene only
   device scope, which leaves the rate out (naming the Preferences Scope that puts it back), and a Follow USB not yet
   read ("Turn Follow USB off to change it during Live sync") — and the recorder's
-  Track Count while Live sync is up (the wording the Inspector already gives).
+  Track Count while Live sync is up (the wording the Inspector already gives). A press that writes several values at
+  once — a CH Paste, a Compare, SEND FROM's All Pre — is held where it would change one of these, and goes through
+  where every held value it writes would stay as it is: a CH Paste whose copy sends to an FX bus at the PRE / POST
+  the channel already sends at pastes during Live sync. A question or a list left up follows the unit moving a held
+  value under it (the simulator's rule, `vendor/urx-lcd-sim/docs/{en,ja}/device-integration.md`).
 - **Meters**: while Live sync is on and the view is up, it borrows the session's one meter subscription from the
   CONSOLE, as a tuning screen does, and gives it back when it is hidden. The simulator's meter ids are mapped onto
   the CONSOLE's taps (`simMeterTap`). Without Live sync the LCD's meters read nothing.

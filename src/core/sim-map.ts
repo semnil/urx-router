@@ -34,6 +34,7 @@ import {
   UNCHANGED,
   type SimBinding,
   type SimValue,
+  type SimWriteOrigin,
 } from "./sim-map-base";
 import { geqBindings } from "./sim-map-geq";
 import { processorBindings } from "./sim-map-processors";
@@ -46,6 +47,7 @@ export {
   type SimGroup,
   type SimRefusal,
   type SimValue,
+  type SimWriteOrigin,
 } from "./sim-map-base";
 
 const EQ_BANDS = ["low", "lowMid", "highMid", "high"] as const;
@@ -54,15 +56,17 @@ const LOW_SHAPES = ["Bell", "L.Shelf", "HPF"] as const;
 const HIGH_SHAPES = ["Bell", "H.Shelf", "LPF"] as const;
 const KNEES = ["Soft", "Medium", "Hard"] as const;
 
-/** Whether the unit drives the node's EQ bands from its 1-knob EQ, which leaves the plan's bands as they are. */
-const oneKnobDrives = (plan: Plan, id: string): boolean => np(plan, id).eqOneKnob?.on === true;
+/** Whether the unit drives the node's EQ bands from its 1-knob EQ, which leaves the plan's bands as they are.
+ *  A copy's band is the copied channel's own band, which a paste carries whatever the knob drives. */
+const oneKnobDrives = (plan: Plan, id: string, origin?: SimWriteOrigin): boolean =>
+  origin !== "copy" && np(plan, id).eqOneKnob?.on === true;
 
 /** An EQ band's field. */
 function bandValue(id: string, index: number, field: "freq" | "gain" | "q" | "on"): SimBinding {
   return {
     read: (plan) => np(plan, id).eqBands?.[index]?.[field],
-    write: (plan, v) => {
-      if (oneKnobDrives(plan, id)) return UNCHANGED;
+    write: (plan, v, origin) => {
+      if (oneKnobDrives(plan, id, origin)) return UNCHANGED;
       const value = field === "on" ? bool(v) : num(v);
       const bands = np(plan, id).eqBands;
       if (value === null || !bands?.[index]) return refused("value");
@@ -80,8 +84,8 @@ function bandShape(id: string, index: number): SimBinding {
       const type = np(plan, id).eqBands?.[index]?.type;
       return type === undefined ? undefined : shapes[type];
     },
-    write: (plan, v) => {
-      if (oneKnobDrives(plan, id)) return UNCHANGED;
+    write: (plan, v, origin) => {
+      if (oneKnobDrives(plan, id, origin)) return UNCHANGED;
       const type = typeof v === "string" ? shapes.indexOf(v) : -1;
       const bands = np(plan, id).eqBands;
       if (type < 0 || !bands?.[index]) return refused("value");

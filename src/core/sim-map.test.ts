@@ -125,27 +125,37 @@ describe.each(["URX22", "URX44", "URX44V"] as ModelId[])("an edit on the SIM of 
     expect(isRefusal(binding.write!(plan, "80"))).toBe(true);
   });
 
-  it("leaves the plan's EQ bands as they are while 1-knob EQ drives them, and takes them once it is off", () => {
-    const band = [...bindings.entries()].filter(
-      // The middle bands' shape is fixed: it takes its one value and nothing else.
-      ([p]) => /^ch\.ch1\.eq\.(low|lowMid|highMid|high)\.(freq|gain|q|on|shape)$/.test(p) && !/Mid\.shape$/.test(p),
-    );
-    expect(band.length, "every band field of CH 1").toBe(4 * 4 + 2);
-    for (const on of [true, false]) {
-      const moved: string[] = [];
-      for (const [path, binding] of band) {
-        const plan = defaultPlan(modelId);
-        plan.nodeParams.ch1 = { ...plan.nodeParams.ch1, eqOneKnob: { on, type: 0, level: 50 } };
-        const before = binding.read(plan);
-        if (before === undefined) continue;
-        const edit = binding.write!(plan, another(path, binding, before));
-        if (isRefusal(edit)) continue;
-        apply(model, plan, edit);
-        if (binding.read(plan) !== before) moved.push(path);
-      }
-      expect(moved, on ? "1-knob on" : "1-knob off").toEqual(on ? [] : band.map(([p]) => p));
-    }
-  });
+  // A channel's and an output bus's EQ carry the same bands under the same knob.
+  it.each(["ch1", "bus.stereo"])(
+    "leaves %s's EQ bands in the plan as they are while 1-knob EQ drives them, and takes them once it is off or from a copy",
+    (id) => {
+      const strip = id.replace(".", "\\.");
+      const band = [...bindings.entries()].filter(
+        // The middle bands' shape is fixed: it takes its one value and nothing else.
+        ([p]) =>
+          new RegExp(`^ch\\.${strip}\\.eq\\.(low|lowMid|highMid|high)\\.(freq|gain|q|on|shape)$`).test(p) &&
+          !/Mid\.shape$/.test(p),
+      );
+      expect(band.length, `every band field of ${id}`).toBe(4 * 4 + 2);
+      for (const on of [true, false])
+        for (const origin of [undefined, "copy"] as const) {
+          const moved: string[] = [];
+          for (const [path, binding] of band) {
+            const plan = defaultPlan(modelId);
+            plan.nodeParams[id] = { ...plan.nodeParams[id], eqOneKnob: { on, type: 0, level: 50 } };
+            const before = binding.read(plan);
+            if (before === undefined) continue;
+            const edit = binding.write!(plan, another(path, binding, before), origin);
+            if (isRefusal(edit)) continue;
+            apply(model, plan, edit);
+            if (binding.read(plan) !== before) moved.push(path);
+          }
+          expect(moved, `1-knob ${on ? "on" : "off"}, ${origin ?? "the screen's"} write`).toEqual(
+            on && origin === undefined ? [] : band.map(([p]) => p),
+          );
+        }
+    },
+  );
 
   // The unit's 1-knob switch sets attack, release, Auto Makeup and the level, so the SIM's does too,
   // and names each key it wrote; a switch to off writes the switch alone.

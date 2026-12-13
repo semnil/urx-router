@@ -26,7 +26,15 @@ import type { SimScale } from "../app/view-state";
 import type { SimLockSpec } from "../core/sim-locks";
 import fontRegular from "urx-lcd-sim/fonts/IBMPlexSans-Regular.ttf?url";
 import fontMedium from "urx-lcd-sim/fonts/IBMPlexSans-Medium.ttf?url";
-import type { DeviceTransport, EmbeddedSim, Notify, ParamPath, ParamValue, UnitOp } from "urx-lcd-sim/embed";
+import type {
+  DeviceTransport,
+  EmbeddedSim,
+  Notify,
+  ParamPath,
+  ParamValue,
+  UnitOp,
+  WriteOrigin,
+} from "urx-lcd-sim/embed";
 
 export interface SimViewHooks {
   getModel: () => DeviceModel;
@@ -277,7 +285,7 @@ export class PlanTransport implements DeviceTransport {
     return this.bindings.get(path)?.write !== undefined;
   }
 
-  write(path: ParamPath, value: ParamValue, onSent?: () => void): Promise<ParamValue> {
+  write(path: ParamPath, value: ParamValue, onSent?: () => void, origin?: WriteOrigin): Promise<ParamValue> {
     if (this.closed) return Promise.reject(new Error("closed"));
     onSent?.();
     if (path === SENDS_TARGET_PATH) {
@@ -300,7 +308,7 @@ export class PlanTransport implements DeviceTransport {
     const binding = this.bindings.get(path);
     if (!binding?.write) return Promise.reject(new Error(`${path} is not the plan's`));
     if (binding.together) return this.writeTogether(path, binding.together, value);
-    const edit = binding.write(this.hooks.getPlan(), value);
+    const edit = binding.write(this.hooks.getPlan(), value, origin);
     if (isRefusal(edit)) return Promise.reject(new Error(edit.refused));
     if (!this.hooks.apply(edit)) return Promise.reject(new Error("refused"));
     return Promise.resolve(this.taken(path, value));
