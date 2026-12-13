@@ -1513,7 +1513,10 @@ Insert-FX and FX returns"):
   first, then every engine's values, then every ON, and an FX return's type, then its Room Size, then the rest of its
   array (`translate.ts`); and the sender waits, before a parameter, for the unit to announce each selector, type or
   Room Size it sent before it (`PrerequisiteHold` in `client.ts`, in `sendCommands` and in Live sync's flush), since a read
-  straight after a write answers the value it replaced until that announcement. A MIX's selector and ON go out once,
+  straight after a write answers the value it replaced until that announcement. A MONO IN channel's selector also
+  waits for the announcement of a Signal Type sent to its pair before it: the unit links or unlinks the pair a beat
+  after the write is acked and clears both channels' Insert FX as it does, so a selector sent in between is taken and
+  then cleared, and the parameters after it are refused. A MIX's selector and ON go out once,
   at its first instance, and a STEREO-linked MONO IN pair's once, at its primary: the unit moves the other with it,
   both ways. Pitch Fix's Coarse, Fine and Formant go out at their own slots only; the unit moves the second slot it
   keeps for each. A write the package's check stops is refused before anything is sent (`effect-mismatch`).
