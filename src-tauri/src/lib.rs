@@ -646,6 +646,28 @@ fn prepare_modified_requested() -> bool {
     take_launch_action(&TAKEN, "--prepare-modified")
 }
 
+// The model a headless launch action (--self-test, --prepare-modified) runs against, from
+// `--model <id>` or `--model=<id>`: the model id as the page names it. None when the launch
+// names none, and the action then runs against the plan's model. The page checks the id
+// against the models it knows; this only reads it. Not one-shot: it starts nothing itself.
+fn launch_model(args: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--model" {
+            return args.next();
+        }
+        if let Some(id) = arg.strip_prefix("--model=") {
+            return Some(id.to_string());
+        }
+    }
+    None
+}
+
+#[tauri::command]
+fn launch_model_requested() -> Option<String> {
+    launch_model(std::env::args())
+}
+
 // True when launched with --reset-storage: the frontend asks this at the top of its
 // startup, clears its localStorage (theme / model / meter points / consent gate / …)
 // once the answer arrives, and reloads to boot clean. The browser dev app uses the
@@ -1573,6 +1595,7 @@ pub fn run() {
             fileaccess::adopt_recent_plans,
             self_test_requested,
             prepare_modified_requested,
+            launch_model_requested,
             reset_storage_requested,
             third_party_licenses,
             vd_connect,
@@ -1655,6 +1678,31 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|a| a.to_string()).collect()
+    }
+
+    #[test]
+    fn a_launch_names_the_model_of_its_headless_run_in_either_form() {
+        assert_eq!(
+            super::launch_model(args(&["urx-router", "--self-test", "--model", "URX22"])),
+            Some("URX22".into())
+        );
+        assert_eq!(
+            super::launch_model(args(&["urx-router", "--model=URX44V", "--self-test"])),
+            Some("URX44V".into())
+        );
+        assert_eq!(
+            super::launch_model(args(&["urx-router", "--self-test"])),
+            None
+        );
+        // A trailing --model names nothing: the run is not given an empty id to refuse.
+        assert_eq!(
+            super::launch_model(args(&["urx-router", "--self-test", "--model"])),
+            None
+        );
+    }
+
     thread_local! {
         /// How many times this thread flushed a file to the device (`sync_to_disk`), for the tests
         /// that pin it.

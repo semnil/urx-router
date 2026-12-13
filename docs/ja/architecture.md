@@ -802,7 +802,8 @@ flowchart TD
   なく現在を報告する。`append_link_log` はアプリのログディレクトリへ JSONL を 1 行追記し、`append_midi_log` は
   その隣の MIDI トレースへ、`append_watch_log` はパラメータ監視のファイルへ複数行をまとめて追記する (どちらも dev
   バイナリ限定・それ以外では拒否する)。起動時に自動で走る操作: `self_test_requested` と
-  `prepare_modified_requested` は `--self-test` と `--prepare-modified` を、それぞれプロセスごとに 1 度だけ答える。
+  `prepare_modified_requested` は `--self-test` と `--prepare-modified` を、それぞれプロセスごとに 1 度だけ答え、
+  `launch_model_requested` はそれらの相手として `--model` が名指す機種を答える。
   ページがどちらかを走らせるのは、実験モードが有効な起動のときだけ — 実験モードに入る唯一の道は環境設定の行で、
   シェルはそれを読まない) + control パッケージの要求
   (`vd/package.rs`、`PackageLink`: `vd_package_request` はページの操作の持ち主の要求を 1 つ、ワーカーのものと並べて

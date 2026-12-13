@@ -38,6 +38,7 @@
     "allow-pin-midi-window",
     "allow-prepare-for-exit",
     "allow-prepare-modified-requested",
+    "allow-launch-model-requested",
     "allow-read-binary-file",
     "allow-read-text-file",
     "allow-recent-plans",

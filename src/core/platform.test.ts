@@ -816,6 +816,7 @@ describe("command wrappers", () => {
     const cases: Array<{ run: () => Promise<unknown>; cmd: string; args: InvokeArgs }> = [
       { run: platform.selfTestRequested, cmd: "self_test_requested", args: {} },
       { run: platform.prepareModifiedRequested, cmd: "prepare_modified_requested", args: {} },
+      { run: platform.launchModelRequested, cmd: "launch_model_requested", args: {} },
       { run: platform.resetStorageRequested, cmd: "reset_storage_requested", args: {} },
       { run: platform.thirdPartyLicenses, cmd: "third_party_licenses", args: {} },
       {
