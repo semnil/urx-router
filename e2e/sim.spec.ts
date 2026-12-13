@@ -1227,6 +1227,61 @@ test("an M.B.Comp Paste with its 1-knob on, back onto the bus that switched it o
   await expect.poll(engine).toMatchObject({ "mbc:6": 1, "mbc:7": 24, "mbc:9": lowThreshold, "mbc:26": 68 });
 });
 
+// Pitch Fix's MIDI Control is the same: a Paste writes MIDI Control, the Key and the Scale ahead of the copy's
+// keyboard. Copied under Setting with a Custom C major keyboard and pasted back after the LCD moved MIDI Control
+// or the Scale, the plugin ends with the copy's keyboard, and the LCD shows it.
+for (const [moved, move] of [
+  ["MIDI Control taken Off and C# touched", [["MIDI Control", "Off"], "C#"]],
+  ["Natural Minor chosen under Setting", [["Scale", "Natural Minor"]]],
+  ["MIDI Control taken onto Real Time", [["MIDI Control", "Real Time"]]],
+] as const)
+  test(`a Pitch Fix Paste under Setting, back after ${moved}, leaves the copy's keyboard`, async ({ page }) => {
+    const NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    const majorC = [0, 2, 4, 5, 7, 9, 11];
+    const keyboard = (on: readonly number[]) =>
+      Object.fromEntries(NOTES.map((_, i) => [`pitch:${22 + i}`, on.includes(i) ? 1 : 0]));
+    const copy = { "pitch:34": 1, "pitch:35": 0, "pitch:15": 0, "pitch:16": 0, ...keyboard(majorC) };
+    await openSimSaving(page, {
+      path: planLink("URX44V", (p) => {
+        p.nodeParams.ch1 = { ...p.nodeParams.ch1, insertFx: 512, insertFxOn: true, insertFxParams: { ...copy } };
+      }),
+    });
+    const engine = async () => insertOf(await save(page), "ch1").insertFxParams as Record<string, number>;
+    await openInsert(page, "ch1");
+    await lcd(page).getByRole("button", { name: "Next page of settings" }).click();
+    await pressSubmenu(page, "Copy");
+    await expect(lcd(page).getByRole("status")).toHaveText("EFFECT Parameters Copied.");
+    const close = lcd(page).getByRole("button", { name: "Close the submenu" });
+    if (await close.isVisible()) await close.click();
+    for (const step of move) {
+      if (typeof step === "string") {
+        // Pressed where it stands, since Playwright declines to click a control marked out of reach.
+        const at = (await lcd(page).getByRole("button", { name: step, exact: true }).boundingBox())!;
+        await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+        continue;
+      }
+      const [list, value] = step;
+      await lcd(page)
+        .getByRole("button", { name: new RegExp(`^${list}: `) })
+        .click();
+      // A short list drops down as options, a long one opens as a dialog of buttons.
+      await sim(page)
+        .getByRole("option", { name: value, exact: true })
+        .or(sim(page).getByRole("dialog", { name: list }).getByRole("button", { name: value, exact: true }))
+        .click();
+      await expect(lcd(page).getByRole("button", { name: new RegExp(`^${list}: ${value} `) })).toBeVisible();
+    }
+    await expect.poll(engine).not.toMatchObject(copy);
+    await pressSubmenu(page, "Paste");
+    await expect(lcd(page).getByRole("status")).toHaveText("EFFECT Parameters Pasted.");
+    await expect.poll(engine).toMatchObject(copy);
+    for (const [i, name] of NOTES.entries())
+      await expect(lcd(page).getByRole("button", { name, exact: true }), name).toHaveAttribute(
+        "aria-pressed",
+        majorC.includes(i) ? "true" : "false",
+      );
+  });
+
 test("an insert effect chosen again on the LCD keeps the values the plan holds for it, as the Inspector does", async ({
   page,
 }) => {
