@@ -648,13 +648,15 @@ fn prepare_modified_requested() -> bool {
 
 // The model a headless launch action (--self-test, --prepare-modified) runs against, from
 // `--model <id>` or `--model=<id>`: the model id as the page names it. None when the launch
-// names none, and the action then runs against the plan's model. The page checks the id
+// names none, and the action then runs against the plan's model. A `--model` with no id after
+// it answers an empty id, which the page refuses as it refuses `--model=`: a launch that meant
+// to name a unit and named none does not fall back to the plan's. The page checks the id
 // against the models it knows; this only reads it. Not one-shot: it starts nothing itself.
 fn launch_model(args: impl IntoIterator<Item = String>) -> Option<String> {
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if arg == "--model" {
-            return args.next();
+            return Some(args.next().unwrap_or_default());
         }
         if let Some(id) = arg.strip_prefix("--model=") {
             return Some(id.to_string());
@@ -1696,10 +1698,10 @@ mod tests {
             super::launch_model(args(&["urx-router", "--self-test"])),
             None
         );
-        // A trailing --model names nothing: the run is not given an empty id to refuse.
+        // A trailing --model named no unit: an empty id the page refuses, not the plan's model.
         assert_eq!(
             super::launch_model(args(&["urx-router", "--self-test", "--model"])),
-            None
+            Some(String::new())
         );
     }
 

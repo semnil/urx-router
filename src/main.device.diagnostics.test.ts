@@ -541,6 +541,24 @@ describe("experimental mode from Preferences", () => {
     });
   }
 
+  // `--model` with no id after it (or `--model=`) reaches the page as an empty id: the launch meant to name a unit and
+  // named none, so it does not fall back to the plan's model.
+  for (const tag of ["self-test", "prepare-modified"] as const) {
+    it(`starts no --${tag} run when --model names no model`, SLOW, async () => {
+      const log = captureWarnings();
+      try {
+        const flag = tag === "self-test" ? "self_test_requested" : "prepare_modified_requested";
+        const shell = await boot(true, { [flag]: true, launch_model_requested: "" });
+        const refused = `[${tag}] not started: --model "" is not one of ${MODEL_IDS.join(", ")}.`;
+        await vi.waitFor(() => expect(log.lines).toContain(refused), { timeout: 10_000 });
+        await new Promise((done) => setTimeout(done, 200));
+        expect(shell.count("vd_connect"), "nothing reached the unit").toBe(0);
+      } finally {
+        log.restore();
+      }
+    });
+  }
+
   it("starts no headless run when --model names a model this app does not have, and says so", SLOW, async () => {
     const log = captureWarnings();
     try {

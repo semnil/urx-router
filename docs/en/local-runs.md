@@ -272,7 +272,8 @@ run writes to the unit are in `AGENTS.md` "Development".
 - **`--model <id>` (or `--model=<id>`) aims `--self-test` and `--prepare-modified` at that model** rather
   than the plan's: `pnpm tauri dev -- -- --self-test --model URX22`. The connect picks the unit by model,
   so with two units connected one start reaches either of them, and the plan keeps its own model and
-  contents. The id is matched without regard to case; one the app has no model for starts nothing and logs
+  contents. The id is matched without regard to case; one the app has no model for, and a `--model` with no id
+  after it, start nothing (the launch does not fall back to the plan's model) and log
   `[self-test] not started: --model <id> is not one of URX22, URX44, URX44V.`, and the status line says
   the same.
 - Only Rust's `eprintln!` reaches stdout; the frontend's `console.*` and the status bar live inside

@@ -7330,8 +7330,10 @@ if (!DEMO) {
       if (named === null) return modelId;
       const known = MODEL_IDS.find((id) => id.toLowerCase() === named.toLowerCase());
       if (known) return known;
-      console.warn(`[${tag}] not started: --model ${named} is not one of ${MODEL_IDS.join(", ")}.`);
-      holdStartNote(t().status.headlessUnknownModel(`--${tag}`, named, MODEL_IDS.join(", ")));
+      // `--model` with no id after it, or `--model=`, names no unit: shown as an empty string rather than as nothing.
+      const shown = named === "" ? '""' : named;
+      console.warn(`[${tag}] not started: --model ${shown} is not one of ${MODEL_IDS.join(", ")}.`);
+      holdStartNote(t().status.headlessUnknownModel(`--${tag}`, shown, MODEL_IDS.join(", ")));
       return null;
     }
 

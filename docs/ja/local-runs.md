@@ -257,7 +257,7 @@ dev アプリの localStorage (テーマ・機種・メーターポイント・�
 - **`--model <id>` (または `--model=<id>`) は、`--self-test` と `--prepare-modified` の相手を、プランの機種でなく
   その機種にする**: `pnpm tauri dev -- -- --self-test --model URX22`。接続は機種で本体を選ぶので、2 台を
   つないでいれば、1 回の起動でどちらにも届く。プランの機種と中身はそのまま残る。id の大文字と小文字は区別しない。
-  アプリに無い機種の名前は何も始めず、
+  アプリに無い機種の名前と、後ろに id の無い `--model` は、何も始めず (プランの機種へは戻らない)、
   `[self-test] not started: --model <id> is not one of URX22, URX44, URX44V.` をログに書き、ステータス行にも
   同じことを出す。
 - stdout に届くのは、Rust の `eprintln!` だけである。
