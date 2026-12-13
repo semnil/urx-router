@@ -170,6 +170,7 @@ import {
   restartApp,
   selfTestRequested,
   prepareModifiedRequested,
+  launchModelRequested,
   resetStorageRequested,
   setKeepAwake,
   thirdPartyLicenses,
@@ -7322,8 +7323,23 @@ if (!DEMO) {
       }
     }
 
-    // `headless` = the --self-test launch (see logReport).
-    async function runDeviceSelfTest(headless = false): Promise<void> {
+    // The model a headless run is aimed at: the one `--model` names, or the plan's. A name this app has no model for
+    // starts nothing, since the run would otherwise go to the plan's model, which is not the unit the launch named.
+    async function headlessModel(tag: string): Promise<ModelId | null> {
+      const named = await launchModelRequested();
+      if (named === null) return modelId;
+      const known = MODEL_IDS.find((id) => id.toLowerCase() === named.toLowerCase());
+      if (known) return known;
+      // `--model` with no id after it, or `--model=`, names no unit: shown as an empty string rather than as nothing.
+      const shown = named === "" ? '""' : named;
+      console.warn(`[${tag}] not started: --model ${shown} is not one of ${MODEL_IDS.join(", ")}.`);
+      holdStartNote(t().status.headlessUnknownModel(`--${tag}`, shown, MODEL_IDS.join(", ")));
+      return null;
+    }
+
+    // `headless` = the --self-test launch (see logReport); `target` = the model it runs against, the plan's unless the
+    // launch named another (`headlessModel`). The plan itself is left as it is.
+    async function runDeviceSelfTest(headless = false, target: ModelId = modelId): Promise<void> {
       // A run Console Lock stopped is still waiting to be put back: a new one would capture the
       // state that run left as the one to restore, and what the unit held before it would be lost.
       if (selfTestPending) {
@@ -7339,7 +7355,7 @@ if (!DEMO) {
       setStatus(t().status.selfTestRunning);
       try {
         // The settle window is settle.ts's one constant; this site takes the default.
-        const report = await runSelfTest(getModel(modelId), undefined, controller.signal);
+        const report = await runSelfTest(getModel(target), undefined, controller.signal);
         // Traces go out as a count, not as their contents: one carries every command of
         // a failing pass's first round, which is a terminal-flooding console line. The
         // report below is where they are read.
@@ -7375,7 +7391,7 @@ if (!DEMO) {
                   // never touched.
                   report.phase === "refused"
                   ? report.refusal === "modelMismatch"
-                    ? t().status.selfTestModelMismatch(report.device, modelId)
+                    ? t().status.selfTestModelMismatch(report.device, target)
                     : report.refusal === "sideEffectUnheld"
                       ? t().status.selfTestRefusedHead
                       : report.refusal === "hpfFreqUnwritable"
@@ -7427,7 +7443,7 @@ if (!DEMO) {
         }
         if (!report.aborted && (guesses || problems)) {
           await offerErrorReport(
-            { filename: `${modelId}-self-test.md`, markdown: formatSelfTestReport(report) },
+            { filename: `${target}-self-test.md`, markdown: formatSelfTestReport(report) },
             guesses ? t().confirm.selfTestExport : t().confirm.selfTestFailExport,
             t().filter.report,
           );
@@ -7503,8 +7519,10 @@ if (!DEMO) {
       .then(() => selfTestRequested())
       .then(async (auto) => {
         if (!auto) return;
+        const target = await headlessModel("self-test");
+        if (!target) return;
         if (!consentSettled) console.warn("[self-test] waiting for first-run consent");
-        if (await consented) void runDeviceSelfTest(true);
+        if (await consented) void runDeviceSelfTest(true, target);
       });
 
     // Headless trigger (audit): --prepare-modified writes a distinctive silent
@@ -7514,12 +7532,14 @@ if (!DEMO) {
       .then(() => prepareModifiedRequested())
       .then(async (auto) => {
         if (!auto) return;
+        const target = await headlessModel("prepare-modified");
+        if (!target) return;
         if (!consentSettled) console.warn("[prepare-modified] waiting for first-run consent");
         if (!(await consented)) return;
         if (!holdDeviceLink("run")) return;
         setStatus(t().status.selfTestRunning);
         try {
-          const report = await runPrepareModified(getModel(modelId));
+          const report = await runPrepareModified(getModel(target));
           console.warn(`[prepare-modified] ${report.aborted ? "CANCELLED" : "DONE"}`, JSON.stringify(report));
           if (report.errors.length) console.warn("[prepare-modified] issues:", JSON.stringify(report.errors));
           setStatus(`prepare-modified: wrote ${report.written}, residual ${report.residual}`);

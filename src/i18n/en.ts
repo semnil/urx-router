@@ -1184,6 +1184,9 @@ export const en = {
     // A headless launch flag asked for a run at a start with experimental mode off; `flags` is the flag names.
     headlessNotStarted: (flags: string): string =>
       `${flags} did not start — the experimental features are off. Turn on Preferences → Experimental features → Enable, then start URX Router again`,
+    // A headless launch flag named a model with --model that this app has no model for; `models` is the ones it has.
+    headlessUnknownModel: (flag: string, named: string, models: string): string =>
+      `${flag} did not start — --model ${named} is not one of ${models}`,
     liveConnecting: tr("Connecting for live sync…"),
     liveOn: (model: string, n: number): string => `Live sync on · ${model} · ${n} setting${n === 1 ? "" : "s"} read`,
     liveOff: tr("Live sync off"),

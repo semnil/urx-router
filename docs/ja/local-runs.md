@@ -254,6 +254,12 @@ dev アプリの localStorage (テーマ・機種・メーターポイント・�
   新しく入れたものと `--reset-storage` の後のプロファイルは、同意も行も持たないので、その起動はゲートを出し、
   `not started` をログに書く。ゲートを受け入れても、走行は始まらない。受け入れて、行をオンにし、
   同じフラグを付けて起動し直す。
+- **`--model <id>` (または `--model=<id>`) は、`--self-test` と `--prepare-modified` の相手を、プランの機種でなく
+  その機種にする**: `pnpm tauri dev -- -- --self-test --model URX22`。接続は機種で本体を選ぶので、2 台を
+  つないでいれば、1 回の起動でどちらにも届く。プランの機種と中身はそのまま残る。id の大文字と小文字は区別しない。
+  アプリに無い機種の名前と、後ろに id の無い `--model` は、何も始めず (プランの機種へは戻らない)、
+  `[self-test] not started: --model <id> is not one of URX22, URX44, URX44V.` をログに書き、ステータス行にも
+  同じことを出す。
 - stdout に届くのは、Rust の `eprintln!` だけである。
   フロントエンドの `console.*` とステータスバーは webview の中にある。Vite のクライアントが `console.warn` を
   `[vite] (client) [console.warn]` として転送するのは、dev サーバーが自分の環境に AI エージェントを見つけたときだけ:

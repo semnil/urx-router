@@ -11,7 +11,8 @@ import type { TauriShell } from "./main.test-util";
 import { gainToVd } from "./core/control/vd";
 import { PARAMS } from "./core/control/params";
 import { channelControl } from "./core/control/translate";
-import { getModel } from "./models";
+import { MODEL_IDS, getModel } from "./models";
+import { SUPPORTED_SYSTEM_FIRMWARE } from "./core/control/firmware";
 import { defaultPlan } from "./models/initial-state";
 import { setExclusiveConnection } from "./core/plan";
 import { t } from "./i18n";
@@ -507,6 +508,70 @@ describe("experimental mode from Preferences", () => {
       }
     });
   }
+
+  // `--model` aims the run at another model than the plan's, so one start reaches either unit of two that are
+  // connected; the plan keeps its own model.
+  for (const [flag, tag] of [
+    ["self_test_requested", "self-test"],
+    ["prepare_modified_requested", "prepare-modified"],
+  ] as const) {
+    it(`runs the --${tag} launch against the model --model names, and leaves the plan's`, SLOW, async () => {
+      const log = captureWarnings();
+      try {
+        const asked: unknown[] = [];
+        const shell = await boot(true, {
+          [flag]: true,
+          launch_model_requested: "urx22",
+          vd_connect: (args: Record<string, unknown>) => {
+            asked.push(args?.model);
+            return { model: "URX22", label: "URX22", firmware: SUPPORTED_SYSTEM_FIRMWARE };
+          },
+        });
+        const planModel = $<HTMLSelectElement>("model-picker").value;
+        await invoked(shell, "vd_connect");
+        expect(planModel, "the premise: the plan is another model").not.toBe("URX22");
+        expect(asked[0]).toBe("URX22");
+        expect($<HTMLSelectElement>("model-picker").value).toBe(planModel);
+        await vi.waitFor(() => expect(log.lines.some((l) => new RegExp(`^\\[${tag}\\] [A-Z]`).test(l))).toBe(true), {
+          timeout: 25_000,
+        });
+      } finally {
+        log.restore();
+      }
+    });
+  }
+
+  // `--model` with no id after it (or `--model=`) reaches the page as an empty id: the launch meant to name a unit and
+  // named none, so it does not fall back to the plan's model.
+  for (const tag of ["self-test", "prepare-modified"] as const) {
+    it(`starts no --${tag} run when --model names no model`, SLOW, async () => {
+      const log = captureWarnings();
+      try {
+        const flag = tag === "self-test" ? "self_test_requested" : "prepare_modified_requested";
+        const shell = await boot(true, { [flag]: true, launch_model_requested: "" });
+        const refused = `[${tag}] not started: --model "" is not one of ${MODEL_IDS.join(", ")}.`;
+        await vi.waitFor(() => expect(log.lines).toContain(refused), { timeout: 10_000 });
+        await new Promise((done) => setTimeout(done, 200));
+        expect(shell.count("vd_connect"), "nothing reached the unit").toBe(0);
+      } finally {
+        log.restore();
+      }
+    });
+  }
+
+  it("starts no headless run when --model names a model this app does not have, and says so", SLOW, async () => {
+    const log = captureWarnings();
+    try {
+      const shell = await boot(true, { self_test_requested: true, launch_model_requested: "URX99" });
+      const refused = `[self-test] not started: --model URX99 is not one of ${MODEL_IDS.join(", ")}.`;
+      await vi.waitFor(() => expect(log.lines).toContain(refused), { timeout: 10_000 });
+      await new Promise((done) => setTimeout(done, 200));
+      expect(shell.count("vd_connect"), "nothing reached the unit").toBe(0);
+      expect(statusText()).toContain(t().status.headlessUnknownModel("--self-test", "URX99", MODEL_IDS.join(", ")));
+    } finally {
+      log.restore();
+    }
+  });
 
   it("runs neither headless launch action at a start the row is off for, and says so in the log", SLOW, async () => {
     const log = captureWarnings();

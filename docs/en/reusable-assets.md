@@ -37,7 +37,7 @@ the second set, and a one-shot action is consumed by the first caller (an HMR re
 
 | Tool | Reach for it when | How |
 | --- | --- | --- |
-| Self-test round trip | proving write fidelity against the unit (clamping, ignored params, full restore) | `pnpm tauri dev -- -- --self-test`, with Preferences → Experimental features → Enable turned on first: the auto-run runs only at a start with experimental mode on, and at one with it off writes nothing and logs that it did not start |
+| Self-test round trip | proving write fidelity against the unit (clamping, ignored params, full restore) | `pnpm tauri dev -- -- --self-test` (`--model <id>` for a model other than the plan's), with Preferences → Experimental features → Enable turned on first: the auto-run runs only at a start with experimental mode on, and at one with it off writes nothing and logs that it did not start |
 | Audit-prep writer | spreading every writable scalar to a distinctive value so a scene SAVE/RECALL diff has something to show | `pnpm tauri dev -- -- --prepare-modified`, with experimental mode on as for the self-test (writes, deliberately does not restore) |
 | Compare with device | checking a `.urxf` import against the unit without writing anything | Device menu → Compare (experimental); full per-parameter log, compared count and elapsed time (`src/core/control/client.ts`) |
 | `.urxf` import | reading the unit's microSD settings file into a plan | File menu (experimental), or a drop onto the window; during Live sync the import is an edit the session writes to the unit, asked about first where the file changes the unit's clock (`src/core/control/urxf.ts`) |

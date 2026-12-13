@@ -96,6 +96,15 @@ export function prepareModifiedRequested(): Promise<boolean> {
 }
 
 /**
+ * The model a headless launch action runs against, as `--model <id>` names it, or null where the
+ * launch names none (and always in a plain browser). Asked only once a launch has asked for a run.
+ */
+export function launchModelRequested(): Promise<string | null> {
+  if (!isTauri()) return Promise.resolve(null);
+  return invoke<string | null>("launch_model_requested");
+}
+
+/**
  * Whether the desktop app was launched with --reset-storage. The browser dev app
  * has no process args, so there it is always false — use the ?reset URL instead
  * (see resetStorageIfRequested in main.ts).

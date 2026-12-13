@@ -880,7 +880,8 @@ carries a one-line map of the same directories and points here.
   `append_link_log` appends one JSONL line to the app log directory and `append_midi_log` a batch of them
   to the MIDI trace beside it and `append_watch_log` to the parameter watch's file (dev binaries only — both
   refuse outright otherwise); headless launch actions: `self_test_requested` and `prepare_modified_requested` answer
-  for `--self-test` and `--prepare-modified`, each taken once per process, and the page runs either only at a start
+  for `--self-test` and `--prepare-modified`, each taken once per process, and `launch_model_requested` for the
+  model `--model` names for them, and the page runs either only at a start
   with experimental mode on — the Preferences row, the one way into the mode, which the shell does not read) + the control package's requests (`vd/package.rs`, `PackageLink`: `vd_package_request` submits one request
   of the page's operation owner on the session's connection beside the worker's, through the same Console Lock
   gate for a write, and answers its K34 record; its result keeps the connection's single wire slot until

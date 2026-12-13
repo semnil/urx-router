@@ -31,6 +31,7 @@ fn main() {
             "adopt_recent_plans",
             "self_test_requested",
             "prepare_modified_requested",
+            "launch_model_requested",
             "reset_storage_requested",
             "third_party_licenses",
             "vd_connect",

@@ -105,6 +105,7 @@ export interface TauriShell {
 const BASE_COMMANDS: Record<string, unknown> = {
   self_test_requested: false,
   prepare_modified_requested: false,
+  launch_model_requested: null,
   reset_storage_requested: false,
   "plugin:updater|check": null,
   app_build_kind: "dev",
