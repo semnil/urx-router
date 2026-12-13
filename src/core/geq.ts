@@ -277,6 +277,7 @@ export function setEqType(
   const next: NodeParams = { ...np, eqType: type };
   delete next.eqBands;
   delete next.eqOneKnob;
+  delete next.eqOneKnobBase;
   if (factory?.eqBands) next.eqBands = structuredClone(factory.eqBands);
   if (factory?.eqOneKnob) next.eqOneKnob = structuredClone(factory.eqOneKnob);
   next.eqOn = true;

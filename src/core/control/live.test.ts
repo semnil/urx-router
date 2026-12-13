@@ -445,6 +445,94 @@ describe("LiveSync: Clip Safe OFF behind an A.Gain", () => {
   });
 });
 
+// The unit computes the 1-knob's bands from its base curve only at a Level that changes, and the
+// switch going on and a type write replace the base. A flush that sends the switch or the type sends
+// the base after it even where the unit held it, and a flush that sends the base writes the Level's
+// neighbour and then the Level, even where the unit held the Level.
+describe("LiveSync: the EQ 1-knob's base curve", () => {
+  const base = { low: -6, lowMid: -4, highMid: 4, high: 6 };
+  type Knob = NonNullable<Plan["nodeParams"][string]["eqOneKnob"]>;
+  type Base = NonNullable<Plan["nodeParams"][string]["eqOneKnobBase"]>;
+  const ch3 = (plan: Plan, { base, ...eqOneKnob }: Knob & { base: Base }): void => {
+    plan.nodeParams.ch3 = { ...plan.nodeParams.ch3, eqOneKnob, eqOneKnobBase: base };
+  };
+  // Every write the flush sent to CH3's 1-knob, as [param, value], in order.
+  const knobWrites = (): [number, number][] =>
+    vi
+      .mocked(vdSet)
+      .mock.calls.filter(([id, x, y]) => x === 0 && y === 2 && [46, 47, 48, 73, 78, 83, 88].includes(id))
+      .map(([id, , , v]) => [id, v]);
+
+  it("sends the base and the Level behind the switch going on, where the unit held both", async () => {
+    const plan = basePlan();
+    ch3(plan, { on: false, type: 0, level: 50, base });
+    const live = liveFor(plan);
+    live.begin(structuredClone(plan));
+    ch3(plan, { on: true, type: 0, level: 50, base });
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(knobWrites()).toEqual([
+      [46, 1],
+      [73, -600],
+      [78, -400],
+      [83, 400],
+      [88, 600],
+      [48, 51],
+      [48, 50],
+    ]);
+    live.end();
+  });
+
+  it("sends the base that changed and the Level behind it, with the switch and the type held", async () => {
+    const plan = basePlan();
+    ch3(plan, { on: true, type: 0, level: 50, base });
+    const live = liveFor(plan);
+    live.begin(structuredClone(plan));
+    ch3(plan, { on: true, type: 0, level: 50, base: { ...base, high: 9 } });
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(knobWrites()).toEqual([
+      [88, 900],
+      [48, 51],
+      [48, 50],
+    ]);
+    live.end();
+  });
+
+  it("sends the Level alone where only the Level moved, and nothing where nothing did", async () => {
+    const plan = basePlan();
+    ch3(plan, { on: true, type: 0, level: 50, base });
+    const live = liveFor(plan);
+    live.begin(structuredClone(plan));
+    ch3(plan, { on: true, type: 0, level: 70, base });
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(knobWrites()).toEqual([[48, 70]]);
+    vi.mocked(vdSet).mockClear();
+    setCh1Fader(plan, -12);
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(vi.mocked(vdSet), "the premise: the flush ran").toHaveBeenCalledTimes(1);
+    expect(knobWrites()).toEqual([]);
+    live.end();
+  });
+
+  // The neighbour is announced like any write of the session's own, so it does not read as the
+  // unit's change.
+  it("takes the neighbour's announcement as the echo of its own write", async () => {
+    const plan = basePlan();
+    ch3(plan, { on: false, type: 0, level: 50, base });
+    const live = liveFor(plan);
+    live.begin(structuredClone(plan));
+    ch3(plan, { on: true, type: 0, level: 50, base });
+    live.schedule();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(knobWrites().at(-2), "the premise: the neighbour went out").toEqual([48, 51]);
+    expect([51, 50].map((v) => live.isEcho(48, 0, 2, v))).toEqual([true, true]);
+    live.end();
+  });
+});
+
 describe("LiveSync flush cadence", () => {
   it("sends one write per settled change (the baseline)", async () => {
     const plan = basePlan();

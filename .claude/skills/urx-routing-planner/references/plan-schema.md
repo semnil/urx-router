@@ -258,6 +258,15 @@ or inside a group — is written `true` / `false`: a number there loads converte
 - `eqOneKnob` — `{ on, type, level }` (type 0 Intensity / 1 Vocal / 2 Loudness;
   level 0–100). When on, the device drives the 4 bands, so do not also set
   `eqBands`.
+- `eqOneKnobBase` — the EQ 1-knob's base curve, the curve an Intensity level scales:
+  `{ low, lowMid, highMid, high }` in dB (±18). Each band in effect is its base gain ×
+  level / 50, rounded to 0.1 dB and held within ±18 dB. The write sends it only while
+  `eqOneKnob.on` is true and `eqOneKnob.type` is 0, after the type and before the level,
+  and writes a neighbouring level just ahead of the level so the unit computes the bands
+  from it. Absent = the unit keeps the base it holds. Switching the 1-knob on, or writing
+  Intensity as the type, makes the unit replace the base with the gains in effect, which
+  is why a Fetch reads it only while `eqOneKnob.on` is true, and why the app's own switch
+  of either lets it go.
 - `eqType` — an output bus only (`bus.stereo`, `bus.mix1`, `bus.mix2`; System firmware
   V1.5): 0 = 4band PEQ, 2 = Flex12GEQ. Absent = 4band PEQ. **Flex12GEQ runs at 48 kHz and
   below**: keep 0 in a plan whose `sampleRate` is higher — the unit offers no Flex12GEQ there,
@@ -280,7 +289,7 @@ or inside a group — is written `true` / `false`: a number there loads converte
   and `eqBands` still reach the unit (`eqBands` only while `eqOneKnob.on` is false) and its `geq`
   does not, since `geq` is sent only for a Flex12GEQ bus (see `geq`). The app's own switch does
   what the unit's does, either way: it puts `eqBands` and `eqOneKnob` back to those factory
-  values and turns `eqOn` and every `geq.sides[].on` on and, on a MIX, `geq.link` to 0.
+  values, lets `eqOneKnobBase` go, and turns `eqOn` and every `geq.sides[].on` on and, on a MIX, `geq.link` to 0.
   While a bus runs one type, the other type's values stay in the plan and do not reach the
   signal; `eqBands` / `eqOneKnob` are the 4band PEQ's.
 - `geq` — that bus's Flex12GEQ: `{ link, sides: [L, R] }`, each side `{ on, limit, bands }`
@@ -521,7 +530,7 @@ windows (a COMP `ratio` to the nearest stop of its ladder, a time value to the n
 its table), the `ssmcs` raws and the
 `insertFxParams` engine values to whole numbers inside their windows (an engine key by the family
 its own name gives, a bare slot by the one the selector names), the EQ 1-knob and COMP 1-knob
-levels to 0–100, the oscillator's `interval` to 1–30 and its `level` to -96–0, a channel's
+levels to 0–100, the `eqOneKnobBase` gains to ±18 dB, the oscillator's `interval` to 1–30 and its `level` to -96–0, a channel's
 jack's `gainL` / `gainR` and a source's `dGain` to their own ranges, an `hpfFreq` to the nearest of its sixty stops, an EQ band's `q`,
 `freq` and `gain` to their windows, and an enum
 off its menu — a LOW / HIGH band's `type`, `compEqType`,

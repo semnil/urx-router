@@ -16,6 +16,7 @@ import type {
   CompParams,
   ConnParams,
   EqBand,
+  EqOneKnobBase,
   EqOneKnobParams,
   FxEffectParams,
   GateParams,
@@ -293,6 +294,16 @@ export interface VdCommand {
    * re-arm the reset it is trying to settle (see sendConverging).
    */
   group?: string;
+  /**
+   * Where the unit acts on this command's value only when it changes, and an earlier member of its
+   * `group` can move what that value acts on while the unit still holds it (the EQ 1-knob's Level,
+   * after its base curve; the base curve, after the ON or the type that replaces it): the members
+   * whose write calls for this one, and the raw written to the same address just before this value
+   * when one of them went out earlier in the same send, so that the value is a change. Live sync
+   * sends such a command whenever one of `after` went out ahead of it, even where the unit already
+   * holds its value.
+   */
+  resend?: { after: readonly ParamName[]; lead?: number };
 }
 
 function encodeValue(encoding: ParamSpec["encoding"], planValue: number): number {
@@ -510,6 +521,7 @@ const PROCESSING: Partial<Record<ParamName, { id: ProcessingSettingId; band?: "l
   EQ_ONE_KNOB_ON: { id: "channel.eq.one-knob.on" },
   EQ_ONE_KNOB_TYPE: { id: "channel.eq.one-knob.type" },
   EQ_ONE_KNOB_LEVEL: { id: "channel.eq.one-knob.level" },
+  EQ_ONE_KNOB_BASE_GAIN: { id: "channel.eq.one-knob.base-gain" },
   SSMCS_ON: { id: "channel.ssmcs.on" },
   SSMCS_COMP_DRIVE: { id: "channel.ssmcs.comp-drive" },
   SSMCS_MORPHING: { id: "channel.ssmcs.morphing" },
@@ -563,8 +575,11 @@ export function processingSetting(
   const entry = PROCESSING[cmd.name];
   if (!entry) throw new Error(`${cmd.name} is no channel processing command`);
   if (entry.band) return { model: model.id, id: entry.id, target: { channel, band: entry.band } };
-  if (!cmd.name.startsWith("EQ_BAND_")) return { model: model.id, id: entry.id, target: { channel } };
-  const band = eq?.bands.find((b) => [b.on, b.type, b.q, b.freq, b.gain].includes(cmd.paramId));
+  const base = cmd.name === "EQ_ONE_KNOB_BASE_GAIN";
+  if (!base && !cmd.name.startsWith("EQ_BAND_")) return { model: model.id, id: entry.id, target: { channel } };
+  const band = base
+    ? oneKnobBaseBand(eq, cmd.paramId)
+    : eq?.bands.find((b) => [b.on, b.type, b.q, b.freq, b.gain].includes(cmd.paramId));
   if (!band) throw new Error(`${cmd.name} ${cmd.paramId} is no band of channel ${channel}'s EQ`);
   return { model: model.id, id: entry.id, target: { channel, band: PACKAGE_EQ_BAND[band.name] } as ChannelBandTarget };
 }
@@ -684,6 +699,11 @@ export function outputSettingAt(
   if (paramId === knob.on) return of("bus.peq.one-knob.on");
   if (paramId === knob.type) return of("bus.peq.one-knob.type");
   if (paramId === knob.level) return of("bus.peq.one-knob.level");
+  const base = knob.base.indexOf(paramId);
+  if (base >= 0) {
+    const target: BusBandTarget = { bus, band: PACKAGE_EQ_BAND[EQ_BAND_NAMES[base]!] as BusBandTarget["band"] };
+    return { model: model.id, id: "bus.peq.one-knob.base-gain", target };
+  }
   for (const band of eqBandsFrom(eq.param, eq.instances).bands) {
     const field = (["on", "type", "q", "freq", "gain"] as const).find((f) => band[f] === paramId);
     if (field === undefined) continue;
@@ -793,7 +813,9 @@ export function processingSettingAt(model: DeviceModel, nodeId: string, paramId:
         ? "EQ_ONE_KNOB_TYPE"
         : paramId === ok?.level
           ? "EQ_ONE_KNOB_LEVEL"
-          : undefined;
+          : ok?.base.includes(paramId)
+            ? "EQ_ONE_KNOB_BASE_GAIN"
+            : undefined;
   const name = knob ?? processingNameAt(paramId);
   return name === undefined ? undefined : processingSetting(model, { name, paramId } as VdCommand, channel, eq);
 }
@@ -1390,17 +1412,33 @@ export function hasEq(model: DeviceModel, nodeId: string, compEqType: number): b
 }
 
 /** EQ 1-knob params for an EQ (input channel or output bus): ON / TYPE / LEVEL sit
- *  2 / 3 / 4 params after the EQ-ON anchor. */
+ *  2 / 3 / 4 params after the EQ-ON anchor, and the base curve's band gains in a second
+ *  band bank laid out as the first, 25 params after it. */
 export interface EqOneKnobControl {
   on: number;
   type: number;
   level: number;
+  /** The base curve's gain param per band, in `EQ_BAND_NAMES` order. */
+  base: number[];
   instances: number[];
+}
+
+const EQ_ONE_KNOB_BASE_OFFSET = 25;
+/** Where a band's gain sits in its 5-param block (on / type / Q / freq / gain). */
+const EQ_BAND_GAIN_SLOT = 4;
+
+/** The band of `eq` whose 1-knob base gain sits at `paramId`: the base bank repeats the band
+ *  bank's layout, `EQ_ONE_KNOB_BASE_OFFSET - EQ_BAND_BASE_OFFSET` params further on. */
+function oneKnobBaseBand(eq: EqControl | null | undefined, paramId: number): EqBandControl | undefined {
+  return eq?.bands.find((b) => b.gain + EQ_ONE_KNOB_BASE_OFFSET - EQ_BAND_BASE_OFFSET === paramId);
 }
 
 function eqOneKnobFrom(eqOnParam: number, instances: number[]): EqOneKnobControl {
   const b = eqOnParam + 2;
-  return { on: b, type: b + 1, level: b + 2, instances };
+  const base = EQ_BAND_NAMES.map(
+    (_, i) => eqOnParam + EQ_ONE_KNOB_BASE_OFFSET + EQ_BAND_STRIDE * i + EQ_BAND_GAIN_SLOT,
+  );
+  return { on: b, type: b + 1, level: b + 2, base, instances };
 }
 
 /** Resolve the EQ 1-knob for a node, or null if it has no EQ (e.g. a mono channel
@@ -2013,6 +2051,8 @@ const dynRule = (f: DynField): BoundRule => ({
   ...(f.steps && !f.heldOffStops ? { steps: f.steps } : {}),
 });
 const rawRule = (min: number, max: number): BoundRule => ({ min, max, integer: true });
+/** A base-curve gain: the window of a band's own gain. */
+const EQ_ONE_KNOB_BASE_GAIN_RULE: BoundRule = { min: EQ_GAIN_MIN_DB, max: EQ_GAIN_MAX_DB };
 
 /** A Flex12GEQ band gain as the write sends it: inside its side's GEQ Limit, on the unit's 0.5 dB
  *  steps — the window the unit's own screen keeps a band in. */
@@ -2133,6 +2173,7 @@ export function nodeLeafRules(model: DeviceModel, nodeId: string, np: NodeParams
   if (eqOneKnob(model, nodeId, COMP_EQ_COMP_FIRST)) {
     out.push(["eqOneKnob.type", menuRule(EQ_ONE_KNOB_TYPE_ALL_OPTIONS, EQ_ONE_KNOB_TYPE_DEFAULT)]);
     out.push(["eqOneKnob.level", rawRule(EQ_ONE_KNOB_LEVEL_MIN, EQ_ONE_KNOB_LEVEL_MAX)]);
+    for (const name of EQ_BAND_NAMES) out.push([`eqOneKnobBase.${name}`, EQ_ONE_KNOB_BASE_GAIN_RULE]);
   }
   if (MIX_FADER_INSTANCES[nodeId]) out.push(["busType", menuRule(BUS_TYPE_OPTIONS, BUS_TYPE_VARI)]);
   if (busGeq(nodeId)) {
@@ -2436,7 +2477,16 @@ function pushEqBandCommands(out: VdCommand[], ctrl: EqControl, bands: EqBand[]):
 // type and leave the level behind, and the loop alternates until it runs out of rounds.
 // Three links is what makes this one reach a residual; the shorter chains behind the
 // other sideEffect params are pinned in translate.test.ts.
-function pushEqOneKnobCommands(out: VdCommand[], ctrl: EqOneKnobControl, ok: EqOneKnobParams): void {
+// The base curve goes between the type and the level, only while the knob is on at
+// Intensity, the one type whose Level scales it: ON and a type write replace it with the
+// bands in effect, and the unit computes the bands from it only at a Level that changes,
+// so the level goes after it with a neighbouring value written first (`resend`).
+function pushEqOneKnobCommands(
+  out: VdCommand[],
+  ctrl: EqOneKnobControl,
+  ok: EqOneKnobParams,
+  baseCurve: EqOneKnobBase | undefined,
+): void {
   for (const inst of ctrl.instances) {
     const chain: VdCommand[] = [];
     if (ok.on !== undefined) chain.push(rawCommand("EQ_ONE_KNOB_ON", ctrl.on, "bool", inst, ok.on ? 1 : 0));
@@ -2446,9 +2496,32 @@ function pushEqOneKnobCommands(out: VdCommand[], ctrl: EqOneKnobControl, ok: EqO
       const type = boundEnum(ok.type, EQ_ONE_KNOB_TYPE_ALL_OPTIONS, EQ_ONE_KNOB_TYPE_DEFAULT);
       chain.push(rawCommand("EQ_ONE_KNOB_TYPE", ctrl.type, "enum", inst, type));
     }
+    let base = false;
+    if (ok.on === true && baseCurve && (ok.type ?? EQ_ONE_KNOB_TYPE_DEFAULT) === EQ_ONE_KNOB_TYPE_DEFAULT) {
+      EQ_BAND_NAMES.forEach((name, i) => {
+        // A gain that is not a number (a hand-written document's) is not sent, as no raw is.
+        const gain = baseCurve[name];
+        if (!isRaw(gain)) return;
+        const c = rawCommand(
+          "EQ_ONE_KNOB_BASE_GAIN",
+          ctrl.base[i],
+          "eqGain",
+          inst,
+          admitLeaf(EQ_ONE_KNOB_BASE_GAIN_RULE, gain),
+        );
+        c.resend = { after: ["EQ_ONE_KNOB_ON", "EQ_ONE_KNOB_TYPE"] };
+        chain.push(c);
+        base = true;
+      });
+    }
     if (ok.level !== undefined) {
       const level = boundRaw(planRaw(ok.level, EQ_ONE_KNOB_LEVEL_MIN), EQ_ONE_KNOB_LEVEL_MIN, EQ_ONE_KNOB_LEVEL_MAX);
-      chain.push(rawCommand("EQ_ONE_KNOB_LEVEL", ctrl.level, "raw", inst, level));
+      const c = rawCommand("EQ_ONE_KNOB_LEVEL", ctrl.level, "raw", inst, level);
+      if (base) {
+        const lead = level < EQ_ONE_KNOB_LEVEL_MAX ? level + 1 : level - 1;
+        c.resend = { after: ["EQ_ONE_KNOB_BASE_GAIN"], lead: encodeValue("raw", lead) };
+      }
+      chain.push(c);
     }
     // Named after the chain's own head address, so there is one spelling of it. Only a
     // chain of two or more can be broken by a partial re-send.
@@ -3288,7 +3361,7 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     // Input EQ 1-knob (mono COMP->EQ / stereo channels). When on, the device
     // drives the bands, so the band commands below are skipped.
     const iok = eqOneKnob(model, node.id, np.compEqType ?? COMP_EQ_COMP_FIRST);
-    if (iok && np.eqOneKnob) pushEqOneKnobCommands(out, iok, np.eqOneKnob);
+    if (iok && np.eqOneKnob) pushEqOneKnobCommands(out, iok, np.eqOneKnob, np.eqOneKnobBase);
     // Input 4-band PEQ band values (mono COMP->EQ mode / stereo channels).
     const ieq = inputEq(model, node.id, np.compEqType ?? COMP_EQ_COMP_FIRST);
     if (ieq && np.eqBands && (emit.includeDeviceDriven || !np.eqOneKnob?.on)) pushEqBandCommands(out, ieq, np.eqBands);
@@ -3609,7 +3682,8 @@ function buildCommands(model: DeviceModel, plan: Plan, emit: EmitOptions = {}): 
     const ctrl = eqOneKnob(model, node.id, COMP_EQ_COMP_FIRST);
     if (ctrl && ok) {
       const first = out.length;
-      pushEqOneKnobCommands(out, { ...ctrl, instances: ctrl.instances.slice(0, 1) }, ok);
+      const baseCurve = plan.nodeParams[node.id]?.eqOneKnobBase;
+      pushEqOneKnobCommands(out, { ...ctrl, instances: ctrl.instances.slice(0, 1) }, ok, baseCurve);
       wrapOutput(out, first, model, node.id);
     }
     own(node.id);

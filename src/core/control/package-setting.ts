@@ -95,6 +95,7 @@ export type ProcessingSettingId =
   | "channel.eq.one-knob.on"
   | "channel.eq.one-knob.type"
   | "channel.eq.one-knob.level"
+  | "channel.eq.one-knob.base-gain"
   | "channel.ssmcs.on"
   | "channel.ssmcs.preset"
   | "channel.ssmcs.comp-drive"
@@ -151,7 +152,12 @@ export type BusSettingId =
 
 /** An output bus's 4-band PEQ band the package writes (K35 "Outputs and monitoring"). */
 export type BusBandSettingId =
-  "bus.peq.band.on" | "bus.peq.band.type" | "bus.peq.band.q" | "bus.peq.band.frequency" | "bus.peq.band.gain";
+  | "bus.peq.band.on"
+  | "bus.peq.band.type"
+  | "bus.peq.band.q"
+  | "bus.peq.band.frequency"
+  | "bus.peq.band.gain"
+  | "bus.peq.one-knob.base-gain";
 
 /** A PHONES output's level the package writes (K35 "Outputs and monitoring"). */
 export type OutputSettingId = "output.level";

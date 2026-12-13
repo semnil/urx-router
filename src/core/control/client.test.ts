@@ -554,6 +554,36 @@ describe("sendCommands", () => {
   });
 });
 
+// The unit computes the 1-knob's bands from its base curve only at a Level that changes: a send that
+// writes the base writes the Level's neighbour just before the Level, one write that reports as the Level's.
+describe("sendCommands: the EQ 1-knob's base curve", () => {
+  it("writes the Level's neighbour before the Level once the base has gone out", async () => {
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    const plan = basePlan();
+    plan.nodeParams.ch3 = { eqOneKnob: { on: true, type: 0, level: 100 }, eqOneKnobBase: { low: -6, high: 6 } };
+    const commands = planToCommands(model, plan).filter((c) => c.name.startsWith("EQ_ONE_KNOB") && c.y === 2);
+    const outcomes = await sendCommands(commands);
+    expect(outcomes.map((o) => o.ok)).toEqual(commands.map(() => true));
+    expect(vi.mocked(vdSet).mock.calls.map(([id, , , v]) => [id, v])).toEqual([
+      [46, 1],
+      [47, 0],
+      [73, -600],
+      [88, 600],
+      [48, 99],
+      [48, 100],
+    ]);
+  });
+
+  it("writes the Level alone where no base went out ahead of it in the send", async () => {
+    vi.mocked(vdSet).mockResolvedValue(undefined);
+    const plan = basePlan();
+    plan.nodeParams.ch3 = { eqOneKnob: { on: true, type: 0, level: 60 }, eqOneKnobBase: { low: -6 } };
+    const level = planToCommands(model, plan).filter((c) => c.name === "EQ_ONE_KNOB_LEVEL" && c.y === 2);
+    await sendCommands(level);
+    expect(vi.mocked(vdSet).mock.calls.map(([id, , , v]) => [id, v])).toEqual([[48, 60]]);
+  });
+});
+
 // Clip Safe OFF landing together with an A.Gain write puts that A.Gain back, so the OFF is
 // held until the unit has announced the A.Gain sent ahead of it.
 describe("sendCommands: Clip Safe OFF behind an A.Gain", () => {

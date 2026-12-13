@@ -14,6 +14,7 @@ import { factoryNodeParams } from "../../models/initial-state";
 import { isMonitorBus } from "../constraints";
 import { shownStage } from "../stereo-side";
 import {
+  editEqOneKnob,
   jackKey,
   LEVEL_OFF_DB,
   sendConnection,
@@ -916,7 +917,9 @@ function nodeControls(model: DeviceModel, plan: Plan, id: string, cue?: CueAcces
       set: (v) => {
         if (rateLocked()) return false;
         const p = np();
-        p.eqOneKnob = { ...knob(), on: v >= 0.5 };
+        const edit = editEqOneKnob(p, { on: v >= 0.5 });
+        p.eqOneKnob = edit.eqOneKnob;
+        if ("eqOneKnobBase" in edit) delete p.eqOneKnobBase;
         return true;
       },
     });

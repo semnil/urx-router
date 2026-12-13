@@ -3283,3 +3283,41 @@ describe("applyDeviceState and the recorder's Track Count", () => {
     expect(target.nodeParams["out.sdrec"]?.sdRecTrackCount).toBe(6);
   });
 });
+
+// The base curve is the unit's: the plan takes it from a read while the knob is on, in a key of
+// its own, and a read that finds the knob off leaves the node holding none.
+describe("applyDeviceState: the EQ 1-knob's base curve", () => {
+  const base = { low: -6, lowMid: -4, highMid: 4, high: 6 };
+  const ids = ["ch3", "ch_5_6", "bus.stereo", "bus.mix1"];
+
+  it("reads the base into its own key while the knob is on, on a channel and on a bus", async () => {
+    const source = emptyPlan("URX44V");
+    ensureFixedConnections(model, source);
+    for (const id of ids)
+      source.nodeParams[id] = {
+        ...source.nodeParams[id],
+        eqOneKnob: { on: true, type: 0, level: 50 },
+        eqOneKnobBase: base,
+      };
+    mockVdGetFrom(deviceTableFor(source));
+    const target = emptyPlan("URX44V");
+    await applyDeviceState(model, target);
+    for (const id of ids) {
+      expect(target.nodeParams[id].eqOneKnobBase, id).toEqual(base);
+      expect(target.nodeParams[id].eqOneKnob, id).toEqual({ on: true, type: 0, level: 50 });
+    }
+  });
+
+  it("takes a held base away where the knob reads off", async () => {
+    const source = emptyPlan("URX44V");
+    ensureFixedConnections(model, source);
+    mockVdGetFrom(deviceTableFor(source));
+    const target = emptyPlan("URX44V");
+    for (const id of ids) target.nodeParams[id] = { ...target.nodeParams[id], eqOneKnobBase: { low: 2 } };
+    await applyDeviceState(model, target);
+    for (const id of ids) {
+      expect(target.nodeParams[id].eqOneKnob?.on, id).toBe(false);
+      expect(Object.keys(target.nodeParams[id]), id).not.toContain("eqOneKnobBase");
+    }
+  });
+});

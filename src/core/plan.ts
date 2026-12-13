@@ -148,6 +148,23 @@ export interface EqOneKnobParams {
   level?: number; // 0 … 100 %
 }
 
+/** One gain per band of the 1-knob's base curve, by the band names of `EQ_BAND_NAMES`. */
+export type EqOneKnobBase = Partial<Record<"low" | "lowMid" | "highMid" | "high", number>>;
+
+/** The 1-knob keys of a node after an edit sets `patch` on its 1-knob. Switching the knob on or
+ *  changing its type makes the unit replace the base curve with the bands in effect, so the edit
+ *  lets the plan's base go: `eqOneKnobBase` comes back as `undefined`, which the node-params funnel
+ *  takes as removing it, and the next read of the unit brings the unit's. */
+export function editEqOneKnob(
+  np: NodeParams | undefined,
+  patch: EqOneKnobParams,
+): Pick<NodeParams, "eqOneKnob" | "eqOneKnobBase"> {
+  const prev = np?.eqOneKnob;
+  const eqOneKnob: EqOneKnobParams = { ...prev, ...patch };
+  const replaced = (patch.on === true && prev?.on !== true) || (patch.type !== undefined && patch.type !== prev?.type);
+  return replaced && np?.eqOneKnobBase !== undefined ? { eqOneKnob, eqOneKnobBase: undefined } : { eqOneKnob };
+}
+
 // One band of an output bus 4-band PEQ. All fields optional (absent = device
 // default). `type` is the filter-type enum (LOW / HIGH bands only); the two mid
 // bands ignore it. freq in Hz, q 0.50..16.00, gain in dB (±18).
@@ -376,6 +393,14 @@ export interface NodeParams {
   /** EQ 1-knob mode (input channels + output buses). When on, the device drives
    *  the 4-band PEQ, so eqBands are not authored. */
   eqOneKnob?: EqOneKnobParams;
+  /** The EQ 1-knob's base curve, dB per band (±18): the curve an Intensity Level scales, the
+   *  bands in effect being each gain × level / 50. A key of its own rather than a member of
+   *  `eqOneKnob`, because the unit writes it — it replaces it with the bands in effect when the
+   *  knob goes on and when Intensity is written as the type — and the plan takes it from a read
+   *  of the unit, as it takes the bands the knob computes; an edit gives one only by copying
+   *  another channel's. Read while the knob is on, and sent only while it is on at Intensity;
+   *  absent = the unit keeps the base it holds. */
+  eqOneKnobBase?: EqOneKnobBase;
   /** Output bus 4-band PEQ band values, indexed 0..3 (LOW … HIGH). */
   eqBands?: EqBand[];
   /** EQ Type for an output bus (STEREO / MIX): 0 = 4band PEQ, 2 = Flex12GEQ. Absent = 4band PEQ. */

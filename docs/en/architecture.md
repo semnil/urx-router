@@ -3965,6 +3965,18 @@ reports the level as a residual the device had in fact accepted every time it wa
 differing command belongs to**, in emit order. One round then lands all three. The plan is re-translated only when a
 group is actually involved, so a write with no 1-knob difference pays nothing.
 
+The same group carries the 1-knob's base curve between the type and the level, while the 1-knob is on at Intensity,
+and its tail is a dependency of another kind: the base gains discard nothing, but the unit computes the bands from
+them only at a level that changes, so a level written at the value it already holds leaves the bands computed from
+the old base. A member's `resend` handles that. The base gains name ON and the type, either of which makes the unit
+replace the base, so a send in which either went out ahead of them sends them too; the level names the base gains
+and carries a `lead`, a neighbouring level written to the same address just before its own, so that the level
+changes. `sendConverging` writes the lead, and Live sync's flush (`live.ts`) sends a member whose `resend` is due
+whatever its snapshot holds, with the lead first. The plan keeps the base under a node key of its own,
+`eqOneKnobBase`, beside `eqOneKnob`: it is the unit's to write, as the bands the knob computes are, and a refetch that
+brought it into the key an edit of the knob writes would put a write of the app's and one of the unit's on one key
+inside a single gesture (the race harness's invariant 13, [live-race-harness.md](live-race-harness.md)).
+
 The other `sideEffect` heads (`COMP_EQ_TYPE`, `INSERT_FX` and the two output selectors, `FX_EFFECT_TYPE`,
 `SIGNAL_TYPE`, `PAN_BAL`, `BUS_TYPE`) carry no group. What settles them is the loop's budget, which is not fixed: **a round
 that sent a `sideEffect` head is followed by another round**, past `maxRounds` and up to twice it. A head's rewrite

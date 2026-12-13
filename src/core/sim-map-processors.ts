@@ -8,10 +8,10 @@
 
 import type { DeviceModel } from "../models/types";
 import { parseRef, ref } from "../models/types";
-import { incomingConnection, type FxEffectParams, type NodeParams, type Plan } from "./plan";
+import { editEqOneKnob, incomingConnection, type FxEffectParams, type NodeParams, type Plan } from "./plan";
 import { canConnect } from "./routing";
 import { insertFxMenu, insertFxRateLock } from "./constraints";
-import { effectiveInsertFx, insertFxControl } from "./control/translate";
+import { EQ_BAND_NAMES, effectiveInsertFx, insertFxControl } from "./control/translate";
 import {
   BUS_TYPE_OPTIONS,
   COMP_EQ_OPTIONS,
@@ -105,6 +105,7 @@ import {
   isStereoChannel,
   nodeValue,
   np,
+  num,
   refused,
   simStripId,
   UNCHANGED,
@@ -260,23 +261,67 @@ function optionValue(
   );
 }
 
+// The 1-knob EQ's switch and type. Switched on, or given another type, the unit replaces the base
+// curve with the bands in effect, so the plan lets its base go (`editEqOneKnob`) — unless the write
+// is a copy's: a CH Paste brings the copy's base with it, whichever order its writes come in.
+
+/** The 1-knob EQ's switch. */
+function eqOneKnobOn(id: string): SimBinding {
+  return {
+    read: (plan) => np(plan, id).eqOneKnob?.on,
+    write: (plan, v, origin) => {
+      const on = bool(v);
+      if (on === null) return refused("value");
+      const node = np(plan, id);
+      const patch = origin === "copy" ? { eqOneKnob: { ...node.eqOneKnob, on } } : editEqOneKnob(node, { on });
+      return { kind: "node", id, patch, written: ["eqOneKnob.on"] };
+    },
+  };
+}
+
 /** The 1-knob EQ's type, as the EQ tuning screen writes it. */
 function eqOneKnobType(id: string): SimBinding {
   const options = EQ_ONE_KNOB_TYPE_OPTIONS;
-  return enumValue(
-    options.map((o) => o.label),
-    (plan) => {
+  const labels = options.map((o) => o.label);
+  return {
+    values: labels,
+    read: (plan) => {
       const type = np(plan, id).eqOneKnob?.type;
-      const i = options.findIndex((o) => o.value === type);
-      return i < 0 ? undefined : i;
+      return options.find((o) => o.value === type)?.label;
     },
-    (plan, i) => ({
-      kind: "node",
-      id,
-      patch: { eqOneKnob: { ...np(plan, id).eqOneKnob, type: options[i].value } },
-      written: ["eqOneKnob.type"],
-    }),
-  );
+    write: (plan, v, origin) => {
+      const i = typeof v === "string" ? labels.indexOf(v) : -1;
+      if (i < 0) return refused("value");
+      const node = np(plan, id);
+      const type = options[i].value;
+      const patch = origin === "copy" ? { eqOneKnob: { ...node.eqOneKnob, type } } : editEqOneKnob(node, { type });
+      return { kind: "node", id, patch, written: ["eqOneKnob.type"] };
+    },
+  };
+}
+
+/** One band's gain of the 1-knob EQ's base curve, shown where the plan holds one: where it holds
+ *  none, the simulator keeps its own, which its 1-knob rule writes as the unit does. Taken from a
+ *  copy alone: the simulator's own moves of it (the switch, a type, a Paste's) are the unit's to
+ *  make, and it makes them; a copy's base is one only a write can give the unit. */
+function eqOneKnobBase(id: string, band: (typeof EQ_BAND_NAMES)[number]): SimBinding {
+  return {
+    read: (plan) => {
+      const gain = np(plan, id).eqOneKnobBase?.[band];
+      return typeof gain === "number" && Number.isFinite(gain) ? gain : undefined;
+    },
+    write: (plan, v, origin) => {
+      if (origin !== "copy") return UNCHANGED;
+      const gain = num(v);
+      if (gain === null) return refused("value");
+      return {
+        kind: "node",
+        id,
+        patch: { eqOneKnobBase: { ...np(plan, id).eqOneKnobBase, [band]: gain } },
+        written: [`eqOneKnobBase.${band}`],
+      };
+    },
+  };
 }
 
 /** A mid band's shape, which is a bell and nothing else on both sides. */
@@ -590,9 +635,6 @@ function insertFxParam(model: DeviceModel, id: string, key: string, families: re
   };
 }
 
-/** The 1-knob EQ's kept band gain: the plan holds none, so it reads nothing and a write of it changes nothing. */
-const EQ_ONE_KNOB_BASE: SimBinding = { read: () => undefined, write: () => UNCHANGED };
-
 /** The simulator's name of a ducker key source, from the plan's node id. */
 function keyLabel(nodeId: string): string | null {
   if (nodeId === "bus.stereo") return "ST";
@@ -789,11 +831,10 @@ export function processorBindings(model: DeviceModel, out: Map<string, SimBindin
     if (isMonoChannel(id) || isStereoChannel(id) || isMasterBus(id)) {
       out.set(`${ch}.eq.lowMid.shape`, midShape(id));
       out.set(`${ch}.eq.highMid.shape`, midShape(id));
-      out.set(`${ch}.eq.oneKnob.on`, groupValue(id, "eqOneKnob", "on", "boolean"));
+      out.set(`${ch}.eq.oneKnob.on`, eqOneKnobOn(id));
       out.set(`${ch}.eq.oneKnob.type`, eqOneKnobType(id));
       out.set(`${ch}.eq.oneKnob.level`, groupValue(id, "eqOneKnob", "level", "number"));
-      for (const band of ["low", "lowMid", "highMid", "high"])
-        out.set(`${ch}.eq.oneKnob.base.${band}`, EQ_ONE_KNOB_BASE);
+      for (const band of EQ_BAND_NAMES) out.set(`${ch}.eq.oneKnob.base.${band}`, eqOneKnobBase(id, band));
     }
 
     if (isMonoChannel(id)) {

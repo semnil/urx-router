@@ -531,8 +531,14 @@ export const PARAMS = {
   EQ_ONE_KNOB_ON: { id: 46, encoding: "bool", sideEffect: "refetch" },
   /** EQ 1-knob preset type (0 Intensity / 1 Vocal / 2 Loudness). */
   EQ_ONE_KNOB_TYPE: { id: 47, encoding: "enum", sideEffect: "refetch" },
-  /** EQ 1-knob effect depth (0 … 100 %, raw). */
+  /** EQ 1-knob effect depth (0 … 100 %, raw). The unit computes the bands from the base curve
+   *  only on a Level that changes: written at the value it holds, it moves nothing. */
   EQ_ONE_KNOB_LEVEL: { id: 48, encoding: "raw", sideEffect: "refetch" },
+  /** EQ 1-knob base curve, one band's gain: a second 4-band bank 25 params after the EQ-ON anchor,
+   *  laid out as the bands in effect are, whose gains an Intensity Level scales. A write moves
+   *  nothing else, and the bands in effect follow it at the next Level that changes. The per-band /
+   *  per-instance ids are computed in translate.ts (eqOneKnob); this names the mono LOW band. */
+  EQ_ONE_KNOB_BASE_GAIN: { id: 73, encoding: "eqGain" },
   /** Monitor output ON (y = monitor 0..3): the MONITOR screen [ON] button toggles
    *  723 on the touched monitor's slot only. */
   MONITOR_ON: { id: 723, encoding: "bool", follow: "direct", sceneExternal: true },

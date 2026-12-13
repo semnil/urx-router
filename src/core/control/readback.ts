@@ -7,6 +7,7 @@ import { isSingleInput, parseRef, ref } from "../../models/types";
 import type {
   ConnParams,
   EqBand,
+  EqOneKnobBase,
   EqOneKnobParams,
   FxEffectParams,
   GeqBand,
@@ -124,6 +125,7 @@ import {
   DUCKER_FIELDS,
   duckerControl,
   channelInputSlots,
+  EQ_BAND_NAMES,
   eqOneKnob,
   fxChannelIndex,
   inputEq,
@@ -1058,7 +1060,10 @@ async function readPass(
       if (ieq) update.eqBands = await readEqBands(proc, ieq);
       // Input EQ 1-knob (ON / TYPE / LEVEL).
       const iok = eqOneKnob(model, node.id, update.compEqType ?? 0);
-      if (iok) update.eqOneKnob = await readEqOneKnob(proc, iok);
+      if (iok) {
+        update.eqOneKnob = await readEqOneKnob(proc, iok);
+        update.eqOneKnobBase = await readEqOneKnobBase(proc, iok, update.eqOneKnob);
+      }
       // Input GATE / COMP detail values (MONO IN channels; COMP only in COMP->EQ).
       const dyn = channelDynamics(model, node.id, update.compEqType ?? 0);
       if (dyn) {
@@ -1088,6 +1093,8 @@ async function readPass(
       const stereoOn = (await read("channel.stereo-assign", cc.stereoOn, cc.y)) === true;
       conn.params = { ...conn.params, level, pan, on: stereoOn };
       plan.nodeParams[node.id] = { ...plan.nodeParams[node.id], ...update };
+      // A knob read off holds no base: the key leaves the node rather than being held as undefined.
+      if (iok && update.eqOneKnobBase === undefined) delete plan.nodeParams[node.id].eqOneKnobBase;
       applied++;
     } catch (e) {
       failed.add(node.id);
@@ -1429,7 +1436,11 @@ async function readPass(
       const out = outputSource(source, model, node.id);
       const np = { ...plan.nodeParams[node.id], eqBands: await readEqBands(out, oeq) };
       const ok = eqOneKnob(model, node.id, 0);
-      if (ok) np.eqOneKnob = await readEqOneKnob(out, ok);
+      if (ok) {
+        np.eqOneKnob = await readEqOneKnob(out, ok);
+        np.eqOneKnobBase = await readEqOneKnobBase(out, ok, np.eqOneKnob);
+        if (np.eqOneKnobBase === undefined) delete np.eqOneKnobBase;
+      }
       plan.nodeParams[node.id] = np;
       applied++;
     } catch (e) {
@@ -2524,6 +2535,23 @@ async function readEqOneKnob(source: ParamSource, ctrl: EqOneKnobControl): Promi
     type: await vdGet(ctrl.type, 0, inst),
     level: await vdGet(ctrl.level, 0, inst),
   };
+}
+
+// Read an EQ 1-knob's base curve while the knob is on (`ok`, just read): it is what the next Level
+// computes from. While the knob is off it is nothing the unit uses, and the ON that brings it back
+// into use replaces it, so the read gives none and the node holds none.
+async function readEqOneKnobBase(
+  source: ParamSource,
+  ctrl: EqOneKnobControl,
+  ok: EqOneKnobParams,
+): Promise<EqOneKnobBase | undefined> {
+  if (!ok.on) return undefined;
+  const { vdGet } = readers(source);
+  const base: EqOneKnobBase = {};
+  for (const [i, name] of EQ_BAND_NAMES.entries()) {
+    base[name] = vdToEqGain(await vdGet(ctrl.base[i], 0, ctrl.instances[0]));
+  }
+  return base;
 }
 
 // Decode a GATE/COMP detail value from the broker to plan units by its encoding.
