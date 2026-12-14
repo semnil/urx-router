@@ -79,21 +79,37 @@
   // A deterministic reading for address index `i` at `t` seconds: a slow sweep
   // over the whole ladder, phase-spread across addresses so the strips never move
   // in lockstep. Values are the broker's raw deci-dBFS.
-  const readingFor = (i, t, feed) => {
+  const readingFor = (i, t, feed, tick) => {
     if (feed === "static") return -200;
     if (feed === "silent") return -1280;
+    if (feed === "noise") {
+      // Steady noise on a few inputs, as a meter shows it: the first ten addresses (five stereo
+      // pairs, L = R) read within a few tenths of a dB of -18 dBFS, a different value from one
+      // reading to the next, and every other address reads the floor. A change that small
+      // brings a lane to rest within a few frames, so the view's loop stops between readings.
+      if (i >= 10) return -1280;
+      let h = Math.imul((i >> 1) + 1, 0x9e3779b1) ^ Math.imul(tick + 1, 0x85ebca6b);
+      h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+      h ^= h >>> 12;
+      return -180 + ((h >>> 0) % 7) - 3;
+    }
     const db = -60 + 60 * (0.5 + 0.5 * Math.sin(2 * Math.PI * (t / 3 + i / 17)));
     return Math.round(db * 10);
   };
 
   let run = null;
+  let inPaint = false;
 
   const start = (opts = {}) => {
     if (run) throw new Error("meter bench: already running");
-    const feed = opts.feed ?? "sweep"; // sweep | static | silent | none
+    const feed = opts.feed ?? "sweep"; // sweep | static | silent | noise | none
     const hz = opts.hz ?? 10; // the device streams its meters at ~10 Hz
     const live = opts.live ?? true; // anything but true leaves Live sync as it is
     const observe = opts.observe ?? true; // count DOM mutations (adds a small cost of its own)
+    // Sample the frame cadence from an animation-frame loop of the bench's own. That loop keeps
+    // the page rendering while the view's own loop stands still, so a run that asks how the view
+    // costs when its loop stops turns it off.
+    const cadence = opts.cadence ?? true;
     // Rebuilds per second, standing in for device follow: a knob sweep on the unit
     // lands as one refreshStrip per coalesced reflect, up to ~20 Hz ("strip"), while
     // a scoped or full read-back re-renders the whole view ("view").
@@ -107,7 +123,7 @@
     }
 
     const s = {
-      opts: { feed, hz, live, observe, churn, churnTarget },
+      opts: { feed, hz, live, observe, cadence, churn, churnTarget },
       t0: performance.now(),
       frames: 0,
       paint: [], // ms inside each paintMeters call
@@ -118,6 +134,7 @@
       mut: freshMutations(),
       feedTicks: 0,
       churnTicks: 0,
+      stops: 0, // the view's paint loop stopping itself
       addrs: addrs.length,
       structure: structure(),
       feedTimer: 0,
@@ -126,6 +143,7 @@
       rafId: 0,
       obs: null,
       paintOwn: Object.prototype.hasOwnProperty.call(view, "paintMeters"),
+      stopOwn: Object.prototype.hasOwnProperty.call(view, "stopPaint"),
     };
 
     // Time the view's own paint. Shadowing the prototype method on the instance
@@ -133,7 +151,12 @@
     const paintMeters = Object.getPrototypeOf(view).paintMeters;
     view.paintMeters = function () {
       const t = performance.now();
-      paintMeters.call(this);
+      inPaint = true;
+      try {
+        paintMeters.call(this);
+      } finally {
+        inPaint = false;
+      }
       s.paint.push(performance.now() - t);
       s.frames++;
     };
@@ -155,7 +178,7 @@
       s.feedTimer = setInterval(() => {
         const t = (performance.now() - s.t0) / 1000;
         for (let i = 0; i < addrs.length; i++) {
-          view.store.apply({ meterId: addrs[i][0], x: addrs[i][1], value: readingFor(i, t, feed) });
+          view.store.apply({ meterId: addrs[i][0], x: addrs[i][1], value: readingFor(i, t, feed, s.feedTicks) });
         }
         s.feedTicks++;
       }, 1000 / hz);
@@ -194,7 +217,17 @@
       s.lastRaf = now;
       s.rafId = requestAnimationFrame(rafTick);
     };
-    s.rafId = requestAnimationFrame(rafTick);
+    if (cadence) s.rafId = requestAnimationFrame(rafTick);
+
+    // Count the view's paint loop stopping itself, from inside a paint. A tree whose loop never
+    // stops itself reports none.
+    const stopPaint = Object.getPrototypeOf(view).stopPaint;
+    if (stopPaint) {
+      view.stopPaint = function () {
+        if (inPaint) s.stops++;
+        return stopPaint.call(this);
+      };
+    }
 
     run = s;
     return s.opts;
@@ -209,6 +242,7 @@
     run.frames = 0;
     run.feedTicks = 0;
     run.churnTicks = 0;
+    run.stops = 0;
     run.paint.length = 0;
     run.churn.length = 0;
     run.rafGaps.length = 0;
@@ -228,6 +262,7 @@
     cancelAnimationFrame(s.rafId);
     s.obs?.disconnect();
     if (!s.paintOwn) delete view.paintMeters;
+    if (!s.stopOwn) delete view.stopPaint;
     if (s.opts.live === true) view.setLive(false);
 
     const paint = stats(s.paint, 3);
@@ -243,6 +278,7 @@
       feedTicks: s.feedTicks,
       churnTicks: s.churnTicks,
       churnMs: stats(s.churn, 3),
+      stops: s.stops,
       structure: s.structure,
       frames: s.frames,
       paintFps: round(s.frames / seconds),

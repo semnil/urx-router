@@ -49,10 +49,11 @@ const opts = {
   headed: has("headed"),
   view: flag("view", "console"), // graph measures the same app with the console's loop off
   bench: {
-    feed: flag("feed"), // sweep | static | silent | none
+    feed: flag("feed"), // sweep | static | silent | noise | none
     hz: num("hz"),
     live: flag("live") === undefined ? undefined : flag("live") === "true",
     observe: flag("observe") === undefined ? undefined : flag("observe") === "true",
+    cadence: flag("cadence") === undefined ? undefined : flag("cadence") === "true",
     churn: num("churn"), // rebuilds/s, standing in for device follow
     churnTarget: flag("churn-target"), // strip | view
   },
@@ -189,12 +190,16 @@ try {
       `${out.label} @ ${out.commit}`,
       `  strips ${s.visibleStrips}/${s.strips} on screen  lanes ${s.visibleLanes}/${s.lanes}  live lanes ${s.liveLanes}  console DOM ${s.hostNodes}`,
       `  browser CPU ${out.cpu.percent}% of one core (${out.cpu.cpuSeconds}s over ${out.seconds}s)`,
-      `  paint ${out.paintFps} fps  ${out.paintMs.avg} ms/frame (p95 ${out.paintMs.p95}, ${out.paintMs.share}% of wall)`,
+      `  paint ${out.paintFps} fps  ${out.paintMs.avg} ms/frame (p95 ${out.paintMs.p95}, ${out.paintMs.share}% of wall)` +
+        `  loop stopped itself ${out.stops} times`,
       out.churnTicks
         ? `  rebuilds ${out.churnTicks}  ${out.churnMs.avg} ms each (p95 ${out.churnMs.p95}, max ${out.churnMs.max})`
         : "",
       `  DOM mutations ${out.mutations.perFrame}/frame (style ${out.mutations.style}, class ${out.mutations.class}, text ${out.mutations.text})`,
-      `  frame gap p50 ${out.raf.p50} ms / p95 ${out.raf.p95} ms   event-loop lag p50 ${out.lag.p50} / p95 ${out.lag.p95} ms`,
+      (out.opts.cadence === false
+        ? "  frame gap not sampled"
+        : `  frame gap p50 ${out.raf.p50} ms / p95 ${out.raf.p95} ms`) +
+        `   event-loop lag p50 ${out.lag.p50} / p95 ${out.lag.p95} ms`,
       scroll && (!scroll.kept || scroll.keptWithFocus === false)
         ? `  SCROLL NOT HELD across a re-render: ${JSON.stringify(scroll)}`
         : "",

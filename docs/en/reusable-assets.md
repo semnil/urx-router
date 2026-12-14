@@ -176,7 +176,12 @@ above, and what each run covers.
 - `scripts/meter-bench.mjs` + `scripts/meter-bench-run.mjs` — render bench for the CONSOLE. The
   first is an in-page bench that drives the view's own paint loop from a synthetic meter feed (and,
   with `churn`, the device-follow strip rebuild / full re-render) and reports painted frames, JS
-  time per frame and per rebuild, DOM mutations, frame gaps and event-loop lag; the second serves a
+  time per frame and per rebuild, how often the loop stopped itself, DOM mutations, frame gaps and
+  event-loop lag. The `noise` feed moves a few inputs within 0.3 dB of one level from one reading to the next, as
+  steady programme material reads on the unit, so the loop comes to rest between readings, and
+  `--cadence false` drops the bench's own frame loop, which otherwise keeps the page rendering while
+  the view's loop stands still: together they measure what the loop's stops and restarts cost. The
+  sweep feed moves every lane on every frame and never lets the loop rest. The second serves a
   tree, runs it in Playwright **WebKit** and brackets the sample with the browser processes' CPU
   time. Every run also carries `scrollCheck`, which pins the strip rack's scroll offset across a
   re-render **in that engine** — the E2E suite's two WebKit projects carry other classes of case
