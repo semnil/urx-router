@@ -941,6 +941,48 @@ describe("importing a settings file", () => {
       }
     });
 
+    // A Track Count read after an undo that fails says so, and names the undo rather than a write:
+    // here the session had not sent the rate the undo took back, so no rate went out at all. The
+    // unit holds a count the read refuses, as it does after a write outside the count's range.
+    it("reports a failed Track Count read after undoing a rate the session had not sent", SLOW, async () => {
+      let release = (): void => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let holding = false;
+      const shell = await liveImport(
+        file(false, 48_000),
+        unit(false, 48_000, 0, 16),
+        () => "Ok",
+        false,
+        undefined,
+        (a, unitHolds) => {
+          if (a.paramId === OSC && holding) unitHolds.set(`${COUNT}/0/0`, 0);
+        },
+        (a) => (holding && a.paramId === OSC ? held : undefined),
+      );
+      try {
+        holding = true;
+        const from = shell.invokes.length;
+        turnOscOn(); // its flush holds the link while the rate is chosen and undone
+        await vi.waitFor(() => expect(written(shell, OSC, from)).toEqual([1]), { timeout: 15_000 });
+        chooseRate(96_000);
+        await vi.waitFor(() => expect($<HTMLSelectElement>("rate-picker").value).toBe("96000"), { timeout: 15_000 });
+        selectNode("ch1"); // the press that ends the edit's entry
+        await editMenu(shell, EDIT_UNDO_ID);
+        await vi.waitFor(() => expect($<HTMLSelectElement>("rate-picker").value).toBe("48000"), { timeout: 15_000 });
+        const released = shell.invokes.length;
+        release();
+        await vi.waitFor(() => expect(countReads(shell, released)).toBeGreaterThan(0), { timeout: 15_000 });
+        await vi.waitFor(
+          () =>
+            expect(errors(shell)).toContain(t().error.trackCountRereadAfterHistory(t().error.followReadIncomplete(1))),
+          { timeout: 15_000 },
+        );
+        expect(written(shell, RATE, from), "the rate never went out").toEqual([]);
+      } finally {
+        release(); // a case that fails part-way does not leave the next one a held write
+      }
+    });
+
     // What stays the unit's is still read from the file, so a value the file carries wrong or not
     // at all is reported as it is outside a session, though the plan keeps the unit's either way.
     it.each([
