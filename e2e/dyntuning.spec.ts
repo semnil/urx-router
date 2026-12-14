@@ -825,6 +825,36 @@ test.describe("with a live session", () => {
     await expect(gr.locator(".p")).toHaveText("pk 0.0");
   });
 
+  // The meter loop asks for no frame once every lane rests where its reading puts it, and a reading
+  // that changes is what starts it again. The frames are counted at the page's requestAnimationFrame,
+  // which the screen looks up at each call.
+  test("asks for no frame while every reading holds, and a new reading moves the meters again", async ({ page }) => {
+    await openFromInspector(page, "ch1");
+    await expectGateTaps(page);
+    await page.evaluate(() => {
+      const w = window as unknown as { __frameAt: number; __frames: number };
+      w.__frameAt = performance.now();
+      w.__frames = 0;
+      const ask = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => {
+        w.__frameAt = performance.now();
+        w.__frames++;
+        return ask(cb);
+      };
+    });
+    const value = readout(page, "PRE GATE").locator(".v");
+    await pushMeters(page, [106, 0, -153]);
+    await expect(value).toHaveText("-15.3");
+    const quiet = () => page.evaluate(() => performance.now() - (window as unknown as { __frameAt: number }).__frameAt);
+    const frames = () => page.evaluate(() => (window as unknown as { __frames: number }).__frames);
+    await expect.poll(quiet, { message: "no frame asked for this long", timeout: 10_000 }).toBeGreaterThan(500);
+    const before = await frames();
+    await pushMeters(page, [106, 0, -100]);
+    await expect(value).toHaveText("-10.0");
+    expect(await frames()).toBeGreaterThan(before);
+    await expect.poll(quiet, { message: "no frame asked for this long", timeout: 10_000 }).toBeGreaterThan(500);
+  });
+
   // A session that ends by itself — here the link reported lost — stops the screen's frame
   // loop, and the screen stays open behind the error. What it shows then is the no-feed
   // state, not the last frame it painted.

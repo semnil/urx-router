@@ -41,7 +41,16 @@ import {
   DYN_HOLD_STOPS_MS,
   DYN_RELEASE_STOPS_MS,
 } from "../core/control/dyn-time-stops";
-import { barLevels, dynHost, pickBand, readouts, rowsByKey, segments } from "./dyn-screen.test-util";
+import {
+  barLevels,
+  dynHost,
+  pickBand,
+  readouts,
+  rowsByKey,
+  segments,
+  settled,
+  untilRest,
+} from "./dyn-screen.test-util";
 import type { DynHost } from "./dyn-screen.test-util";
 import { MeterStore } from "../core/meters";
 import { setLang, t } from "../i18n";
@@ -318,6 +327,15 @@ describe("meter subscription", () => {
 });
 
 describe("painting", () => {
+  // The readouts are brought to the readings on a timer once they hold still: faked, so a case
+  // runs it when it says (`settled`) and a timer a frame scheduled is one the case can run.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   // The readouts are filled by the paint that render() performs, not by the first
   // feed frame — a screen with no session would otherwise sit blank forever.
   it("prints the no-reading placeholder before any frame arrives", () => {
@@ -340,9 +358,9 @@ describe("painting", () => {
     host.frame();
     expect(barLevels(host.box).some((v) => v > 0)).toBe(true);
 
-    // Setting textContent relayouts the cell whether or not the string changed, so
-    // the readout text is refreshed every fifth frame rather than every one.
-    for (let i = 0; i < 5; i++) host.frame();
+    // Setting textContent relayouts the cell whether or not the string changed, so the
+    // readout text is refreshed on every fifth frame, or once the readings have held still.
+    settled(host);
     expect(readouts(host.box).some((c) => c.value !== t().dynTuning.noReading)).toBe(true);
   });
 
@@ -384,8 +402,9 @@ describe("painting", () => {
     const gr = subscribedAddrs().find(([id]) => id === 110)!;
     const barFor = (db: number): number => {
       feed([{ meterId: gr[0], x: gr[1], value: db * 10 }]);
-      // The readouts are written every Nth frame, so a single one leaves them at "—".
-      for (let i = 0; i < 5; i++) host.frame();
+      // The readouts are written on every Nth frame or once the readings hold still, so a
+      // single frame leaves them at "—".
+      settled(host);
       // The GR lane is the last one built, and its shade is the second in its slot.
       return barLevels(host.box).at(-1)!;
     };
@@ -418,7 +437,7 @@ describe("painting", () => {
 
     const [addr] = subscribedAddrs();
     feed([{ meterId: addr[0], x: addr[1], value: -60 }]);
-    for (let i = 0; i < 5; i++) host.frame();
+    settled(host);
     const loud = readouts(host.box)[0].peak;
     expect(loud).not.toBe(t().dynTuning.noReading);
 
@@ -467,6 +486,11 @@ describe("painting", () => {
     const screen = new DynScreen(host.hooks);
     screen.open(GATE, "ch1");
     await Promise.resolve();
+    // A deep reduction followed by the idle value: the hold keeps the loop running.
+    const gr = subscribedAddrs().find(([id]) => id === 107)!;
+    feed([{ meterId: gr[0], x: gr[1], value: -400 }]);
+    host.frame();
+    feed([{ meterId: gr[0], x: gr[1], value: 32767 }]);
     host.frame();
     expect(host.pending()).toBeGreaterThan(0);
     screen.close();
@@ -483,7 +507,7 @@ describe("painting", () => {
     screen.open(GATE, "ch1");
     await Promise.resolve();
     feed(subscribedAddrs().map(([meterId, x]) => ({ meterId, x, value: -120 })));
-    for (let i = 0; i < 5; i++) host.frame();
+    settled(host);
     const none = t().dynTuning.noReading;
     // The premise: every lane reads something, and the plot prints the reduction.
     expect(readouts(host.box).every((c) => c.value !== none)).toBe(true);
@@ -503,6 +527,144 @@ describe("painting", () => {
     host.frame();
     expect(host.canvas.texts.length).toBeGreaterThan(from);
     expect(host.canvas.texts.slice(from).filter((x) => x.text.startsWith("GR "))).toEqual([]);
+  });
+});
+
+describe("the meter loop at rest", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** CH 1's PRE GATE, the first lane of the rack. */
+  const PRE_GATE = { meterId: 106, x: 0 };
+  /** CH 1's GATE GR. */
+  const GATE_GR = { meterId: 107, x: 0 };
+  const openGate = async (): Promise<void> => {
+    host = dynHost({ live: true });
+    new DynScreen(host.hooks).open(GATE, "ch1");
+    await Promise.resolve();
+  };
+
+  it("stops once every lane rests where its reading puts it, and a changed reading starts it again", async () => {
+    await openGate();
+    feed([{ ...PRE_GATE, value: -100 }]);
+    settled(host);
+    expect(host.pending()).toBe(0);
+    const lit = barLevels(host.box)[0];
+    expect(lit).toBeGreaterThan(0);
+    expect(readouts(host.box)[0].value).toBe("-10.0");
+    // The unit sends the same value again: nothing is queued.
+    feed([{ ...PRE_GATE, value: -100 }]);
+    expect(host.pending()).toBe(0);
+    feed([{ ...PRE_GATE, value: -300 }]);
+    expect(host.pending()).toBe(1);
+    host.frame();
+    expect(barLevels(host.box)[0]).toBeLessThan(lit);
+  });
+
+  // The hold falls back to the reading only on a frame, so the loop that draws it runs until it
+  // has, and stops on its own after that.
+  it("runs while a peak hold waits to fall, and stops once it has", async () => {
+    await openGate();
+    const held = (): boolean => !host.box.querySelector<HTMLElement>(".gt-peak.gr")!.classList.contains("off");
+    feed([{ ...GATE_GR, value: -400 }]);
+    host.frame();
+    feed([{ ...GATE_GR, value: 32767 }]);
+    for (let i = 0; i < 34; i++) {
+      host.frame(34);
+      expect(host.pending()).toBe(1);
+    }
+    expect(held()).toBe(true);
+    host.frame(100);
+    expect(held()).toBe(false);
+    untilRest(host);
+    expect(host.pending()).toBe(0);
+  });
+
+  // A rising level moves its peak with it, so every lane rests on the frame the reading wakes the
+  // loop on, which is a readout frame only one time in five.
+  it("leaves every readout on the reading it rests on, whichever frame it stops on", async () => {
+    await openGate();
+    for (const value of [-106, -105, -104, -103, -102, -101, -100]) {
+      feed([{ ...PRE_GATE, value }]);
+      settled(host);
+      expect(readouts(host.box)[0].value).toBe((value / 10).toFixed(1));
+    }
+  });
+
+  // The same rising readings arriving one after another, as a meter that moves sends them: each
+  // stops the loop on the frame it wakes on, and the next comes before the readings have held
+  // still. The readout is rewritten on the loop's readout frames, not at every stop.
+  it("leaves the readouts to the loop's own cadence while the readings keep changing", async () => {
+    await openGate();
+    feed([{ ...PRE_GATE, value: -200 }]);
+    settled(host);
+    const readout = (): string => readouts(host.box)[0].value;
+    let shown = readout();
+    let rewrites = 0;
+    for (let n = 1; n <= 20; n++) {
+      vi.advanceTimersByTime(100); // the gap between two readings of a moving meter
+      feed([{ ...PRE_GATE, value: -200 + n }]);
+      untilRest(host);
+      if (readout() !== shown) rewrites++;
+      shown = readout();
+    }
+    expect(rewrites).toBeGreaterThan(0);
+    expect(rewrites).toBeLessThanOrEqual(20 / 5);
+    // Once the readings hold still, the readout comes to the last of them.
+    vi.runOnlyPendingTimers();
+    expect(readout()).toBe("-18.0");
+  });
+
+  it("does not start for a reading while the session is down or the screen is closed", async () => {
+    host = dynHost({ live: true });
+    const screen = new DynScreen(host.hooks);
+    screen.open(GATE, "ch1");
+    await Promise.resolve();
+    untilRest(host);
+    host.setLive(false);
+    feed([{ ...PRE_GATE, value: -100 }]);
+    expect(host.pending()).toBe(0);
+    host.setLive(true);
+    feed([{ ...PRE_GATE, value: -200 }]);
+    expect(host.pending()).toBe(1);
+    untilRest(host);
+    screen.close();
+    feed([{ ...PRE_GATE, value: -300 }]);
+    expect(host.pending()).toBe(0);
+  });
+
+  // A rebuild paints outside the loop, and a peak it takes there is timed by the loop's next
+  // frame, so that paint starts the loop when it leaves one.
+  it("starts the loop from a rebuild that takes a peak", async () => {
+    host = dynHost({ live: true });
+    const screen = new DynScreen(host.hooks);
+    screen.open(GATE, "ch1");
+    await Promise.resolve();
+    feed([{ ...PRE_GATE, value: -100 }]);
+    settled(host);
+    const inner = screen as unknown as { peaks: Map<string, unknown>; raf: number };
+    inner.peaks.clear();
+    screen.refresh();
+    // The loop's own frame, beside the one the rebuilt plot asks for.
+    expect(inner.raf).not.toBe(0);
+    untilRest(host);
+    expect(readouts(host.box)[0].peak).toBe(`${t().dynTuning.peakPrefix} -10.0`);
+  });
+
+  it("drops the timer that settles the readouts when the screen closes", async () => {
+    host = dynHost({ live: true });
+    const screen = new DynScreen(host.hooks);
+    screen.open(GATE, "ch1");
+    await Promise.resolve();
+    feed([{ ...PRE_GATE, value: -100 }]);
+    untilRest(host);
+    expect(vi.getTimerCount()).toBe(1);
+    screen.close();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
@@ -537,13 +699,31 @@ describe("plot", () => {
   });
 
   // A parameter change has to reach the curve even with no session: the frame loop
-  // only runs while the meters are fed, so the redraw takes a frame of its own.
+  // only runs while the meters are fed and moving, so the redraw takes a frame of its own.
   it("redraws the curve after a parameter moves with no session running", () => {
     host = dynHost({ live: false });
     const screen = new DynScreen(host.hooks);
     screen.open(GATE, "ch1");
     const before = host.canvas.ys.length;
     expect(before).toBeGreaterThan(0);
+
+    const slider = rowsByKey(host.box).get("threshold")!;
+    slider.value = String(Number(slider.value) + 10);
+    slider.dispatchEvent(new Event("input"));
+    host.frame();
+    expect(host.canvas.ys.length).toBeGreaterThan(before);
+  });
+
+  // …and in a session whose readings hold still, where the loop has stopped as well.
+  it("redraws the curve after a parameter moves while every reading rests", async () => {
+    host = dynHost({ live: true });
+    const screen = new DynScreen(host.hooks);
+    screen.open(GATE, "ch1");
+    await Promise.resolve();
+    feed(subscribedAddrs().map(([meterId, x]) => ({ meterId, x, value: -120 })));
+    settled(host);
+    expect(host.pending()).toBe(0);
+    const before = host.canvas.ys.length;
 
     const slider = rowsByKey(host.box).get("threshold")!;
     slider.value = String(Number(slider.value) + 10);
