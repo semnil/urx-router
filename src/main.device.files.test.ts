@@ -757,9 +757,6 @@ describe("importing a settings file", () => {
       expect(written(shell, RATE, from)).toEqual([]);
     });
 
-    // The unit lowers its Track Count to a rate's ceiling and never raises it back, so undoing a
-    // rate that lowered it during the session leaves the plan at the count the unit kept — the
-    // rate an import took and the one the picker took alike — and redoing it keeps that too.
     /** The unit's own rule: a rate it moves to lowers its Track Count to that rate's ceiling, and
      *  nothing raises it back. */
     const unitLowersTrackCount = (a: Record<string, unknown>, held: Map<string, number>): void => {
