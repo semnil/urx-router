@@ -6070,18 +6070,41 @@ Releases are automated by `.github/workflows/release.yml`. Pushing a `vX.Y.Z`
 tag — or, for a prerelease, `vX.Y.Z-` followed by `alpha`, `beta` or `rc` and then
 digits and dots only (`v1.9.0-rc1`, `v1.9.0-rc.2`; **not** `v1.9.0-rc-2`) — runs
 nine jobs: `check-tag` validates the tag and fails the run on one outside those
-forms, `create-release` opens a **draft** GitHub Release, `licenses`
+forms, `licenses`
 generates the bundled notice once (see "Third-party licenses" below),
 `compile-macos` (`macos-26`) and `compile-windows` (`windows-latest`) build each platform's binary,
 `build-macos` and `build-windows` package that binary with
-[`tauri-action`](https://github.com/tauri-apps/tauri-action) and attach the
-bundles to the draft, `verify-draft` reads the assembled draft and fails the run
+[`tauri-action`](https://github.com/tauri-apps/tauri-action) and keep the signed
+bundles as job artifacts, `create-release` — once both of them have succeeded — opens a
+**draft** GitHub Release and attaches every bundle and the updater manifest to it,
+`verify-draft` reads the assembled draft and fails the run
 when its updater manifest is not releasable (below), and `release-gate` fails the
 run when a tag ends without them. One job per platform rather than a matrix, for the reason
 "What a merge waits for" gives: a platform whose job never got a runner is then its own `cancelled`
 result, which `release-gate` fails on. The draft is left for manual review before publishing. A
 manual `workflow_dispatch` run builds without creating a release, uploading the
 bundles as job artifacts only (to verify the packaging pipeline).
+
+**The draft is created only once both platforms have built.** A published release takes no
+file afterwards — the repository has immutable releases on, so a published release's assets
+can be neither added nor replaced — and the updater reads the `latest.json` of the release
+marked Latest. A draft that existed while a build job was still waiting for a runner could be
+published holding one platform, and that platform would then have no entry in the manifest,
+which no re-run could add. So `create-release` needs both build jobs, and its condition
+carries no status check function: a build that failed, was cancelled or never got a runner
+leaves no draft at all. It holds no secret and runs `scripts/assemble-release-draft.mjs` alone,
+which checks the manifest the bundles make with the verifier `verify-draft` uses before it
+writes anything, then creates the draft — or takes the one an earlier attempt of the same run
+left, replacing the files it already holds — attaches the bundles, and attaches `latest.json`
+last. It names the assets and writes the manifest exactly as `tauri-action` does when it
+uploads to a release itself, so an installed client reads the release as it read the earlier
+ones (`scripts/assemble-release-draft.test.mjs` rebuilds the genuine v2.2.0 manifest from the
+sample beside it, byte for byte), and it refuses a tag that already has a published release.
+Until `latest.json` is attached the draft is titled `vX.Y.Z (incomplete)`, and it takes the tag
+as its title only after that: a run stopped part-way — a timeout, a failed call, a cancel —
+leaves a draft that says it is not whole, and a re-run takes that draft and finishes it. A draft
+is published only once its title is the tag and the run has finished green. `pnpm test release-secrets` holds the
+arrangement.
 
 `verify-draft` reads the draft the build just assembled and refuses it when its updater
 manifest is not releasable: latest.json's version and every signature's trusted-comment
@@ -6093,7 +6116,9 @@ It also refuses a signature that is not structurally what the client parses — 
 signature, a known algorithm, a trusted-comment prefix — so it rejects at the same point the
 client does. It also asks for every entry the two build jobs produce (`--platforms`, which the job
 names beside them): two builds that both succeeded can still leave one system's entry out, and
-the updater then offers that system nothing while every entry that is there verifies. A
+the updater then offers that system nothing while every entry that is there verifies.
+`create-release` runs the same checks before it writes the draft; this job reads back what the
+draft actually holds. A
 draft whose two versions disagree is one every installed client refuses, so this is the
 check a person once did by hand before publishing, now a red run
 (`scripts/verify-release-draft.mjs`, pinned by `scripts/verify-release-draft.test.mjs`
@@ -6167,10 +6192,12 @@ nothing a compile job writes to its workspace, its install or its environment re
 configuration, it restores no cache, it installs the dependencies with their install scripts off, and
 it starts `tauri-action` through `scripts/tauri-bundle.mjs`, which turns the `tauri build` the action
 runs into `tauri bundle` — packaging, signing and notarizing that binary without compiling anything
-or running `beforeBuildCommand`. Only `create-release`, the two build jobs and `verify-draft` can write to the
-repository contents (`verify-draft` holds that permission only to read the draft, which GitHub hides from
-a read-only token; it holds no secret and runs no build code). `pnpm test release-secrets` holds the
-arrangement.
+or running `beforeBuildCommand`. Only `create-release` and `verify-draft` can write to the
+repository contents: the build jobs, which hold the signing material, hand their bundles on as
+artifacts with a token that can only read, and `create-release`, which writes the release, holds
+no secret and runs no build code (`verify-draft` holds that permission only to read the draft, which
+GitHub hides from a read-only token; it holds no secret and runs no build code). `pnpm test
+release-secrets` holds the arrangement.
 The Windows console window is already suppressed in release builds by
 `windows_subsystem = "windows"` in `src-tauri/src/main.rs` (it appears in dev /
 `cargo build`).
