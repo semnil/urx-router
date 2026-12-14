@@ -6332,6 +6332,14 @@ nothing here writes one either, so the manifest and the live rule are two hand-k
 of them, this section describes the manifest rather than the repository**, and the check that is missing
 from the ruleset is one nothing objects to merging over.
 
+**A job no runner took fails the gate, and a person starts it again.** The gate's log names it with
+`ran=''` and a result other than `success` — GitHub writes `abandoned` there — and the run carries the
+annotation that no hosted runner acquired the job; the macOS arm64 queue does that after waiting about a
+quarter of an hour. Nothing re-runs it on its own. `gh run rerun <run id> --failed` starts the jobs that
+did not pass again, with the gate that waits for them, and keeps the results of the jobs that passed;
+`gh run list --branch <branch> --workflow ci.yml` (or `race.yml`) gives the run id. A run cancelled by a
+newer push to the same pull request needs nothing: the newer push's run replaces it.
+
 Two further properties decide what may be added here. **Nothing in CI writes to a pull request's
 branch**; the same rule's other half — a push made with the repository's `GITHUB_TOKEN` starts no
 workflow — is what `tag-release.yml` works around ("How a release fires" below). That is why `format.yml`
