@@ -5663,6 +5663,31 @@ Dependabot は、この `FROM` の行と `@playwright/test` を 1 つのプル�
 それらをプルリクエストの走行に任せる (「PR のチェック」)。自分の走行の後に動いていない main へマージされ、
 それに合う Rust のテスト用キャッシュが main に保存されている版上げは、その push に当たる。
 
+### 欠けたまま公開した Release からの復旧
+
+公開した Release は後からファイルを受け付けず、アップデーターは Latest の Release の `latest.json` を読む。
+そのため、あるプラットフォームが欠けたまま公開した Release が Latest である間、そのプラットフォームの
+インストール済みのアプリは「更新の確認に失敗しました。」を出す。復旧を先に、直すのを後にする:
+
+1. **アップデーターを、そろっている Release へ戻す。** 最後にそろっていた Release を Latest にする:
+   `gh release edit <そのタグ> --latest`。そのあと
+   `curl -sL https://github.com/semnil/urx-router/releases/latest/download/latest.json` が
+   その Release の `version` を示し、`platforms` が `darwin-aarch64`・`darwin-aarch64-app`・
+   `windows-x86_64`・`windows-x86_64-nsis` を持つ。
+2. **公開したタグのリリースのワークフローを再実行せず、やり直すためにその Release を消すこともしない。**
+   その Release はファイルを受け付けないので、`create-release` は公開済みの Release があるタグを拒否する。
+   Release を消すと、同じタグの run は下書きをもう一度作れるが、その下書きの公開は失敗するので、
+   そのタグはもうリリースできない。
+3. **中身は次の版として出す**: 次のパッチ版へのバージョン更新のプルリクエストを、上の経路で通す。
+   その draft は、run が緑で終わってから公開する。
+
+赤いまま何も公開していない run には、どれも要らない: 両方のビルドが成功するまで Releases ページには
+何も出ず、止まった run が残した draft の題は `vX.Y.Z (incomplete)` なので、失敗したジョブを再実行すれば
+復旧する。例外は、`release.yml` やそれが走らせるスクリプト
+そのものの誤りである: 再実行も、タグへの新しい dispatch も、そのタグの時点のものを走らせ、タグは
+動かせないので、直しを main へマージして次の版を出す。ジョブどうしはバイナリとバンドルを 1 日だけ
+保たれる artifact で渡すので、それを過ぎたらすべてのジョブを再実行する。
+
 ### ブラウザデモ (GitHub Pages)
 
 デスクトップ版とは別に、ブラウザだけで試せるデモを GitHub Pages で配信する。`vite build --mode demo`

@@ -6482,6 +6482,33 @@ and Windows jobs leaves them to the pull request's run ("Pull-request checks"). 
 onto a main that has not moved since its own run, with the Rust test cache saved on main for it, is
 such a push.
 
+### Recovering from an incomplete release
+
+A published release takes no file afterwards, and the updater reads the `latest.json` of the
+release marked Latest. A published release missing a platform therefore leaves that platform's
+installed copies showing "Update check failed." for as long as it is Latest. Recovery comes
+first, the fix after it:
+
+1. **Put the updater back on a complete release.** Mark the last complete release Latest:
+   `gh release edit <its tag> --latest`. Then
+   `curl -sL https://github.com/semnil/urx-router/releases/latest/download/latest.json` shows
+   that release's `version`, and `platforms` holds `darwin-aarch64`, `darwin-aarch64-app`,
+   `windows-x86_64` and `windows-x86_64-nsis`.
+2. **Do not re-run the release workflow for the published tag, and do not delete its release to
+   start over.** `create-release` refuses a tag whose release is published, since that release
+   cannot take the files. Once the release is deleted, a run on the same tag can create a draft
+   again, but publishing that draft fails, so the tag can no longer be released.
+3. **Ship the content as the next version**: a version-bump pull request for the next patch
+   version, through the path above. Publish its draft once its run has finished green.
+
+A run that is red and has published nothing needs none of this: nothing is on the Releases page
+until both builds have succeeded, and a draft a stopped run left is titled `vX.Y.Z (incomplete)`,
+so re-running the failed jobs is the recovery. The exception is
+a fault in `release.yml` or in a script it runs: a re-run, and a new dispatch on the tag, both run
+the tag's own copy of them, and the tag cannot be moved, so the fix merges to main and the next
+version is released. The jobs hand
+each other their binaries and bundles as artifacts kept for one day; after that, re-run all jobs.
+
 ### Browser demo (GitHub Pages)
 
 Separate from the desktop app, a browser-only demo is published to GitHub Pages. `vite build --mode demo`
