@@ -392,9 +392,14 @@ export interface MeterReading {
 /** Holds the latest raw reading per meter address and resolves per-tap readings. */
 export class MeterStore {
   private raw = new Map<string, number>();
+  /** Called after `apply` stores a value other than the one already held for its address. */
+  onChange: (() => void) | null = null;
 
   apply(m: MeterUpdate): void {
-    this.raw.set(addrKey(m.meterId, m.x), m.value);
+    const key = addrKey(m.meterId, m.x);
+    if (this.raw.get(key) === m.value) return;
+    this.raw.set(key, m.value);
+    this.onChange?.();
   }
 
   clear(): void {

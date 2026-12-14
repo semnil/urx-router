@@ -785,9 +785,9 @@ test("a re-render that moves the tab order keeps the focus on the same chip", as
   await expect(hpf).toHaveAttribute("aria-pressed", "false");
 });
 
-// The scroll offset survives a rebuild on its own: `render()` clears and refills the
-// rack in one task, so the empty rack is never laid out and the offset is never
-// clipped. Saving and rewriting it around the rebuild instead forces a synchronous
+// The scroll offset survives a rebuild on its own: `render()` builds the new strips off
+// the document and swaps them in with one call, so the rack is never laid out holding
+// only part of them and the offset is never clipped. Saving and rewriting it around the rebuild instead forces a synchronous
 // layout of the whole rack, several times the cost of a render without it, on a path
 // Live sync takes for every device read-back. These two pin the offset so that cost
 // cannot come back as the fix for a regression they would catch.
@@ -1166,6 +1166,53 @@ test("the readout cells carry FADER / METER captions", async ({ page }) => {
   await expect(readout.locator(".rd:not(.mtr) .rv")).toHaveText("0.00");
 });
 
+// The METER value is the readout's one text that changes while Live sync streams, so where it
+// sits is held here: on the FADER value's line, centred in its own cell, in a cell no taller than
+// the value's own line makes it, and in a readout as tall on a strip with no FADER cell as on the
+// rest.
+test("the METER value sits on the FADER value's line, in a readout as tall on every strip @webkit", async ({
+  page,
+}) => {
+  const rows = await page.locator(".con-strip").evaluateAll((strips) =>
+    strips.map((s) => {
+      const text = (el: Element | null) => {
+        if (!el) return null;
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        return r.getBoundingClientRect();
+      };
+      const ro = s.querySelector(".con-readout")!.getBoundingClientRect();
+      const cell = s.querySelector(".con-readout .mtr");
+      const meter = text(cell?.querySelector(".rv") ?? null);
+      const fader = text(s.querySelector(".con-readout .rd:not(.mtr) .rv"));
+      const c = cell?.getBoundingClientRect();
+      const pad = cell ? getComputedStyle(cell) : null;
+      const valueBox = cell?.querySelector(".rv")?.getBoundingClientRect();
+      return {
+        name: s.getAttribute("aria-label"),
+        height: ro.height,
+        meter: meter && { top: meter.top - ro.top, bottom: meter.bottom - ro.top, mid: (meter.left + meter.right) / 2 },
+        fader: fader && { top: fader.top - ro.top, bottom: fader.bottom - ro.top },
+        cellMid: c && pad ? (c.left + parseFloat(pad.paddingLeft) + c.right - parseFloat(pad.paddingRight)) / 2 : null,
+        // Below the value's own box, only the cell's padding.
+        below: c && pad && valueBox ? c.bottom - valueBox.bottom - parseFloat(pad.paddingBottom) : null,
+      };
+    }),
+  );
+  const both = rows.filter((r) => r.meter && r.fader);
+  const meterOnly = rows.filter((r) => r.meter && !r.fader);
+  expect(both.length).toBeGreaterThan(0);
+  expect(meterOnly.length, "the OSCILLATOR and STREAMING strips carry the METER cell alone").toBeGreaterThan(0);
+  const line = both[0].fader!;
+  for (const r of rows.filter((x) => x.meter)) {
+    expect(Math.abs(r.height - rows[0].height), `${r.name}: readout height`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(r.meter!.top - line.top), `${r.name}: METER value top`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(r.meter!.bottom - line.bottom), `${r.name}: METER value bottom`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(r.meter!.mid - r.cellMid!), `${r.name}: METER value centre`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(r.below!), `${r.name}: METER cell below its value`).toBeLessThanOrEqual(0.5);
+  }
+});
+
 // While a MONITOR plays the CUE bus during Live sync — anything is cued and its Cue Interrupt is
 // on — its strip meters the CUE bus: a ring in the CUE colour round the meter and the readout
 // naming it, with the monitor's own meter kept as a thin line at the strip's right edge. The
@@ -1246,6 +1293,36 @@ test("a monitor playing the CUE bus meters it, and its own meter again once it d
   await expect(caption(m2)).toHaveText("METER");
   await expect(value(m2)).toHaveText("-34.0");
   await expect(m2.locator(".con-meter.cue-meter")).toBeHidden();
+});
+
+// The paint loop asks for no frame once every meter rests where its reading puts it, and a reading
+// that changes is what starts it again. The frames are counted at the page's requestAnimationFrame.
+test("the meters ask for no frame while every reading holds, and a new reading moves them again", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __frameAt: number; __frames: number };
+    w.__frameAt = 0;
+    w.__frames = 0;
+    const real = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (cb) => {
+      w.__frameAt = performance.now();
+      w.__frames++;
+      return real(cb);
+    };
+  });
+  await goLiveOnConsole(page);
+  const value = monitorStrip(page, "bus.mon1").locator(".con-readout .mtr .rv");
+  await expect(value).toHaveText("-34.0");
+  const quiet = () => page.evaluate(() => performance.now() - (window as unknown as { __frameAt: number }).__frameAt);
+  const frames = () => page.evaluate(() => (window as unknown as { __frames: number }).__frames);
+  await expect.poll(quiet, { message: "no frame asked for this long", timeout: 10_000 }).toBeGreaterThan(500);
+  const before = await frames();
+  await pushMeters(page, [
+    [129, 0, -200],
+    [129, 1, -100],
+  ]);
+  await expect(value).toHaveText("-10.0");
+  expect(await frames()).toBeGreaterThan(before);
+  await expect.poll(quiet, { message: "no frame asked for this long", timeout: 10_000 }).toBeGreaterThan(500);
 });
 
 // The monitor's line is drawn at half strength; on a strip whose master is off it takes the

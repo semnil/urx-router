@@ -1317,7 +1317,10 @@ describe("importing a settings file", () => {
 
     // The same move made on the redo side: the import undone with Follow USB off, then Follow USB
     // turned on and the unit moving to the file's rate itself. The redo carries no rate any more,
-    // so it applies during the session, writing the source and no rate.
+    // so it applies during the session, writing the source and no rate. The unit lowers its Track
+    // Count at the file's rate, as the unit does: one that kept 16 tracks at 96 kHz would hold
+    // another count than the plan after the undo, and the read that brings the unit's rate back
+    // would then carry the count with it and drop the history.
     it("takes a rate the unit moved out of the redo step that would move it", SLOW, async () => {
       const bytes = buildUrxf([
         {
@@ -1338,7 +1341,9 @@ describe("importing a settings file", () => {
           pick_save_path: null,
           "plugin:dialog|message": "Ok",
         },
-        unit(false),
+        unit(false, 48_000, 0, 16),
+        undefined,
+        unitLowersTrackCount,
       );
       const shell = (await bootApp({ experimental: true, tauri: table }))!;
       await vi.waitFor(() => expect($("btn-open-settings").hidden).toBe(false), { timeout: 10_000 });

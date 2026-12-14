@@ -493,6 +493,11 @@ export interface ConsoleCueHooks {
 // The bars animate every frame; the numeric readout text is refreshed only every
 // Nth painted frame so its text relayout/repaint isn't a per-frame cost.
 const READOUT_EVERY = 5;
+// How long the readings hold still, once the paint loop has stopped, before the readouts its
+// last frame did not refresh are brought to them: longer than the gap between two readings of a
+// moving meter (the device streams at ~10 Hz), so a meter that keeps moving starts the loop again
+// first and its readout keeps the loop's own cadence.
+const READOUT_SETTLE_MS = 250;
 
 export class Console {
   private paintN = 0; // frame counter gating the throttled numeric readout
@@ -519,6 +524,7 @@ export class Console {
   private metersLent = false;
   private subPending = false; // a registration is in flight (see startMeters)
   private raf = 0;
+  private settle = 0; // the timer that brings the readouts to readings that hold still
   private live = false;
   private visible = false;
   private meterTap = new Map<string, string>(); // node id → chosen tap key (override)
@@ -561,6 +567,9 @@ export class Console {
     private hooks: ConsoleHooks,
   ) {
     this.build();
+    // A reading that changes is what moves a meter, so it is what wakes a paint loop that
+    // stopped once every lane had come to rest.
+    this.store.onChange = () => this.startPaint();
     // Dev-only handle for the meter bench (scripts/meter-bench.mjs): it drives this
     // view's own paint loop from a synthetic reading feed, so the meters' render cost
     // is measurable without a device and comparable across revisions. The branch is
@@ -2645,6 +2654,8 @@ export class Console {
       if (!r.cue || r.cue.on === this.cueOverOn(r)) continue;
       this.setCueOver(r, !r.cue.on);
       if (this.live && this.visible) this.paintStrip(r, true, false);
+      // A CUE column shown again starts from the floor, below the CUE bus's reading.
+      this.startPaint();
     }
   }
 
@@ -2831,8 +2842,10 @@ export class Console {
     // its idle safety net), so dropping that state reads as the console blinking under
     // the operator's hands. Carry it across the rebuild — the old refs stay in hand
     // until the new ones are built. The strip rack's scroll offset carries itself: the
-    // clear and the refill are one task, so the empty rack is never laid out and the
-    // offset is never clipped. Saving and rewriting it around the rebuild instead reads
+    // new strips are built off the document and swapped in with one call, so the rack is
+    // never laid out holding only part of them and the offset is never clipped — not even
+    // when a read during the build (the rail inks) has the engine lay the page out first.
+    // Saving and rewriting it around the rebuild instead reads
     // and writes scrollLeft against a dirty tree, which forces a synchronous layout of
     // the whole rack — ~25 ms per render on WKWebView against ~6 ms without, on the path
     // Live sync takes for every device read-back reflect.
@@ -2843,21 +2856,22 @@ export class Console {
     this.ifxCensus = insertFxCensus(model, this.hooks.getPlan());
     this.refs = new Map();
     const { groups, master } = this.stripModels();
-    this.stripsHost.replaceChildren();
+    const built: HTMLElement[] = [];
     for (const g of groups) {
       const group = el("div", "con-group");
       const lbl = el("div", "con-grouplabel");
       lbl.textContent = g.label;
       group.append(lbl, ...g.ids.map((id) => this.buildStrip(this.toStripModel(id))));
-      this.stripsHost.append(group);
+      built.push(group);
     }
     if (master) {
       const group = el("div", "con-group master");
       const lbl = el("div", "con-grouplabel");
       lbl.textContent = t().console.master;
       group.append(lbl, this.buildStrip(this.toStripModel(master)));
-      this.stripsHost.append(group);
+      built.push(group);
     }
+    this.stripsHost.replaceChildren(...built);
     // Lock every head (name / chips / knobs) to the tallest strip, so the head area
     // is uniform across all channels; the fader/meter zone (flex: 1) takes the rest
     // of the window height (the SENDS rack between them has its own fixed height).
@@ -3037,6 +3051,9 @@ export class Console {
     if (!this.live || !this.visible) return;
     const strips = only === undefined ? this.refs.values() : [this.refs.get(only)];
     for (const r of strips) if (r) this.paintStrip(r, true, false);
+    // A rebuilt strip that meters another tap starts from the floor, below a reading the
+    // store may already hold, so the loop runs until its lanes come to rest.
+    this.startPaint();
   }
 
   // The tallest head (a mono channel carries the most chips + two knobs) sets the
@@ -3818,22 +3835,28 @@ export class Console {
       this.subSig = sig;
       void this.resubscribeMeters(addrs, sig);
     }
-    if (!this.raf) {
-      // Cap repaints to ~30 fps for smooth ballistics (the device streams at ~10 Hz;
-      // the extra frames interpolate the attack/release). Per-frame cost is kept low
-      // by driving the bars with compositor-only transforms (scaleY / translateY, no
-      // layout/paint) and throttling the numeric readout to a fraction of the rate.
-      const FRAME_MS = 1000 / 30;
-      let last = 0;
-      const tick = (now: number): void => {
-        if (now - last >= FRAME_MS) {
-          last = now;
-          this.paintMeters();
-        }
-        this.raf = requestAnimationFrame(tick);
-      };
+    this.startPaint();
+  }
+
+  // Run the paint loop unless it runs already or there is nothing to paint for. It stops
+  // itself once every lane has come to rest (paintMeters), and a reading that changes, a
+  // rebuild and a CUE switch start it again.
+  private startPaint(): void {
+    if (this.raf || !this.live || !this.visible || this.metersLent) return;
+    // Cap repaints to ~30 fps for smooth ballistics (the device streams at ~10 Hz;
+    // the extra frames interpolate the attack/release). Per-frame cost is kept low
+    // by driving the bars with compositor-only transforms (scaleY / translateY, no
+    // layout/paint) and throttling the numeric readout to a fraction of the rate.
+    const FRAME_MS = 1000 / 30;
+    let last = 0;
+    const tick = (now: number): void => {
+      // Queued before the paint, so a paint that stops the loop cancels this frame.
       this.raf = requestAnimationFrame(tick);
-    }
+      if (now - last < FRAME_MS) return;
+      last = now;
+      this.paintMeters();
+    };
+    this.raf = requestAnimationFrame(tick);
   }
 
   // Stop the paint loop without touching the broker subscription. Used when hiding
@@ -3841,6 +3864,16 @@ export class Console {
   private stopPaint(): void {
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
+    if (this.settle) clearTimeout(this.settle);
+    this.settle = 0;
+  }
+
+  // The readings have held still since the paint loop stopped: bring every readout to its
+  // reading, which the loop's last frame did not do unless it was a readout frame.
+  private settleReadouts(): void {
+    this.settle = 0;
+    if (this.raf || !this.live || !this.visible || this.metersLent) return;
+    for (const r of this.refs.values()) this.paintStrip(r, true, false);
   }
 
   private stopMeters(): void {
@@ -3893,24 +3926,35 @@ export class Console {
 
   private paintMeters(): void {
     // Refresh the numeric readout on only every READOUT_EVERY-th frame: its text
-    // change relayouts/repaints the cell, so doing it every frame on every strip is
-    // a needless per-frame cost the animated bars don't share.
+    // change lays out and repaints the value's own box, so doing it every frame on
+    // every strip is a needless per-frame cost the animated bars don't share.
     const showReadout = this.paintN++ % READOUT_EVERY === 0;
-    for (const r of this.refs.values()) this.paintStrip(r, showReadout, true);
+    let rest = true;
+    for (const r of this.refs.values()) if (!this.paintStrip(r, showReadout, true)) rest = false;
+    if (!rest) return;
+    // Every lane rests where its reading puts it, so no frame would write anything until a
+    // reading changes: stop the loop. The readouts are brought to those readings only once
+    // they have held still for READOUT_SETTLE_MS. A meter that moves comes to rest between
+    // most of its readings, so rewriting every readout at each stop would refresh them
+    // several times as often as the loop's cadence.
+    this.stopPaint();
+    if (!showReadout) this.settle = window.setTimeout(() => this.settleReadouts(), READOUT_SETTLE_MS);
   }
 
   // One strip's meter. `step` advances the ballistics (the animation loop); a redraw
   // onto freshly built elements passes false, so a rebuild writes the state the meter
-  // already holds instead of aging it — the animation keeps its own clock.
-  private paintStrip(r: StripRef, showReadout: boolean, step: boolean): void {
+  // already holds instead of aging it — the animation keeps its own clock. Answers
+  // whether every lane it painted rests (see paintLanes).
+  private paintStrip(r: StripRef, showReadout: boolean, step: boolean): boolean {
     const reading = r.tap ? this.store.readingTap(r.tap) : null;
-    if (reading) this.paintLanes(r.lanes, reading, r.m.range, step);
+    let rest = reading ? this.paintLanes(r.lanes, reading, r.m.range, step) : true;
     // While a MONITOR strip shows the CUE bus, the CUE lanes run beside the monitor's own and
     // the readout reads the CUE bus.
     const cue = r.cue?.on ? this.store.readingTap(r.cue.tap) : null;
-    if (cue) this.paintLanes(r.cue!.lanes, cue, r.m.range, step);
+    if (cue && !this.paintLanes(r.cue!.lanes, cue, r.m.range, step)) rest = false;
     const shown = r.cue?.on ? cue : reading;
     if (showReadout && shown) this.paintReadout(r, shown);
+    return rest;
   }
 
   // Numeric meter readout (peak of L/R), -∞ below the floor.
@@ -3924,7 +3968,12 @@ export class Console {
     s.lmtr = mtr;
   }
 
-  private paintLanes(lanes: MeterLane[], reading: MeterReading, range: LevelRange, step: boolean): void {
+  // Answers whether every lane rests: its bar and its peak on the target's own percent, and
+  // its OVER cell held lit by a clip still reported or faded out. A step then writes nothing
+  // — the bar and the peak only move between where they are and the target, which round to
+  // the same percent — until the reading changes.
+  private paintLanes(lanes: MeterLane[], reading: MeterReading, range: LevelRange, step: boolean): boolean {
+    let rest = true;
     // Drive each lane from its own channel — lane 0 = L, lane 1 = R. A mono strip has
     // only lane 0, and readingTap mirrors R onto L there, so lane 0 meters its true
     // level either way (no peak-fold; the peak-of-L/R fold is only for the readout).
@@ -3968,7 +4017,10 @@ export class Console {
         ln.col.classList.toggle("live", active);
         ln.live = active;
       }
+      const at = Math.round(target * 100);
+      if (v !== at || pk !== at || over !== (chOver ? 100 : 0)) rest = false;
     }
+    return rest;
   }
 
   // ---- level get/set on the plan ----
