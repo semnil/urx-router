@@ -1,4 +1,5 @@
 // Which FX channels' EFFECT TYPE defaults a park leaves standing.
+// (A change outside the Rust jobs' inputs, on a pull request that is closed unmerged.)
 //
 // An Inspector EFFECT TYPE selection puts the incoming type's factory values in the plan, which
 // is what the unit holds once the type write refills the array. The park in front of that write
