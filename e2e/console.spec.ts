@@ -785,9 +785,9 @@ test("a re-render that moves the tab order keeps the focus on the same chip", as
   await expect(hpf).toHaveAttribute("aria-pressed", "false");
 });
 
-// The scroll offset survives a rebuild on its own: `render()` clears and refills the
-// rack in one task, so the empty rack is never laid out and the offset is never
-// clipped. Saving and rewriting it around the rebuild instead forces a synchronous
+// The scroll offset survives a rebuild on its own: `render()` builds the new strips off
+// the document and swaps them in with one call, so the rack is never laid out holding
+// only part of them and the offset is never clipped. Saving and rewriting it around the rebuild instead forces a synchronous
 // layout of the whole rack, several times the cost of a render without it, on a path
 // Live sync takes for every device read-back. These two pin the offset so that cost
 // cannot come back as the fix for a regression they would catch.

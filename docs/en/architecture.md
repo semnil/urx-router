@@ -2249,8 +2249,10 @@ drag lands on the nearest.
   control to the keyboard — a chip a lock turned read-only, an opener the rate withheld — and dropped when the plan
   itself was replaced — a file load, a model switch — since the control it stood on belongs to the plan that
   is gone, and a key still held there must reach nothing in the one that took its place).
-  The strip rack's scroll offset carries itself and is deliberately not saved and restored: the clear and the
-  refill are one task, so the empty rack is never laid out and the offset is never clipped, and the restored
+  The strip rack's scroll offset carries itself and is deliberately not saved and restored: the new strips are
+  built off the document and swapped in with one call, so the rack is never laid out holding only part of them
+  and the offset is never clipped — not even when a read made during the build (the rail inks the scribble
+  strips take from the computed root) has the engine lay the page out first — and the restored
   focus passes `preventScroll` so it does not drag an off-screen control into view. Rewriting the offset around
   the rebuild instead reads and writes `scrollLeft` against a dirty tree, forcing a synchronous layout of the
   whole rack — ~25 ms per render on WKWebView (against ~2 ms on WebView2) where a full render is

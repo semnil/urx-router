@@ -2831,8 +2831,10 @@ export class Console {
     // its idle safety net), so dropping that state reads as the console blinking under
     // the operator's hands. Carry it across the rebuild — the old refs stay in hand
     // until the new ones are built. The strip rack's scroll offset carries itself: the
-    // clear and the refill are one task, so the empty rack is never laid out and the
-    // offset is never clipped. Saving and rewriting it around the rebuild instead reads
+    // new strips are built off the document and swapped in with one call, so the rack is
+    // never laid out holding only part of them and the offset is never clipped — not even
+    // when a read during the build (the rail inks) has the engine lay the page out first.
+    // Saving and rewriting it around the rebuild instead reads
     // and writes scrollLeft against a dirty tree, which forces a synchronous layout of
     // the whole rack — ~25 ms per render on WKWebView against ~6 ms without, on the path
     // Live sync takes for every device read-back reflect.
@@ -2843,21 +2845,22 @@ export class Console {
     this.ifxCensus = insertFxCensus(model, this.hooks.getPlan());
     this.refs = new Map();
     const { groups, master } = this.stripModels();
-    this.stripsHost.replaceChildren();
+    const built: HTMLElement[] = [];
     for (const g of groups) {
       const group = el("div", "con-group");
       const lbl = el("div", "con-grouplabel");
       lbl.textContent = g.label;
       group.append(lbl, ...g.ids.map((id) => this.buildStrip(this.toStripModel(id))));
-      this.stripsHost.append(group);
+      built.push(group);
     }
     if (master) {
       const group = el("div", "con-group master");
       const lbl = el("div", "con-grouplabel");
       lbl.textContent = t().console.master;
       group.append(lbl, this.buildStrip(this.toStripModel(master)));
-      this.stripsHost.append(group);
+      built.push(group);
     }
+    this.stripsHost.replaceChildren(...built);
     // Lock every head (name / chips / knobs) to the tallest strip, so the head area
     // is uniform across all channels; the fader/meter zone (flex: 1) takes the rest
     // of the window height (the SENDS rack between them has its own fixed height).

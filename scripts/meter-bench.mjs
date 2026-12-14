@@ -263,8 +263,9 @@
     // recording) around exactly the sampled window.
     resetCounters,
     // Does a re-render leave the strip rack where the operator scrolled it? The render
-    // path holds the offset by doing nothing — the clear and the refill are one task, so
-    // the empty rack is never laid out — and the restored focus holds it with
+    // path holds the offset by doing nothing — the new strips are built off the document
+    // and swapped in with one call, so the rack is never laid out holding only part of
+    // them — and the restored focus holds it with
     // preventScroll. Both are engine behaviour rather than app logic, and the engine that
     // ships on macOS is this one, not the Chromium the E2E suite runs. So the check rides
     // along with a WebKit bench run instead of living where it cannot fail.

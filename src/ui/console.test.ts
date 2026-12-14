@@ -1180,3 +1180,44 @@ describe("the CUE bus over the MONITOR strips", () => {
     });
   }
 });
+
+describe("a full re-render of the strip rack", () => {
+  let h: ConsoleHost | undefined;
+  afterEach(() => {
+    h?.restore();
+    h = undefined;
+  });
+
+  // A read made while the new strips are being built — the scribble strips take their rail
+  // inks from the computed root — can have the engine lay the page out there and then. A
+  // rack holding only part of the strips at that moment is shorter than its scroll offset,
+  // which the engine clips to the left edge; so the rack is never left part-built.
+  it("swaps every group in with one change, and reads the rail inks against a whole rack", () => {
+    h = consoleHost({ modelId: "URX44V" });
+    const rack = h.host.querySelector<HTMLElement>(".con-strips")!;
+    const before = [...rack.children];
+    const whole = rack.querySelectorAll(".con-strip").length;
+    expect(before.length).toBeGreaterThan(1);
+    const seen: number[] = [];
+    const real = window.getComputedStyle;
+    window.getComputedStyle = ((el: Element, pseudo?: string | null) => {
+      seen.push(rack.querySelectorAll(".con-strip").length);
+      return real.call(window, el, pseudo);
+    }) as typeof window.getComputedStyle;
+    const watch = new MutationObserver(() => {});
+    watch.observe(rack, { childList: true });
+    try {
+      h.view.refresh();
+    } finally {
+      window.getComputedStyle = real;
+    }
+    const changes = watch.takeRecords();
+    watch.disconnect();
+    expect(changes).toHaveLength(1);
+    expect([...changes[0]!.removedNodes]).toEqual(before);
+    expect([...changes[0]!.addedNodes]).toEqual([...rack.children]);
+    // The build did read the computed root, so the case says something about where it read.
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((n) => n === whole)).toBe(true);
+  });
+});
