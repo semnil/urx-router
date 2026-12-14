@@ -5273,8 +5273,9 @@ GitHub Release を作ってすべてのバンドルと updater manifest を添�
 `verify-draft` が組み上がった draft を読み、その updater manifest が出荷可能でないときは run を
 失敗させ (後述)、タグがそれらを揃えずに終わったときは `release-gate` が run を失敗させる。matrix ではなく
 プラットフォームごとのジョブにしているのは「マージが待つもの」の理由による: ランナーが付かなかった
-プラットフォームのジョブが、それ自身の `cancelled` という結果になり、`release-gate` がそれで失敗する。draft は公開前に手動レビューする。手動 `workflow_dispatch`
-実行ではリリースを作らず、成果物を job artifact としてのみ残す (パッケージ検証用)。
+プラットフォームのジョブが、それ自身の `cancelled` という結果になり、`release-gate` がそれで失敗する。draft は公開前に手動レビューする。ブランチを指定した手動
+`workflow_dispatch` 実行ではリリースを作らず、成果物を job artifact としてのみ残す (パッケージ検証用)。
+リリースのタグを指定した実行は、`tag-release.yml` が行う dispatch と同じくリリースになる。
 
 **draft は、両方のプラットフォームのビルドが終わってから作る。** 公開した Release は後からファイルを
 受け付けない — このリポジトリは immutable releases を有効にしているので、公開した Release のアセットは

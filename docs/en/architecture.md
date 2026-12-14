@@ -6082,8 +6082,9 @@ when its updater manifest is not releasable (below), and `release-gate` fails th
 run when a tag ends without them. One job per platform rather than a matrix, for the reason
 "What a merge waits for" gives: a platform whose job never got a runner is then its own `cancelled`
 result, which `release-gate` fails on. The draft is left for manual review before publishing. A
-manual `workflow_dispatch` run builds without creating a release, uploading the
-bundles as job artifacts only (to verify the packaging pipeline).
+manual `workflow_dispatch` run on a branch builds without creating a release, uploading the
+bundles as job artifacts only (to verify the packaging pipeline); one on a release tag is a
+release, exactly like the dispatch `tag-release.yml` makes.
 
 **The draft is created only once both platforms have built.** A published release takes no
 file afterwards — the repository has immutable releases on, so a published release's assets
