@@ -4,3 +4,7 @@
 # this check being broken rather than as a verdict on the tag — fail-closed, but on the
 # Windows checkout only, which is the one place nothing else here would catch it.
 *.sh text eol=lf
+
+# A byte-for-byte copy of a published release's latest.json, which assemble-release-draft.test.mjs
+# rebuilds and compares byte for byte; a CRLF checkout would make it a different file.
+scripts/assemble-release-draft.sample.json -text

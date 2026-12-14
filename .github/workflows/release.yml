@@ -1,8 +1,9 @@
 name: Release
 
 # Builds desktop installers (macOS .dmg/.app, Windows .exe NSIS setup) with
-# tauri-action and attaches them to a draft GitHub Release. A vX.Y.Z tag cuts a
-# release; the draft is left for manual review before publishing.
+# tauri-action and, once every platform has built, assembles them into a draft GitHub
+# Release. A vX.Y.Z tag cuts a release; the draft is left for manual review before
+# publishing.
 #
 # The tag normally arrives from tag-release.yml, which dispatches this workflow ON THE
 # TAG rather than pushing it into a `push:` trigger — a tag pushed with the repository's
@@ -34,8 +35,9 @@ on:
 # Keyed by the ref, which for both triggers is the tag: a re-dispatch of a tag already
 # building queues instead of running beside it, so two runs cannot assemble the same draft
 # Release at once. `cancel-in-progress` stays false — the installers are what this
-# produces, and a build killed part-way leaves a draft holding some platforms and not
-# others.
+# produces, and a run killed while create-release attaches them leaves a draft titled
+# `<tag> (incomplete)` holding some files and not others, which the next run's create-release
+# takes and completes.
 #
 # `queue: max` is the other half of that, and without it the promise above holds for one
 # run only: `concurrency.queue` defaults to `single`, which keeps at most ONE run pending
@@ -48,10 +50,11 @@ concurrency:
   cancel-in-progress: false
   queue: max
 
-# Read by default. `contents: write` is granted only to the jobs that create or upload to a
-# release — `create-release`, `build-macos` and `build-windows` — and to `verify-draft`, which
-# needs it only to read the draft (its own header says why), so the tag check, the licenses
-# call, the compiles and the gate hold a token that cannot change the repository. scripts/release-secrets.test.mjs holds it.
+# Read by default. `contents: write` is granted only to `create-release`, the one job that
+# creates the release and attaches to it, and to `verify-draft`, which needs it only to read
+# the draft (its own header says why), so the tag check, the licenses call, the compiles, the
+# build jobs that hold the signing material and the gate hold a token that cannot change the
+# repository. scripts/release-secrets.test.mjs holds it.
 permissions:
   contents: read
 
@@ -120,75 +123,8 @@ jobs:
             echo "version=${GITHUB_REF_NAME}"
           } >> "$GITHUB_OUTPUT"
 
-  # `licenses` and both compile jobs as well as the tag check, so a notice that cannot be
-  # generated or a binary that does not compile on either platform stops the draft from existing
-  # rather than leaving an empty one behind.
-  #
-  # The build jobs already refuse to run without them (their `if:` keeps the implicit success()
-  # over `needs`), but a job skipped by `if:` reports SUCCESS, so that refusal is silent — and nothing
-  # waits on this workflow's conclusion. What the operator would find is a draft Release
-  # holding no .dmg, no NSIS setup and no latest.json, and publishing a draft is what fires
-  # pages.yml, so the demo would go live against a release with no binaries. Depending on
-  # it here means the draft is never created: a `needs:` failure skips this job, and a tag
-  # with no release is a state someone re-runs rather than one they publish.
-  #
-  # The `if:` below carries NO status check function, and that is what makes the sentence
-  # above true: without one GitHub applies an implicit `success()`, so a `needs:` job that
-  # failed, was cancelled or was skipped all take this job out. Writing `always() &&` or
-  # `!cancelled() &&` in front of it — which reads like `release-gate`'s condition and would
-  # look like a tidy-up — restores the empty draft.
-  create-release:
-    needs: [check-tag, licenses, compile-macos, compile-windows]
-    if: needs.check-tag.outputs.validTag == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    permissions:
-      contents: write # create the draft release
-    outputs:
-      releaseId: ${{ steps.release.outputs.result }}
-    steps:
-      # This job's token can write the repository, and the step below takes it from
-      # `github-script`'s own input rather than from the git configuration. So the checkout
-      # leaves no token there.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - id: release
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          TAG: ${{ needs.check-tag.outputs.version }}
-          PRERELEASE: ${{ needs.check-tag.outputs.prerelease }}
-        with:
-          result-encoding: string
-          # A run made again with "Re-run all jobs" comes back here with its first attempt's
-          # draft still in place. That draft is the one taken, so the tag keeps one draft and
-          # `verify-draft` reads the draft this run uploaded to. More than one is a state this
-          # job cannot choose between, and it stops rather than guessing.
-          script: |
-            const owner = context.repo.owner
-            const repo = context.repo.repo
-            const tag = process.env.TAG
-            const releases = await github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 100 })
-            const drafts = releases.filter((r) => r.draft && r.tag_name === tag)
-            if (drafts.length > 1) {
-              throw new Error(`${drafts.length} draft releases carry ${tag} (ids ${drafts.map((r) => r.id).join(', ')}); delete all but one and run again`)
-            }
-            if (drafts.length === 1) {
-              core.info(`taking the draft ${tag} already holds (id ${drafts[0].id})`)
-              return drafts[0].id
-            }
-            const { data } = await github.rest.repos.createRelease({
-              owner,
-              repo,
-              tag_name: tag,
-              name: tag,
-              draft: true,
-              prerelease: process.env.PRERELEASE === 'true',
-              generate_release_notes: true,
-            })
-            return data.id
-
-  # bundle.resources, generated once here instead of on every runner.
+  # The third-party license notice the app bundles as a resource (bundle.resources), generated
+  # once here instead of on every runner.
   licenses:
     uses: ./.github/workflows/licenses.yml
 
@@ -320,8 +256,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Packages, signs and notarizes the binary compile-macos built, and attaches the bundles to
-  # the draft. This job and build-windows are the ones that hold the signing material, so they
+  # Packages, signs and notarizes the binary compile-macos built, and keeps the bundles as an
+  # artifact for create-release, which attaches them to the draft once both platforms have
+  # built. This job and build-windows are the ones that hold the signing material, so they
   # run no third-party build code: a checkout that keeps no token, no cache restored (a cache
   # this run's compile jobs saved would carry their workspace in), the dependencies installed
   # with their install scripts off, and tauri-action started through scripts/tauri-bundle.mjs, which turns its
@@ -340,10 +277,10 @@ jobs:
   # decides is which SDK the binary actually links against, and macos-26 is the one
   # that agrees with what the config declares.
   build-macos:
-    needs: [check-tag, create-release, licenses, compile-macos, compile-windows]
-    # Runs on a release tag alone, and only once create-release has made the draft to upload
-    # to: without one this job would sign and notarize its installers and keep none, and report
-    # success doing it. A dispatch on a branch packages in package-macos instead.
+    needs: [check-tag, licenses, compile-macos, compile-windows]
+    # Runs on a release tag alone: its bundles are signed and notarized for a release, and
+    # create-release, which takes them, runs on a tag alone too. A dispatch on a branch packages
+    # in package-macos instead.
     #
     # The `if:` carries no status check function, so GitHub applies the implicit success() and
     # every job in `needs` has to have succeeded. The notice is a bundle input and the compiles'
@@ -355,15 +292,17 @@ jobs:
     # `v*` tags alone, so a run on any other ref cannot read it whatever a branch's copy of this
     # file names.
     environment: release
+    # Read only: the bundles leave this job as an artifact, and create-release, which holds no
+    # signing material, is the job that writes the release.
     permissions:
-      contents: write # upload the bundles to the draft release
+      contents: read
     # The most generous bound in the repository, and deliberately so: this job signs,
     # notarizes and packages, and a false timeout here fails a RELEASE. It is a hang
     # detector, not a budget — what it replaces is GitHub's six-hour default.
     timeout-minutes: 60
     steps:
-      # Nothing in this job pushes: tauri-action uploads through the API with the token in
-      # its own step's env. So the checkout leaves no token in the git configuration.
+      # Nothing in this job pushes or uploads to a release. So the checkout leaves no token in
+      # the git configuration.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -393,7 +332,6 @@ jobs:
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         timeout-minutes: 30 # hang detector, not a budget — see .github/actions/install-browsers
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Updater signing (minisign). The Tauri CLI refuses to bundle the updater
           # artifacts without the key, so a release without it fails here.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -410,7 +348,6 @@ jobs:
         with:
           # tauri-action runs `<tauriScript> build <args>`; the script runs `tauri bundle`.
           tauriScript: node scripts/tauri-bundle.mjs
-          releaseId: ${{ needs.create-release.outputs.releaseId }}
           args: --target aarch64-apple-darwin
       # The one reading that says the link argument in src-tauri/.cargo/config.toml reached
       # the binary this run is shipping. It is checked here rather than at build time because
@@ -428,18 +365,31 @@ jobs:
       - name: Verify the recorded macOS platform version
         timeout-minutes: 2
         run: node scripts/check-macho-platform.mjs "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/URX Router.app/Contents/MacOS/urx-router"
+      # The installer, the updater bundle and its signature, for create-release to attach. Kept
+      # one day, as the compile jobs' binaries are: the run that made them is the one that
+      # attaches them.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundles-macos
+          path: |
+            src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+            src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+          if-no-files-found: error
+          retention-days: 1
 
   # The same packaging on the other platform, kept in step with build-macos, without the macOS
   # executable bit to restore, platform version to read or Apple credentials to hold.
   build-windows:
-    needs: [check-tag, create-release, licenses, compile-macos, compile-windows]
+    needs: [check-tag, licenses, compile-macos, compile-windows]
     # The same condition as build-macos's, for the same reasons.
     if: needs.check-tag.outputs.validTag == 'true'
     runs-on: windows-latest
     # The same environment as build-macos's, for the same reasons.
     environment: release
+    # Read only, as build-macos's is.
     permissions:
-      contents: write # upload the bundles to the draft release
+      contents: read
     # bash, as every Windows job in these workflows declares: the steps are the macOS job's, and
     # bash is what reads them the same way on both (GitHub's own Windows default is PowerShell).
     defaults:
@@ -447,8 +397,8 @@ jobs:
         shell: bash
     timeout-minutes: 60
     steps:
-      # Nothing in this job pushes: tauri-action uploads through the API with the token in
-      # its own step's env. So the checkout leaves no token in the git configuration.
+      # Nothing in this job pushes or uploads to a release. So the checkout leaves no token in
+      # the git configuration.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -475,7 +425,6 @@ jobs:
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         timeout-minutes: 30 # hang detector, not a budget — see .github/actions/install-browsers
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Updater signing (minisign). The Tauri CLI refuses to bundle the updater
           # artifacts without the key, so a release without it fails here.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -486,14 +435,78 @@ jobs:
         with:
           # tauri-action runs `<tauriScript> build <args>`; the script runs `tauri bundle`.
           tauriScript: node scripts/tauri-bundle.mjs
-          releaseId: ${{ needs.create-release.outputs.releaseId }}
+      # The installer and its signature, for create-release to attach, kept as build-macos's are.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundles-windows
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/nsis/*-setup.exe.sig
+          if-no-files-found: error
+          retention-days: 1
+
+  # Assembles the draft from both build jobs' bundles, and creates it only then: until both
+  # platforms have built there is no draft on the Releases page, so none can be published
+  # holding one platform and not the other. A published release is immutable, so such a
+  # release could never take the missing platform afterwards, and the updater reads the
+  # Latest release's latest.json, where that platform's entry would be missing.
+  #
+  # scripts/assemble-release-draft.mjs checks the updater manifest the bundles make before it
+  # writes anything — every signature this project's key and the tag's version, every entry
+  # the release builds present — so bundles that fail it leave no draft at all. It then
+  # creates the draft (or takes the one an earlier attempt of this run left), attaches each
+  # bundle, attaches latest.json last, and only then gives the draft the tag as its title:
+  # until that point it is titled `<tag> (incomplete)`, so a run stopped part-way leaves a draft
+  # that says it is not whole, and a re-run takes it and finishes it. It refuses a tag that already has a published
+  # release: that release is immutable and cannot take the files.
+  #
+  # It holds `contents: write` and no secret, installs nothing and runs nothing but that
+  # script, so the token that writes the release never shares a job with the signing material
+  # or with third-party code.
+  #
+  # The `if:` below carries NO status check function, and that is what keeps a partial draft
+  # from existing: without one GitHub applies an implicit `success()`, so a `needs:` job that
+  # failed, was cancelled or was skipped — a build whose runner never came, among them — takes
+  # this job out. Writing `always() &&` or `!cancelled() &&` in front of it, which reads like
+  # `release-gate`'s condition and would look like a tidy-up, brings the partial draft back.
+  create-release:
+    needs: [check-tag, licenses, compile-macos, compile-windows, build-macos, build-windows]
+    if: needs.check-tag.outputs.validTag == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the draft release and attach the bundles to it
+    steps:
+      # The script reads the public key and the version from the tag's own copy of the
+      # repository. Nothing in this job pushes, so the checkout leaves no token in the git
+      # configuration.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundles-macos
+          path: bundles/macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundles-windows
+          path: bundles/windows
+      - name: Assemble the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check-tag.outputs.version }}
+          PRERELEASE: ${{ needs.check-tag.outputs.prerelease }}
+        run: node scripts/assemble-release-draft.mjs --tag "${TAG}" --macos bundles/macos --windows bundles/windows
 
   # A packaging check: a dispatch on a branch packages the binary compile-macos built into job
-  # artifacts and creates nothing. A job of its own rather than a step of build-macos, so the
-  # token it runs with can read the repository and nothing more: an action reaches its job's
-  # token through `github.token` whether or not a step hands it over, and build-macos's can
-  # write. It names no environment and holds no secret, so the bundle is unsigned and carries
-  # no updater artifacts. The Tauri CLI refuses to bundle those without the updater key, so the
+  # artifacts and creates nothing. A job of its own rather than a step of build-macos, so it
+  # runs where build-macos cannot: build-macos takes the signing material from the `release`
+  # environment, which admits a `v*` tag alone. This job names no environment, holds no
+  # secret and holds a token that can read the repository and nothing more, so the bundle is
+  # unsigned and carries no updater artifacts. The Tauri CLI refuses to bundle those without the updater key, so the
   # merge patch in src-tauri/tauri.packaging-check.conf.json turns them off. It sets no Apple
   # variable at all: one set to an empty value makes the CLI import an empty certificate.
   #
@@ -598,7 +611,7 @@ jobs:
   # Runs only on a tag whose build produced a draft: a branch dispatch uploads no release,
   # so create-release is skipped and the implicit success() on `needs` skips this too.
   verify-draft:
-    needs: [check-tag, create-release, build-macos, build-windows]
+    needs: [check-tag, create-release]
     if: needs.check-tag.outputs.validTag == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -616,9 +629,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check-tag.outputs.version }}
-          # The updater entries the two build jobs above produce: the macOS bundle as a DMG
-          # install and as the .app the updater replaces, the Windows installer under its
-          # generic and its NSIS name. A draft both builds succeeded for can still lack one.
+          # The updater entries create-release writes from the two build jobs' bundles: the
+          # macOS bundle as a DMG install and as the .app the updater replaces, the Windows
+          # installer under its generic and its NSIS name. create-release checked the manifest
+          # before writing it; this reads back what the draft actually holds.
           PLATFORMS: darwin-aarch64,darwin-aarch64-app,windows-x86_64,windows-x86_64-nsis
         run: |
           mkdir -p draft

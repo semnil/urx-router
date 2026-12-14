@@ -1,18 +1,23 @@
-// Pins where release.yml lets the signing material go. The build jobs (`build-macos`,
-// `build-windows`, one per platform) hold the updater
-// signing key, the Developer ID certificate, the notarization credentials and a token that
-// can write releases; this file holds that no third-party build code runs in that job, so
-// none of it can read the keys or leave something behind for the step that holds them.
+// Pins where release.yml lets the signing material and the release go. The build jobs
+// (`build-macos`, `build-windows`, one per platform) hold the updater signing key, the
+// Developer ID certificate and the notarization credentials; this file holds that no
+// third-party build code runs in that job, so none of it can read the keys or leave
+// something behind for the step that holds them. `create-release` holds the token that
+// writes the release; this file holds that it runs only once both build jobs succeeded, so
+// the draft never holds one platform and not the other.
 // Steps of one job share a workspace, an install and an environment; separate jobs start
 // from separate VMs and share only what is handed over as an artifact or restored from a
 // cache.
 //
 // The rules, each a property of the workflow text:
-//   - the workflow-level `permissions` grant nothing beyond read, and only `create-release`,
-//     the build jobs and `verify-draft` grant `contents: write` — `verify-draft` holds it only to
-//     read the draft Release, which GitHub hides from a read-only token, and it names no
-//     secret and runs no build code, so it joins the write-holders rather than being refused —
-//     and a checkout in any of them leaves no token in the git configuration;
+//   - the workflow-level `permissions` grant nothing beyond read, and only `create-release` and
+//     `verify-draft` grant `contents: write` — `verify-draft` holds it only to read the draft
+//     Release, which GitHub hides from a read-only token, and it names no secret and runs no
+//     build code, so it joins the write-holders rather than being refused — and a checkout in
+//     either leaves no token in the git configuration;
+//   - `create-release` needs both build jobs and its condition carries no status check
+//     function, so a build that failed, was cancelled or never got a runner takes it out; it
+//     downloads each build job's bundles and runs no install, no build and no tauri-action;
 //   - no job but a build job names a secret, and in one only the tauri-action step does; the
 //     Apple signing and notarization secrets (`secrets.MACOS_*`) only build-macos's, since
 //     nothing else signs or notarizes for macOS;
@@ -60,7 +65,11 @@ const BUILD_JOBS = new Set(PAIRS.map((p) => p.build));
 // The one job that signs and notarizes for macOS, and the secrets only it may name.
 const APPLE_SIGNER = "build-macos";
 const APPLE_SECRET = /\bsecrets\.MACOS_/;
-const WRITERS = new Set(["create-release", ...BUILD_JOBS, "verify-draft"]);
+// The one job that creates the draft Release and attaches the bundles to it.
+const ASSEMBLER = "create-release";
+const WRITERS = new Set([ASSEMBLER, "verify-draft"]);
+// A condition that lets a job run after a `needs` job that did not succeed.
+const STATUS_FUNCTION = /\b(?:always|cancelled|failure|success)\s*\(/;
 // A build job runs on a release tag alone and takes the signing material from `release`; a
 // package job runs off a tag.
 const ON_TAG = "needs.check-tag.outputs.validTag == 'true'";
@@ -182,6 +191,39 @@ function exposures(text) {
     if (job !== APPLE_SIGNER && lines.some((l) => APPLE_SECRET.test(l))) found.push(`job ${job} names an Apple secret`);
   }
   for (const pair of PAIRS) found.push(...pairExposures(jobs, pair), ...packageExposures(jobs, pair));
+  found.push(...assemblyExposures(jobs));
+  return found;
+}
+
+/** What lets the draft be created holding less than both platforms, or lets build code run
+ *  beside the token that writes it. */
+function assemblyExposures(jobs) {
+  const create = jobs.get(ASSEMBLER);
+  if (!create) return [`no ${ASSEMBLER} job`];
+  const found = [];
+  const cond = value(section(create, "if", 4)?.line ?? ":");
+  if (STATUS_FUNCTION.test(cond)) {
+    found.push(
+      `${ASSEMBLER}'s condition carries a status check function, so it runs after a build that did not succeed`,
+    );
+  }
+  if (!cond.includes(ON_TAG)) found.push(`${ASSEMBLER} does not run on a release tag alone`);
+  const all = steps(create);
+  for (const { build } of PAIRS) {
+    if (!needsOf(create).includes(build)) found.push(`${ASSEMBLER} does not need ${build}`);
+    const handed = steps(jobs.get(build) ?? [])
+      .find((s) => s.uses?.startsWith("actions/upload-artifact@"))
+      ?.input("name");
+    if (!handed) found.push(`${build} hands ${ASSEMBLER} no bundles`);
+    else if (!all.some((s) => s.uses?.startsWith("actions/download-artifact@") && s.input("name") === handed)) {
+      found.push(`${ASSEMBLER} does not download ${handed}`);
+    }
+  }
+  for (const [i, step] of all.entries()) {
+    if (BUILDS.test(step.run ?? "") || INSTALLS.test(step.run ?? "") || isBundle(step)) {
+      found.push(`${ASSEMBLER} step ${i + 1} (${step.uses ?? step.run}) runs build code`);
+    }
+  }
   return found;
 }
 
@@ -302,14 +344,14 @@ describe("release.yml keeps third-party build code away from the signing materia
     expect(exposures(WORKFLOW)).toEqual([]);
   });
 
-  it("refuses contents: write beyond create-release, the build jobs and verify-draft", () => {
+  it("refuses contents: write beyond create-release and verify-draft", () => {
     const wide = mutate(WORKFLOW, /^permissions:\n {2}contents: read$/m, "permissions:\n  contents: write");
     expect(exposures(wide)).toContain("the workflow grants contents: write to every job");
     const all = mutate(WORKFLOW, /^permissions:\n {2}contents: read$/m, "permissions: write-all");
     expect(exposures(all)).toContain("the workflow grants write-all to every job");
-    for (const { compile } of PAIRS) {
-      const text = inJob(compile, /^( {4}permissions:\n {6}contents: )read$/m, "$1write")(WORKFLOW);
-      expect(exposures(text)).toContain(`job ${compile} grants contents: write`);
+    for (const job of PAIRS.flatMap((p) => [p.compile, p.build])) {
+      const text = inJob(job, /^( {4}permissions:\n {6}contents: )read$/m, "$1write")(WORKFLOW);
+      expect(exposures(text)).toContain(`job ${job} grants contents: write`);
     }
     const gate = mutate(WORKFLOW, /^ {2}release-gate:\n/m, "  release-gate:\n    permissions: write-all\n");
     expect(exposures(gate)).toContain("job release-gate grants contents: write");
@@ -456,6 +498,51 @@ describe("release.yml keeps third-party build code away from the signing materia
     expect(exposures(noChmod)).toContain(
       "build-macos does not restore the binary's executable bit between the download and the bundle",
     );
+  });
+});
+
+describe("release.yml creates the draft only once both platforms have built", () => {
+  const onTag = new RegExp(`^( {4}if: )${escape(ON_TAG)}$`, "m");
+
+  it.each([["always() && "], ["!cancelled() && "], ["success() && "]])(
+    "refuses a create-release condition prefixed with %s",
+    (prefix) => {
+      const text = inJob(ASSEMBLER, onTag, `$1${prefix}${ON_TAG}`)(WORKFLOW);
+      expect(exposures(text)).toContain(
+        `${ASSEMBLER}'s condition carries a status check function, so it runs after a build that did not succeed`,
+      );
+    },
+  );
+
+  it("refuses a create-release that runs off a tag", () => {
+    const text = inJob(ASSEMBLER, /^ {4}if: .*\n/m, "")(WORKFLOW);
+    expect(exposures(text)).toContain(`${ASSEMBLER} does not run on a release tag alone`);
+  });
+
+  it.each(PAIRS.map((p) => [p.build]))("refuses a create-release that does not wait for %s", (build) => {
+    const text = inJob(ASSEMBLER, new RegExp(`, ${build}([,\\]])`), "$1")(WORKFLOW);
+    expect(exposures(text)).toContain(`${ASSEMBLER} does not need ${build}`);
+  });
+
+  it.each(PAIRS.map((p) => [p.build]))("refuses a create-release that does not take %s's bundles", (build) => {
+    const handed = /name: (release-bundles-\S+)/.exec(jobText(WORKFLOW, build))[1];
+    const renamed = inJob(ASSEMBLER, `name: ${handed}`, "name: other-bundles")(WORKFLOW);
+    expect(exposures(renamed)).toContain(`${ASSEMBLER} does not download ${handed}`);
+    const none = inJob(build, /^ {6}- uses: actions\/upload-artifact@[\s\S]*?retention-days: 1\n/m, "")(WORKFLOW);
+    expect(exposures(none)).toContain(`${build} hands ${ASSEMBLER} no bundles`);
+  });
+
+  it("refuses build code in create-release", () => {
+    for (const command of ["pnpm install --frozen-lockfile", "pnpm build", "cargo build --release"]) {
+      const text = inJob(
+        ASSEMBLER,
+        /^( {6})- name: Assemble the draft release\n/m,
+        `$1- run: ${command}\n$&`,
+      )(WORKFLOW);
+      expect(
+        exposures(text).some((f) => f.startsWith(`${ASSEMBLER} step`) && f.endsWith(`(${command}) runs build code`)),
+      ).toBe(true);
+    }
   });
 });
 

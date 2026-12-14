@@ -5264,15 +5264,36 @@ MSI で入れた個体は、自分のアップデーターでここへ来る (MS
 `vX.Y.Z-` に続けて `alpha` / `beta` / `rc`、その後は数字とドットのみ。`v1.9.0-rc1` や
 `v1.9.0-rc.2` は通り、`v1.9.0-rc-2` は通らない) を push すると
 9 ジョブが走る: `check-tag` がタグを検証し、この形から外れたタグでは run を失敗させる。
-`create-release` が **draft** の GitHub Release を作り、`licenses` が同梱する通知を 1 回だけ生成し
+`licenses` が同梱する通知を 1 回だけ生成し
 (後述の「サードパーティライセンス」)、`compile-macos` (`macos-26`) と `compile-windows` (`windows-latest`) が
 各プラットフォームのバイナリをビルドし、`build-macos` と `build-windows` がそのバイナリを
-[`tauri-action`](https://github.com/tauri-apps/tauri-action) でパッケージして draft に添付し、
+[`tauri-action`](https://github.com/tauri-apps/tauri-action) でパッケージして、署名したバンドルを
+job artifact として残し、`create-release` が — その 2 つがともに成功してから — **draft** の
+GitHub Release を作ってすべてのバンドルと updater manifest を添付し、
 `verify-draft` が組み上がった draft を読み、その updater manifest が出荷可能でないときは run を
 失敗させ (後述)、タグがそれらを揃えずに終わったときは `release-gate` が run を失敗させる。matrix ではなく
 プラットフォームごとのジョブにしているのは「マージが待つもの」の理由による: ランナーが付かなかった
-プラットフォームのジョブが、それ自身の `cancelled` という結果になり、`release-gate` がそれで失敗する。draft は公開前に手動レビューする。手動 `workflow_dispatch`
-実行ではリリースを作らず、成果物を job artifact としてのみ残す (パッケージ検証用)。
+プラットフォームのジョブが、それ自身の `cancelled` という結果になり、`release-gate` がそれで失敗する。draft は公開前に手動レビューする。ブランチを指定した手動
+`workflow_dispatch` 実行ではリリースを作らず、成果物を job artifact としてのみ残す (パッケージ検証用)。
+リリースのタグを指定した実行は、`tag-release.yml` が行う dispatch と同じくリリースになる。
+
+**draft は、両方のプラットフォームのビルドが終わってから作る。** 公開した Release は後からファイルを
+受け付けない — このリポジトリは immutable releases を有効にしているので、公開した Release のアセットは
+足すことも置き換えることもできない — うえ、アップデーターは Latest の Release の `latest.json` を読む。
+ビルドのジョブがランナーを待っている間に draft があると、片方のプラットフォームだけを持ったまま公開されうり、
+そのときもう片方には manifest の項目が無く、どの再実行もそれを足せない。そこで `create-release` は
+2 つのビルドのジョブを needs に持ち、その条件にはステータスチェック関数を書かない: ビルドが失敗した・
+取り消された・ランナーが付かなかったときは、draft がそもそもできない。このジョブは secret を持たず、
+`scripts/assemble-release-draft.mjs` だけを走らせる。このスクリプトは、何かを書く前に、バンドルが作る
+manifest を `verify-draft` と同じ検証器で確かめ、それから draft を作り — 同じ run の前の試行が残した
+draft があればそれを使い、すでに入っているファイルは置き換える — バンドルを添付し、最後に
+`latest.json` を添付し、そのあとで初めて題をタグ名にする。アセットの名前と manifest は、`tauri-action` が自分で Release へ上げるときと
+同じに作るので、インストール済みのクライアントはそれまでの Release と同じように読める
+(`scripts/assemble-release-draft.test.mjs` が、傍らのサンプルから本物の v2.2.0 の manifest を 1 バイトも
+違えずに組み立て直す)。また、公開済みの Release があるタグは拒否する。`latest.json` を添付するまで、
+draft の題は `vX.Y.Z (incomplete)` で、タグ名になるのはその後である: 時間切れ・API の失敗・取り消しで
+途中で止まった run は、完成していないと題で示す draft を残し、再実行がその draft を引き継いで仕上げる。
+draft を公開するのは、題がタグ名になり、run が緑で終わってからにする。この配置は `pnpm test release-secrets` が固定している。
 
 `verify-draft` は組み上がった draft を読み、その updater manifest が出荷可能でないときは拒否する:
 latest.json の version と各署名の trusted comment の version がタグと一致し、各署名が
@@ -5283,7 +5304,8 @@ latest.json の version と各署名の trusted comment の version がタグと
 trusted comment の接頭辞 — は拒否し、クライアントと同じ地点で弾く。さらに、2 つのビルドのジョブが作る
 すべての項目があることを求める (`--platforms`。ジョブがその横で名指す): 両方のビルドが成功しても、
 片方の OS の項目が抜けることはありえ、そのときアップデーターはその OS に何も出さないのに、ある項目は
-どれも検証を通る。2 つの
+どれも検証を通る。`create-release` は draft を書く前に同じ検査をし、このジョブは draft が実際に
+持っているものを読み直す。2 つの
 version が食い違う draft は installed client が一様に拒否するので、これは公開前に人が手で行っていた
 確認であり、いまは赤い run になる (`scripts/verify-release-draft.mjs`、傍らの本物の v1.18.2 manifest に
 対して `scripts/verify-release-draft.test.mjs` が固定)。このジョブが `contents: write` を持つのは
@@ -5350,7 +5372,9 @@ macOS の warm build はリリースと同じ Tauri CLI を通す (`pnpm tauri b
 止めて導入し、`tauri-action` は `scripts/tauri-bundle.mjs` 経由で起動する。このスクリプトはアクションが
 実行する `tauri build` を `tauri bundle` に置き換えるので、何もコンパイルせず `beforeBuildCommand` も
 走らせずに、そのバイナリをパッケージ・署名・公証する。リポジトリの内容に書き込めるのは
-`create-release`・2 つのビルドのジョブ・`verify-draft` だけである (`verify-draft` が持つのは draft の読み取りのため
+`create-release` と `verify-draft` だけである: 署名の材料を持つビルドのジョブは、読み取りだけのトークンで
+バンドルを artifact として渡し、Release を書く `create-release` は secret を持たずビルドコードも
+走らせない (`verify-draft` が持つのは draft の読み取りのため
 だけで — GitHub が draft を read-only トークンに見せない — secret を持たずビルドコードも走らせない)。
 この配置は `pnpm test release-secrets` が固定している。
 Windows のコンソールウィンドウは `src-tauri/src/main.rs` の
@@ -5640,6 +5664,31 @@ Dependabot は、この `FROM` の行と `@playwright/test` を 1 つのプル�
 それらをプルリクエストの走行に任せる (「PR のチェック」)。自分の走行の後に動いていない main へマージされ、
 それに合う Rust のテスト用キャッシュが main に保存されている版上げは、その push に当たる。
 
+### 欠けたまま公開した Release からの復旧
+
+公開した Release は後からファイルを受け付けず、アップデーターは Latest の Release の `latest.json` を読む。
+そのため、あるプラットフォームが欠けたまま公開した Release が Latest である間、そのプラットフォームの
+インストール済みのアプリは「更新の確認に失敗しました。」を出す。復旧を先に、直すのを後にする:
+
+1. **アップデーターを、そろっている Release へ戻す。** 最後にそろっていた Release を Latest にする:
+   `gh release edit <そのタグ> --latest`。そのあと
+   `curl -sL https://github.com/semnil/urx-router/releases/latest/download/latest.json` が
+   その Release の `version` を示し、`platforms` が `darwin-aarch64`・`darwin-aarch64-app`・
+   `windows-x86_64`・`windows-x86_64-nsis` を持つ。
+2. **公開したタグのリリースのワークフローを再実行せず、やり直すためにその Release を消すこともしない。**
+   その Release はファイルを受け付けないので、`create-release` は公開済みの Release があるタグを拒否する。
+   Release を消すと、同じタグの run は下書きをもう一度作れるが、その下書きの公開は失敗するので、
+   そのタグはもうリリースできない。
+3. **中身は次の版として出す**: 次のパッチ版へのバージョン更新のプルリクエストを、上の経路で通す。
+   その draft は、run が緑で終わってから公開する。
+
+赤いまま何も公開していない run には、どれも要らない: 両方のビルドが成功するまで Releases ページには
+何も出ず、止まった run が残した draft の題は `vX.Y.Z (incomplete)` なので、失敗したジョブを再実行すれば
+復旧する。例外は、`release.yml` やそれが走らせるスクリプト
+そのものの誤りである: 再実行も、タグへの新しい dispatch も、そのタグの時点のものを走らせ、タグは
+動かせないので、直しを main へマージして次の版を出す。ジョブどうしはバイナリとバンドルを 1 日だけ
+保たれる artifact で渡すので、それを過ぎたらすべてのジョブを再実行する。
+
 ### ブラウザデモ (GitHub Pages)
 
 デスクトップ版とは別に、ブラウザだけで試せるデモを GitHub Pages で配信する。`vite build --mode demo`
@@ -5692,7 +5741,8 @@ CSP では、デモのビルドが止まる (`scripts/demo-csp.test.mjs`)。
 アプリを開き直すよう案内する) か。ブラウザ / デモビルドでは `DEMO` 分岐で無効化され、関連コードはデッドコードとして除去される。
 
 配信は GitHub Releases を使う。`tauri.conf.json` の `bundle.createUpdaterArtifacts` を有効化すると
-`tauri-action` が署名済みバンドルと `latest.json` を生成し、`plugins.updater.endpoints` が指す
+`tauri-action` が署名済みの更新バンドルを生成し、`create-release` がそれらから `latest.json` を組み立てる。
+それが `plugins.updater.endpoints` が指す
 `https://github.com/semnil/urx-router/releases/latest/download/latest.json` から配信される。
 更新バンドルは **minisign 署名が必須** で、macOS のコード署名とは別の鍵ペアを使う。
 

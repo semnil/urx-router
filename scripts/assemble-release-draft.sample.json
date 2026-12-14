@@ -1,0 +1,23 @@
+{
+  "version": "2.2.0",
+  "notes": "",
+  "pub_date": "2026-12-13T10:16:49.738Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNCtMaldFWS9idlZKaFNGVTVGbGI1RVA5bUZzVVc0NG8xZG11ckNRTFNUaFQ4YkQyeEdQaWFwNzJxOU40YlpGWmVhaXltL2RibnZGaGtLZDFIZWVpMjFrOWFjYjQ0dXc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTU2OTczCWZpbGU6VVJYIFJvdXRlcl8yLjIuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4yLjAKL0RTYWswcm82ZDBFYUp6NDNCVjJmRnByUURDaEVHSUI0VmhwdXZnKzNzbE9WZXNsMm9lR2FsOUgySjdNQU8ySmtZamRZREQwc2xYZVROVlpndVpiQnc9PQo=",
+      "url": "https://api.github.com/repos/semnil/urx-router/releases/assets/874090355"
+    },
+    "windows-x86_64-nsis": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNCtMaldFWS9idlZKaFNGVTVGbGI1RVA5bUZzVVc0NG8xZG11ckNRTFNUaFQ4YkQyeEdQaWFwNzJxOU40YlpGWmVhaXltL2RibnZGaGtLZDFIZWVpMjFrOWFjYjQ0dXc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTU2OTczCWZpbGU6VVJYIFJvdXRlcl8yLjIuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4yLjAKL0RTYWswcm82ZDBFYUp6NDNCVjJmRnByUURDaEVHSUI0VmhwdXZnKzNzbE9WZXNsMm9lR2FsOUgySjdNQU8ySmtZamRZREQwc2xYZVROVlpndVpiQnc9PQo=",
+      "url": "https://api.github.com/repos/semnil/urx-router/releases/assets/874090355"
+    },
+    "darwin-aarch64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNCtMaldFWS9idlEvM2tUb1ZiVFF4NnFnb3JrN0RENU9RVGlUempkdGVuQi92dTFERFBhZ0ZRQ2N0RjFZbFNpRkd6TUhZbG5TU1Z1SFlVL2lNRkhQVGNuYXFGZFZTTFF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTU3MDA2CWZpbGU6VVJYIFJvdXRlci5hcHAudGFyLmd6CXZlcnNpb246Mi4yLjAKdkFoR3hpekFFcVpxUTExYVNpUkJtc0hkWjlZS1FqZTF4N3FrM3lsN2ZnZ3ArZHYyUFFacHJqVlcvNDUxRHNMajdKTUsrZ0xmTDNZMlJ0NUh5VU1TQ0E9PQo=",
+      "url": "https://api.github.com/repos/semnil/urx-router/releases/assets/874092122"
+    },
+    "darwin-aarch64-app": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRNCtMaldFWS9idlEvM2tUb1ZiVFF4NnFnb3JrN0RENU9RVGlUempkdGVuQi92dTFERFBhZ0ZRQ2N0RjFZbFNpRkd6TUhZbG5TU1Z1SFlVL2lNRkhQVGNuYXFGZFZTTFF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTU3MDA2CWZpbGU6VVJYIFJvdXRlci5hcHAudGFyLmd6CXZlcnNpb246Mi4yLjAKdkFoR3hpekFFcVpxUTExYVNpUkJtc0hkWjlZS1FqZTF4N3FrM3lsN2ZnZ3ArZHYyUFFacHJqVlcvNDUxRHNMajdKTUsrZ0xmTDNZMlJ0NUh5VU1TQ0E9PQo=",
+      "url": "https://api.github.com/repos/semnil/urx-router/releases/assets/874092122"
+    }
+  }
+}
