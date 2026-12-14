@@ -331,11 +331,7 @@ describe("assemble-release-draft.mjs as the workflow runs it", () => {
     });
     expect(version).not.toBe("2.2.0");
     expect(out.status).toBe(1);
-    expect(out.stderr).toMatch(
-      new RegExp(
-        `darwin-aarch64: trusted-comment version 2\\.2\\.0 does not match tag v${version.replace(/\./g, "\\.")}`,
-      ),
-    );
+    expect(out.stderr).toContain(`darwin-aarch64: trusted-comment version 2.2.0 does not match tag v${version}`);
     expect(out.stderr).not.toMatch(/GET |POST /);
   });
 });
