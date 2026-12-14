@@ -849,8 +849,10 @@ const cueModeEchoes = new LcdEchoes();
 // HOME's [Sends] destination in the same line; a session's release waits for the tail before it
 // disconnects.
 let cueWrites: Promise<void> = Promise.resolve();
-// The Track Count reads after a rate undone or redone during a session, one after another.
+// The Track Count reads after a rate undone or redone during a session, one after another, and
+// how many are queued or running: device follow's reads wait while any is.
 let trackCountRereads: Promise<void> = Promise.resolve();
+let trackCountRereadsPending = 0;
 let cueWritesPending = 0;
 
 /** The other member of the STEREO-linked mono pair `node` belongs to, which shares its flag. */
@@ -1339,11 +1341,13 @@ function rereadSendsTarget(): void {
  * `mark` is the notify position when the entry landed, and `rate` the rate it left: the unit acks
  * a rate before it runs at it, so the count is read once the unit has announced that rate, or once
  * the settle's bound has passed without it, which is the answer where the rate never went out.
+ * Device follow's reads of the unit wait while one is queued or running (`deferReconcile`).
  */
 function rereadTrackCount(mark: number, rate: number): void {
   if (!liveSessionUp || !hasRecorder(modelId)) return;
   // A chain of its own, not the unit writes': it waits on the plan flush, which a CUE press or
   // a SENDS choice never does.
+  trackCountRereadsPending++;
   trackCountRereads = trackCountRereads
     .then(async () => {
       // Until the session has written and the unit announced the rate the plan holds: a rate
@@ -1374,7 +1378,10 @@ function rereadTrackCount(mark: number, rate: number): void {
       planValuesChanged();
       assertReadComplete(merged, "track count read issues:");
     })
-    .catch((err: unknown) => showError(t().error.trackCountReread(errorText(err))));
+    .catch((err: unknown) => showError(t().error.trackCountReread(errorText(err))))
+    .finally(() => {
+      trackCountRereadsPending--;
+    });
 }
 
 /** A rate change the unit announced: above 96 kHz the unit may have moved the destination. */
@@ -2814,7 +2821,11 @@ const follow =
         // Held off while a flush is armed, running or queued: a read taken then answers an
         // edit the flush has not sent, or a write the unit has not announced, with the value
         // it replaces, and the merge takes that value over the operator's edit.
-        deferReconcile: () => live?.isWriting() ?? false,
+        //
+        // And while a Track Count read after an undo or a redo is still to land: until then the
+        // plan's count is the entry's prediction, and a read of the unit taken first brings the
+        // unit's count in as a change the unit made, which drops both stacks.
+        deferReconcile: () => (live?.isWriting() ?? false) || trackCountRereadsPending > 0,
         intercept: (p) => {
           // A pair's link, watched for RECALL SAFE and passed on.
           observeLinkNotify(p);

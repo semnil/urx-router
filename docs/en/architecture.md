@@ -3400,6 +3400,12 @@ every node the burst named is still re-read, on the settle timer's own re-arm, w
 nothing in `follow.ts` hears a flush finish. A pass deferred past `IDLE_FULL_MS` stays the full sweep rather than
 being downgraded by the timer that retries it.
 
+**A reconcile also waits while a Track Count read after an undo or a redo is still to land** (`rereadTrackCount`,
+"Sample rate and Follow USB"). Until that read lands, the plan's count is the entry's prediction, and the unit may
+hold another one. A reconcile that read the unit first would bring the unit's count in beside the change the unit
+made, as part of that change, and a reconcile that brings in anything but the rate drops both undo stacks. Waiting,
+it finds the count already taken, and keeps the history wherever the unit itself changed nothing else.
+
 #### A write is not readable when it is acked
 
 A write is acked before the unit will answer for it, **and the window is not small**: a GET of a just-written
@@ -4281,7 +4287,8 @@ also normalises a document naming a rate and a count that cannot both be true. D
 moves the rate holds to it as well: the count stays where it is, under the ceiling of the rate the entry lands on,
 rather than coming back to the one the entry recorded (`unitHoldsTrackCount` in `ui/history.ts`), and once the
 session's writes have settled and the unit has announced the rate the entry left — or the settle's bound has passed
-without it, where the rate never went out — the unit's count is read back and taken (`rereadTrackCount`); a rate
+without it, where the rate never went out — the unit's count is read back and taken (`rereadTrackCount`), with device
+follow's reads waiting until it is ("A device-side change → the app"); a rate
 chosen while it waits is the one the count then follows, so the wait starts again for that one. The unit acks a rate
 before it runs at it, and what the entry
 leaves is a prediction: an undo that reaches the unit before the rate it reverses did leaves a unit that never
