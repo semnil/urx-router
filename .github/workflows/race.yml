@@ -422,29 +422,41 @@ jobs:
       #
       # `JOBS` repeats `needs:` because the verdict walks a list of its own: a job missing
       # from the `needs` context is then a job that did not pass, where a walk over the
-      # context's own keys would not meet it. `SKIPS` names the jobs `detect` leaves out,
-      # and a skip is accepted for those alone, and only when `detect` said `run=false`.
-      # `pnpm check:gates` holds both lists to the jobs above.
+      # context's own keys would not meet it. `SKIPS` names each job `detect` may leave out,
+      # as `job=answer`, with the answer of detect's that the job's condition reads, and a
+      # skip is accepted for those jobs alone, and only when that answer, read out of
+      # `SWITCHES`, is `false`. ci.yml's gate has the same shape. `pnpm check:gates` holds
+      # both lists to the jobs above, and each answer to its job's condition.
       - name: Fail unless every job that had to run ran and passed
         env:
           NEEDS: ${{ toJSON(needs) }}
           JOBS: detect race race-webkit
-          SKIPS: race race-webkit
-          SWITCH: ${{ needs.detect.outputs.run }}
+          SKIPS: race=run race-webkit=run
+          SWITCHES: ${{ toJSON(needs.detect.outputs) }}
         run: |
           failed=''
           for job in ${JOBS}; do
             result=$(jq -r --arg job "${job}" '.[$job].result // "" | tostring' <<< "${NEEDS}") || result='unreadable'
             ran=$(jq -r --arg job "${job}" '.[$job].outputs.ran // "" | tostring' <<< "${NEEDS}") || ran='unreadable'
+            switch=''
+            for entry in ${SKIPS}; do
+              if [[ "${entry%%=*}" == "${job}" ]]; then switch="${entry#*=}"; fi
+            done
+            answer=''
+            if [[ -n "${switch}" ]]; then
+              answer=$(jq -r --arg name "${switch}" '.[$name] // "" | tostring' <<< "${SWITCHES}") || answer='unreadable'
+            fi
             if [[ "${result}" == 'success' && "${ran}" == 'true' ]]; then
               verdict='passed'
-            elif [[ "${result}" == 'skipped' && "${SWITCH}" == 'false' && " ${SKIPS} " == *" ${job} "* ]]; then
+            elif [[ "${result}" == 'skipped' && -n "${switch}" && "${answer}" == 'false' ]]; then
               verdict='left out by design'
             else
               verdict='did not pass'
               failed="${failed} ${job}"
             fi
-            echo "${job}: result='${result}' ran='${ran}' (${verdict})"
+            line="${job}: result='${result}' ran='${ran}' (${verdict})"
+            if [[ -n "${switch}" ]]; then line="${line} ${switch}='${answer}'"; fi
+            echo "${line}"
           done
           if [[ -n "${failed}" ]]; then
             echo "::error::the race harness did not pass. Neither passed nor left out by design:${failed}"

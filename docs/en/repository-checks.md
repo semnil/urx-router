@@ -375,8 +375,10 @@ and ticking the box is not what makes the field read: what is written under it i
 reportable on EVERY pull request, the gate behind such a context passes a job on its result together with
 an output only a step on a runner writes (one step with no condition is handed the whole `needs` context
 in its own `env:`, the list it walks names each job of the gate's own `needs:` once, the skips it accepts
-name each job that carries a condition once, the answer it accepts a skip on is an output of a job the
-gate waits for, and every job it waits for writes `ran`; a variable written on another step does not
+name each job that carries a condition once, each with the answer it is left out on, the answers it reads
+are every output of one job the gate waits for, each such job's condition reads its own answer of that
+job and nothing else, the job declares that answer as an output, and every job it waits for writes
+`ran`; a variable written on another step does not
 count, since it never reaches the script; a job cancelled before any runner took it carries a result that
 is neither `failure` nor `cancelled`), no job a gate — any job that runs with `always()`, in any workflow — waits for takes its runner from a matrix (an entry
 cancelled before any runner takes it would not show in the gate's `needs`), no workflow uses a YAML anchor, alias
