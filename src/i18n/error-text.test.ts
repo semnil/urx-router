@@ -218,3 +218,19 @@ describe("errorText", () => {
     expect(Object.values(SHELL_CODES).sort()).toEqual(Object.keys(en.error.shell).sort());
   });
 });
+
+// A cause is composed into the Track Count message whole, and it can be a full sentence of its
+// own: a read that held errors reports the failure count as one, full stop included.
+describe("a cause composed into a Track Count message", () => {
+  const LANGS = [
+    ["en", en],
+    ["ja", ja],
+  ] as const;
+  it.each(LANGS)("ends the message without a second full stop (%s)", (_, m) => {
+    for (const cause of [m.error.followReadIncomplete(1), m.error.shell.deviceLost]) {
+      const text = m.error.trackCountReread(cause);
+      expect(text).toContain(cause);
+      expect(text, text).not.toMatch(/[.。]\s*[.。]/);
+    }
+  });
+});

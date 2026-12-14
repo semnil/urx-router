@@ -1543,7 +1543,7 @@ export const en = {
   },
   error: {
     trackCountReread: (message: string): string =>
-      `A sample rate write went out, but the microSD recorder's Track Count could not be read back afterwards: ${message}. The unit lowers it by itself when the rate cannot carry it, so what the panel shows may be the value from before the change — read the device to find out.`,
+      `A sample rate write went out, but the microSD recorder's Track Count could not be read back afterwards. The unit lowers it by itself when the rate cannot carry it, so what the panel shows may be the value from before the change — read the device to find out. Cause: ${message}`,
     deviceSetupRead: (message: string): string => `Could not read the device's settings: ${message}`,
     consoleLocked: tr("The unit is under Console Lock, so nothing was written. Unlock it on the unit, then try again."),
     followUsbRead: (message: string): string => `Could not read the device's Follow USB setting: ${message}`,
