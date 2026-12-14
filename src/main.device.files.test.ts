@@ -1027,6 +1027,49 @@ describe("importing a settings file", () => {
       }
     });
 
+    // A Track Count read that fails says so, and the reads of the unit that waited for it go on.
+    it("reports a Track Count read after an undo that fails, and follows the unit again", SLOW, async () => {
+      // Set once the undo's re-clock confirm has been answered: the read that names its drop
+      // ahead of it reads the count as well.
+      let armed = false;
+      let failing = false;
+      let unitHolds: Map<string, number> | undefined;
+      const shell = await liveImport(
+        file(false, 48_000),
+        unit(false, 48_000, 0, 16),
+        () => {
+          failing = armed;
+          return "Ok";
+        },
+        false,
+        undefined,
+        (a, held) => {
+          unitHolds = held;
+          unitLowersTrackCount(a, held);
+        },
+        undefined,
+        (a) => {
+          if (!failing || a.paramId !== COUNT) return undefined;
+          failing = false;
+          return Promise.reject(new Error("refused"));
+        },
+      );
+      await pickLive(shell, 96_000);
+      armed = true;
+      await editMenu(shell, EDIT_UNDO_ID);
+      await vi.waitFor(
+        () => expect(errors(shell)).toContain(t().error.trackCountReread(t().error.followReadIncomplete(1))),
+        { timeout: 15_000 },
+      );
+      // CH 1's fader moved on the unit after it: the read of the whole unit the quiet after it
+      // schedules runs.
+      const moved = shell.invokes.length;
+      unitHolds!.set(`${PARAMS.CH_FADER.id}/0/0`, levelToVd(-10));
+      notifyChannel(shell).onmessage([{ param_id: PARAMS.CH_FADER.id, x: 0, y: 0, value: levelToVd(-10) }]);
+      await shell.delivered();
+      await vi.waitFor(() => expect(readsFrom(shell, moved)).toContain(PARAMS.CH_FADER.id), { timeout: 15_000 });
+    });
+
     // What stays the unit's is still read from the file, so a value the file carries wrong or not
     // at all is reported as it is outside a session, though the plan keeps the unit's either way.
     it.each([
