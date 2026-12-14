@@ -5740,7 +5740,8 @@ CSP では、デモのビルドが止まる (`scripts/demo-csp.test.mjs`)。
 アプリを開き直すよう案内する) か。ブラウザ / デモビルドでは `DEMO` 分岐で無効化され、関連コードはデッドコードとして除去される。
 
 配信は GitHub Releases を使う。`tauri.conf.json` の `bundle.createUpdaterArtifacts` を有効化すると
-`tauri-action` が署名済みバンドルと `latest.json` を生成し、`plugins.updater.endpoints` が指す
+`tauri-action` が署名済みの更新バンドルを生成し、`create-release` がそれらから `latest.json` を組み立てる。
+それが `plugins.updater.endpoints` が指す
 `https://github.com/semnil/urx-router/releases/latest/download/latest.json` から配信される。
 更新バンドルは **minisign 署名が必須** で、macOS のコード署名とは別の鍵ペアを使う。
 

@@ -6561,8 +6561,8 @@ that succeeded (`status.updateRestartFailed`, which says to reopen the app). Bro
 branch, which is eliminated as dead code.
 
 Distribution rides on GitHub Releases. Enabling `bundle.createUpdaterArtifacts` in `tauri.conf.json` makes
-`tauri-action` emit signed bundles plus a `latest.json`, served from the
-`https://github.com/semnil/urx-router/releases/latest/download/latest.json` endpoint listed under
+`tauri-action` emit signed updater bundles, and `create-release` composes the `latest.json` from them, served
+from the `https://github.com/semnil/urx-router/releases/latest/download/latest.json` endpoint listed under
 `plugins.updater.endpoints`. Update bundles **require a minisign signature**, with a key pair separate from
 macOS code signing.
 
