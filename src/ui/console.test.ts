@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, it, expect } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { Console } from "./console";
 import type { ConsoleCueHooks } from "./console";
 import { consoleHost, type ConsoleHost } from "./console.test-util";
@@ -17,6 +17,14 @@ import { METER_OVER_RAW, tapAddrs, type MeterStore, type MeterTap } from "../cor
 /** The EFFECT TYPE action of a host whose cases choose none. */
 const noTypeChoice = (): never => {
   throw new Error("no EFFECT TYPE is chosen here");
+};
+
+/** Run frames until the meter paint loop stops; throws if it never does. */
+const untilRest = (host: ConsoleHost): void => {
+  for (let n = 0; host.queuedFrames() > 0; n++) {
+    if (n > 5000) throw new Error("the meter paint loop never came to rest");
+    host.frame();
+  }
 };
 
 describe("Console UI", () => {
@@ -963,6 +971,21 @@ describe("the CUE bus over the MONITOR strips", () => {
     expect(ref(h, "bus.mon1").root).toBe(root);
   });
 
+  it("raises a CUE column a C.INT press showed again to the CUE bus's reading, with no new reading", () => {
+    h = consoleHost({ live: true, cue: flags("ch_7_8").hooks });
+    feed(h);
+    untilRest(h);
+    const cint = (): HTMLElement =>
+      ref(h!, "bus.mon1").root.querySelector<HTMLElement>(`[data-ctl="${controlId("bus.mon1", "cueInterrupt")}"]`)!;
+    cint().click();
+    untilRest(h);
+    cint().click();
+    // Shown again from the floor, under a reading the store has held all along.
+    expect(cueLanes(h, "bus.mon1")).toEqual([0, 0]);
+    untilRest(h);
+    expect(cueLanes(h, "bus.mon1").every((v) => v > 0)).toBe(true);
+  });
+
   it("shows each monitor's own reading again the moment the last cue goes off", () => {
     const f = flags("ch_7_8");
     h = consoleHost({ live: true, cue: f.hooks });
@@ -1219,5 +1242,139 @@ describe("a full re-render of the strip rack", () => {
     // The build did read the computed root, so the case says something about where it read.
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((n) => n === whole)).toBe(true);
+  });
+});
+
+describe("the meter paint loop at rest", () => {
+  let h: ConsoleHost | undefined;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    h?.restore();
+    h = undefined;
+    vi.useRealTimers();
+  });
+  /** Run frames until the loop stops, then let the readings hold still until the readouts settle. */
+  const settled = (host: ConsoleHost): void => {
+    untilRest(host);
+    vi.runOnlyPendingTimers();
+  };
+
+  type Lane = { lv: number; lpk: number; lov: number; col: HTMLElement };
+  type Ref = { readMtr: HTMLElement; lanes: Lane[] };
+  type Priv = { store: MeterStore; refs: Map<string, Ref>; meterTap: Map<string, string> };
+  const priv = (host: ConsoleHost): Priv => host.view as unknown as Priv;
+  const ch1 = (host: ConsoleHost): Ref => priv(host).refs.get("ch1")!;
+  const POST = { meterId: 115, x: 0 }; // CH 1 POST
+  const INPUT = { meterId: 100, x: 0 }; // CH 1 INPUT
+
+  it("stops once every lane rests where its reading puts it, and a changed reading starts it again", () => {
+    h = consoleHost({ live: true });
+    const store = priv(h).store;
+    store.apply({ ...POST, value: -100 }); // -10.0 dBFS
+    expect(h.queuedFrames()).toBe(1);
+    settled(h);
+    const lit = ch1(h).lanes[0].lv;
+    expect(lit).toBeGreaterThan(0);
+    expect(ch1(h).lanes[0].lpk).toBe(lit);
+    expect(ch1(h).readMtr.textContent).toBe("-10.0");
+    // The unit sends the same value again: nothing is queued.
+    store.apply({ ...POST, value: -100 });
+    expect(h.queuedFrames()).toBe(0);
+    store.apply({ ...POST, value: -300 });
+    expect(h.queuedFrames()).toBe(1);
+    h.frame();
+    expect(ch1(h).lanes[0].lv).toBeLessThan(lit);
+  });
+
+  it("runs after the signal stops until the peak hold has fallen to the floor", () => {
+    h = consoleHost({ live: true });
+    const store = priv(h).store;
+    store.apply({ ...POST, value: -100 });
+    untilRest(h);
+    store.apply({ ...POST, value: -1280 });
+    settled(h);
+    const ln = ch1(h).lanes[0];
+    expect([ln.lv, ln.lpk, ln.lov]).toEqual([0, 0, 0]);
+    expect(ln.col.classList.contains("live")).toBe(false);
+    expect(ch1(h).readMtr.textContent).toBe("-∞");
+  });
+
+  it("runs until an OVER no longer reported has faded, with the bar already at the top", () => {
+    h = consoleHost({ live: true });
+    const store = priv(h).store;
+    store.apply({ ...POST, value: METER_OVER_RAW });
+    untilRest(h);
+    expect(ch1(h).lanes[0].lov).toBe(100); // held lit while the unit reports the clip
+    store.apply({ ...POST, value: 0 }); // 0 dBFS: the bar and the peak stay where they are
+    untilRest(h);
+    expect([ch1(h).lanes[0].lv, ch1(h).lanes[0].lpk, ch1(h).lanes[0].lov]).toEqual([100, 100, 0]);
+  });
+
+  // A change below the bars' resolution moves no lane, so the loop stops on the frame it wakes
+  // on, which is a readout frame only one time in five.
+  it("leaves every readout on the reading it rests on, whichever frame it stops on", () => {
+    h = consoleHost({ live: true });
+    const store = priv(h).store;
+    store.apply({ ...POST, value: -100 });
+    settled(h);
+    for (const value of [-101, -102, -103, -104, -105, -106]) {
+      store.apply({ ...POST, value });
+      settled(h);
+      expect(ch1(h).readMtr.textContent).toBe((value / 10).toFixed(1));
+    }
+  });
+
+  // The same changes arriving one after another, as a meter that moves sends them: each stops
+  // the loop on the frame it wakes on, and the next one comes before the readings have held
+  // still. The readout is rewritten on the loop's readout frames, not at every stop.
+  it("leaves the readouts to the loop's own cadence while the readings keep changing", () => {
+    h = consoleHost({ live: true });
+    const store = priv(h).store;
+    store.apply({ ...POST, value: -100 });
+    settled(h);
+    const readout = ch1(h).readMtr;
+    let shown = readout.textContent;
+    let rewrites = 0;
+    for (let n = 0; n < 20; n++) {
+      vi.advanceTimersByTime(100); // the gap between two readings of a moving meter
+      store.apply({ ...POST, value: n % 2 ? -100 : -101 });
+      untilRest(h);
+      if (readout.textContent !== shown) rewrites++;
+      shown = readout.textContent;
+    }
+    expect(rewrites).toBeGreaterThan(0);
+    expect(rewrites).toBeLessThanOrEqual(20 / 5);
+    // Once the readings hold still, the readout comes to the last of them.
+    vi.runOnlyPendingTimers();
+    expect(readout.textContent).toBe("-10.0");
+  });
+
+  it("runs again after a strip is rebuilt onto a tap whose reading the store already holds", () => {
+    h = consoleHost({ live: true });
+    const store = priv(h).store;
+    store.apply({ ...POST, value: -1280 });
+    store.apply({ ...INPUT, value: -100 });
+    untilRest(h);
+    expect(ch1(h).lanes[0].lv).toBe(0);
+    priv(h).meterTap.set("ch1", "input");
+    h.view.refreshStrip("ch1");
+    settled(h);
+    expect(ch1(h).lanes[0].lv).toBeGreaterThan(0);
+    expect(ch1(h).readMtr.textContent).toBe("-10.0");
+  });
+
+  it("does not start for a reading while the console is hidden or its meters are lent", () => {
+    h = consoleHost({ live: true });
+    const store = priv(h).store;
+    h.view.hide();
+    store.apply({ ...POST, value: -100 });
+    expect(h.queuedFrames()).toBe(0);
+    h.view.show();
+    untilRest(h);
+    h.view.releaseMeters();
+    store.apply({ ...POST, value: -200 });
+    expect(h.queuedFrames()).toBe(0);
   });
 });

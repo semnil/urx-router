@@ -63,6 +63,8 @@ export interface ConsoleHost {
   sendCol: (id: string, target: string) => { target: string; fader: HTMLElement; cap: HTMLElement };
   /** Run every frame callback queued so far — one paint pass. */
   frame: () => void;
+  /** Frame callbacks queued and not yet run: 0 once the meter paint loop has stopped. */
+  queuedFrames: () => number;
   /** Undo the globals this host installed, and drop the view. */
   restore: () => void;
 }
@@ -246,6 +248,7 @@ export function consoleHost(opts: ConsoleHostOptions = {}): ConsoleHost {
       return col;
     },
     frame,
+    queuedFrames: () => queue.size,
     restore: () => {
       resetPointerTracking();
       resetDisplayedSides();

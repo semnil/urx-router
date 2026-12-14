@@ -294,6 +294,20 @@ describe("MeterStore reading (readingTap + tapFor)", () => {
     expect(r.stereo).toBe(true);
   });
 
+  it("tells its listener of a value that changed, and of nothing else", () => {
+    const store = new MeterStore();
+    let calls = 0;
+    store.onChange = () => calls++;
+    store.apply({ meterId: 100, x: 0, value: -120 });
+    expect(calls).toBe(1);
+    store.apply({ meterId: 100, x: 0, value: -120 }); // the unit sends the same value again
+    expect(calls).toBe(1);
+    store.apply({ meterId: 100, x: 0, value: -121 });
+    store.apply({ meterId: 115, x: 0, value: -121 }); // the same value at another address
+    expect(calls).toBe(3);
+    expect(reading(store, "ch1", "input")!.l).toBe(-12.1);
+  });
+
   it("clear() drops every reading back to no-stream", () => {
     const store = new MeterStore();
     store.apply({ meterId: 100, x: 0, value: 0 });

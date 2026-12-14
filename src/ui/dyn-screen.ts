@@ -545,7 +545,7 @@ const PEAK_HOLD_MS = 1200;
  *  the screen, since no interpolation is applied between frames. */
 const FRAME_MS = 1000 / 30;
 
-/** Readout text is refreshed every Nth frame (~6 Hz), the console's rate: setting
+/** Readout text is refreshed every Nth painted frame, the console's rate: setting
  *  textContent relayouts the cell even when the string is unchanged, and the feed
  *  cannot deliver more than 10 new values a second anyway. */
 const READOUT_EVERY = 5;

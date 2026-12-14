@@ -1248,6 +1248,36 @@ test("a monitor playing the CUE bus meters it, and its own meter again once it d
   await expect(m2.locator(".con-meter.cue-meter")).toBeHidden();
 });
 
+// The paint loop asks for no frame once every meter rests where its reading puts it, and a reading
+// that changes is what starts it again. The frames are counted at the page's requestAnimationFrame.
+test("the meters ask for no frame while every reading holds, and a new reading moves them again", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __frameAt: number; __frames: number };
+    w.__frameAt = 0;
+    w.__frames = 0;
+    const real = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (cb) => {
+      w.__frameAt = performance.now();
+      w.__frames++;
+      return real(cb);
+    };
+  });
+  await goLiveOnConsole(page);
+  const value = monitorStrip(page, "bus.mon1").locator(".con-readout .mtr .rv");
+  await expect(value).toHaveText("-34.0");
+  const quiet = () => page.evaluate(() => performance.now() - (window as unknown as { __frameAt: number }).__frameAt);
+  const frames = () => page.evaluate(() => (window as unknown as { __frames: number }).__frames);
+  await expect.poll(quiet, { message: "no frame asked for this long", timeout: 10_000 }).toBeGreaterThan(500);
+  const before = await frames();
+  await pushMeters(page, [
+    [129, 0, -200],
+    [129, 1, -100],
+  ]);
+  await expect(value).toHaveText("-10.0");
+  expect(await frames()).toBeGreaterThan(before);
+  await expect.poll(quiet, { message: "no frame asked for this long", timeout: 10_000 }).toBeGreaterThan(500);
+});
+
 // The monitor's line is drawn at half strength; on a strip whose master is off it takes the
 // meter's dim on top, rather than the dim replacing its own.
 test("a monitor's own line takes the dim of a strip whose master is off, on top of its own", async ({ page }) => {

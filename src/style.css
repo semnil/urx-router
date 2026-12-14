@@ -3093,8 +3093,8 @@ input[type="range"]:focus-visible,
   top: 0;
   height: 100%;
   /* Cover the unlit part above the level (--lvl is a 0..1 fraction). Driven by
-     scaleY from the top rather than an animated height, so a moving meter is
-     compositor-only — no per-frame style-recalc / layout / paint. */
+     scaleY from the top rather than an animated height, so a moving meter
+     re-resolves only this box's style and lays out and paints nothing. */
   transform: scaleY(calc(1 - var(--lvl, 0)));
   transform-origin: top;
   background: var(--groove);

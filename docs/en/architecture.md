@@ -2323,12 +2323,18 @@ drag lands on the nearest.
   paint. On a 60 Hz display that lands on every second or third frame, so the loop paints below 30 fps; the
   device updates at ~10 Hz, so painting
   faster gives no gain and renders with fast attack / slow release, peak hold, and a per-channel OVER latch (the top
-  OVER box), writing only the lanes (L/R on a stereo strip) that changed (compared at integer-percent). **The paint
-  is kept compositor-only**: the bars are driven by `transform: scaleY` / `translateY` from typed (`@property`) 0..1
-  custom properties rather than an animated `height` / `bottom`, so a moving meter never triggers per-frame
-  style-recalc / layout / paint. Only the numeric readout text is throttled to every few frames (a text change
-  forces layout), and `will-change` is applied only to strips with signal (`.live`) so idle strips drop their
-  compositor layers. A tap that has streamed nothing yet resolves to no reading at all (`readingTap` → null) and its
+  OVER box), writing only the lanes (L/R on a stereo strip) that changed (compared at integer-percent). **The bars
+  stay out of layout and paint**: they are driven by `transform: scaleY` / `translateY` from typed (`@property`) 0..1
+  custom properties rather than an animated `height` / `bottom`, so a moving meter re-resolves only its own bar's
+  style. Only the numeric readout text is throttled, to every fifth painted frame (a text change forces layout),
+  and `will-change` is applied only to lanes with signal (`.live`), so idle lanes drop their compositor layers. **The loop stops once every lane rests**
+  where its reading puts it — the bar and the peak on the reading's own percent, the OVER box lit by a clip still
+  reported or faded out — since no later frame would write anything until a reading changes. A readout its last
+  frame did not refresh is brought to its reading only once the readings have held still for `READOUT_SETTLE_MS`:
+  a moving meter comes to rest between most of its readings, so a readout pass at every stop would rewrite the
+  readouts several times as often as every fifth frame, which in WebKit costs more than a loop that never stops.
+  A reading that changes (`MeterStore.onChange`), a rebuilt strip and a CUE column
+  shown again start it again, so a silent console in Live sync runs no frame at all. A tap that has streamed nothing yet resolves to no reading at all (`readingTap` → null) and its
   cell holds "—": a stream that has not started is not a measurement of silence, and printing the resting floor
   would claim one. Subscriptions are scoped to the on-screen strips that have a meter in the current model
   (`startMeters` collects each visible strip's selected tap and passes it through `tapAddrs` / `subscribeMeters`),
@@ -3765,7 +3771,7 @@ sequenceDiagram
   Note over G: while the graph is the hidden view its work is deferred<br/>and done once on the way back
   Note over I: the inspector defers the same way while the console view hides it
   M->>C: meter readings, about 10 per second per address
-  C->>C: paint loop capped at 30 fps, bars driven by compositor transforms<br/>numeric readout on every 5th frame
+  C->>C: paint loop capped at 30 fps, stopped while every meter rests<br/>bars driven by compositor transforms, numeric readout on every 5th frame
   Note over M,C: a meter reading never enters the plan<br/>nothing about it is written back, undone or sent
 ```
 
