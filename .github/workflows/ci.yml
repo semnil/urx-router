@@ -20,6 +20,12 @@ name: CI
 # base already had, so a push skipped on that pull request's marker lands a state the Rust
 # jobs have passed on.
 #
+# The two browser jobs beyond the ordinary tier, `e2e-webkit` and `e2e-windows`, skip
+# another: one that changes nothing they load (scripts/browser-inputs.mjs) — the files
+# under .github/ other than this workflow and the actions it uses, and the unit-test files,
+# beside the documentation every expensive job skips. The same holds for them on main as
+# for the Rust jobs.
+#
 # That skip lives on the JOBS, and the trigger carries no `paths` at all. The difference
 # is not stylistic: a workflow skipped by a trigger filter reports no check run, so a
 # required status check it carries waits forever and the pull request can never merge,
@@ -76,6 +82,7 @@ jobs:
       ran: ${{ steps.ran.outputs.ran }}
       code: ${{ steps.scope.outputs.code }}
       rust: ${{ steps.scope.outputs.rust }}
+      browser: ${{ steps.scope.outputs.browser }}
       image: ${{ steps.pw.outputs.image }}
       tree: ${{ steps.tree.outputs.tree }}
       cache: ${{ steps.cache.outputs.state }}
@@ -102,8 +109,8 @@ jobs:
       # which is the whole of what it did. See .github/actions/playwright-version for where
       # the image comes from and what it is checked against.
       #
-      # Unconditional, including on the doc-only pull requests where the WebKit E2E job does
-      # not run: the whole step reads two files, and a step skipped by `if:` publishes an
+      # Unconditional, including on the pull requests where the WebKit E2E job does not
+      # run: the whole step reads two files, and a step skipped by `if:` publishes an
       # EMPTY output — which reaches `container:` as an image that does not exist rather than
       # as a job that does not run.
       - id: pw
@@ -152,6 +159,12 @@ jobs:
         # request's is whether one of its files, old names included, is an input of theirs
         # (scripts/rust-inputs.mjs); a script that fails, or prints anything but `false`, runs
         # them. A push's is `code`.
+        #
+        # `browser` is the same for `e2e-webkit` and `e2e-windows`, asked of
+        # scripts/browser-inputs.mjs with this workflow's own path, which is an input of theirs.
+        # `code` stays the shell's own: it is what runs `frontend`'s tests of both scripts on a
+        # pull request that changes one, so a script that wrongly answers `false` is not also
+        # what decides whether its own tests run.
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == 'pull_request' ]]; then
             ceiling=3000
@@ -166,18 +179,18 @@ jobs:
           previous=$(printf '%s\n' "${entries}" | cut -f2 | sed '/^$/d')
           if [[ -z "${files}" ]]; then
             echo 'could not read the changed files — running everything rather than guessing'
-            printf 'code=true\nrust=true\n' >> "$GITHUB_OUTPUT"
+            printf 'code=true\nrust=true\nbrowser=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           count=$(printf '%s\n' "${files}" | wc -l | tr -d ' ')
           if (( count >= ceiling )); then
             echo "the file list reached the endpoint's ${ceiling}-file ceiling — it may be cut off, running everything"
-            printf 'code=true\nrust=true\n' >> "$GITHUB_OUTPUT"
+            printf 'code=true\nrust=true\nbrowser=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [[ -n "${declared}" && "${declared}" != "${count}" ]]; then
             echo "the pull request declares ${declared} changed files and the list carried ${count} — running everything"
-            printf 'code=true\nrust=true\n' >> "$GITHUB_OUTPUT"
+            printf 'code=true\nrust=true\nbrowser=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "${files}"
@@ -204,6 +217,7 @@ jobs:
             fi
           fi
           rust="${code}"
+          browser="${code}"
           if [[ "${GITHUB_EVENT_NAME}" == 'pull_request' && "${code}" == 'true' ]]; then
             rust=$(printf '%s\n' "${files}" "${previous}" | node scripts/rust-inputs.mjs) || rust=true
             if [[ "${rust}" != 'false' ]]; then
@@ -211,9 +225,15 @@ jobs:
             else
               echo 'none of these is an input of the Rust jobs — leaving them out'
             fi
+            browser=$(printf '%s\n' "${files}" "${previous}" | node scripts/browser-inputs.mjs .github/workflows/ci.yml) || browser=true
+            if [[ "${browser}" != 'false' ]]; then
+              browser=true
+            else
+              echo 'none of these is an input of the WebKit and Windows E2E jobs — leaving them out'
+            fi
           fi
-          printf 'code=%s\nrust=%s\n' "${code}" "${rust}" >> "$GITHUB_OUTPUT"
-          echo "code=${code} rust=${rust}"
+          printf 'code=%s\nrust=%s\nbrowser=%s\n' "${code}" "${rust}" "${browser}" >> "$GITHUB_OUTPUT"
+          echo "code=${code} rust=${rust} browser=${browser}"
 
   # The unit suite is split across three runners by the time each file takes here, under
   # coverage, rather than by vitest's equal file count: scripts/vitest-sequencer.ts cuts the
@@ -278,7 +298,8 @@ jobs:
       # Nothing is lost by not running it there: this job runs on every pull request, a
       # Markdown/docs-only one included. Beside the race tier itself it would report on a
       # smaller set of pull requests, since that tier's `detect` skips the harness on one
-      # whose diff is documentation alone.
+      # that changes nothing the harness loads (scripts/browser-inputs.mjs), a change to a
+      # unit test or to the ledger's guard among them.
       - run: pnpm check:skips
       - run: pnpm test:coverage --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       # The report is uploaded to Codecov by the `coverage` job, once every report exists.
@@ -528,9 +549,12 @@ jobs:
   #
   # Its own job rather than a fourth shard of `e2e`: WebKit is a separate browser
   # download, and the shards would each pay for it to run nothing in it.
+  #
+  # Left out, with `e2e-windows`, on a pull request that changes nothing they load
+  # (`browser`, scripts/browser-inputs.mjs).
   e2e-webkit:
     needs: preflight
-    if: needs.preflight.outputs.code == 'true'
+    if: needs.preflight.outputs.browser == 'true'
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -615,10 +639,11 @@ jobs:
   # the only build a headless run launches — and no coverage is taken: the reading Codecov
   # keeps is the Ubuntu shards'. What this answers that they cannot is the platform's own: the
   # layout a case measures is laid out in Windows' fonts, and the preview server is reached
-  # over the loopback Windows resolves. The rest of the tier runs on `e2e` alone.
+  # over the loopback Windows resolves. The rest of the tier runs on `e2e` alone. Left out on
+  # `browser`, as `e2e-webkit` is.
   e2e-windows:
     needs: preflight
-    if: needs.preflight.outputs.code == 'true'
+    if: needs.preflight.outputs.browser == 'true'
     runs-on: windows-latest
     permissions:
       contents: read
@@ -814,7 +839,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           JOBS: preflight frontend rust-macos rust-windows e2e e2e-webkit unit-windows e2e-windows coverage
-          SKIPS: rust-macos=rust rust-windows=rust e2e-webkit=code unit-windows=code e2e-windows=code
+          SKIPS: rust-macos=rust rust-windows=rust e2e-webkit=browser unit-windows=code e2e-windows=browser
           SWITCHES: ${{ toJSON(needs.preflight.outputs) }}
         run: |
           failed=''
@@ -848,8 +873,8 @@ jobs:
       # The marker `preflight` looks for when this tree is pushed to main
       # (scripts/tested-tree.mjs): an artifact whose NAME is what it says, the tree this run
       # passed on. Reached only past the step above, and only on a pull request that changed
-      # code; its run may have left out the Rust jobs, on a change that is none of their
-      # inputs. `overwrite` because a re-run of this job uploads the
+      # code; its run may have left out the Rust jobs or the two browser jobs, on a change that
+      # is none of their inputs. `overwrite` because a re-run of this job uploads the
       # same name into the same run. A pull request merged after the marker has expired
       # costs its push the skip.
       #

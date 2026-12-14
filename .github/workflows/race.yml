@@ -9,20 +9,24 @@ name: Race harness
 # ~800 sequential commands — so it stays its own workflow rather than being folded into
 # the ordinary tier.
 #
-# It runs on every pull request EXCEPT one whose diff is documentation alone, and on the
-# one that changes the app version. The first clause is written as an exclusion because
-# three successive attempts to write it as a watch list each left a real dependency out —
-# the list, the leaks and what each cost are beside the `case` in `detect`. What the
+# It runs on every pull request EXCEPT one whose diff reaches nothing the harness loads, and
+# on the one that changes the app version. The first clause is written as an exclusion
+# because three successive attempts to write it as a watch list each left a real dependency
+# out — the list, the leaks and what each cost are beside the call in `detect`. What the
 # harness reads reaches well past `e2e/race/`: its specs, the config that declares its two
 # projects, the bundle it serves, the server that serves it, the lockfile that pins the
-# browser, and this file. Documentation is the one class that provably reaches none of it.
+# browser, the actions that install it, and this file. What provably reaches none of it is
+# left out by scripts/browser-inputs.mjs, which ci.yml's two other browser jobs ask too:
+# documentation, the files under .github/ other than this workflow and the actions, and the
+# unit-test files, which nothing the harness loads imports.
 #
 # The second clause no longer decides any pull request on its own — a version bump edits
-# `package.json`, which is not documentation — so `detect` evaluates and prints both rather
-# than returning on the first; see the note above the final `if`. It is kept because it is
-# the written statement that the harness stands in front of the only commit a user ever
-# installs, and because it is what survives anyone narrowing the first clause. In front of
-# the tag rather than behind it, where a red result would arrive after the tag exists.
+# `package.json`, which the exclusion does not leave out — so `detect` evaluates and
+# prints both rather than returning on the first; see the note above the final `if`. It is
+# kept because it is the written statement that the harness stands in front of the only
+# commit a user ever installs, and because it is what survives anyone narrowing the first
+# clause. In front of the tag rather than behind it, where a red result would arrive after
+# the tag exists.
 #
 # The cost is taken deliberately: Dependabot's npm ecosystem runs daily and every one of
 # its pull requests now spends a harness run. How often the trigger fires, against the two
@@ -32,8 +36,8 @@ name: Race harness
 # would express it in the one place that breaks the merge gate: a workflow skipped by a
 # trigger filter reports no check run at all, leaving `race-required` at "Expected"
 # forever. So the trigger carries no filter, `detect` runs on every pull request and
-# decides there, and on a documentation-only one the two harness jobs skip on their own
-# condition, which reports success in seconds.
+# decides there, and on one that changes nothing the harness loads the two harness jobs skip
+# on their own condition, which reports success in seconds.
 #
 # Also runnable on demand against any branch:
 #
@@ -89,6 +93,11 @@ jobs:
           # The base commit has to be in the local history for the diff and the `git show`
           # below to read anything out of it.
           fetch-depth: 0
+      # The exclusion is a script, scripts/browser-inputs.mjs; ci.yml's preflight runs it on
+      # the same Node.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       - id: check
         # The SHA travels in the environment rather than inline: the value here is a hex
         # commit id, but interpolating event payload straight into a shell is the habit
@@ -113,9 +122,9 @@ jobs:
           # would print one documentation path and the whole diff would read as
           # documentation-only. `-z` now fails the other way — git C-quotes any path it
           # cannot print literally (a non-ASCII byte, but also a `"`, a backslash or a
-          # control byte), and a quoted path matches neither `docs/*` nor `*.md`, so it
-          # reads as code and the harness runs. It is kept so the `case` below tests real
-          # paths rather than a rendering of them; `core.quotePath=false` covers only the
+          # control byte), and a quoted path matches none of the exclusion, so it reads as
+          # an input and the harness runs. It is kept so the script below tests real paths
+          # rather than a rendering of them; `core.quotePath=false` covers only the
           # non-ASCII third of the quoting, and `-z` does not imply --no-renames.
           # It costs a file, since a NUL cannot survive a shell variable.
           list=$(mktemp)
@@ -124,19 +133,21 @@ jobs:
             echo "could not diff against ${BASE_SHA} — running the harness rather than guessing"
             exit 0
           fi
-          # A shell loop, which is the shape ci.yml's preflight already uses over its own
-          # file list, rather than `printf | grep -q`. That pipeline reads a match
+          # The script reads the list from the file and answers with one word, so no pipeline
+          # stands between the diff and the answer: `printf | grep -q` reads a match
           # correctly under the bare `run:` default (errexit, no pipefail) but folds two
           # other statuses into "no match": grep's exit 2, and a SIGPIPE on printf once
-          # `grep -q` has exited early. The latter turns an 8000-path diff into
-          # `run=false` the moment a step declares `shell: bash`, which adds pipefail.
-          # Both fold toward not running, which is the direction this whole job is
-          # written against.
+          # `grep -q` has exited early. Both fold toward not running, which is the
+          # direction this whole job is written against. A script that fails, or prints
+          # anything but `false`, runs the harness; so does an empty diff, which the script
+          # refuses as a list with no path.
           #
           # An EXCLUSION, not a list of what to watch: everything runs the harness unless
-          # every changed file is documentation. Same rule, same order, same exception as
-          # ci.yml's preflight — the generated model references are Markdown that
-          # skill-export.test.ts diffs, so they are code here too.
+          # every changed file is one scripts/browser-inputs.mjs leaves out for this
+          # workflow — documentation by ci.yml's rule (the generated model references,
+          # which skill-export.test.ts diffs, count as code there and here), the files under
+          # .github/ other than this workflow and the actions, and the unit-test files.
+          # scripts/browser-inputs.test.mjs reads what the harness imports to hold that.
           #
           # A watch list was tried first and leaked three times in one sitting: it named
           # neither e2e/graph-helpers.ts (which the harness's own specs import) nor
@@ -147,14 +158,10 @@ jobs:
           # could break the harness while race-required stayed green. The failure mode of
           # a list is a dependency nobody added to it; the failure mode of this is a run
           # nobody needed.
-          touched=false
-          while IFS= read -r -d '' file; do
-            case "${file}" in
-              .claude/skills/urx-routing-planner/references/model-*.md) touched=true ;;
-              docs/* | *.md) ;;
-              *) touched=true ;;
-            esac
-          done < "${list}"
+          touched=$(node scripts/browser-inputs.mjs -z .github/workflows/race.yml < "${list}") || touched=true
+          if [[ "${touched}" != 'false' ]]; then
+            touched=true
+          fi
           head=$(jq -r .version package.json)
           # Read in two steps, not one pipeline: a pipeline's status is its LAST
           # command's, so `git show ... | jq` returns an empty string and exit 0 when git
@@ -181,19 +188,19 @@ jobs:
             moved=true
           fi
           # Both clauses are evaluated and both are printed, rather than the first one
-          # winning and returning. A version bump edits package.json, which is not
-          # documentation, so the exclusion above already answers that pull request and an
-          # early return would have left the version comparison with no path to it — code
+          # winning and returning. A version bump edits package.json, which the exclusion
+          # does not leave out, so the exclusion above already answers that pull request and
+          # an early return would have left the version comparison with no path to it — code
           # a reader would still take for the thing that keeps the harness in front of a
           # release. It is kept because it is that statement, and it is the clause that
           # survives anyone narrowing the exclusion.
-          echo "beyond documentation: ${touched} | version: ${base} (base) -> ${head} (head), moved: ${moved}"
+          echo "reaches the harness: ${touched} | version: ${base} (base) -> ${head} (head), moved: ${moved}"
           if [[ "${touched}" == 'true' || "${moved}" == 'true' ]]; then
             echo 'run=true' >> "$GITHUB_OUTPUT"
             echo 'running the harness'
           else
             echo 'run=false' >> "$GITHUB_OUTPUT"
-            echo 'documentation only and the version did not move — the harness is skipped'
+            echo 'nothing the harness loads changed and the version did not move — the harness is skipped'
           fi
       # Both harness jobs run inside the official Playwright image; the pinned reference comes
       # from here. See .github/actions/playwright-version for why it is a job's output.

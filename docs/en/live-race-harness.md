@@ -657,8 +657,8 @@ divide it into:
 
 | Tier | Runs from |
 | --- | --- |
-| `chromium` — the ordinary suite | `ci.yml`, sharded three ways, on every PR and push to main; and its `@webkit`-tagged cases once more on `windows-latest`, in one job, on every one except Markdown/docs-only ones (the generated `model-*.md` aside) and pushes to main that would only repeat a pull request's run — the tree is one that run passed on, and the Rust test cache is saved on main for it |
-| `race` — the harness | `race.yml`, sharded three ways by per-test duration (below), on every PR except a documentation-only one, and on the version bump |
+| `chromium` — the ordinary suite | `ci.yml`, sharded three ways, on every PR and push to main; and its `@webkit`-tagged cases once more on `windows-latest`, in one job, on every one except those that change nothing the browser tiers load (below) and pushes to main that would only repeat a pull request's run — the tree is one that run passed on, and the Rust test cache is saved on main for it |
+| `race` — the harness | `race.yml`, sharded three ways by per-test duration (below), on every PR except one that changes nothing the harness loads, and on the version bump |
 | `race-webkit` | `race.yml`, its own job, on the same condition |
 | `app-webkit` — the app tier's layout invariants | `ci.yml`, its own job, on the same condition as the `windows-latest` run |
 
@@ -688,12 +688,15 @@ suite is cheaper to run on every pull request than to run after the merge, and a
 cost the harness is worth asking first whether this pull request can break it. Both have grown since
 the tiering was cut and the ratio has barely moved, which is the part the boundary actually rests on.
 
-**The race harness runs on the pull request too** — on every one whose diff is not documentation alone
+**The race harness runs on the pull request too** — on every one that changes a file it loads
 (`race.yml`'s `detect`), so a live-sync break surfaces at the merge that caused it.
 
-Where it runs is **every pull request except one whose diff is documentation alone, and the one that
-changes the app version**. Two clauses, and `detect` evaluates and prints both rather than returning
-on the first: a version bump edits `package.json`, which is not documentation, so it satisfies the
+Where it runs is **every pull request except one that changes nothing the harness loads, and the one
+that changes the app version**. What the harness loads is everything but documentation, the files under
+`.github/` other than `race.yml` and the actions it uses, and the unit-test files (`src/**/*.test.ts`, and the
+`*.test.mjs` files under `scripts/`); `scripts/browser-inputs.mjs` decides it, and ci.yml's WebKit and Windows jobs
+ask it the same question for `ci.yml`. Two clauses, and `detect` evaluates and prints both rather than
+returning on the first: a version bump edits `package.json`, which the exclusion keeps, so it satisfies the
 first clause as well and an early return would leave the version comparison with no path to it while
 it still read as the thing that keeps the harness in front of a release. It is kept because it is
 exactly that statement, and because it survives anyone narrowing the first clause. In front of the tag
@@ -718,10 +721,23 @@ recorded accident — a `page.selectOption` that stopped resolving under a live-
 merges with this gate green — came from a pull request that touched only `src/main.ts`. What the
 harness reads simply does not have a boundary anyone has drawn correctly on the first try, and the
 failure mode of a list is a dependency nobody added to it. The failure mode of an exclusion is a run
-nobody needed, so that is the direction the clause now fails in. `detect` applies the same rule, in
-the same order, with the same exception as `ci.yml`'s `preflight`: documentation is `docs/**` and
-`*.md`, except the generated `references/model-*.md`, which `skill-export.test.ts` diffs against its
-generator and which therefore counts as code.
+nobody needed, so that is the direction the clause now fails in. What the exclusion leaves out is
+what provably reaches none of the harness:
+
+- documentation, by the rule `ci.yml`'s `preflight` decides `code` with: `docs/**` and `*.md`, except
+  the generated `references/model-*.md`, which `skill-export.test.ts` diffs against its generator and
+  which therefore counts as code;
+- the files under `.github/` other than `race.yml` and `.github/actions/` — the other workflows, the
+  repository's own configuration and `.github/tests/`, which a workflow of its own runs;
+- the unit-test files, `src/**/*.test.ts` and the `*.test.mjs` files under `scripts/`, which nothing the harness loads
+  imports. A `*.test-util.ts` is kept, since the specs import some.
+
+`pnpm test browser-inputs` holds the last two from the sources: it reads every import of the E2E tree,
+its two configs and the files of the app and of `scripts/` the exclusion keeps, and every string in the
+E2E tree that names a path, and fails on one that lands on a file the exclusion leaves out. It also
+holds the first to `preflight`'s own `case`, over every file in the repository, and holds each workflow
+that asks to naming itself and to using no local file but the actions. `code` itself stays the shell's
+answer in `preflight`, so a change to the script still runs the unit tests that hold it.
 
 `detect` reads `git diff --name-only` against the base rather than the API's file list — it already
 fetches the whole history for the version read, and a diff carries no truncation ceiling, which is a
@@ -731,7 +747,7 @@ question became an exclusion they no longer guard the same direction.
 its destination alone, so moving a module into `docs/` would print one documentation path and the
 whole diff would read as documentation-only. **`-z` now fails the other way**: git C-quotes any path
 it cannot print literally — a non-ASCII byte, but also a `"`, a backslash or a control byte — and a
-quoted path matches neither `docs/*` nor `*.md`, so it reads as code and the harness runs. It is kept
+quoted path matches none of the exclusion, so it reads as an input and the harness runs. It is kept
 so the rule tests real paths rather than a rendering of them. `core.quotePath=false` closes only the
 non-ASCII third of the quoting, and `-z` does not imply `--no-renames`. `-z` costs a
 temporary file, since a NUL cannot survive a shell variable.
@@ -741,9 +757,10 @@ comments and whitespace stripped leaves very few of the merges that touch `src/*
 sides, so the exclusion would save very few runs, in exchange for a normalizer whose verdict has to be
 correct in the direction that skips.
 
-**How often the trigger fires.** On every merge except a documentation-only one. The two watch lists
-this replaced would have run on fewer, and part of the difference is what the third leak above would
-have cost.
+**How often the trigger fires.** On every merge except one that changes nothing the harness loads —
+documentation, the repository's configuration under `.github/`, or unit tests alone. The two watch
+lists this replaced would have run on fewer, and part of the difference is what the third leak above
+would have cost.
 
 The required workflows run in parallel, so a merge waits for the slowest of them, and on a merge this
 one runs on, that is this one. Its wall clock is the **slowest shard's** rather than a third of the tier's machine
