@@ -1181,7 +1181,9 @@ export const ja: Messages = {
   },
   error: {
     trackCountReread: (message: string): string =>
-      `サンプルレートの書き込みを送信しましたが、その後 microSD レコーダーの Track Count を読み戻せませんでした: ${message}。レートが運べない本数は実機が自分で下げるため、画面の表示は変更前の値である可能性があります。実機を読み取って確認してください。`,
+      `サンプルレートの書き込みを送信しましたが、その後 microSD レコーダーの Track Count を読み戻せませんでした。レートが運べない本数は実機が自分で下げるため、画面の表示は変更前の値である可能性があります。実機を読み取って確認してください。原因: ${message}`,
+    trackCountRereadAfterHistory: (message: string): string =>
+      `「元に戻す」か「やり直す」でサンプルレートが変わりましたが、その後 microSD レコーダーの Track Count を読み戻せませんでした。レートが運べない本数は実機が自分で下げるため、画面の表示は実機の値と違う可能性があります。実機を読み取って確認してください。原因: ${message}`,
     deviceSetupRead: (message: string): string => `本体の設定を読み込めませんでした: ${message}`,
     consoleLocked:
       "本体が Console Lock 中のため、書き込みませんでした。本体でロックを外してから、もう一度お試しください。",

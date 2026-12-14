@@ -1378,7 +1378,7 @@ function rereadTrackCount(mark: number, rate: number): void {
       planValuesChanged();
       assertReadComplete(merged, "track count read issues:");
     })
-    .catch((err: unknown) => showError(t().error.trackCountReread(errorText(err))))
+    .catch((err: unknown) => showError(t().error.trackCountRereadAfterHistory(errorText(err))))
     .finally(() => {
       trackCountRereadsPending--;
     });
