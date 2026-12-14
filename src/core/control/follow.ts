@@ -106,7 +106,9 @@ export interface DeviceFollowHooks {
   /**
    * Whether a reconcile must wait. True while Live sync has a flush armed, running or
    * queued: a read taken then answers an address the flush has not written, or has not
-   * had announced, with the value the edit replaces, and the merge takes it.
+   * had announced, with the value the edit replaces, and the merge takes it. True as well
+   * while the host has a read of its own still to land that the reconcile's would overtake
+   * (the Track Count read after an undo or a redo that moved the rate).
    *
    * Deferring keeps the window rather than spending it, so every node the burst named is
    * still re-read once the flush is done. Absent = never defer (the browser build, and

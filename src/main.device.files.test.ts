@@ -18,6 +18,8 @@ import { CURRENT_FIELDS, buildUrxf, sampleUrxf } from "./core/control/urxf.test-
 import type { Field } from "./core/control/urxf.test-util";
 import { formatRate, trackCountCeiling } from "./core/constraints";
 import { SETTLE_TIMEOUT_MS } from "./core/control/settle";
+import { IDLE_FULL_MS } from "./core/control/follow";
+import { levelToVd } from "./core/control/vd";
 import { EDIT_MENU_EVENT, EDIT_REDO_ID, EDIT_UNDO_ID } from "./core/platform";
 import { t } from "./i18n";
 import {
@@ -457,6 +459,9 @@ describe("importing a settings file", () => {
       alsoMoves?: (a: Record<string, unknown>, held: Map<string, number>) => void,
       /** A write it names lands only once the promise it hands back settles. */
       holdWrite?: (a: Record<string, unknown>) => Promise<void> | undefined,
+      /** A read it names is answered only once the promise it hands back settles, with what the
+       *  unit holds then. */
+      holdRead?: (a: Record<string, unknown>) => Promise<void> | undefined,
     ): Promise<TauriShell> => {
       const commands = deviceCommands(
         {
@@ -472,6 +477,8 @@ describe("importing a settings file", () => {
       );
       const set = commands.vd_set as (a: Record<string, unknown>) => unknown;
       if (holdWrite) commands.vd_set = (a: Record<string, unknown>) => holdWrite(a)?.then(() => set(a)) ?? set(a);
+      const get = commands.vd_get as (a: Record<string, unknown>) => unknown;
+      if (holdRead) commands.vd_get = (a: Record<string, unknown>) => holdRead(a)?.then(() => get(a)) ?? get(a);
       const shell = (await bootApp({
         ...(scene ? { seed: { "urx-settings": JSON.stringify({ deviceScope: "scene" }) } } : {}),
         experimental: true,
@@ -757,9 +764,6 @@ describe("importing a settings file", () => {
       expect(written(shell, RATE, from)).toEqual([]);
     });
 
-    // The unit lowers its Track Count to a rate's ceiling and never raises it back, so undoing a
-    // rate that lowered it during the session leaves the plan at the count the unit kept — the
-    // rate an import took and the one the picker took alike — and redoing it keeps that too.
     /** The unit's own rule: a rate it moves to lowers its Track Count to that rate's ceiling, and
      *  nothing raises it back. */
     const unitLowersTrackCount = (a: Record<string, unknown>, held: Map<string, number>): void => {
@@ -768,9 +772,15 @@ describe("importing a settings file", () => {
       if (a.paramId === RATE && pairs !== undefined)
         held.set(at, Math.min(pairs, trackCountCeiling(a.value as number) / 2));
     };
+    /** The parameters the app read from invoke `from` on, in order. */
+    const readsFrom = (shell: TauriShell, from: number): number[] =>
+      shell.invokes.flatMap((_, i) => {
+        const r = i >= from ? deviceReadAt(shell, i) : null;
+        return r ? [r.paramId] : [];
+      });
     /** The Track Count reads the app made from invoke `from` on. */
     const countReads = (shell: TauriShell, from: number): number =>
-      shell.invokes.filter((_, i) => i >= from && deviceReadAt(shell, i)?.paramId === COUNT).length;
+      readsFrom(shell, from).filter((id) => id === COUNT).length;
     /** Put the plan on `rate` through the picker during the session, and close the entry. */
     const pickLive = async (shell: TauriShell, rate: number): Promise<void> => {
       const from = shell.invokes.length;
@@ -915,9 +925,7 @@ describe("importing a settings file", () => {
         await vi.waitFor(() => expect(countReads(shell, released)).toBeGreaterThan(0), { timeout: 15_000 });
         // The count is read on its own once the session's writes settle, not by the full
         // reconcile follow runs after the link has been quiet a while, which reads it as well.
-        const reads = shell.invokes
-          .map((cmd, i) => (i >= released ? (deviceReadAt(shell, i)?.paramId ?? null) : null))
-          .filter((id) => id !== null);
+        const reads = readsFrom(shell, released);
         expect(reads.slice(0, reads.indexOf(COUNT)), "read before the Track Count").not.toContain(PARAMS.CH_FADER.id);
         await vi.waitFor(async () => expect(await savedRecorder(shell)).toEqual({ tracks: 16, rate: 48_000 }), {
           timeout: 15_000,
@@ -939,6 +947,128 @@ describe("importing a settings file", () => {
         release(); // a case that fails part-way does not leave the next one a held write
         releaseNext();
       }
+    });
+
+    // And a move on the unit's own panel while that read waits: the read of the unit the move
+    // schedules waits for the count to be taken, as it waits for a flush. Run first, it would
+    // bring the unit's count in beside the move as a change the unit made, and drop the undo
+    // and redo history.
+    it("keeps the history when the unit's panel moves while the Track Count read waits", SLOW, async () => {
+      let releaseOsc = (): void => {};
+      const oscHeld = new Promise<void>((resolve) => (releaseOsc = resolve));
+      let holdingOsc = false;
+      let releaseCount = (): void => {};
+      const countHeld = new Promise<void>((resolve) => (releaseCount = resolve));
+      let holdingCount = false;
+      // Where the invokes stood when the count read reached the unit and was held.
+      let countHeldAt = -1;
+      let unitHolds: Map<string, number> | undefined;
+      let shell!: TauriShell;
+      shell = await liveImport(
+        file(false, 48_000),
+        unit(false, 48_000, 0, 16),
+        () => "Ok",
+        false,
+        undefined,
+        (a, held) => {
+          unitHolds = held;
+          unitLowersTrackCount(a, held);
+        },
+        (a) => (holdingOsc && a.paramId === OSC ? oscHeld : undefined),
+        (a) => {
+          if (!holdingCount || a.paramId !== COUNT) return undefined;
+          holdingCount = false;
+          countHeldAt = shell.invokes.length;
+          return countHeld;
+        },
+      );
+      try {
+        holdingOsc = true;
+        const from = shell.invokes.length;
+        turnOscOn(); // its flush holds the link while the rate is chosen and undone
+        await vi.waitFor(() => expect(written(shell, OSC, from)).toEqual([1]), { timeout: 15_000 });
+        chooseRate(96_000);
+        await vi.waitFor(() => expect($<HTMLSelectElement>("rate-picker").value).toBe("96000"), { timeout: 15_000 });
+        selectNode("ch1"); // the press that ends the edit's entry
+        await editMenu(shell, EDIT_UNDO_ID);
+        await vi.waitFor(() => expect($<HTMLSelectElement>("rate-picker").value).toBe("48000"), { timeout: 15_000 });
+        holdingCount = true;
+        releaseOsc();
+        await vi.waitFor(() => expect(countHeldAt).toBeGreaterThan(-1), { timeout: 15_000 });
+        // CH 1's fader moved on the unit: taken as it arrives, and read again by the read of the
+        // whole unit the quiet after it schedules.
+        const moved = shell.invokes.length;
+        unitHolds!.set(`${PARAMS.CH_FADER.id}/0/0`, levelToVd(-10));
+        notifyChannel(shell).onmessage([{ param_id: PARAMS.CH_FADER.id, x: 0, y: 0, value: levelToVd(-10) }]);
+        await shell.delivered();
+        // An absence over the delay of that read, and past it. The unit-state reads the SIM view
+        // takes go on beside it; the fader and the count are the plan's, and that read's.
+        await new Promise((resolve) => setTimeout(resolve, IDLE_FULL_MS * 2));
+        expect(
+          readsFrom(shell, moved).filter((id) => id === PARAMS.CH_FADER.id || id === COUNT),
+          "a read of the unit while the Track Count read waits",
+        ).toEqual([]);
+        const released = shell.invokes.length;
+        releaseCount();
+        await vi.waitFor(async () => expect(await savedRecorder(shell)).toEqual({ tracks: 16, rate: 48_000 }), {
+          timeout: 15_000,
+        });
+        // The read the move scheduled is kept, not dropped: it runs once the count is taken.
+        await vi.waitFor(() => expect(readsFrom(shell, released)).toContain(PARAMS.CH_FADER.id), { timeout: 15_000 });
+        const at = await editMenu(shell, EDIT_REDO_ID);
+        expect(statusText()).not.toBe(t().status.nothingToRedo);
+        await vi.waitFor(() => expect(written(shell, RATE, at)).toEqual([96_000]), { timeout: 15_000 });
+        await vi.waitFor(async () => expect(await savedRecorder(shell)).toEqual({ tracks: 8, rate: 96_000 }), {
+          timeout: 15_000,
+        });
+      } finally {
+        releaseOsc(); // a case that fails part-way does not leave the next one a held write or read
+        releaseCount();
+      }
+    });
+
+    // A Track Count read that fails says so, and the reads of the unit that waited for it go on.
+    it("reports a Track Count read after an undo that fails, and follows the unit again", SLOW, async () => {
+      // Set once the undo's re-clock confirm has been answered: the read that names its drop
+      // ahead of it reads the count as well.
+      let armed = false;
+      let failing = false;
+      let unitHolds: Map<string, number> | undefined;
+      const shell = await liveImport(
+        file(false, 48_000),
+        unit(false, 48_000, 0, 16),
+        () => {
+          failing = armed;
+          return "Ok";
+        },
+        false,
+        undefined,
+        (a, held) => {
+          unitHolds = held;
+          unitLowersTrackCount(a, held);
+        },
+        undefined,
+        (a) => {
+          if (!failing || a.paramId !== COUNT) return undefined;
+          failing = false;
+          return Promise.reject(new Error("refused"));
+        },
+      );
+      await pickLive(shell, 96_000);
+      armed = true;
+      await editMenu(shell, EDIT_UNDO_ID);
+      await vi.waitFor(
+        () =>
+          expect(errors(shell)).toContain(t().error.trackCountRereadAfterHistory(t().error.followReadIncomplete(1))),
+        { timeout: 15_000 },
+      );
+      // CH 1's fader moved on the unit after it: the read of the whole unit the quiet after it
+      // schedules runs.
+      const moved = shell.invokes.length;
+      unitHolds!.set(`${PARAMS.CH_FADER.id}/0/0`, levelToVd(-10));
+      notifyChannel(shell).onmessage([{ param_id: PARAMS.CH_FADER.id, x: 0, y: 0, value: levelToVd(-10) }]);
+      await shell.delivered();
+      await vi.waitFor(() => expect(readsFrom(shell, moved)).toContain(PARAMS.CH_FADER.id), { timeout: 15_000 });
     });
 
     // A Track Count read after an undo that fails says so, and names the undo rather than a write:
