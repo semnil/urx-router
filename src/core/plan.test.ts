@@ -39,7 +39,7 @@ describe("emptyPlan", () => {
   });
 
   // STREAMING's list on the unit has no None, so a plan built from nothing still gives it
-  // the factory STEREO — and nothing else.
+  // the factory STEREO, and nothing else.
   it.each(Object.keys(MODELS) as (keyof typeof MODELS)[])("%s: carries STEREO -> STREAMING and no other wire", (id) => {
     expect(emptyPlan(id).connections).toEqual([{ from: "bus.stereo:out", to: "bus.stream:in", kind: "source" }]);
   });
