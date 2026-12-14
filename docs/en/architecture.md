@@ -6287,8 +6287,9 @@ failing to read the list runs them, as it runs everything else. A push to main g
 as every other job, so on main they still run on every change to code that no pull request's run passed
 on, and save the test cache there. What this leaves to a later run is a new Rust toolchain: the stable
 release `cargo test` builds with is met on the next pull request that runs the jobs, which may be one
-whose change has nothing to do with it; `post-merge.yml` builds the crate on every merge with the
-toolchain of the day.
+whose change has nothing to do with it. `post-merge.yml`'s `warm-cache` job builds the crate with the
+toolchain of the day on a push to main that changes more than documentation, apart from the push of a
+merge the auto-merge makes, which starts no workflow, and a run a newer push cancels.
 
 **A push to main that changes code skips the jobs a documentation-only change skips when two markers say
 it would only repeat a run: the tree it lands is one a pull request's run already passed on, and the Rust
