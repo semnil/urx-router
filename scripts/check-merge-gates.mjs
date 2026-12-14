@@ -661,8 +661,18 @@ function envList(step, name) {
 }
 
 const NEEDS_JSON = /^\$\{\{\s*toJSON\(\s*needs\s*\)\s*\}\}$/;
-const NEEDS_OUTPUT =
-  /^\$\{\{\s*needs(?:\.([A-Za-z_][\w-]*)|\[\s*['"]([^'"]+)['"]\s*\])\.outputs\.[A-Za-z_][\w-]*\s*\}\}$/;
+const NEEDS_OUTPUTS =
+  /^\$\{\{\s*toJSON\(\s*needs(?:\.([A-Za-z_][\w-]*)|\[\s*['"]([^'"]+)['"]\s*\])\.outputs\s*\)\s*\}\}$/;
+
+// A `SKIPS` entry: the job, and the answer its condition reads.
+const SKIP_ENTRY = /^([A-Za-z_][\w-]*)=([A-Za-z_][\w-]*)$/;
+
+// The condition a job left out on an answer carries: that answer, read whole, against the one
+// word that runs it. `== 'true'` and `!= 'false'` both skip the job on `false`, which is the
+// only answer the gate accepts a skip on; any other answer leaves the job skipped and the gate
+// red, which is the side a slip should fall on.
+const LEFT_OUT_ON =
+  /^needs(?:\.([A-Za-z_][\w-]*)|\[\s*['"]([^'"]+)['"]\s*\])\.outputs\.([A-Za-z_][\w-]*)\s*(?:==\s*'true'|!=\s*'false')$/;
 
 const RAN_OUTPUT = /^\$\{\{\s*steps\.([A-Za-z_][\w-]*)\.outputs\.ran\s*\}\}$/;
 
@@ -696,7 +706,7 @@ const sameSet = (listed, expected) => {
 // reaches `needs` with a result that is neither `failure` nor `cancelled`, so the result is
 // not what says a job ran. The gate asks each job for two things, a result of `success` and
 // the `ran` output, and accepts a skip only for the jobs the workflow leaves out by design.
-// Five parts hold that. The step's variables are read from that step's own `env:`, since a
+// Six parts hold that. The step's variables are read from that step's own `env:`, since a
 // variable written on another step never reaches its script:
 //
 //   - one step runs `exit 1`, is handed `NEEDS: ${{ toJSON(needs) }}` and carries no `if:` —
@@ -704,11 +714,15 @@ const sameSet = (listed, expected) => {
 //   - that step's `JOBS` names every job in the gate's `needs:` once, since the script walks
 //     `JOBS`;
 //   - its `SKIPS` names once every needed job that carries an `if:` of its own, no more and
-//     no fewer: a conditional job outside the list fails every run that leaves it out, and
-//     an unconditional job inside it may be skipped;
-//   - where a job may be skipped, its `SWITCH` reads an output of a job the gate waits for:
-//     the script accepts a skip on the answer `false` alone, so a step without the variable
-//     fails every run that leaves those jobs out;
+//     no fewer, each as `job=answer`: a conditional job outside the list fails every run that
+//     leaves it out, and an unconditional job inside it may be skipped;
+//   - where a job may be skipped, its `SWITCHES` is every output of one job the gate waits
+//     for: the script reads each job's answer out of it and accepts a skip on `false` alone,
+//     so a step without the variable fails every run that leaves those jobs out;
+//   - each listed job's condition reads its own answer, of that job, and nothing else
+//     (LEFT_OUT_ON), and that job declares the answer as an output: a job left out on one
+//     answer while the gate reads another fails the gate on a skip by design, and an answer
+//     no job declares is empty on every run;
 //   - every needed job writes `ran` (see ranGap).
 //
 // Coarse where it reads the script: what the script does with those values is held by
@@ -743,8 +757,18 @@ function checkGateVerdict(workflow, id, job, context, needs) {
     );
   }
   const skips = envList(verdict, "SKIPS") ?? [];
+  const malformed = skips.filter((entry) => !SKIP_ENTRY.test(entry));
+  if (malformed.length > 0) {
+    finding(
+      where,
+      `the verdict step of gate \`${context}\` lists \`${malformed.join(" ")}\` in \`SKIPS\`; each entry has to be ` +
+        `\`<job>=<answer>\`, the job and the answer its condition reads, or the script reads no answer for that job ` +
+        `and fails every run that leaves it out`,
+    );
+  }
+  const skipped = skips.map((entry) => entry.split("=")[0]);
   const conditional = needs.filter((dep) => workflow.jobs.get(dep)?.children.has("if"));
-  if (!sameSet(skips, conditional)) {
+  if (!sameSet(skipped, conditional)) {
     finding(
       where,
       `the verdict step of gate \`${context}\` accepts a skip for \`SKIPS: ${skips.join(" ")}\`, and the jobs the gate ` +
@@ -753,14 +777,42 @@ function checkGateVerdict(workflow, id, job, context, needs) {
     );
   }
   if (conditional.length > 0) {
-    const read = NEEDS_OUTPUT.exec(unquote(verdict.env.get("SWITCH") ?? ""));
-    if (!read || !needs.includes(read[1] ?? read[2])) {
+    const read = NEEDS_OUTPUTS.exec(unquote(verdict.env.get("SWITCHES") ?? ""));
+    const decider = read ? (read[1] ?? read[2]) : null;
+    if (!decider || !needs.includes(decider)) {
       finding(
         where,
-        `the verdict step of gate \`${context}\` carries \`SWITCH: ${verdict.env.get("SWITCH") ?? ""}\`; its script ` +
-          `accepts a skip on the answer \`false\` alone, so the step has to be handed an output of a job the gate ` +
-          `waits for (\`SWITCH: \${{ needs.<job>.outputs.<name> }}\`), or every run that leaves a job out fails the gate`,
+        `the verdict step of gate \`${context}\` carries \`SWITCHES: ${verdict.env.get("SWITCHES") ?? ""}\`; its ` +
+          `script reads each job's answer out of it and accepts a skip on \`false\` alone, so the step has to be ` +
+          `handed every output of a job the gate waits for (\`SWITCHES: \${{ toJSON(needs.<job>.outputs) }}\`), or ` +
+          `every run that leaves a job out fails the gate`,
       );
+    } else {
+      const declared = workflow.jobs.get(decider)?.children.get("outputs")?.children;
+      for (const entry of skips) {
+        const parts = SKIP_ENTRY.exec(entry);
+        if (!parts) continue;
+        const [, dep, answer] = parts;
+        const other = workflow.jobs.get(dep);
+        if (!other?.children.has("if")) continue;
+        const cond = LEFT_OUT_ON.exec(condition(other));
+        if (!cond || (cond[1] ?? cond[2]) !== decider || cond[3] !== answer) {
+          finding(
+            where,
+            `\`${dep}\` is left out on \`if: ${condition(other)}\`, and gate \`${context}\` accepts its skip on ` +
+              `\`${decider}\`'s answer \`${answer}\`; the condition has to read that answer alone ` +
+              `(\`needs.${decider}.outputs.${answer} == 'true'\`, or \`!= 'false'\`), or a skip by design fails ` +
+              `the gate, or the gate accepts a skip its answer did not decide`,
+          );
+        }
+        if (!declared?.has(answer)) {
+          finding(
+            where,
+            `\`SKIPS\` leaves \`${dep}\` out on \`${decider}\`'s answer \`${answer}\`, and \`${decider}\` declares no ` +
+              `such output; the answer reads empty on every run, so the job never runs and the gate fails every run`,
+          );
+        }
+      }
     }
   }
   for (const dep of needs) {

@@ -6230,7 +6230,8 @@ included — and the next merge's runs cover the tree that contains it. `tag-rel
 CI is the workflows under `.github/workflows/`:
 
 - PRs run build + e2e typecheck (`pnpm typecheck:e2e`) + the race harness's skip ledger
-  (`pnpm check:skips`) + unit tests + **the ordinary E2E suite** + **`cargo test`**. `windows-latest`
+  (`pnpm check:skips`) + unit tests + **the ordinary E2E suite** + **`cargo test`** (only where the pull
+  request changes an input of the Rust jobs, below). `windows-latest`
   runs three of its own, one job each: `cargo test`, the `scripts/` half of the unit tests, and the
   ordinary tier's layout invariants (`ci.yml`; its expensive jobs skip `**/*.md` / `docs/**`-only
   changes, except
@@ -6276,11 +6277,27 @@ need libwebkit2gtk from the Ubuntu mirror — the same sequential apt path every
 platform nothing else here compiles on. **They are what compiles `src-tauri` on a pull request**, and
 `cargo check` would not cover it: it does not build `#[cfg(test)]`.
 
+**They run only on a pull request that changes an input of theirs**: the crate, the urx-device submodule
+its manifest takes by path and `.gitmodules`, the files outside the crate its sources read at compile
+time, `ci.yml`, `package.json` and `pnpm-lock.yaml`, old names of renamed files included.
+`scripts/rust-inputs.mjs` holds that list, and `preflight` hands it the pull request's file list and writes
+the answer as `rust`, which the two jobs' conditions read; a change to the frontend alone leaves them out.
+`pnpm build` writes `dist/`, which the crate embeds, and no Rust test reads what it holds. Every way of
+failing to read the list runs them, as it runs everything else. A push to main gives them the same answer
+as every other job, so on main they still run on every change to code that no pull request's run passed
+on, and save the test cache there. What this leaves to a later run is a new Rust toolchain: the stable
+release `cargo test` builds with is met on the next pull request that runs the jobs, which may be one
+whose change has nothing to do with it. `post-merge.yml`'s `warm-cache` job builds the crate with the
+toolchain of the day on a push to main that changes more than documentation, apart from the push of a
+merge the auto-merge makes, which starts no workflow, and a run a newer push cancels.
+
 **A push to main that changes code skips the jobs a documentation-only change skips when two markers say
 it would only repeat a run: the tree it lands is one a pull request's run already passed on, and the Rust
 test cache is saved on main for it.** `ci-required` leaves the first marker — an artifact named for the
-tree the run checked out — once a pull request's run has passed with none of those jobs skipped, and on a
-push that changes code `preflight` asks `scripts/tested-tree.mjs` whether the pushed tree has one. A
+tree the run checked out — once the run of a pull request that changed code has passed, its Rust jobs
+left out or not, and on a push that changes code `preflight` asks `scripts/tested-tree.mjs` whether the
+pushed tree has one. A pull request that left the Rust jobs out landed the Rust inputs its base already
+had, so the tree such a marker lets through has Rust inputs the Rust jobs have passed on. A
 marker counts only for a merge commit, and only when a run on the merge's second parent — the pull
 request that was merged — uploaded it: a merge onto a main that had not moved since that run, which
 changes nothing the run did not test. The unit job, the ordinary E2E tier and the coverage upload run on
@@ -6319,8 +6336,10 @@ run. The result alone does not say that the job ran: a job cancelled before any 
 macOS arm64 queue does that under capacity limits — reaches `needs` with a result that is neither
 `failure` nor `cancelled`, and an output is written only by a step on a runner. The verdict is one step
 with no condition of its own, so it reads every job on every run and prints what it read; it accepts a
-skip only for the jobs a run leaves out by design, and only when the job that decides the run's scope
-said so. **A job whose entries are different platforms is a job per platform, never a matrix**: a matrix
+skip only for the jobs a run leaves out by design, and only when the answer of the job that decides the
+run's scope that the skipped job's own condition reads says so. In `ci.yml` that is two answers of
+`preflight`: `rust` for the two Rust jobs and `code` for the WebKit and Windows jobs.
+**A job whose entries are different platforms is a job per platform, never a matrix**: a matrix
 reaches `needs` as one result and one set of outputs for all of its entries, so an entry no runner took
 is hidden behind one that passed; shards on one image stay a matrix, and a shard no runner took is not
 seen by the gate while another shard passes. `pnpm check:gates` holds all of that from the
@@ -6331,6 +6350,14 @@ nothing here writes one either, so the manifest and the live rule are two hand-k
 `pnpm check:gates --ruleset` as the only thing that compares them. **Until that command reports every one
 of them, this section describes the manifest rather than the repository**, and the check that is missing
 from the ruleset is one nothing objects to merging over.
+
+**A job no runner took fails the gate, and a person starts it again.** The gate's log names it with
+`ran=''` and a result other than `success` — GitHub writes `abandoned` there — and the run carries the
+annotation that no hosted runner acquired the job; the macOS arm64 queue does that after waiting about a
+quarter of an hour. Nothing re-runs it on its own. `gh run rerun <run id> --failed` starts the jobs that
+did not pass again, with the gate that waits for them, and keeps the results of the jobs that passed;
+`gh run list --branch <branch> --workflow ci.yml` (or `race.yml`) gives the run id. A run cancelled by a
+newer push to the same pull request needs nothing: the newer push's run replaces it.
 
 Two further properties decide what may be added here. **Nothing in CI writes to a pull request's
 branch**; the same rule's other half — a push made with the repository's `GITHUB_TOKEN` starts no

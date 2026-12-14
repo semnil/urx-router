@@ -130,7 +130,10 @@ CI diffs the generated files, so an out-of-date bundle fails the build.
 - Pull request CI runs the build, `pnpm typecheck:e2e`, `pnpm check:skips`, the unit tests and
   the ordinary E2E suite on every pull request, since the coverage they upload is what Codecov's
   required check reports on. `cargo test` and the Windows and WebKit jobs are skipped, as a rule, on a
-  Markdown/docs-only pull request. The exception is the skill's generated model references
+  Markdown/docs-only pull request, and `cargo test` also on one that changes none of its inputs —
+  `src-tauri/`, the `vendor/urx-device` submodule, `ci.yml`, `package.json`, `pnpm-lock.yaml` and
+  the few files the crate reads at compile time (`scripts/rust-inputs.mjs` lists them). The
+  exception to the first is the skill's generated model references
   (`.claude/skills/urx-routing-planner/references/model-*.md`): they are Markdown, but they
   are diffed against their generator, so they run it too. Third-party license generation
   runs after merge. The live-sync race harness runs on a pull request whose diff touches

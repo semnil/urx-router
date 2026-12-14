@@ -12,13 +12,22 @@ name: CI
 # (.github/required-checks.json), and Codecov reports it only once the uploads the
 # `coverage` job makes have arrived.
 #
+# The two Rust jobs skip one more kind of pull request: one that changes none of their
+# inputs (scripts/rust-inputs.mjs), such as a change to the frontend alone. Their result
+# cannot change on it, and the macOS one waits on GitHub's macOS arm64 queue, which under
+# capacity limits cancels a job no runner took. A push to main gives the Rust jobs the same
+# answer as every other job. A pull request that left them out landed the Rust inputs its
+# base already had, so a push skipped on that pull request's marker lands a state the Rust
+# jobs have passed on.
+#
 # That skip lives on the JOBS, and the trigger carries no `paths` at all. The difference
 # is not stylistic: a workflow skipped by a trigger filter reports no check run, so a
 # required status check it carries waits forever and the pull request can never merge,
-# while a job skipped by `if:` reports success. `preflight` decides the scope once and
-# every expensive job carries the same condition; `ci-required` is the one context this
-# workflow contributes to the ruleset. scripts/check-merge-gates.mjs is what keeps that
-# arrangement true — it runs in `preflight`, the one job here with no condition.
+# while a job skipped by `if:` reports success. `preflight` decides the scope once, every
+# expensive job carries a condition on one of its answers, and `ci-required` accepts a
+# job's skip only on the answer that job's condition reads; `ci-required` is the one
+# context this workflow contributes to the ruleset. scripts/check-merge-gates.mjs is what
+# keeps that arrangement true — it runs in `preflight`, the one job here with no condition.
 #
 # A push to main skips the same jobs when the tree it lands is one a pull request's run
 # already passed on: a merge onto a main that had not moved since that run changes nothing
@@ -66,6 +75,7 @@ jobs:
     outputs:
       ran: ${{ steps.ran.outputs.ran }}
       code: ${{ steps.scope.outputs.code }}
+      rust: ${{ steps.scope.outputs.rust }}
       image: ${{ steps.pw.outputs.image }}
       tree: ${{ steps.tree.outputs.tree }}
       cache: ${{ steps.cache.outputs.state }}
@@ -137,6 +147,11 @@ jobs:
         # main for it (scripts/tested-tree.mjs). Only the answer `true` skips anything. A
         # script that fails, or prints something else, runs the full suite, as an
         # unreadable file list does.
+        #
+        # `rust` is the Rust jobs' answer, and never true where `code` is false. A pull
+        # request's is whether one of its files, old names included, is an input of theirs
+        # (scripts/rust-inputs.mjs); a script that fails, or prints anything but `false`, runs
+        # them. A push's is `code`.
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == 'pull_request' ]]; then
             ceiling=3000
@@ -151,18 +166,18 @@ jobs:
           previous=$(printf '%s\n' "${entries}" | cut -f2 | sed '/^$/d')
           if [[ -z "${files}" ]]; then
             echo 'could not read the changed files — running everything rather than guessing'
-            echo 'code=true' >> "$GITHUB_OUTPUT"
+            printf 'code=true\nrust=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           count=$(printf '%s\n' "${files}" | wc -l | tr -d ' ')
           if (( count >= ceiling )); then
             echo "the file list reached the endpoint's ${ceiling}-file ceiling — it may be cut off, running everything"
-            echo 'code=true' >> "$GITHUB_OUTPUT"
+            printf 'code=true\nrust=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [[ -n "${declared}" && "${declared}" != "${count}" ]]; then
             echo "the pull request declares ${declared} changed files and the list carried ${count} — running everything"
-            echo 'code=true' >> "$GITHUB_OUTPUT"
+            printf 'code=true\nrust=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "${files}"
@@ -188,8 +203,17 @@ jobs:
               code=false
             fi
           fi
-          echo "code=${code}" >> "$GITHUB_OUTPUT"
-          echo "code=${code}"
+          rust="${code}"
+          if [[ "${GITHUB_EVENT_NAME}" == 'pull_request' && "${code}" == 'true' ]]; then
+            rust=$(printf '%s\n' "${files}" "${previous}" | node scripts/rust-inputs.mjs) || rust=true
+            if [[ "${rust}" != 'false' ]]; then
+              rust=true
+            else
+              echo 'none of these is an input of the Rust jobs — leaving them out'
+            fi
+          fi
+          printf 'code=%s\nrust=%s\n' "${code}" "${rust}" >> "$GITHUB_OUTPUT"
+          echo "code=${code} rust=${rust}"
 
   # The unit suite is split across three runners by the time each file takes here, under
   # coverage, rather than by vitest's equal file count: scripts/vitest-sequencer.ts cuts the
@@ -285,9 +309,13 @@ jobs:
   # ran is hidden behind the one that passed. A job of its own carries its own result and
   # its own `ran` output, and `ci-required` asks for both. `pnpm check:gates` refuses a
   # gated job that takes its runner from a matrix.
+  #
+  # Both run on `rust`, not `code`: a pull request that changes none of their inputs leaves
+  # them out (scripts/rust-inputs.mjs). A job no runner took still fails `ci-required`; the
+  # re-run that starts it again is docs/{en,ja}/architecture.md "What a merge waits for".
   rust-macos:
     needs: preflight
-    if: needs.preflight.outputs.code == 'true'
+    if: needs.preflight.outputs.rust == 'true'
     # macos-26 is the image release.yml packages on. macos-14, which it replaces, is retired
     # on 2026-11-02 and fails during October's brownouts — and the context this job feeds is
     # required, so that failure is every merge rather than this job alone.
@@ -357,7 +385,7 @@ jobs:
   # the runner, and each compiles the code the other's `cfg` leaves out.
   rust-windows:
     needs: preflight
-    if: needs.preflight.outputs.code == 'true'
+    if: needs.preflight.outputs.rust == 'true'
     runs-on: windows-latest
     permissions:
       contents: read
@@ -777,29 +805,41 @@ jobs:
       #
       # `JOBS` repeats `needs:` because the verdict walks a list of its own: a job missing
       # from the `needs` context is then a job that did not pass, where a walk over the
-      # context's own keys would not meet it. `SKIPS` names the jobs `preflight` leaves out,
-      # and a skip is accepted for those alone, and only when `preflight` said `code=false`.
-      # `pnpm check:gates` holds both lists to the jobs above.
+      # context's own keys would not meet it. `SKIPS` names each job `preflight` may leave
+      # out, as `job=answer`, with the answer of preflight's that the job's condition reads,
+      # and a skip is accepted for those jobs alone, and only when that answer, read out of
+      # `SWITCHES`, is `false`. `pnpm check:gates` holds both lists to the jobs above, and
+      # each answer to its job's condition.
       - name: Fail unless every job that had to run ran and passed
         env:
           NEEDS: ${{ toJSON(needs) }}
           JOBS: preflight frontend rust-macos rust-windows e2e e2e-webkit unit-windows e2e-windows coverage
-          SKIPS: rust-macos rust-windows e2e-webkit unit-windows e2e-windows
-          SWITCH: ${{ needs.preflight.outputs.code }}
+          SKIPS: rust-macos=rust rust-windows=rust e2e-webkit=code unit-windows=code e2e-windows=code
+          SWITCHES: ${{ toJSON(needs.preflight.outputs) }}
         run: |
           failed=''
           for job in ${JOBS}; do
             result=$(jq -r --arg job "${job}" '.[$job].result // "" | tostring' <<< "${NEEDS}") || result='unreadable'
             ran=$(jq -r --arg job "${job}" '.[$job].outputs.ran // "" | tostring' <<< "${NEEDS}") || ran='unreadable'
+            switch=''
+            for entry in ${SKIPS}; do
+              if [[ "${entry%%=*}" == "${job}" ]]; then switch="${entry#*=}"; fi
+            done
+            answer=''
+            if [[ -n "${switch}" ]]; then
+              answer=$(jq -r --arg name "${switch}" '.[$name] // "" | tostring' <<< "${SWITCHES}") || answer='unreadable'
+            fi
             if [[ "${result}" == 'success' && "${ran}" == 'true' ]]; then
               verdict='passed'
-            elif [[ "${result}" == 'skipped' && "${SWITCH}" == 'false' && " ${SKIPS} " == *" ${job} "* ]]; then
+            elif [[ "${result}" == 'skipped' && -n "${switch}" && "${answer}" == 'false' ]]; then
               verdict='left out by design'
             else
               verdict='did not pass'
               failed="${failed} ${job}"
             fi
-            echo "${job}: result='${result}' ran='${ran}' (${verdict})"
+            line="${job}: result='${result}' ran='${ran}' (${verdict})"
+            if [[ -n "${switch}" ]]; then line="${line} ${switch}='${answer}'"; fi
+            echo "${line}"
           done
           if [[ -n "${failed}" ]]; then
             echo "::error::CI did not pass. Neither passed nor left out by design:${failed}"
@@ -807,8 +847,9 @@ jobs:
           fi
       # The marker `preflight` looks for when this tree is pushed to main
       # (scripts/tested-tree.mjs): an artifact whose NAME is what it says, the tree this run
-      # passed on. Reached only past the step above, and only on a pull request whose run
-      # skipped none of the code jobs. `overwrite` because a re-run of this job uploads the
+      # passed on. Reached only past the step above, and only on a pull request that changed
+      # code; its run may have left out the Rust jobs, on a change that is none of their
+      # inputs. `overwrite` because a re-run of this job uploads the
       # same name into the same run. A pull request merged after the marker has expired
       # costs its push the skip.
       #

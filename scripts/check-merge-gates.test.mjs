@@ -381,13 +381,21 @@ describe("the arrangement a merge condition needs", () => {
       expect(found[0]).toContain("judges `JOBS: ` and the gate waits for `needs: work`");
     });
 
-    // Three jobs, two of which the workflow may leave out on `work`'s answer.
-    const THREE = TWO.replace("    needs: [work, more]\n", "    needs: [work, more, last]\n").replace(
-      "          JOBS: work more\n",
-      "          JOBS: work more last\n          SKIPS: more last\n          SWITCH: ${{ needs.work.outputs.go }}\n",
-    );
-    const leftOut = "    needs: work\n    if: needs.work.outputs.go == 'true'\n";
-    const jobs = more(leftOut) + more(leftOut).replace("  more:\n", "  last:\n");
+    // Three jobs, two of which the workflow may leave out on `work`'s answer `go`.
+    const ANSWERS = "      ran: ${{ steps.ran.outputs.ran }}\n";
+    const THREE = TWO.replace("    needs: [work, more]\n", "    needs: [work, more, last]\n")
+      .replace(
+        "          JOBS: work more\n",
+        "          JOBS: work more last\n          SKIPS: more=go last=go\n          SWITCHES: ${{ toJSON(needs.work.outputs) }}\n",
+      )
+      .replace(
+        ANSWERS,
+        `${ANSWERS}      go: \${{ steps.ran.outputs.ran }}\n      stop: \${{ steps.ran.outputs.ran }}\n`,
+      );
+    const leftOut = (cond = "needs.work.outputs.go == 'true'") => `    needs: work\n    if: ${cond}\n`;
+    const jobs = more(leftOut()) + more(leftOut()).replace("  more:\n", "  last:\n");
+    /** `more` left out on `cond`, `last` on the answer `go`. */
+    const jobsWith = (cond) => more(leftOut(cond)) + more(leftOut()).replace("  more:\n", "  last:\n");
     const only = (text, part) => {
       const found = findingsOf(text);
       expect(found).toHaveLength(1);
@@ -399,64 +407,126 @@ describe("the arrangement a merge condition needs", () => {
     });
 
     it("accepts the skips in another order", () => {
-      expect(findingsOf(THREE.replace("SKIPS: more last\n", "SKIPS: last more\n") + jobs)).toEqual([]);
+      expect(findingsOf(THREE.replace("SKIPS: more=go last=go\n", "SKIPS: last=go more=go\n") + jobs)).toEqual([]);
     });
 
     it("rejects a conditional job whose skip the gate does not accept", () => {
       only(
-        THREE.replace("SKIPS: more last\n", "SKIPS: more\n") + jobs,
-        "accepts a skip for `SKIPS: more`, and the jobs the gate waits for that carry an `if:` are `more last`",
+        THREE.replace("SKIPS: more=go last=go\n", "SKIPS: more=go\n") + jobs,
+        "accepts a skip for `SKIPS: more=go`, and the jobs the gate waits for that carry an `if:` are `more last`",
       );
     });
 
     it("rejects a conditional job named twice in place of another", () => {
-      only(THREE.replace("SKIPS: more last\n", "SKIPS: more more\n") + jobs, "accepts a skip for `SKIPS: more more`");
+      only(
+        THREE.replace("SKIPS: more=go last=go\n", "SKIPS: more=go more=go\n") + jobs,
+        "accepts a skip for `SKIPS: more=go more=go`",
+      );
     });
 
     it("rejects a skip accepted for a job with no condition", () => {
       only(
-        THREE.replace("SKIPS: more last\n", "SKIPS: work more last\n") + jobs,
-        "accepts a skip for `SKIPS: work more last`",
+        THREE.replace("SKIPS: more=go last=go\n", "SKIPS: work=go more=go last=go\n") + jobs,
+        "accepts a skip for `SKIPS: work=go more=go last=go`",
       );
     });
 
     it("rejects `SKIPS` handed to another step", () => {
-      const text = THREE.replace("          SKIPS: more last\n", "").replace(
+      const text = THREE.replace("          SKIPS: more=go last=go\n", "").replace(
         "  work:\n",
-        "      - name: later\n        env:\n          SKIPS: more last\n        run: echo later\n  work:\n",
+        "      - name: later\n        env:\n          SKIPS: more=go last=go\n        run: echo later\n  work:\n",
       );
       only(text + jobs, "accepts a skip for `SKIPS: `");
     });
 
-    describe("the answer a skip is accepted on", () => {
-      const SWITCH = "          SWITCH: ${{ needs.work.outputs.go }}\n";
+    // The script reads no answer for an entry without one, so a skip by design fails the gate.
+    it.each(["more last", "more= last=go", "more=go=go last=go"])("rejects the entries `%s`", (entries) => {
+      const found = findingsOf(THREE.replace("SKIPS: more=go last=go\n", `SKIPS: ${entries}\n`) + jobs).join("\n");
+      expect(found).toContain("each entry has to be `<job>=<answer>`");
+    });
 
-      it("accepts an output read with the index form", () => {
-        const text = THREE.replace(SWITCH, "          SWITCH: ${{ needs['work'].outputs.go }}\n");
+    describe("the answer each skip is accepted on", () => {
+      // The gate accepted a skip of `more` on the answer `stop` while `more` ran on `go`: a run
+      // that answered `go=false stop=true` left `more` out and failed the gate, and one that
+      // answered `go=true stop=false` ran it, which hides the mismatch until the day the two
+      // answers part.
+      it("rejects a job left out on another answer than its entry names", () => {
+        only(
+          THREE.replace("SKIPS: more=go last=go\n", "SKIPS: more=stop last=go\n") + jobs,
+          "`more` is left out on `if: needs.work.outputs.go == 'true'`, and gate `gate` accepts its skip on `work`'s answer `stop`",
+        );
+      });
+
+      it("accepts a job run unless its answer is false", () => {
+        expect(findingsOf(THREE + jobsWith("needs.work.outputs.go != 'false'"))).toEqual([]);
+      });
+
+      it("accepts the condition in an expression and the answer in the index form", () => {
+        expect(findingsOf(THREE + jobsWith("${{ needs['work'].outputs.go == 'true' }}"))).toEqual([]);
+      });
+
+      it.each([
+        ["read from another job", "needs.other.outputs.go == 'true'"],
+        ["turned over", "needs.work.outputs.go == 'false'"],
+        ["joined with another term", "needs.work.outputs.go == 'true' && github.event_name == 'push'"],
+        ["of another answer", "needs.work.outputs.stop == 'true'"],
+        ["that reads no answer", "always()"],
+      ])("rejects a condition %s", (_, cond) => {
+        only(THREE + jobsWith(cond), "`more` is left out on");
+      });
+
+      it("rejects an answer the deciding job does not declare", () => {
+        only(
+          THREE.replace("SKIPS: more=go last=go\n", "SKIPS: more=gone last=go\n") +
+            jobsWith("needs.work.outputs.gone == 'true'"),
+          "leaves `more` out on `work`'s answer `gone`, and `work` declares no such output",
+        );
+      });
+    });
+
+    describe("the answers a skip is accepted on", () => {
+      const SWITCHES = "          SWITCHES: ${{ toJSON(needs.work.outputs) }}\n";
+
+      it("accepts the outputs read with the index form", () => {
+        const text = THREE.replace(SWITCHES, "          SWITCHES: ${{ toJSON(needs['work'].outputs) }}\n");
         expect(findingsOf(text + jobs)).toEqual([]);
       });
 
-      it("rejects a verdict that is handed no answer", () => {
-        only(THREE.replace(SWITCH, "") + jobs, "carries `SWITCH: `");
+      it("rejects a verdict that is handed no answers", () => {
+        only(THREE.replace(SWITCHES, "") + jobs, "carries `SWITCHES: `");
       });
 
-      it("rejects an answer handed to another step", () => {
-        const text = THREE.replace(SWITCH, "").replace(
+      it("rejects answers handed to another step", () => {
+        const text = THREE.replace(SWITCHES, "").replace(
           "  work:\n",
-          `      - name: later\n        env:\n${SWITCH}        run: echo later\n  work:\n`,
+          `      - name: later\n        env:\n${SWITCHES}        run: echo later\n  work:\n`,
         );
-        only(text + jobs, "carries `SWITCH: `");
+        only(text + jobs, "carries `SWITCHES: `");
       });
 
-      it("rejects an answer read from a job the gate does not wait for", () => {
+      it("rejects answers read from a job the gate does not wait for", () => {
         only(
-          THREE.replace(SWITCH, "          SWITCH: ${{ needs.other.outputs.go }}\n") + jobs,
-          "carries `SWITCH: ${{ needs.other.outputs.go }}`",
+          THREE.replace(SWITCHES, "          SWITCHES: ${{ toJSON(needs.other.outputs) }}\n") + jobs,
+          "carries `SWITCHES: ${{ toJSON(needs.other.outputs) }}`",
         );
       });
 
-      it("rejects an answer that is not an output of a job", () => {
-        only(THREE.replace(SWITCH, "          SWITCH: false\n") + jobs, "carries `SWITCH: false`");
+      it("rejects one output in place of them all", () => {
+        only(
+          THREE.replace(SWITCHES, "          SWITCHES: ${{ needs.work.outputs.go }}\n") + jobs,
+          "carries `SWITCHES: ${{ needs.work.outputs.go }}`",
+        );
+      });
+
+      it("rejects answers that are not the outputs of a job", () => {
+        only(THREE.replace(SWITCHES, "          SWITCHES: false\n") + jobs, "carries `SWITCHES: false`");
+      });
+
+      it("rejects the outputs of another job than the one the conditions read", () => {
+        const found = findingsOf(
+          THREE.replace(SWITCHES, "          SWITCHES: ${{ toJSON(needs.more.outputs) }}\n") + jobs,
+        ).join("\n");
+        expect(found).toContain("accepts its skip on `more`'s answer `go`");
       });
     });
   });
