@@ -135,9 +135,12 @@ CI diffs the generated files, so an out-of-date bundle fails the build.
   the few files the crate reads at compile time (`scripts/rust-inputs.mjs` lists them). The
   exception to the first is the skill's generated model references
   (`.claude/skills/urx-routing-planner/references/model-*.md`): they are Markdown, but they
-  are diffed against their generator, so they run it too. Third-party license generation
-  runs after merge. The live-sync race harness runs on a pull request whose diff touches
-  anything but documentation, and on the one that changes the version. It is the slowest
+  are diffed against their generator, so they run it too. The WebKit and Windows E2E jobs are
+  also skipped on a pull request that changes only the files under `.github/` other than `ci.yml`
+  and its actions, or only unit-test files, beside documentation (`scripts/browser-inputs.mjs`). Third-party license generation
+  runs after merge. The live-sync race harness runs on a pull request that changes a file it
+  loads — the same exclusion, with `race.yml` in place of `ci.yml` — and on the one that changes
+  the version. It is the slowest
   of the required checks, and it runs in parallel with the rest.
 - The document and configuration checks run on **every** pull request regardless — Markdown
   table integrity, the reusable-assets index, `pnpm check:gates`, the comment-provenance
