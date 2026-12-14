@@ -699,13 +699,31 @@ describe("plot", () => {
   });
 
   // A parameter change has to reach the curve even with no session: the frame loop
-  // only runs while the meters are fed, so the redraw takes a frame of its own.
+  // only runs while the meters are fed and moving, so the redraw takes a frame of its own.
   it("redraws the curve after a parameter moves with no session running", () => {
     host = dynHost({ live: false });
     const screen = new DynScreen(host.hooks);
     screen.open(GATE, "ch1");
     const before = host.canvas.ys.length;
     expect(before).toBeGreaterThan(0);
+
+    const slider = rowsByKey(host.box).get("threshold")!;
+    slider.value = String(Number(slider.value) + 10);
+    slider.dispatchEvent(new Event("input"));
+    host.frame();
+    expect(host.canvas.ys.length).toBeGreaterThan(before);
+  });
+
+  // …and in a session whose readings hold still, where the loop has stopped as well.
+  it("redraws the curve after a parameter moves while every reading rests", async () => {
+    host = dynHost({ live: true });
+    const screen = new DynScreen(host.hooks);
+    screen.open(GATE, "ch1");
+    await Promise.resolve();
+    feed(subscribedAddrs().map(([meterId, x]) => ({ meterId, x, value: -120 })));
+    settled(host);
+    expect(host.pending()).toBe(0);
+    const before = host.canvas.ys.length;
 
     const slider = rowsByKey(host.box).get("threshold")!;
     slider.value = String(Number(slider.value) + 10);
