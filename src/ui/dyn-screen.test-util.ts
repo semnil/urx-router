@@ -9,6 +9,7 @@
 // draws stays inspectable as coordinates rather than pixels, and the frame clock is
 // manual so a paint happens when a test says so instead of when a timer fires.
 
+import { vi } from "vitest";
 import { recorder } from "./dyn-plot.test-util";
 import { recordWindowListeners } from "./listener-scope.test-util";
 import { resetPointerTracking } from "./dom";
@@ -41,7 +42,8 @@ export interface DynHost {
    *  previous one (`FRAME_STEP_MS` when omitted). The screen times its peak holds by this
    *  clock, so a case about how long a hold lasts says how much time passed. */
   frame: (ms?: number) => void;
-  /** Frame callbacks still queued (the screen keeps one alive while metering). */
+  /** Frame callbacks still queued (the screen keeps one alive while a meter moves or a peak
+   *  hold waits to fall, and none once every lane rests). */
   pending: () => number;
   /** The recording context every canvas in this host draws into. */
   canvas: Recorder;
@@ -230,6 +232,31 @@ export function dynHost(opts: DynHostOptions = {}): DynHost {
       scrim.remove();
     },
   };
+}
+
+/** Run frames until the screen's meter loop stops, as it does once every lane rests; throws
+ *  if it never does. */
+export function untilRest(host: DynHost): void {
+  for (let n = 0; host.pending() > 0; n++) {
+    if (n > 5000) throw new Error("the meter frame loop never came to rest");
+    host.frame();
+  }
+}
+
+/** Run frames until the meter loop stops, then let the readings hold still until the readouts
+ *  its last frame did not refresh are brought to them. The settle timer is faked for this
+ *  span only, so a case that waits on a real timer elsewhere (a registration) is unaffected. */
+export function settled(host: DynHost): void {
+  const faked = vi.isFakeTimers();
+  if (!faked) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    do {
+      untilRest(host);
+      vi.runOnlyPendingTimers();
+    } while (host.pending() > 0);
+  } finally {
+    if (!faked) vi.useRealTimers();
+  }
 }
 
 /** Every value row the screen put on screen, by the field key it edits. */

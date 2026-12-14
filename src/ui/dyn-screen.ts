@@ -550,6 +550,12 @@ const FRAME_MS = 1000 / 30;
  *  cannot deliver more than 10 new values a second anyway. */
 const READOUT_EVERY = 5;
 
+/** How long the readings hold still, once the frame loop has stopped, before the readouts its
+ *  last frame did not refresh are brought to them: the console's own figure, longer than the gap
+ *  between two readings of a moving meter (the feed is 10 Hz), so a meter that keeps moving starts
+ *  the loop again first and its readout keeps the loop's cadence. */
+const READOUT_SETTLE_MS = 250;
+
 /** Persisted bar selection, per processor. Its own key, like `urx-sends-open` and
  *  `urx-metertap`: this is per-surface UI state, not a Preferences setting. */
 const SEL_STORE = "urx-dyn-display2";
@@ -668,8 +674,8 @@ export class DynScreen {
 
   private readonly store = new MeterStore();
   private paintN = 0; // frame counter gating the throttled readout text
-  /** The frame clock's time at the last tick, which the peak holds are timed against. */
-  private frameAt = 0;
+  /** The timer that brings the readouts to the readings once they have held still. */
+  private settle = 0;
   /** Last value written per bar, quantized: an idle bar then writes nothing. */
   private barCache = new Map<string, { v: number; p: number }[]>();
   /** The live overlay's last state per lane, so a frame that moved nothing draws nothing. */
@@ -790,6 +796,9 @@ export class DynScreen {
   constructor(private readonly hooks: DynScreenHooks) {
     this.scrim = document.getElementById("dyn-screen-modal") as HTMLElement;
     this.box = document.getElementById("dyn-screen-box") as HTMLElement;
+    // A reading that changes is what moves a bar, so it is what wakes a frame loop that
+    // stopped once every lane had come to rest.
+    this.store.onChange = () => this.startPaint();
     // The box itself outlives every rebuild, so one listener covers whatever it
     // holds. Release is watched on the window because a drag routinely ends with
     // the pointer outside the control, and outside the modal.
@@ -1136,7 +1145,7 @@ export class DynScreen {
       this.readings.clear();
       this.liveLast = [];
       this.paintN = 0;
-      this.paint();
+      this.paintOnce();
     }
     // What a row allows can depend on the session (a GEQ band the link does not write), so such a
     // screen's rows are drawn again for it. After the meters, so the rebuild finds the
@@ -1225,24 +1234,57 @@ export class DynScreen {
       });
     };
     this.subChain = this.subBusy ? this.subChain.then(run, run) : run();
+    this.startPaint();
+  }
 
-    if (!this.raf) {
-      let last = 0;
-      const tick = (now: number): void => {
-        this.frameAt = now;
-        if (now - last >= FRAME_MS) {
-          last = now;
-          this.paint();
-        }
-        this.raf = requestAnimationFrame(tick);
-      };
+  /** Run the frame loop unless it runs already or there is nothing to paint for. It stops
+   *  itself once every lane rests (paint), and a reading that changes and a paint outside the
+   *  loop that leaves a peak hold to time start it again. A reduction the subscription folds
+   *  into a peak wakes it through the store: deeper than the held peak, it is deeper than the
+   *  last reading the store holds too, so the store's value changes. */
+  private startPaint(): void {
+    if (this.raf || !this.isOpen() || !this.hooks.isLive()) return;
+    let last = 0;
+    const tick = (now: number): void => {
+      // Queued before the paint, so a paint that finds every lane at rest cancels this frame.
       this.raf = requestAnimationFrame(tick);
-    }
+      if (now - last < FRAME_MS) return;
+      last = now;
+      const showText = this.paintN++ % READOUT_EVERY === 0;
+      if (!this.paint(now, showText)) return;
+      // No frame would draw anything until a reading changes. The readouts are brought to the
+      // readings only once they have held still for READOUT_SETTLE_MS: a level that rises comes
+      // to rest after each of its readings, and rewriting every readout at each stop would
+      // refresh them more often than the loop's own cadence.
+      this.stopPaint();
+      if (!showText) this.settle = window.setTimeout(() => this.settleReadouts(), READOUT_SETTLE_MS);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  private stopPaint(): void {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    if (this.settle) clearTimeout(this.settle);
+    this.settle = 0;
+  }
+
+  /** The readings have held still since the loop stopped: bring the readouts to them, which
+   *  the loop's last frame did not do unless it was a readout frame. */
+  private settleReadouts(): void {
+    this.settle = 0;
+    if (this.raf || !this.isOpen() || !this.hooks.isLive()) return;
+    if (!this.paint(Number.NaN, true)) this.startPaint();
+  }
+
+  /** A paint outside the frame loop: a rebuild, or Live sync ending. One that leaves a peak
+   *  hold to time starts the loop, which is what times it. */
+  private paintOnce(): void {
+    if (!this.paint(Number.NaN, this.paintN++ % READOUT_EVERY === 0)) this.startPaint();
   }
 
   private stopMeters(): void {
-    if (this.raf) cancelAnimationFrame(this.raf);
-    this.raf = 0;
+    this.stopPaint();
     // Supersede a registration still in flight, so its handle is dropped rather than
     // installed after this teardown.
     this.subGen++;
@@ -1286,14 +1328,19 @@ export class DynScreen {
 
   // ---------------------------------------------------------------- painting
 
-  /** One frame. The feed is 10 Hz and no interpolation is applied, so most frames
-   *  carry nothing new: every write below is behind a dirty check and the readout
-   *  text is throttled further, matching the console's paintMeters — a text write
-   *  relayouts its cell whether or not the string changed. */
-  private paint(): void {
+  /** One frame, at `now` on the frame clock. The feed is 10 Hz and no interpolation is
+   *  applied, so a frame carries nothing new unless a reading changed or a peak hold ran out:
+   *  every write below is behind a dirty check, and the readout text (`showText`) is
+   *  throttled further, matching the console's paintMeters — a text write relayouts its cell
+   *  whether or not the string changed.
+   *
+   *  A paint outside the loop passes NaN and times no peak hold: a peak it takes is timed by
+   *  the loop's next frame. Answers whether every lane rests, that is, whether no later frame
+   *  would draw anything until a reading changes. */
+  private paint(now: number, showText: boolean): boolean {
     const live = this.hooks.isLive();
-    const showText = this.paintN++ % READOUT_EVERY === 0;
     const m = t().dynTuning;
+    let rest = true;
 
     for (const [index, lane] of this.lanes.entries()) {
       const sides = this.laneReadings(index, lane, live);
@@ -1310,11 +1357,14 @@ export class DynScreen {
         // is one comparison for every lane — no level/reduction branch.
         if (
           db !== null &&
-          (p.db === null || this.laneFrac(lane, db) > this.laneFrac(lane, p.db) || this.frameAt - p.at > PEAK_HOLD_MS)
+          (p.db === null || this.laneFrac(lane, db) > this.laneFrac(lane, p.db) || now - p.at > PEAK_HOLD_MS)
         ) {
           p.db = db;
-          p.at = this.frameAt;
-        } else if (p.db !== null && Number.isNaN(p.at)) p.at = this.frameAt;
+          p.at = now;
+        } else if (p.db !== null && Number.isNaN(p.at)) p.at = now;
+        // A peak held away from its reading falls back to it when the hold runs out, and a
+        // peak not yet timed is timed by the next frame: either way a later frame draws it.
+        if (p.db !== null && (Number.isNaN(p.at) || (db !== null && p.db !== db))) rest = false;
         const bar = db === null || !off ? db : Math.min(0, db + off);
         const pk = p.db === null || !off ? p.db : Math.min(0, p.db + off);
         this.setBar(lane, i, bar === null ? 0 : this.laneFrac(lane, bar), pk === null ? 0 : this.laneFrac(lane, pk));
@@ -1334,6 +1384,7 @@ export class DynScreen {
     // EQ's plot is static and the side-chain segment's is frequency, and repainting either
     // per feed frame was ~10 full-canvas blits a second for no pixel change.
     if (this.canvas && (this.plotDirty || (this.liveOverlay && this.liveDirty()))) this.drawPlot();
+    return rest;
   }
 
   /** A lane's current reading per bar, into that lane's scratch: [L] or [L, R] for a level
@@ -1493,9 +1544,10 @@ export class DynScreen {
 
   /** The static half of the plot changed (a parameter, size or theme), so the next frame
    *  redraws it instead of only moving the overlay — and if there is no frame loop, on a
-   *  frame of its own. The loop only runs while the meters are fed, so without a live
-   *  session (the browser build, or any offline edit) a slider moved the value and left the
-   *  curve on the last parameters it was drawn with until something re-rendered the screen.
+   *  frame of its own. The loop only runs while the meters are fed and moving, so without
+   *  it (the browser build, any offline edit, or a live session whose readings hold still) a
+   *  slider moved the value and left the curve on the last parameters it was drawn with
+   *  until something re-rendered the screen.
    *  Coalesced rather than drawn here: a drag fires `input` per pointermove, and the EQ's
    *  layer is a per-pixel response evaluation — drawing inline was 2-4× the redraws, inside
    *  the handler that is delaying the next event. */
@@ -1589,7 +1641,7 @@ export class DynScreen {
 
     this.box.append(title, grid, actions);
     this.syncCap();
-    this.paint();
+    this.paintOnce();
     restoreFocus?.();
   }
 

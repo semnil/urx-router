@@ -20,7 +20,7 @@ vi.mock("../core/meters", async (importOriginal) => {
 
 import { DynScreen } from "./dyn-screen";
 import { DUCKER_DYN } from "./dyn-ducker";
-import { dynHost, readouts } from "./dyn-screen.test-util";
+import { dynHost, readouts, settled } from "./dyn-screen.test-util";
 import type { DynHost } from "./dyn-screen.test-util";
 import { recorder, vals } from "./dyn-plot.test-util";
 import { getModel } from "../models";
@@ -411,7 +411,7 @@ describe("on screen", () => {
       store.apply(f);
       onUpdate?.(f);
     }
-    for (let i = 0; i < 5; i++) host.frame();
+    settled(host);
     const lane = host.box.querySelectorAll(".gt-slot")[0];
     expect(lane.querySelectorAll(".gt-bar")).toHaveLength(1);
     expect(readouts(host.box)[0].value).toBe(duckerKeyDb(-20, -40).toFixed(1));

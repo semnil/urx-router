@@ -48,7 +48,7 @@ vi.mock("../core/meters", async (importOriginal) => {
   };
 });
 
-import { dynHost, pickBand, readouts, rowsByKey, segments } from "./dyn-screen.test-util";
+import { dynHost, pickBand, readouts, rowsByKey, segments, settled } from "./dyn-screen.test-util";
 import type { DynHost } from "./dyn-screen.test-util";
 import { NAMED_TOKENS, recorder, vals } from "./dyn-plot.test-util";
 import { DynScreen } from "./dyn-screen";
@@ -207,7 +207,7 @@ describe("the MAIN face", () => {
 
     // COMP GR on CH 1 is meter 110, index 0; the wire is deci-dB, so -95 is -9.5 dB.
     feedFrame?.({ meterId: 110, x: 0, value: -95 });
-    paint();
+    settled(h!);
     expect(gr().peak).toContain("9.5");
 
     // A shallower reduction arrives: the readout follows it, the hold does not.
@@ -421,16 +421,13 @@ describe("the COMP face", () => {
     await settleSubs();
     // The filter boosting: `108` at -40, `109` 12 dB above it. The lane shows `109`'s own
     // level rather than the difference — the difference is what the curve beside it draws.
-    const paint = (): void => {
-      for (let i = 0; i < 5; i++) h!.frame();
-    };
     feedFrame!({ meterId: 108, x: 0, value: -400 });
     feedFrame!({ meterId: 109, x: 0, value: -280 });
-    paint();
+    settled(h!);
     expect(readouts(h!.box)[1].value).toContain("28");
     // And it follows `109` alone: moving PRE COMP does not move it.
     feedFrame!({ meterId: 108, x: 0, value: -200 });
-    paint();
+    settled(h!);
     expect(readouts(h!.box)[1].value).toContain("28");
     expect(readouts(h!.box)[0].value).toContain("20");
   });
@@ -749,7 +746,7 @@ describe("moving between the faces", () => {
 
     // Pre Comp on CH 1: meter 108, index 0. Loud, so the hold is unmistakably a hold.
     feedFrame?.({ meterId: 108, x: 0, value: -60 });
-    paint();
+    settled(h!);
     const held = peak();
     expect(held).not.toBe(nothing);
 
