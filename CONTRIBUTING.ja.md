@@ -117,7 +117,10 @@ UPDATE_SKILL=1 pnpm test skill-export
 - UI 変更には変更前後のスクリーンショットを添える。
 - プルリクエストの CI は、ビルド・`pnpm typecheck:e2e`・`pnpm check:skips`・ユニットテスト・
   通常の E2E スイートをすべてのプルリクエストで実行する。これらが送るカバレッジが、Codecov の必須チェックの
-  元になるため。`cargo test` と Windows・WebKit のジョブは、原則として Markdown / docs のみの変更では省略される。例外は
+  元になるため。`cargo test` と Windows・WebKit のジョブは、原則として Markdown / docs のみの変更では省略される。
+  `cargo test` は、その入力 — `src-tauri/`・`vendor/urx-device` のサブモジュール・`ci.yml`・`package.json`・
+  `pnpm-lock.yaml` と、クレートがコンパイル時に読むいくつかのファイル (`scripts/rust-inputs.mjs` が並べる) — を
+  1 つも変えないプルリクエストでも省略される。前者の例外は
   スキルの生成物であるモデル参照 (`.claude/skills/urx-routing-planner/references/model-*.md`) で、
   Markdown だが生成器との差分を検査するため通常 CI も走る。サードパーティライセンスの生成は
   マージ後に走る。ライブ同期のレース診断ハーネスは、差分がドキュメントだけではない
