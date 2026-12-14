@@ -219,7 +219,7 @@ describe("errorText", () => {
   });
 });
 
-// A cause is composed into the Track Count message whole, and it can be a full sentence of its
+// A cause is composed into the Track Count messages whole, and it can be a full sentence of its
 // own: a read that held errors reports the failure count as one, full stop included.
 describe("a cause composed into a Track Count message", () => {
   const LANGS = [
@@ -227,10 +227,19 @@ describe("a cause composed into a Track Count message", () => {
     ["ja", ja],
   ] as const;
   it.each(LANGS)("ends the message without a second full stop (%s)", (_, m) => {
-    for (const cause of [m.error.followReadIncomplete(1), m.error.shell.deviceLost]) {
-      const text = m.error.trackCountReread(cause);
-      expect(text).toContain(cause);
-      expect(text, text).not.toMatch(/[.。]\s*[.。]/);
-    }
+    for (const cause of [m.error.followReadIncomplete(1), m.error.shell.deviceLost])
+      for (const text of [m.error.trackCountReread(cause), m.error.trackCountRereadAfterHistory(cause)]) {
+        expect(text).toContain(cause);
+        expect(text, text).not.toMatch(/[.。]\s*[.。]/);
+      }
+  });
+
+  // The read after an undo or a redo runs whether or not the session had sent the rate the
+  // entry moved, so its message names the entry, not a write.
+  it.each(LANGS)("names the undo or the redo, not a write, after one (%s)", (_, m) => {
+    const cause = m.error.shell.deviceLost;
+    expect(m.error.trackCountRereadAfterHistory(cause)).not.toBe(m.error.trackCountReread(cause));
+    expect(m.error.trackCountRereadAfterHistory(cause)).toContain(m.appMenu.undo);
+    expect(m.error.trackCountRereadAfterHistory(cause)).toContain(m.appMenu.redo);
   });
 });

@@ -1374,7 +1374,7 @@ function rereadTrackCount(mark: number, rate: number): void {
       planValuesChanged();
       assertReadComplete(merged, "track count read issues:");
     })
-    .catch((err: unknown) => showError(t().error.trackCountReread(errorText(err))));
+    .catch((err: unknown) => showError(t().error.trackCountRereadAfterHistory(errorText(err))));
 }
 
 /** A rate change the unit announced: above 96 kHz the unit may have moved the destination. */
