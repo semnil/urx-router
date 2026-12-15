@@ -2326,13 +2326,15 @@ drag lands on the nearest.
   OVER box), writing only the lanes (L/R on a stereo strip) that changed (compared at integer-percent). **The bars
   stay out of layout and paint**: they are driven by `transform: scaleY` / `translateY` from typed (`@property`) 0..1
   custom properties rather than an animated `height` / `bottom`, so a moving meter re-resolves only its own bar's
-  style. Only the numeric readout text is throttled, to every fifth painted frame (a text change forces layout),
-  and `will-change` is applied only to lanes with signal (`.live`), so idle lanes drop their compositor layers. **The loop stops once every lane rests**
+  style. Every fifth painted frame, a numeric METER cell slides a preformatted column of values behind a
+  one-line clip. The column is hidden from assistive technology, which gets only the current reading as text.
+  The cell drops its column on silence or reset. Only lanes with signal (`.live`) carry `will-change`, so idle
+  lanes release their compositor layers. **The loop stops once every lane rests**
   where its reading puts it — the bar and the peak on the reading's own percent, the OVER box lit by a clip still
   reported or faded out — since no later frame would write anything until a reading changes. A readout its last
   frame did not refresh is brought to its reading only once the readings have held still for `READOUT_SETTLE_MS`:
   a moving meter comes to rest between most of its readings, so a readout pass at every stop would rewrite the
-  readouts several times as often as every fifth frame, which in WebKit costs more than a loop that never stops.
+  readouts several times as often as every fifth frame.
   A reading that changes (`MeterStore.onChange`), a rebuilt strip and a CUE column
   shown again start it again, so a silent console in Live sync runs no frame at all. A tap that has streamed nothing yet resolves to no reading at all (`readingTap` → null) and its
   cell holds "—": a stream that has not started is not a measurement of silence, and printing the resting floor

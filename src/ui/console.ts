@@ -389,7 +389,7 @@ interface StripRef {
   readMtr: HTMLElement; // live meter value cell (the selected tap's dBFS, peak of L/R)
   tap: MeterTap | null; // the resolved tap this strip's meter shows (fixed per render)
   // lmtr = last meter readout written (deci-dB; 1 = sentinel "none written").
-  sig: { lmtr: number };
+  sig: { lmtr: number; digits?: { column: HTMLElement; current: Text } };
   cue?: CueMeter; // a MONITOR strip's CUE bus meter; absent elsewhere
   // SENDS rack: the per-send column faders — kept so a linked partner's rack
   // fader can be mirrored in place, like the main fader. The header readout and the
@@ -490,8 +490,25 @@ export interface ConsoleCueHooks {
   enabled: () => boolean;
 }
 
-// The bars animate every frame; the numeric readout text is refreshed only every
-// Nth painted frame so its text relayout/repaint isn't a per-frame cost.
+// A single column runs from 0.0 down to the last tenth above the floor. Only the
+// current value is DOM text. The visual list is CSS content, hidden from speech.
+const METER_LEVELS = Array.from({ length: -10 * METER_FLOOR_DB }, (_, i) => (-i / 10).toFixed(1));
+const METER_COLUMN = METER_LEVELS.join("\n");
+
+function mountMeterDigits(cell: HTMLElement): { column: HTMLElement; current: Text } {
+  const viewport = el("span", "meter-window");
+  const column = el("span", "meter-values");
+  column.setAttribute("aria-hidden", "true");
+  column.dataset.levels = METER_COLUMN;
+  const spoken = el("span", "sr-only");
+  const current = document.createTextNode("");
+  spoken.append(current);
+  viewport.append(spoken, column);
+  cell.replaceChildren(viewport);
+  return { column, current };
+}
+
+// The bars animate every frame; the numeric readout advances every Nth painted frame.
 const READOUT_EVERY = 5;
 // How long the readings hold still, once the paint loop has stopped, before the readouts its
 // last frame did not refresh are brought to them: longer than the gap between two readings of a
@@ -2642,9 +2659,7 @@ export class Console {
     r.root.classList.toggle("cue-over", on);
     c.cap.textContent = on ? t().console.cueChip : t().console.readMeter;
     if (!on) this.resetLanes(c.lanes);
-    r.readMtr.textContent = "—";
-    r.readMtr.classList.remove("off");
-    r.sig.lmtr = 1;
+    this.resetReadout(r);
   }
 
   /** Bring each MONITOR strip's meter in line with the cues, its Cue Interrupt and the session,
@@ -3891,15 +3906,17 @@ export class Console {
   // frozen at their last live reading.
   private resetMeters(): void {
     for (const r of this.refs.values()) {
-      const s = r.sig;
       this.resetLanes(r.lanes);
       if (r.cue) this.resetLanes(r.cue.lanes);
-      if (s.lmtr !== 1) {
-        r.readMtr.textContent = "—";
-        r.readMtr.classList.remove("off");
-        s.lmtr = 1;
-      }
+      this.resetReadout(r);
     }
+  }
+
+  private resetReadout(r: StripRef): void {
+    if (r.sig.lmtr === 1) return;
+    r.readMtr.textContent = "—";
+    r.readMtr.classList.remove("off");
+    r.sig = { lmtr: 1 };
   }
 
   private resetLanes(lanes: MeterLane[]): void {
@@ -3925,9 +3942,6 @@ export class Console {
   }
 
   private paintMeters(): void {
-    // Refresh the numeric readout on only every READOUT_EVERY-th frame: its text
-    // change lays out and repaints the value's own box, so doing it every frame on
-    // every strip is a needless per-frame cost the animated bars don't share.
     const showReadout = this.paintN++ % READOUT_EVERY === 0;
     let rest = true;
     for (const r of this.refs.values()) if (!this.paintStrip(r, showReadout, true)) rest = false;
@@ -3963,8 +3977,19 @@ export class Console {
     const peakDb = Math.max(reading.l, reading.r);
     const mtr = peakDb <= METER_FLOOR_DB ? -999 : Math.round(peakDb * 10);
     if (mtr === s.lmtr) return;
-    setLevelText(r.readMtr, mtr === -999 ? "-∞" : (mtr / 10).toFixed(1));
-    r.readMtr.classList.toggle("off", mtr === -999);
+    if (mtr === -999) {
+      // Release the column and its layer on silence. The floor has its own scaled glyph.
+      s.digits = undefined;
+      setLevelText(r.readMtr, "-∞");
+      r.readMtr.classList.add("off");
+    } else {
+      if (!s.digits) {
+        r.readMtr.classList.remove("off");
+        s.digits = mountMeterDigits(r.readMtr);
+      }
+      s.digits.current.data = METER_LEVELS[-mtr]!;
+      s.digits.column.style.transform = `translateY(${mtr * 100}%)`;
+    }
     s.lmtr = mtr;
   }
 
