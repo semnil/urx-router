@@ -286,7 +286,11 @@ run writes to the unit are in `AGENTS.md` "Development".
   in flight. The `take_launch_action` latch keeps the one-shot flag from starting it again, so
   nothing picks the run back up, and a sweep killed before it reaches its restore leaves the unit
   perturbed with the original state it captured living only in the dead page's memory:
-  unrecoverable, not merely interrupted. Stop the app before editing.
+  unrecoverable, not merely interrupted. Stop the app before editing. The dev server reloads the page
+  only for a served module whose content changed (`unchangedContentPlugin` in `vite.config.ts`), so an
+  extended attribute set on a file, or a `pnpm build:common` that writes the same output, leaves a run
+  alone. Two files are outside that comparison, and any write to them reloads the page: `index.html`
+  and `vite.config.ts`.
 
 ## After a merge: `pnpm sync:merged`
 
