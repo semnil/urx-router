@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from "vite";
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 /** The urx-lcd-sim checkout this build bundles: where the install's link resolves, which is this
@@ -79,14 +80,41 @@ export function demoCspPlugin(csp: string): Plugin {
   };
 }
 
+/**
+ * Drops a change event for a served module whose content is what the page was last served: a build that
+ * writes the same output again, or an extended attribute set on the file. The dev server answers either
+ * with a full page reload, and a page load ends a device run in flight (docs/en/local-runs.md "Launch
+ * flags against the unit: what reaches the terminal").
+ */
+export function unchangedContentPlugin(): Plugin {
+  const served = new Map<string, string>();
+  return {
+    name: "urx-unchanged-content",
+    enforce: "pre",
+    async load(id) {
+      const file = id.replace(/[?#].*$/, "");
+      // An id that names no file is a virtual module, and no file event carries it.
+      const content = await readFile(file, "utf8").catch(() => undefined);
+      if (content !== undefined) served.set(file, content);
+      return null;
+    },
+    async hotUpdate({ type, file, read }) {
+      if (type === "update" && served.has(file) && (await read()) === served.get(file)) return [];
+    },
+  };
+}
+
 // Relative base so the built assets load inside the Tauri webview as well as a browser.
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const e2eCoverage = process.env.E2E_COVERAGE === "1";
   const demo = mode === "demo" || Boolean(process.env.VITE_DEMO);
   return {
     base: "./",
     // The desktop build takes its CSP from tauri.conf.json, which Tauri applies to the webview.
-    plugins: demo ? [demoCspPlugin(demoCsp(desktopCsp()))] : [],
+    plugins: [
+      ...(demo ? [demoCspPlugin(demoCsp(desktopCsp()))] : []),
+      ...(command === "serve" ? [unchangedContentPlugin()] : []),
+    ],
     clearScreen: false,
     define: { __URX_LCD_SIM_COMMIT__: JSON.stringify(lcdSimCommit(LCD_SIM_DIR)) },
     server: {
