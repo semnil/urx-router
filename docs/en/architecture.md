@@ -6283,7 +6283,8 @@ CI is the workflows under `.github/workflows/`:
   request `pnpm check:pr-assumptions` as well — seconds, no install — and running unfiltered is what lets
   `pnpm check:assets` see a moved file the documents still name);
 - the live-sync race harness is its own `race.yml` (three shards + a WebKit job), whose harness jobs run
-  on **every PR except a documentation-only one, and on the version-bump PR** — a `detect` job, which
+  on **every PR except one that changes nothing the harness loads, and on the version-bump PR** — what
+  that leaves out is below, beside the WebKit and Windows E2E jobs, which leave out the same — a `detect` job, which
   itself runs on every PR, diffs the changed paths against the base and compares the `version` field
   across the PR, since `paths-ignore:` on the trigger would skip the whole workflow, which reports no
   check run at all, and could not ask whether the version moved — and on demand via
@@ -6327,13 +6328,28 @@ whose change has nothing to do with it. `post-merge.yml`'s `warm-cache` job buil
 toolchain of the day on a push to main that changes more than documentation, apart from the push of a
 merge the auto-merge makes, which starts no workflow, and a run a newer push cancels.
 
+**The WebKit and Windows E2E jobs (`e2e-webkit`, `e2e-windows`) run only on a pull request that changes a
+file they load, and so do race.yml's two harness jobs.** Everything is such a file except documentation
+(by the rule above), the files under `.github/` other than the asking workflow itself and the actions it
+uses (`.github/actions/`), and the unit-test files, `src/**/*.test.ts` and the `*.test.mjs` files under `scripts/`; old
+names of renamed files count as well. `scripts/browser-inputs.mjs` decides it, as an exclusion rather than
+a list of what to watch for the reason `docs/{en,ja}/live-race-harness.md` gives, and is told which
+workflow is asking: `preflight` writes its answer for `ci.yml` as `browser`, and race.yml's `detect` asks
+it for `race.yml`. `pnpm test browser-inputs` reads what those jobs import and what the E2E tree names,
+and fails on a file the exclusion leaves out; a `*.test-util.ts` is not left out, since the specs import
+some. The ordinary E2E tier loads the same files and runs on every pull request regardless, since
+`codecov/project` is computed from its reports. `code` stays the shell's own answer rather than the
+script's, so a change to the script still runs the unit tests that hold it. A push to main gives the two
+jobs the answer `code`, as it gives the Rust jobs.
+
 **A push to main that changes code skips the jobs a documentation-only change skips when two markers say
 it would only repeat a run: the tree it lands is one a pull request's run already passed on, and the Rust
 test cache is saved on main for it.** `ci-required` leaves the first marker — an artifact named for the
 tree the run checked out — once the run of a pull request that changed code has passed, its Rust jobs
 left out or not, and on a push that changes code `preflight` asks `scripts/tested-tree.mjs` whether the
 pushed tree has one. A pull request that left the Rust jobs out landed the Rust inputs its base already
-had, so the tree such a marker lets through has Rust inputs the Rust jobs have passed on. A
+had, so the tree such a marker lets through has Rust inputs the Rust jobs have passed on; the same holds for
+the inputs of the WebKit and Windows E2E jobs. A
 marker counts only for a merge commit, and only when a run on the merge's second parent — the pull
 request that was merged — uploaded it: a merge onto a main that had not moved since that run, which
 changes nothing the run did not test. The unit job, the ordinary E2E tier and the coverage upload run on
@@ -6373,8 +6389,9 @@ macOS arm64 queue does that under capacity limits — reaches `needs` with a res
 `failure` nor `cancelled`, and an output is written only by a step on a runner. The verdict is one step
 with no condition of its own, so it reads every job on every run and prints what it read; it accepts a
 skip only for the jobs a run leaves out by design, and only when the answer of the job that decides the
-run's scope that the skipped job's own condition reads says so. In `ci.yml` that is two answers of
-`preflight`: `rust` for the two Rust jobs and `code` for the WebKit and Windows jobs.
+run's scope that the skipped job's own condition reads says so. In `ci.yml` that is three answers of
+`preflight`: `rust` for the two Rust jobs, `browser` for the WebKit and Windows E2E jobs, and `code` for
+the Windows unit job.
 **A job whose entries are different platforms is a job per platform, never a matrix**: a matrix
 reaches `needs` as one result and one set of outputs for all of its entries, so an entry no runner took
 is hidden behind one that passed; shards on one image stay a matrix, and a shard no runner took is not
