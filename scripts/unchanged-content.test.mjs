@@ -29,7 +29,8 @@ async function start(plugins) {
   });
   reloads = [];
   vi.spyOn(server.environments.client.hot, "send").mockImplementation((payload) => {
-    if (payload?.type === "full-reload") reloads.push(payload.triggeredBy);
+    // The payload names the file with the platform's separators.
+    if (payload?.type === "full-reload") reloads.push(normalizePath(payload.triggeredBy));
   });
   await server.transformRequest("/main.js");
   await server.transformRequest("/dep.js");
