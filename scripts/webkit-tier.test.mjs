@@ -36,7 +36,7 @@ const rel = (p) => relative(repo, p).split(sep).join("/");
 const FLOOR = {
   "e2e/chrome.spec.ts": 5,
   "e2e/console-lock.spec.ts": 1,
-  "e2e/console.spec.ts": 8,
+  "e2e/console.spec.ts": 9,
   "e2e/device-setup.spec.ts": 1,
   "e2e/fxeffect.spec.ts": 2,
   "e2e/geq.spec.ts": 2,

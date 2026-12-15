@@ -1269,6 +1269,40 @@ describe("the meter paint loop at rest", () => {
   const POST = { meterId: 115, x: 0 }; // CH 1 POST
   const INPUT = { meterId: 100, x: 0 }; // CH 1 INPUT
 
+  it("moves one column of preformatted readings, with only the selected value exposed as text", () => {
+    h = consoleHost({ live: true });
+    const host = h;
+    const cell = ch1(host).readMtr;
+    const feed = (value: number) => {
+      priv(host).store.apply({ ...POST, value });
+      settled(host);
+    };
+    const column = () => cell.querySelector<HTMLElement>(".meter-values");
+    expect(column()).toBeNull();
+    feed(-599);
+    const first = column()!;
+    expect(first).not.toBeNull();
+    expect(first.getAttribute("aria-hidden")).toBe("true");
+    expect(first.dataset.levels!.split("\n")).toEqual(Array.from({ length: 600 }, (_, i) => (-i / 10).toFixed(1)));
+    for (const value of [-599, -100, -99, -1, 0, METER_OVER_RAW]) {
+      feed(value);
+      const level = value === METER_OVER_RAW ? 0 : value;
+      expect(column()).toBe(first);
+      expect(first.style.transform).toBe(`translateY(${level * 100}%)`);
+      expect(cell.textContent).toBe((level / 10).toFixed(1));
+    }
+    feed(-600);
+    expect(column()).toBeNull();
+    expect(cell.classList.contains("off")).toBe(true);
+    expect(cell.querySelector(".glyph-inf")?.textContent).toBe("∞");
+    feed(-187);
+    expect(column()!.style.transform).toBe("translateY(-18700%)");
+    expect(cell.classList.contains("off")).toBe(false);
+    host.view.setLive(false);
+    expect(column()).toBeNull();
+    expect(cell.textContent).toBe("—");
+  });
+
   it("stops once every lane rests where its reading puts it, and a changed reading starts it again", () => {
     h = consoleHost({ live: true });
     const store = priv(h).store;

@@ -3337,6 +3337,22 @@ input[type="range"]:focus-visible,
 .con-readout .mtr .rv {
   color: var(--led-ink);
 }
+/* The moving box is one line high, so each 100% of travel selects one row.
+   Keep the other rows out of the strip's scroll area. */
+.meter-window {
+  display: block;
+  position: relative;
+  overflow: clip;
+}
+.meter-values {
+  display: block;
+  height: 1lh;
+  white-space: pre;
+  will-change: transform;
+}
+.meter-values::before {
+  content: attr(data-levels);
+}
 .con-readout .mtr .rv.off {
   color: var(--text-dim);
 }

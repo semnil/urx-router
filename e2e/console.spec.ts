@@ -1295,6 +1295,43 @@ test("a monitor playing the CUE bus meters it, and its own meter again once it d
   await expect(m2.locator(".con-meter.cue-meter")).toBeHidden();
 });
 
+test("the live METER clips exactly the selected row, including both ends of the scale @webkit", async ({ page }) => {
+  await goLiveOnConsole(page);
+  const cell = monitorStrip(page, "bus.mon1").locator(".con-readout .mtr .rv");
+  await expect(cell).toHaveText("-34.0");
+  for (const level of [-599, -101, 0, -600, -1]) {
+    await pushMeters(page, [
+      [129, 0, level],
+      [129, 1, level],
+    ]);
+    const expected = level === -600 ? "-∞" : (level / 10).toFixed(1);
+    await expect(cell).toHaveText(expected);
+    const column = cell.locator(".meter-values");
+    if (level === -600) {
+      await expect(column).toHaveCount(0);
+      continue;
+    }
+    // The accessible text alone could be correct while another row is visible.
+    const visible = await column.evaluate((el) => {
+      const viewport = el.parentElement!;
+      const box = viewport.getBoundingClientRect();
+      const first = el.getBoundingClientRect();
+      const rows = el.getAttribute("data-levels")!.split("\n");
+      const step = el.scrollHeight / rows.length;
+      return {
+        clip: getComputedStyle(viewport).overflow,
+        height: box.height / step,
+        offset: (box.top - first.top) / step,
+        value: rows[Math.round((box.top - first.top) / step)],
+      };
+    });
+    expect(visible.clip).toBe("clip");
+    expect(visible.height).toBeCloseTo(1);
+    expect(visible.offset).toBeCloseTo(-level);
+    expect(visible.value).toBe(expected);
+  }
+});
+
 // The paint loop asks for no frame once every meter rests where its reading puts it, and a reading
 // that changes is what starts it again. The frames are counted at the page's requestAnimationFrame.
 test("the meters ask for no frame while every reading holds, and a new reading moves them again", async ({ page }) => {
