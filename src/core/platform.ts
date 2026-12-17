@@ -471,7 +471,8 @@ function fetchDeadline(): { readonly passed: Promise<never>; clear(): void } {
 
 /**
  * Fetches the connection's notifications with one request outstanding at a time and hands each run to
- * its subscription's handler, so they arrive in the order the shell received them and once each — where
+ * its subscription's handler, so they arrive in the order the shell received them and once each, but
+ * for the meter readings the shell drops while the page fetches nothing (`keep_newest_readings` in vd.rs) — where
  * notifications pushed over Tauri channels could arrive out of order across channels, and one lost
  * inside a channel held back every one after it unseen. The fetches are numbered from 0 on each
  * connection: asking for the next number acknowledges the last answer, and the shell answers a resend

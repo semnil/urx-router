@@ -10,7 +10,7 @@
 // addresses parameters by (param_id, x, y) and never sees the socket. The control
 // surface is `#[cfg(desktop)]`, so mobile targets do not build it at all.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -195,7 +195,8 @@ pub enum Run {
 
 /// The runs a session has routed that the page has not fetched yet, in receive order.
 /// The page fetches them with one numbered request at a time (`vd_notifications`), so
-/// they reach it in this order and once each, and a fetch that fails is a rejection the
+/// they reach it in this order and once each — but for the meter readings
+/// `keep_newest_readings` drops — and a fetch that fails is a rejection the
 /// page sees — where notifications pushed over Tauri channels could arrive out of order
 /// across channels, and one lost inside a channel held back every one after it unseen.
 ///
@@ -246,6 +247,25 @@ struct OutboxState {
     next_hold: u64,
 }
 
+impl OutboxState {
+    /// Drops every waiting meter reading that a newer one for the same handler and address
+    /// follows, so a page that has stopped fetching leaves a bounded backlog of them however long it
+    /// stops. Parameter changes all stay, and the runs keep their order.
+    fn keep_newest_readings(&mut self) {
+        let mut newer = HashSet::new();
+        for run in self.runs.iter_mut().rev() {
+            if let Run::Meters { handler, updates } = run {
+                // `Vec::retain` visits front to back, and the newest reading is the last one.
+                updates.reverse();
+                updates.retain(|update| newer.insert((*handler, update.meter_id, update.x)));
+                updates.reverse();
+            }
+        }
+        self.runs.retain(|run| run.len() > 0);
+        self.records = self.runs.iter().map(Run::len).sum();
+    }
+}
+
 /// A write the unit's Console Lock held, until its refusal is worded (`Outbox::hold_write`).
 struct HeldWrite {
     id: u64,
@@ -253,8 +273,10 @@ struct HeldWrite {
     fetch: Option<u64>,
 }
 
-/// How many updates the outbox holds before the delivery waits for the page: past it,
-/// the transport's own bounded queue fills, and its overflow ends the session.
+/// How many updates the outbox holds before it keeps only the newest reading of each meter
+/// address (`OutboxState::keep_newest_readings`). With more than this many left after that, the
+/// delivery waits for the page: the transport's own bounded queue then fills, and its overflow
+/// ends the session.
 const OUTBOX_UPDATES: usize = 8192;
 
 /// How long a write the unit's Console Lock holds waits for the announcement to be on its way
@@ -311,14 +333,18 @@ impl Outbox {
         }
     }
 
-    /// Adds a delivered batch's runs, waiting while the page has more than
-    /// `OUTBOX_UPDATES` unfetched; nothing is added once the session has ended.
+    /// Adds a delivered batch's runs. With more than `OUTBOX_UPDATES` unfetched, the superseded
+    /// meter readings go first, and the batch waits for the page only while that many are
+    /// still left; nothing is added once the session has ended.
     /// `announcements` is how many announcements of Console Lock, on or off, the batch
     /// carries. A batch that carries one does not wait: the next fetch has to be the one that
     /// hands it to the page, whatever is waiting.
     fn put(&self, runs: Vec<Run>, announcements: u64) {
         let count: usize = runs.iter().map(Run::len).sum();
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.records > OUTBOX_UPDATES {
+            state.keep_newest_readings();
+        }
         while announcements == 0 && !state.ended && state.records > OUTBOX_UPDATES {
             state = self
                 .changed
@@ -2693,13 +2719,6 @@ mod imp {
             assert_eq!(route.pick(&[4]), None);
             route.clear();
             assert_eq!(route.pick(&[1, 2, 3]), None);
-            let update = |value| super::super::ParamUpdate {
-                param_id: 1,
-                x: 0,
-                y: 0,
-                value,
-                value_str: None,
-            };
             let mut runs = Runs::default();
             for (probe, handler, value) in [
                 (false, 11, 10),
@@ -2709,7 +2728,7 @@ mod imp {
                 (false, 12, 40),
                 (false, 11, 50),
             ] {
-                runs.param(probe, handler, update(value));
+                runs.param(probe, handler, param_update(value));
             }
             let shape: Vec<Value> = runs
                 .0
@@ -2746,6 +2765,20 @@ mod imp {
                     value,
                 }],
             }
+        }
+
+        /// Every value of every run, where `run_values` gives each run's first.
+        fn all_values(runs: &[super::super::Run]) -> Vec<Vec<i64>> {
+            runs.iter()
+                .map(|run| {
+                    serde_json::to_value(run).unwrap()["updates"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|update| update["value"].as_i64().unwrap())
+                        .collect()
+                })
+                .collect()
         }
 
         fn run_values(runs: Vec<super::super::Run>) -> Vec<Value> {
@@ -3005,16 +3038,124 @@ mod imp {
         }
 
         fn flood() -> super::super::Run {
-            super::super::Run::Meters {
+            super::super::Run::Params {
                 handler: 1,
                 updates: (0..=super::super::OUTBOX_UPDATES as i64)
-                    .map(|value| super::super::MeterUpdate {
-                        meter_id: 1,
-                        x: 0,
-                        value,
-                    })
+                    .map(param_update)
                     .collect(),
             }
+        }
+
+        /// Sends `total` notifications of `uri`, their values counting up from 0, each chunk once
+        /// `taken` says the outbox has the ones before it: the transport's own queue of undelivered
+        /// notifications is bounded, and an overflow of it ends the connection — which a flood sent
+        /// faster than the outbox takes it reaches on a slow runner.
+        fn push_paced(unit: &Unit, uri: &str, total: i64, taken: impl Fn(i64) -> bool) {
+            let mut sent = 0;
+            while sent < total {
+                let next = (sent + 128).min(total);
+                for value in sent..next {
+                    unit.push(json!({ "method": "notify", "uri": uri, "data": { "current_value": value } }));
+                }
+                sent = next;
+                until("the outbox takes each chunk", || taken(sent));
+            }
+        }
+
+        fn param_update(value: i64) -> super::super::ParamUpdate {
+            super::super::ParamUpdate {
+                param_id: 1,
+                x: 0,
+                y: 0,
+                value,
+                value_str: None,
+            }
+        }
+
+        // Past the cap the outbox keeps the newest reading of each meter address of each
+        // handler and every parameter change, in the order they came, and the delivery goes on
+        // without the page.
+        #[test]
+        fn past_the_cap_only_superseded_meter_readings_are_dropped() {
+            let outbox = Arc::new(Outbox::default());
+            let reading = |meter_id, x, value| super::super::MeterUpdate { meter_id, x, value };
+            let meters = |handler, updates| super::super::Run::Meters { handler, updates };
+            let param = |value| super::super::Run::Params {
+                handler: 9,
+                updates: vec![param_update(value)],
+            };
+            // One short of the cap, so the mixed runs below are what passes it.
+            let flood = (1..super::super::OUTBOX_UPDATES as i64)
+                .map(|value| reading(1, 0, value))
+                .collect();
+            outbox.put(vec![meters(1, flood)], 0);
+            outbox.put(vec![param(501)], 0);
+            outbox.put(
+                vec![
+                    meters(2, vec![reading(1, 0, -1)]),
+                    meters(
+                        1,
+                        vec![reading(1, 1, -2), reading(1, 0, -3), reading(2, 0, -4)],
+                    ),
+                    param(502),
+                    meters(1, vec![reading(1, 0, -5)]),
+                ],
+                0,
+            );
+            // The put that finds the outbox past its cap: it trims what waits and adds its own.
+            let put = {
+                let (outbox, run) = (Arc::clone(&outbox), param(503));
+                thread::spawn(move || outbox.put(vec![run], 0))
+            };
+            until("a delivery past the cap without the page", || {
+                put.is_finished()
+            });
+            assert_eq!(outbox.state.lock().unwrap().records, 7);
+            let runs = outbox.take(0, Duration::ZERO).unwrap().unwrap();
+            assert_eq!(
+                all_values(&runs),
+                vec![
+                    vec![501],
+                    vec![-1],
+                    vec![-2, -4],
+                    vec![502],
+                    vec![-5],
+                    vec![503]
+                ]
+            );
+        }
+
+        // A page that fetches nothing while the unit's meters go on past the cap does not end
+        // the session: the readings keep reaching the outbox, a command is still answered, and
+        // the page's next fetch carries the newest reading.
+        #[test]
+        fn a_page_that_stops_fetching_keeps_the_session() {
+            let (tx, unit, _) = connected(plain);
+            let (meters, _seen) = subscriber();
+            meters_subscribe(tx.clone(), vec![(115, 0)], meters).unwrap();
+            let outbox = OUTBOX.with(|current| current.borrow().clone()).unwrap();
+            let newest = || {
+                let state = outbox.state.lock().unwrap();
+                match state.runs.last() {
+                    Some(super::super::Run::Meters { updates, .. }) => {
+                        updates.last().map(|update| update.value)
+                    }
+                    _ => None,
+                }
+            };
+            // Twice the cap, so the trimming happens more than once.
+            let total = 2 * super::super::OUTBOX_UPDATES as i64 + 192;
+            push_paced(&unit, "/vd/meters/115:0", total, |sent| {
+                newest() == Some(sent - 1)
+            });
+            assert!(outbox.state.lock().unwrap().records <= super::super::OUTBOX_UPDATES + 128);
+            assert_eq!(set(tx, 1, 0, 0, 5), Ok(()), "the session is up");
+            let seq = FETCHED.with(|next| next.get());
+            let runs = outbox.take(seq, Duration::ZERO).unwrap().unwrap();
+            assert_eq!(
+                all_values(&runs).last().and_then(|run| run.last()),
+                Some(&(total - 1))
+            );
         }
 
         // Past the cap of unfetched updates a batch waits for the page, but one that carries
@@ -3221,41 +3362,21 @@ mod imp {
         fn a_lock_behind_a_full_outbox_holds_the_shells_writes_as_it_is_received() {
             let (tx, unit, _) = connected(plain);
             let (params, _params_seen) = subscriber();
-            let (meters, _meters_seen) = subscriber();
             params_subscribe(
                 tx.clone(),
                 vec![(CONSOLE_LOCK_PARAM, 0, 0), (1, 0, 0)],
                 params,
             )
             .unwrap();
-            meters_subscribe(tx.clone(), vec![(115, 0)], meters).unwrap();
             let outbox = OUTBOX.with(|current| current.borrow().clone()).unwrap();
             let first = FETCHED.with(|next| next.get());
             // Past the cap by more than a batch: at least one batch waits for the page, and the
-            // lock is received behind it. Paced: the transport's own queue of undelivered
-            // notifications is bounded, and an overflow of it ends the connection — which a flood
-            // sent faster than the outbox takes it reaches on a slow runner — so each chunk is in
-            // the outbox before the next goes, until the outbox is past its cap and the delivery
-            // waits for the page.
+            // lock is received behind it.
             let cap = super::super::OUTBOX_UPDATES;
-            let total = cap as i64 + 192;
-            let mut sent = 0;
-            while sent < total {
-                let next = (sent + 128).min(total);
-                for value in sent..next {
-                    unit.push(json!({ "method": "notify", "uri": "/vd/meters/115:0", "data": { "current_value": value } }));
-                }
-                sent = next;
-                let until = Instant::now() + Duration::from_secs(5);
-                loop {
-                    let records = outbox.state.lock().unwrap().records;
-                    if records >= sent as usize || records > cap {
-                        break;
-                    }
-                    assert!(Instant::now() < until, "the outbox takes each chunk");
-                    thread::sleep(Duration::from_millis(1));
-                }
-            }
+            push_paced(&unit, "/vd/parameters/1:0:0", cap as i64 + 192, |sent| {
+                let records = outbox.state.lock().unwrap().records;
+                records >= sent as usize || records > cap
+            });
             unit.push(json!({
                 "method": "notify",
                 "uri": format!("/vd/parameters/{CONSOLE_LOCK_PARAM}:0:0"),
