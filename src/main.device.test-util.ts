@@ -333,6 +333,17 @@ export const selectNode = (id: string): void => {
   face.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true }));
 };
 
+/** The line the link ledger closes the `n`th session with, once it is written. */
+export const ledgerEnd = async (shell: TauriShell, n = 1): Promise<Record<string, unknown>> => {
+  const ends = (): Array<Record<string, unknown>> =>
+    shell.invokes
+      .flatMap((c, i) => (c === "append_link_log" ? [(shell.args[i] as { line: string }).line] : []))
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((line) => line.end !== null);
+  await vi.waitFor(() => expect(ends()).toHaveLength(n), { timeout: 25_000 });
+  return ends()[n - 1];
+};
+
 /** The notify channel the live session registered, taken from the subscribe's own
  *  arguments rather than by position. */
 export const notifyChannel = (shell: TauriShell): { onmessage: (d: unknown) => void } =>

@@ -40,6 +40,7 @@ import {
   deviceReads,
   FOLLOW_USB_TIMEOUT,
   followUsbTimedOut,
+  ledgerEnd,
 } from "./main.device.test-util";
 
 /**
@@ -176,6 +177,7 @@ describe("the model the device turns out to be", () => {
     await invoked(shell, "vd_disconnect");
 
     expect(errors(shell)).toEqual([t().status.liveError(t().error.unknownModel("URX88"))]);
+    expect(await ledgerEnd(shell)).toMatchObject({ end: "error", cause: "unknown-model: URX88" });
     expect(shell.count("vd_params_subscribe")).toBe(0);
     expect($("live-tally").hidden).toBe(true);
     // The link was handed back, not merely disconnected: the holder is what locks the

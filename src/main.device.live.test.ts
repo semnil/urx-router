@@ -58,18 +58,8 @@ import {
   nameWriteLog,
   deviceWriteAt,
   companderUnitRead,
+  ledgerEnd,
 } from "./main.device.test-util";
-
-/** The line the link ledger closes the `n`th session with, once it is written. */
-const ledgerEnd = async (shell: TauriShell, n = 1): Promise<Record<string, unknown>> => {
-  const ends = (): Array<Record<string, unknown>> =>
-    shell.invokes
-      .flatMap((c, i) => (c === "append_link_log" ? [(shell.args[i] as { line: string }).line] : []))
-      .map((line) => JSON.parse(line) as Record<string, unknown>)
-      .filter((line) => line.end !== null);
-  await vi.waitFor(() => expect(ends()).toHaveLength(n), { timeout: 25_000 });
-  return ends()[n - 1];
-};
 
 describe("the live session", () => {
   // The dev build's parameter watch (ui/param-watch.ts) rides the session: registered as a
