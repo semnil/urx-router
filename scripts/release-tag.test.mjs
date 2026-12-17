@@ -1,5 +1,6 @@
 // Pins the release path's tag-shape gate: the script that decides what a release tag looks
-// like, and the two workflow blocks that are supposed to act on its answer.
+// like, and the two workflow blocks that are supposed to act on its answer. Beside it, the
+// dispatch through which a published release deploys the demo at its tag (pages.yml).
 //
 // tag-release.yml builds `v${version}` out of package.json on the merge of a version-bump
 // pull request, and that tag is the release. Two gates stand on scripts/release-tag-shape.sh:
@@ -26,6 +27,7 @@
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { load } from "js-yaml";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,6 +39,7 @@ const read = (path) => readFileSync(join(ROOT, path), "utf8");
 const SHAPE = "scripts/release-tag-shape.sh";
 const RELEASE = ".github/workflows/release.yml";
 const TAG_RELEASE = ".github/workflows/tag-release.yml";
+const PAGES = ".github/workflows/pages.yml";
 const WORKFLOWS = ".github/workflows";
 
 // Both callers invoke it this way on purpose: the file carries no executable bit, and `sh`
@@ -173,6 +176,22 @@ it("gives check-tag a checkout to reach the script through", () => {
     .split("\n  check-tag:")[1]
     .split(/\n {2}[\w-]+:\n/)[0];
   expect(job, "check-tag checks the repository out").toContain("actions/checkout@");
+});
+
+// A published release deploys its demo through a dispatch on main: GitHub Pages reports a
+// tag's run as deployed and goes on serving the previous demo when the tag's commit has been
+// deployed before.
+it("deploys the demo from a dispatch alone, at the tag the dispatch names", () => {
+  const { on, concurrency, jobs } = load(read(PAGES));
+  expect(Object.keys(on)).toEqual(["release", "workflow_dispatch"]);
+  expect(on.release).toEqual({ types: ["published"] });
+  expect(Object.keys(on.workflow_dispatch.inputs)).toEqual(["tag"]);
+  expect(jobs.release.if).toBe("github.event_name == 'release'");
+  expect(jobs.build.if).toBe("github.event_name == 'workflow_dispatch'");
+  expect(jobs.deploy.needs).toBe("build");
+  expect(jobs.build.steps[0].with.ref).toBe("${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}");
+  // One group for both events would let the dispatch cancel the run that made it.
+  expect(concurrency.group).toContain("github.event_name");
 });
 
 if (!toolsAvailable && process.env.CI) {
@@ -406,6 +425,20 @@ describe.skipIf(!toolsAvailable)("tag-release.yml's block", () => {
     const r = merge("1.9.0", { remoteFails: true });
     expect(r.status).not.toBe(0);
     expect(writes(r.calls)).toEqual([]);
+  });
+});
+
+describe.skipIf(!toolsAvailable)("pages.yml's release block", () => {
+  it("dispatches the deploy on main with the published release's tag", () => {
+    const text = read(PAGES);
+    expect(load(text).jobs.release.steps[0].env.TAG).toBe("${{ github.event.release.tag_name }}");
+    const box = sandbox();
+    const result = execute(runBlock(text, "Start the deploy on main"), {
+      dir: box.dir,
+      env: { TAG: "v1.9.0", GITHUB_REPOSITORY: "owner/name", GH_TOKEN: "stub" },
+    });
+    expect(result.status).toBe(0);
+    expect(box.calls()).toEqual(["gh workflow run pages.yml --repo owner/name --ref main --raw-field tag=v1.9.0"]);
   });
 });
 
