@@ -15,10 +15,11 @@ name: Deploy demo to GitHub Pages
 # quietly stop tracking releases. Automating the publish means giving this workflow
 # an explicit dispatch (or the publisher a PAT) in the same change.
 #
-# The event runs on the release's tag, so the build is the released code. The
-# checkout says which ref out loud rather than resting on that reading; the
-# expression is empty on a manual dispatch, where checkout falls back to the ref
-# the dispatch named. The `github-pages` environment admits both (`main`, `v*`).
+# The event's run deploys nothing itself: it dispatches this workflow on `main` with
+# the release's tag, and that run builds the tag and deploys it. GitHub Pages reports
+# a deployment of a tag's run as a success, and goes on serving the previous demo,
+# when the tag's commit has been deployed before; a run on `main` replaces it. A
+# dispatch by hand takes the same `tag`, and without one it builds the ref it names.
 #
 # There is no `push: tags:` trigger any more. There was one, and it had not fired
 # since v1.5.1 — the tag is created with GITHUB_TOKEN, so it never reached it.
@@ -26,6 +27,10 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: The release tag whose demo to deploy; empty for the dispatched ref
+        type: string
 
 # Read by default. Publishing needs `pages: write` and `id-token: write`, and only `deploy`
 # publishes: `build` runs `pnpm install` and the demo build, and holds nothing it could
@@ -33,23 +38,39 @@ on:
 permissions:
   contents: read
 
+# Keyed by the event, so the dispatch a release makes does not cancel the run that made it.
 concurrency:
-  group: pages
+  group: pages-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
+  # A dispatch made with GITHUB_TOKEN starts a run, unlike its other events.
+  release:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # dispatch this workflow
+    steps:
+      - name: Start the deploy on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh workflow run pages.yml --repo "${GITHUB_REPOSITORY}" --ref main --raw-field "tag=${TAG}"
+
   build:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-          # The released commit, named rather than inferred. Empty on a manual
-          # dispatch, where checkout falls back to the dispatched ref. Creating a
-          # release needs write access, so this field is not an outside input the
-          # way a fork's head ref would be.
-          ref: ${{ github.event.release.tag_name }}
+          # The released commit, by its tag. Empty without one, where checkout falls
+          # back to the dispatched ref. A dispatch needs write access, so this field is
+          # not an outside input the way a fork's head ref would be.
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         timeout-minutes: 10 # hang detector, not a budget — see .github/actions/install-browsers
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
