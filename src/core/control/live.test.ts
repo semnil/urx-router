@@ -1777,8 +1777,8 @@ describe("LiveSync late echo of a write the snapshot has moved past", () => {
       reconcileNodes: reread,
       reconcileAll: reread,
       onFollow: () => {},
-      onError: (message) => {
-        throw new Error(message);
+      onError: (err) => {
+        throw err;
       },
       deferReconcile: () => live.isWriting(),
     });
@@ -4904,8 +4904,8 @@ describe("LiveSync converge over a move on the unit", () => {
           reconcileNodes: reread,
           reconcileAll: reread,
           onFollow: () => {},
-          onError: (message) => {
-            throw new Error(message);
+          onError: (err) => {
+            throw err;
           },
           deferReconcile: () => live.isWriting(),
         });

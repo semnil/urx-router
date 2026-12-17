@@ -120,7 +120,7 @@ export interface LiveSyncHooks {
   getPlan: () => Plan;
   /** A write failed; sync is already stopped — the caller drops the connection. `guess` names
    *  the unverified mapping the failed address rests on, where one does. */
-  onError: (message: string, guess?: string) => void;
+  onError: (message: string, guess: string | undefined, err: unknown) => void;
   /** A flush sent `count` writes — for an optional, quiet "→ device" status. */
   onSent: (count: number) => void;
   /** Two or more plan owners resolved to one device address and the emitted set
@@ -1910,7 +1910,7 @@ export class LiveSync {
         return;
       }
       this.active = false;
-      this.hooks.onError(e instanceof Error ? e.message : String(e), (e as { guess?: string } | null)?.guess);
+      this.hooks.onError(e instanceof Error ? e.message : String(e), (e as { guess?: string } | null)?.guess, e);
       return;
     } finally {
       edits?.close();

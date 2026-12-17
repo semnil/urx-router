@@ -31,6 +31,9 @@ import {
   deviceReadAt,
   deviceWriteAt,
   deviceWrites,
+  errors,
+  invoked,
+  ledgerEnd,
 } from "./main.device.test-util";
 
 // The park in front of an EFFECT TYPE write.
@@ -477,6 +480,42 @@ describe("an EFFECT TYPE change while a session is live", () => {
     // A.Gain is in the converge's write scope and in no park (readback.test.ts pins that),
     // so a read of it is the converge having started.
     expect(readFromDevice(shell, PARAMS.HA_GAIN.id, gesture), "no converge round read the write scope").toBe(false);
+  });
+
+  // A new plan ends the session before it abandons the reads still in flight, so the park it stops
+  // has nobody left to report to: the session ends as the operator ended it.
+  it("ends the session without an error when a new plan abandons the converge's park", SLOW, async () => {
+    const { table } = stubWithPanel();
+    const get = table.vd_get as (a: Record<string, unknown>) => unknown;
+    const waiting: Array<() => void> = [];
+    let hold = false;
+    table.vd_get = (a: Record<string, unknown>) => {
+      const value = get(a);
+      if (!hold || !at(a).startsWith("681:")) return value;
+      return new Promise((resolve) => waiting.push(() => resolve(value)));
+    };
+    const shell = (await bootApp({ tauri: table }))!;
+    $("btn-live").click();
+    await vi.waitFor(() => expect(shell.count("vd_params_subscribe")).toBe(1), { timeout: 20_000 });
+
+    hold = true;
+    pressNode("ch1");
+    const type = paramRow(t().inspector.compEqType).querySelector<HTMLSelectElement>("select")!;
+    type.value = String(COMP_EQ_SSMCS);
+    type.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(waiting.length, "the premise: the park is reading").toBeGreaterThan(0), {
+      timeout: 25_000,
+    });
+    $("btn-new").click();
+    hold = false;
+    for (const release of waiting.splice(0)) release();
+
+    await invoked(shell, "vd_disconnect");
+    await quiet(shell);
+    expect(errors(shell)).toEqual([]);
+    expect(live().getAttribute("aria-checked")).toBe("false");
+    expect(await ledgerEnd(shell)).toEqual(expect.not.objectContaining({ cause: expect.anything() }));
+    expect(await ledgerEnd(shell)).toMatchObject({ end: "off" });
   });
 
   // An edit the operator has already made and the flush has not carried yet. A converge's

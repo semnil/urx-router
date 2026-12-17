@@ -26,6 +26,7 @@ import {
   TRACK_COUNT_SEED,
   FOLLOW_USB_SEED,
   errors,
+  ledgerEnd,
   connectAs,
   deviceWriteLog,
   deviceWriteAt,
@@ -307,6 +308,32 @@ describe("the displayed side and the unit's LCD selection", () => {
     const refused = t().error.shell.brokerRejected(`${PARAMS.LCD_SELECTION.id}:0:0 response_code 400`);
     expect(errors(shell).some((m) => m.includes(refused))).toBe(true);
     expect(showing()).toBe("C H 5 slash 6, showing C H 6 (R)");
+  });
+
+  // A write Console Lock refused leaves the session up and reads the selection again, to show what
+  // the unit holds; that read failing is what ends it.
+  it("ends the session when its read of the selection a Console Lock kept from the unit fails", SLOW, async () => {
+    const at = `${PARAMS.LCD_SELECTION.id}:0:0`;
+    let locked = false;
+    const cmds = deviceCommands({ "plugin:dialog|message": "Ok" }, { [LCD]: 0x0000 });
+    const get = cmds.vd_get as (a: Record<string, unknown>) => unknown;
+    const set = cmds.vd_set as (a: Record<string, unknown>) => unknown;
+    cmds.vd_get = (a: Record<string, unknown>) => {
+      if (locked && a.paramId === PARAMS.LCD_SELECTION.id) throw new Error(`broker-timeout: ${at}`);
+      return get(a);
+    };
+    cmds.vd_set = (a: Record<string, unknown>) => {
+      if (a.paramId !== PARAMS.LCD_SELECTION.id) return set(a);
+      locked = true;
+      throw new Error(HELD);
+    };
+    const shell = (await bootApp({ tauri: cmds }))!;
+    await goLive();
+    nameArea().click();
+    await invoked(shell, "vd_disconnect");
+    expect(errors(shell).join(" "), "the failed read is what ended it").toContain(t().error.shell.brokerTimeout(at));
+    expect(live().getAttribute("aria-checked")).toBe("false");
+    expect(await ledgerEnd(shell)).toMatchObject({ end: "error", cause: `broker-timeout: ${at}` });
   });
 });
 
@@ -1026,6 +1053,34 @@ describe("the SIM view over a live session", () => {
       t().error.shell.brokerTimeout(`${PARAMS.SD_CARD.id}:0:0`),
     );
     expect(live().getAttribute("aria-checked")).toBe("false");
+  });
+
+  // The same for the other reads a session that has come up makes again behind the writes queued so far.
+  it.each([
+    ["Software Integration", PARAMS.DAW_INTEGRATION.id],
+    ["RECALL SAFE", PARAMS.RECALL_SAFE_MONO_SELECT.id],
+    ["the current scene", PARAMS.CURRENT_SCENE.id],
+  ])("ends the session when its read again of %s fails", SLOW, async (_, paramId) => {
+    const at = `${paramId}:0:0`;
+    let failed = 0;
+    const shell = await bootExperimental({
+      // The session counts as up from the moment the button shows it on, and the read again comes after.
+      vd_get: (a: Record<string, unknown>) => {
+        if (a.paramId !== paramId || a.y !== 0 || live().getAttribute("aria-checked") !== "true")
+          return unwrittenRead(a);
+        failed++;
+        throw new Error(`broker-timeout: ${at}`);
+      },
+    });
+    $("btn-live").click();
+    await invoked(shell, "vd_disconnect");
+    // The parameter watch of the dev build reads the current scene as well, once a second.
+    expect(failed, "the read the session made once it was up").toBeGreaterThan(0);
+    expect(errors(shell).join(" "), "the failed read again is what ended it").toContain(
+      t().error.shell.brokerTimeout(at),
+    );
+    expect(live().getAttribute("aria-checked")).toBe("false");
+    expect(await ledgerEnd(shell)).toMatchObject({ end: "error", cause: `broker-timeout: ${at}` });
   });
 
   it("shows the unit's operation mode, and an engaged Clip Safe while the unit announces one", SLOW, async () => {
@@ -2257,6 +2312,27 @@ describe("the SIM view over a live session", () => {
       expect(await shownSafe("safe.ch1.name"), "CH 1's row as it was").toEqual([false]);
     },
   );
+
+  it("ends the session when its read of the pairs' links after a recall fails", SLOW, async () => {
+    const at = `${LINK}:0:0`;
+    let recalled = false;
+    const cmds = deviceCommands({ "plugin:dialog|message": "Ok" }, {});
+    const get = cmds.vd_get as (a: Record<string, unknown>) => unknown;
+    cmds.vd_get = (a: Record<string, unknown>) => {
+      if (recalled && a.paramId === LINK && a.y === 0) throw new Error(`broker-timeout: ${at}`);
+      return get(a);
+    };
+    const shell = (await bootApp({ experimental: true, tauri: cmds }))!;
+    await openSim();
+    await goLive();
+    recalled = true;
+    notifyChannel(shell).onmessage([{ param_id: 0, x: -1, y: -1, value: 0 }]);
+    await shell.delivered();
+    await invoked(shell, "vd_disconnect");
+    expect(errors(shell).join(" "), "the failed read is what ended it").toContain(t().error.shell.brokerTimeout(at));
+    expect(live().getAttribute("aria-checked")).toBe("false");
+    expect(await ledgerEnd(shell)).toMatchObject({ end: "error", cause: `broker-timeout: ${at}` });
+  });
 
   it("takes no link from a recall's read of the links answered after a later recall's", SLOW, async () => {
     const { shell, reads } = await bootLinkUnit({});

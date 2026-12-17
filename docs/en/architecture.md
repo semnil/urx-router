@@ -2354,9 +2354,13 @@ drag lands on the nearest.
   readings, in receive order (`Outbox`) — and then acknowledges it, which lets the next batch form. The page fetches
   the outbox with `vd_notifications`, one request outstanding at a time, and each answer takes every run routed
   since the last: the broker streams ~250 readings/s, and one IPC crossing per fetch rather than per reading is
-  what keeps the boundary quiet. Past 8192 updates the page has not fetched, `vd.rs` waits for the page's next
-  fetch before routing more, so the transport's next batch waits with it. Delivery runs beside the worker that sends commands, not inside its read loop, so a
-  meter stream neither holds up a live write nor waits behind a long command sequence (a device-follow readback,
+  what keeps the boundary quiet. Past 8192 updates the page has not fetched, `vd.rs` drops every waiting meter
+  reading that a newer one for the same handler and address follows, so a page that has stopped running does not
+  end the session, however long it stops: its next fetch carries the newest readings, and what the meters did in
+  between is not kept. Parameter changes are never dropped: with more than 8192 updates still waiting after that,
+  `vd.rs` waits for the page's next fetch before routing more, the transport's next batch waits with it, and the
+  transport ends the connection once its own queue of 512 is full (`broker-io: notification overflow`). Delivery
+  runs beside the worker that sends commands, not inside its read loop, so a meter stream neither holds up a live write nor waits behind a long command sequence (a device-follow readback,
   say).
   Meters stream only while Live sync is on (subscription starts in `console.setLive`).
   The subscription is bound to Live sync, not to view visibility: a GRAPH ↔ CONSOLE tab switch only stops the
@@ -4522,7 +4526,10 @@ not symptoms.
 A link problem can need reading **after the app is gone**, so a reading that lives only in the
 status bar is missing exactly when it is wanted. Each session appends JSONL to `link-ledger.jsonl` in the
 app's log directory (`append_link_log`): one line when the session opens, one a minute while it runs, and one
-as it ends carrying `end: "off"` or `end: "error"`.
+as it ends carrying `end: "off"` or `end: "error"`. An `error` line also carries `cause`, the failure the session
+ended on: the shell's code and its detail (`broker-io: notification overflow`) rather than the sentence the dialog
+shows, so it reads the same in either language. A start that fails after the connect writes its `cause` the same
+way. No other line has the field.
 
 The path comes from the **bundle identifier** and does not vary by build profile
 (`~/Library/Logs/com.semnil.urx-router/` on macOS, `%LOCALAPPDATA%\com.semnil.urx-router\logs\` on Windows), so

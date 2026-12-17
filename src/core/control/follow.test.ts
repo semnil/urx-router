@@ -723,7 +723,7 @@ describe("DeviceFollow", () => {
     addrs = [ADDR, [140, 0, 0]]; // moved, so the identity check does not short-circuit
     h.failNext = true;
     await follow.refresh(); // resolves rather than rejecting: its caller has returned
-    expect(onError).toHaveBeenCalledWith("subscribe rejected");
+    expect(onError).toHaveBeenCalledWith(new Error("subscribe rejected"));
     expect(follow.isActive()).toBe(false);
   });
 
@@ -738,7 +738,7 @@ describe("DeviceFollow", () => {
     await follow.begin();
     notify(-600);
     await vi.advanceTimersByTimeAsync(300);
-    expect(onError).toHaveBeenCalledWith("readback failed");
+    expect(onError).toHaveBeenCalledWith(new Error("readback failed"));
     expect(follow.isActive()).toBe(false);
   });
 
