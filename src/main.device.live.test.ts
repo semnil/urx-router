@@ -1440,6 +1440,30 @@ describe("the live session", () => {
     await vi.waitFor(() => expect(shell.count("vd_disconnect")).toBe(2), { timeout: 10_000 });
   });
 
+  // Bars stuck at the floor read as silence, so a meter subscription the session cannot register
+  // ends it, from whichever surface asked for it.
+  it.each([
+    ["the CONSOLE", () => $("btn-view-console").click()],
+    [
+      "the tuning screen",
+      () => {
+        selectNode("ch1");
+        $("btn-comp-screen").click();
+      },
+    ],
+  ])("ends the session when %s cannot register its meters", SLOW, async (_, open) => {
+    const shell = await bootDevice();
+    shell.answer("vd_meters_subscribe", () => {
+      throw new Error("meters refused");
+    });
+    open();
+    $("btn-live").click();
+    await invoked(shell, "vd_disconnect");
+    expect(errors(shell).join(" "), "the refused subscription is what ended it").toContain("meters refused");
+    expect(live().getAttribute("aria-checked")).toBe("false");
+    expect(await ledgerEnd(shell)).toMatchObject({ end: "error", cause: "meters refused" });
+  });
+
   it("reports a session that cannot start, and leaves the toggle off", SLOW, async () => {
     const shell = await bootDevice();
     shell.answer("vd_connect", () => {
