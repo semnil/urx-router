@@ -4526,7 +4526,10 @@ not symptoms.
 A link problem can need reading **after the app is gone**, so a reading that lives only in the
 status bar is missing exactly when it is wanted. Each session appends JSONL to `link-ledger.jsonl` in the
 app's log directory (`append_link_log`): one line when the session opens, one a minute while it runs, and one
-as it ends carrying `end: "off"` or `end: "error"`.
+as it ends carrying `end: "off"` or `end: "error"`. An `error` line also carries `cause`, the failure the session
+ended on: the shell's code and its detail (`broker-io: notification overflow`) rather than the sentence the dialog
+shows, so it reads the same in either language. A start that fails after the connect writes its `cause` the same
+way. No other line has the field.
 
 The path comes from the **bundle identifier** and does not vary by build profile
 (`~/Library/Logs/com.semnil.urx-router/` on macOS, `%LOCALAPPDATA%\com.semnil.urx-router\logs\` on Windows), so

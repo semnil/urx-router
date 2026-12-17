@@ -117,12 +117,28 @@ describe("LinkLedgerTracker", () => {
 
     // Ending twice, advancing the old interval, or noting a read outside a session
     // cannot produce another record or alter the last reading.
-    await tracker.end("error");
+    await tracker.end("error", "device-lost");
     tracker.noteFullRead();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(mocks.appendLinkLog).toHaveBeenCalledTimes(3);
     await expect(tracker.read()).resolves.toMatchObject({ upMs: 60_000, fullReads: 1 });
     expect(mocks.appBuildKind).toHaveBeenCalledOnce();
+  });
+
+  it("writes the cause of an error on the session's last line, and on no other", async () => {
+    const tracker = new LinkLedgerTracker("1.8.0");
+    tracker.begin("URX44V");
+    await vi.advanceTimersByTimeAsync(60_000);
+    await tracker.end("error", "broker-io: notification overflow");
+    await flushPromises();
+    expect(mocks.appendLinkLog).toHaveBeenCalledTimes(3);
+    expect(logged(2)).toMatchObject({ end: "error", cause: "broker-io: notification overflow" });
+
+    tracker.begin("URX44V");
+    await flushPromises();
+    await tracker.end("off");
+    await flushPromises();
+    for (const i of [0, 1, 3, 4]) expect(logged(i), `line ${i}`).not.toHaveProperty("cause");
   });
 
   it("keeps the last reading when the broker disappears", async () => {
@@ -150,7 +166,7 @@ describe("LinkLedgerTracker", () => {
     expect(firstError).toHaveBeenCalledOnce();
     expect(firstError).toHaveBeenCalledWith("disk full");
     await vi.advanceTimersByTimeAsync(60_000);
-    await tracker.end("error");
+    await tracker.end("error", "device-lost");
     await flushPromises();
     expect(firstError).toHaveBeenCalledOnce();
     expect(logged(0)).toMatchObject({ build: null, end: null });

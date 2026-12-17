@@ -60,6 +60,17 @@ import {
   companderUnitRead,
 } from "./main.device.test-util";
 
+/** The line the link ledger closes the `n`th session with, once it is written. */
+const ledgerEnd = async (shell: TauriShell, n = 1): Promise<Record<string, unknown>> => {
+  const ends = (): Array<Record<string, unknown>> =>
+    shell.invokes
+      .flatMap((c, i) => (c === "append_link_log" ? [(shell.args[i] as { line: string }).line] : []))
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((line) => line.end !== null);
+  await vi.waitFor(() => expect(ends()).toHaveLength(n), { timeout: 25_000 });
+  return ends()[n - 1];
+};
+
 describe("the live session", () => {
   // The dev build's parameter watch (ui/param-watch.ts) rides the session: registered as a
   // subscription of its own once the session is up, read once a second while it lasts, and
@@ -275,6 +286,57 @@ describe("the live session", () => {
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 20_000 });
   });
 
+  // The link ledger's last line carries the failure the session ended on, as the shell raised it:
+  // the dialog's sentence is in the app's language, and the log is read after the dialog is gone.
+  describe("the cause on the link ledger's last line", () => {
+    it("names what dropped a running session, and nothing for one turned off", SLOW, async () => {
+      const shell = await bootDevice();
+      live().click();
+      await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+      const watch = shell.args[shell.invokes.indexOf("vd_watch_link")] as {
+        channel: { onmessage: (d: unknown) => void };
+      };
+      watch.channel.onmessage({ reason: "broker-io: notification overflow" });
+      expect(await ledgerEnd(shell)).toMatchObject({ end: "error", cause: "broker-io: notification overflow" });
+      expect(errors(shell)).toEqual([t().status.liveError(t().error.shell.brokerIo("notification overflow"))]);
+
+      await invoked(shell, "vd_disconnect");
+      live().click();
+      await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+      live().click();
+      const off = await ledgerEnd(shell, 2);
+      expect(off.end).toBe("off");
+      expect(off).not.toHaveProperty("cause");
+    });
+
+    it("names what stopped a start, and not what stopped the one before", SLOW, async () => {
+      const unit = { refused: false };
+      const shell = await bootDevice({
+        // The link drops as the watch is registered: inside the start, before the session counts as up.
+        vd_watch_link: (a: Record<string, unknown>) => {
+          (a.channel as { onmessage: (d: unknown) => void }).onmessage({
+            reason: "device-lost: the unit went offline",
+          });
+          return null;
+        },
+        vd_get: (a: Record<string, unknown>) => {
+          if (unit.refused && a.paramId === PARAMS.STEREO_MASTER_FADER.id) throw new Error("broker-rejected-read: 1");
+          return unwrittenRead(a);
+        },
+      });
+      live().click();
+      expect(await ledgerEnd(shell)).toMatchObject({ end: "error", cause: "device-lost: the unit went offline" });
+      expect(errors(shell)).toEqual([t().status.liveError(t().error.shell.deviceLost)]);
+
+      await invoked(shell, "vd_disconnect");
+      unit.refused = true;
+      live().click();
+      const second = await ledgerEnd(shell, 2);
+      expect(second.end).toBe("error");
+      expect(second.cause).toMatch(/^incomplete-read: 1 failed, first .*broker-rejected-read: /);
+    });
+  });
+
   // Turning Live sync off while a flush has a write on the wire: the disconnect waits for the
   // flush to finish, so its last command is answered over the session's own connection.
   it("disconnects only once the flush in flight has finished", SLOW, async () => {
@@ -410,6 +472,7 @@ describe("the live session", () => {
       await vi.waitFor(() => expect(errors(shell).length).toBeGreaterThan(0), { timeout: 25_000 });
       expect(refused, "the park asked the unit, and was refused").toBeGreaterThan(0);
       expect(errors(shell)).toEqual([t().status.liveError(t().error.followReadIncomplete(1))]);
+      expect((await ledgerEnd(shell)).cause).toMatch(/^incomplete-read: 1 failed, first FX 1/);
       expect(live().getAttribute("aria-checked")).not.toBe("true");
       const typeWrites = shell.invokes.filter(
         (_, i) => i >= at && deviceWriteAt(shell, i)?.paramId === PARAMS.FX_EFFECT_TYPE.id,
@@ -1263,6 +1326,8 @@ describe("the live session", () => {
     expect(
       countFor(errors(shell).at(-1) ?? "", (n) => t().status.liveError(t().error.followReadIncomplete(n))),
     ).not.toBeNaN();
+    // The ledger names the read that failed rather than that line, which is in the app's language.
+    expect((await ledgerEnd(shell)).cause).toMatch(/^incomplete-read: \d+ failed, first .*broker-/);
   });
 
   it("comes up, prints the tally, and goes down again", SLOW, async () => {

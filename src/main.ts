@@ -155,7 +155,7 @@ import {
   SIM_SCALES,
 } from "./app/view-state";
 import type { SimScale, ViewName } from "./app/view-state";
-import { errorCode, errorText, getLang, LANG_NAMES, onLangChange, t } from "./i18n";
+import { errorCode, errorMessage, errorText, getLang, LANG_NAMES, onLangChange, t } from "./i18n";
 import { DEMO, TRACE } from "./core/env";
 import { installTraceProbe } from "./ui/trace-probe";
 import type { WriteSource } from "./ui/trace-probe";
@@ -343,7 +343,7 @@ import { LiveSync } from "./core/control/live";
 import { DeviceFollow } from "./core/control/follow";
 import { version } from "../package.json";
 import { LinkLedgerTracker } from "./core/control/link-stats";
-import type { LinkSessionEnd } from "./core/control/link-stats";
+import type { LinkSessionEnding } from "./core/control/link-stats";
 import { LinkStatsView } from "./ui/link-stats";
 import { firmwareMismatch, SUPPORTED_SYSTEM_FIRMWARE } from "./core/control/firmware";
 import {
@@ -638,13 +638,17 @@ function beginLinkLedger(device: string): void {
  *  live session goes through here, so the ordering is a property of the code rather than
  *  a rule each exit re-implements.
  *
+ *  `cause` is the failure a session ending in `error` ended on, as it was raised; the
+ *  ledger's last line carries it.
+ *
  *  Chained rather than awaited so callers stay synchronous where they were: the
  *  disconnect was already fire-and-forget, and its epoch guard is what makes a late one
  *  safe. */
-function releaseLive(epoch: number, reason: LinkSessionEnd): Promise<void> {
+function releaseLive(epoch: number, ...[end, cause]: LinkSessionEnding<unknown>): Promise<void> {
   linkStatsView?.setSession(false);
-  paramWatch?.stop(reason);
-  const ledger = linkLedger?.active ? linkLedger.end(reason) : Promise.resolve();
+  paramWatch?.stop(end);
+  const ending: LinkSessionEnding = end === "error" ? [end, errorMessage(cause)] : [end];
+  const ledger = linkLedger?.active ? linkLedger.end(...ending) : Promise.resolve();
   // A follow read already in flight goes on reading over this connection: a session that
   // merely ends lets its read finish rather than abandoning it (abandonFollowWork says
   // why), and the link it reads over is this session's. Disconnecting under it answers its
@@ -687,7 +691,7 @@ function releaseLive(epoch: number, reason: LinkSessionEnd): Promise<void> {
       // Not on a session ending in ERROR: stopLiveOnError has already raised one naming
       // the same drop, and the disconnect failing is how a dropped link answers.
       .catch((err) => {
-        if (reason !== "error") showError(t().status.liveError(errorText(err)));
+        if (end !== "error") showError(t().status.liveError(errorText(err)));
       })
   );
 }
@@ -697,8 +701,8 @@ const live = DEMO
   : new LiveSync({
       getModel: () => getModel(modelId),
       getPlan: () => plan,
-      onError: (message, guess) =>
-        stopLiveOnError(errorText(message) + (guess ? ` — ${t().status.unverifiedGuess(guess)}` : "")),
+      onError: (message, guess, err) =>
+        stopLiveOnError(err, errorText(message) + (guess ? ` — ${t().status.unverifiedGuess(guess)}` : "")),
       onSent: (n) => {
         const notes = flushReadNotes;
         flushReadNotes = [];
@@ -789,7 +793,7 @@ const live = DEMO
         const merged = await followRead("silent-address park", (into, signal) =>
           applySilentState(getModel(modelId), into, signal, live?.recentPending(), holdsSent, { ...scope, keepFx }),
         ).catch((err: unknown) => {
-          stopLiveOnError(errorText(err));
+          stopLiveOnError(err);
           return null;
         });
         if (!merged) return;
@@ -800,7 +804,7 @@ const live = DEMO
         try {
           assertReadComplete(merged, "silent-address park issues:");
         } catch (err) {
-          stopLiveOnError(errorText(err));
+          stopLiveOnError(err);
           return;
         }
         if (!merged.devicePatch.length) return;
@@ -918,7 +922,7 @@ function rereadCues(): void {
       // the last one takes the unit's answer.
       if (liveSessionUp) adoptCueRead(got, mode, set, since);
     })
-    .catch((err: unknown) => stopLiveOnError(errorText(err)));
+    .catch((err: unknown) => stopLiveOnError(err));
 }
 
 function writeCue(node: string, on: boolean): void {
@@ -1045,7 +1049,7 @@ function sessionWriteFailed(err: unknown, message: string = errorText(err)): voi
     setStatus(t().status.consoleLockedNotSent);
     return;
   }
-  stopLiveOnError(message);
+  stopLiveOnError(err, message);
 }
 
 /** The unit's [Console Lock] as the session learned it: its starting read, or a notify. */
@@ -1125,7 +1129,7 @@ async function readBackUnsent(atLock: { nodes: Set<string>; whole: boolean }, ed
     if (whole) await reconcileAllNow(edits);
     else await reconcileNodesNow(nodes, edits);
   } catch (err) {
-    stopLiveOnError(errorText(err));
+    stopLiveOnError(err);
     return;
   }
   if (session.isActive()) setStatus(t().status.consoleLockedPutBack);
@@ -1329,7 +1333,7 @@ function rereadSendsTarget(): void {
       const raw = await readSendsTarget(getModel(modelId));
       if (liveSessionUp && sendsVersion === since && sendsChoicesOut === 0) takeSendsTarget(raw);
     })
-    .catch((err: unknown) => stopLiveOnError(errorText(err)));
+    .catch((err: unknown) => stopLiveOnError(err));
 }
 
 /**
@@ -1663,7 +1667,7 @@ function rereadRecallSafe(): void {
       unitRecallSafe = mergeRecallSafeRead(unitRecallSafe, read, moved);
       simView?.unitStateChanged();
     })
-    .catch((err: unknown) => stopLiveOnError(errorText(err)));
+    .catch((err: unknown) => stopLiveOnError(err));
 }
 
 /** Each mono pair's link as `source` holds it, by the pair's primary. */
@@ -1777,7 +1781,7 @@ function scheduleUnitSetupRead(): void {
           simView?.unitStateChanged();
         }
       })
-      .catch((err: unknown) => stopLiveOnError(errorText(err)));
+      .catch((err: unknown) => stopLiveOnError(err));
   }, CUE_READ_SETTLE_MS);
 }
 
@@ -1905,7 +1909,7 @@ async function readRecallLinks(): Promise<void> {
         takeLink(primary, on, false);
     }
   } catch (err) {
-    if (unitLinks === session) stopLiveOnError(errorText(err));
+    if (unitLinks === session) stopLiveOnError(err);
   }
 }
 
@@ -1996,7 +2000,7 @@ function rereadScenePointers(): void {
       if (sceneVersions.cursor === since.cursor && cursor !== unitScene.cursor) takeUnitCursor(cursor);
       simView?.unitStateChanged();
     })
-    .catch((err: unknown) => stopLiveOnError(errorText(err)));
+    .catch((err: unknown) => stopLiveOnError(err));
 }
 
 /** Read the unit's microSD card again behind every unit write queued so far, and take it unless the
@@ -2015,7 +2019,7 @@ function rereadCardIn(): void {
       if (cardVersion === since) unitCardIn = card;
       simView?.unitStateChanged();
     })
-    .catch((err: unknown) => stopLiveOnError(errorText(err)));
+    .catch((err: unknown) => stopLiveOnError(err));
 }
 
 /** Read SETUP > Software Integration again behind every unit write queued so far, and take each
@@ -2033,7 +2037,7 @@ function rereadDawIntegration(): void {
       unitIntegration = mergeIntegrationRead(unitIntegration, read, moved);
       simView?.unitStateChanged();
     })
-    .catch((err: unknown) => stopLiveOnError(errorText(err)));
+    .catch((err: unknown) => stopLiveOnError(err));
 }
 
 /** Forget what a session read of the unit's states: it ended. The settings stay, as Follow USB
@@ -2168,7 +2172,7 @@ const consoleView = new Console(consoleHost, {
   },
   // The meter stream failed to register. Floor-stuck bars read as "no signal",
   // so end the session rather than let the operator trust a dead display.
-  onMeterError: (message) => stopLiveOnError(errorText(message)),
+  onMeterError: (message) => stopLiveOnError(message),
   onOpenDynScreen: (kind, id) => dynScreen.open(DYN_PROCESSORS[kind], id),
   onSetFxEffectType: (id, type) => inspectorActions.onSetFxEffectType(id, type),
   onSwitchSide: (channelId, side) => switchSide(channelId, side, "app"),
@@ -2215,7 +2219,7 @@ const buildSimView = (): SimView =>
         ),
       releaseMeters: () => consoleView.releaseMeters(),
       regainMeters: () => consoleView.regainMeters(),
-      onMeterError: (message) => stopLiveOnError(errorText(message)),
+      onMeterError: (message) => stopLiveOnError(message),
       unitSendsTarget: () => (liveSessionUp ? sendsTarget : null),
       setUnitSendsTarget: (target) => planTakesEdits() && chooseSendsTarget(target),
       unitCues: () =>
@@ -2547,8 +2551,12 @@ function assertReadComplete(merged: MergedRead, label: string): void {
   if (merged.held.length) console.warn("device read: the plan keeps its own value", merged.held);
   if (!merged.errors.length) return;
   console.warn(label, merged.errors);
-  throw new Error(linkFailureIn(merged.errors) ?? t().error.followReadIncomplete(merged.errors.length));
+  throw new Error(linkFailureIn(merged.errors) ?? t().error.followReadIncomplete(merged.errors.length), {
+    cause: incompleteRead(merged.errors),
+  });
 }
+/** A read's failures as the link ledger records them. */
+const incompleteRead = (errors: string[]): string => `incomplete-read: ${errors.length} failed, first ${errors[0]}`;
 // A merged device read could not place part of its result: a wire the operator removed
 // while it was in flight, or an edit a device-side routing change left nowhere to land.
 // What could be applied was; the rest is reported rather than dropped in silence — the
@@ -2835,7 +2843,7 @@ const follow =
           // A RECALL SAFE row's [Safe] or selection the package refuses likewise, before it reaches the row.
           const refused = refusedAnnouncement(getModel(modelId), p) ?? refusedSafeAnnouncement(getModel(modelId), p);
           if (refused !== null) {
-            stopLiveOnError(t().error.announcedRefused(refused));
+            stopLiveOnError(`announced-refused: ${refused}`, t().error.announcedRefused(refused));
             return true;
           }
           const at = (a: [number, number, number]): boolean => p.paramId === a[0] && p.x === a[1] && p.y === a[2];
@@ -2973,7 +2981,7 @@ const follow =
         // Escalation / idle safety net: pull the whole device into the plan.
         reconcileAll: () => reconcileAllNow(),
         onFollow: () => setSyncStatus(t().status.liveFollowing, [], true),
-        onError: (message) => stopLiveOnError(errorText(message)),
+        onError: (err) => stopLiveOnError(err),
       });
 
 /** Device follow's scoped reconcile, and the read Console Lock takes back unsent nodes with: re-read
@@ -3276,7 +3284,7 @@ function setLiveUi(on: boolean): void {
 
 // Turn live sync off and release the connection. Used by the toggle, by a write
 // failure, and whenever the plan is replaced wholesale (loadPlan).
-function deactivateLive(status?: string, end: LinkSessionEnd = "off"): void {
+function deactivateLive(status?: string, ending: LinkSessionEnding<unknown> = ["off"]): void {
   if (!liveSessionUp) return;
   liveSessionUp = false;
   fxReseeds.clear();
@@ -3301,7 +3309,7 @@ function deactivateLive(status?: string, end: LinkSessionEnd = "off"): void {
   heldDeviceWrites.clear();
   // The flush that would have reported them has ended with the session.
   flushReadNotes = [];
-  liveReleased = releaseLive(liveEpoch, end);
+  liveReleased = releaseLive(liveEpoch, ...ending);
   setLiveUi(false);
   // A CH → FX tap shown read-only while live becomes editable again off-line.
   refreshInspector();
@@ -3312,25 +3320,27 @@ function deactivateLive(status?: string, end: LinkSessionEnd = "off"): void {
 // failure reported inside that window. The session is not up there, so nothing is torn
 // down for it yet; the start throws the recorded cause instead of declaring the session up.
 let liveStarting = false;
-let liveStartFailure: string | null = null;
+let liveStartFailure: Error | null = null;
 
 // A live/follow runtime error: stop sync, drop the connection, and surface the
 // cause as a dialog (a mirror that did not complete). Several errors can arrive in
 // one teardown (live + follow); deactivateLive clears liveSessionUp synchronously,
 // so the second and later calls return here before re-showing the dialog.
-function stopLiveOnError(message: string): void {
+// `cause` is the failure as it was raised, which the link ledger records; `message` is
+// what the dialog says of it.
+function stopLiveOnError(cause: unknown, message: string = errorText(cause)): void {
   if (!liveSessionUp) {
     // Inside a start's window: recorded for the start to report, and the live half ended
     // now, so a flush waiting behind a failed read stops at its generation check rather
     // than sending the write the read was in front of. Outside one (a release still
     // running after its session) a late failure has nobody to report to.
     if (liveStarting && liveStartFailure === null) {
-      liveStartFailure = message;
+      liveStartFailure = new Error(message, { cause });
       live?.end();
     }
     return;
   }
-  deactivateLive(undefined, "error");
+  deactivateLive(undefined, ["error", cause]);
   // The badge asserts something about the device on the other end of a link that
   // just went away, so it goes back to unknown rather than keeping a claim about
   // hardware that may no longer be attached.
@@ -4089,7 +4099,7 @@ function rereadLcd(): void {
       const sel = decodeLcdSelection(getModel(modelId), raw);
       if (sel) switchSide(sel.channel, sel.side, "device");
     },
-    (err: unknown) => stopLiveOnError(errorText(err)),
+    (err: unknown) => stopLiveOnError(err),
   );
 }
 
@@ -5372,7 +5382,7 @@ const dynScreen = new DynScreen({
   },
   releaseMeters: () => consoleView.releaseMeters(),
   regainMeters: () => consoleView.regainMeters(),
-  onMeterError: (message) => stopLiveOnError(errorText(message)),
+  onMeterError: (message) => stopLiveOnError(message),
   midi: midiLearnHooks,
   // Both surfaces print these values, and the inspector's sliders are built from a
   // snapshot taken at render time, so they would keep writing back stale values
@@ -5765,7 +5775,7 @@ if (!DEMO) {
             showError(t().status.writeError(t().error.followUsbWrite(errorText(err), next)));
             return;
           }
-          stopLiveOnError(errorText(err));
+          stopLiveOnError(err);
         }
         return;
       }
@@ -6565,7 +6575,7 @@ if (!DEMO) {
       // The note a supplied STREAMING source leads the status line with, kept there when the
       // start fails after the supply.
       let supplied: string | null = null;
-      const failLive = async (message: string): Promise<void> => {
+      const failLive = async (message: string, cause: unknown): Promise<void> => {
         // live.begin() flips LiveSync.active before the awaited follow.begin() /
         // vdWatchLink; if one of those throws we land here with a half-started
         // session, so tear those down too. Otherwise live.isActive() stays true
@@ -6580,7 +6590,7 @@ if (!DEMO) {
         resetSendsTarget();
         resetUnitSessionState();
         resetConsoleLock();
-        await releaseLive(device.epoch, "error");
+        await releaseLive(device.epoch, "error", cause);
         showError(message, supplied ?? "");
       };
       try {
@@ -6592,7 +6602,10 @@ if (!DEMO) {
         // switch the UI to a fresh plan of the device's model (mirrors fetch).
         const switchTo = await offerModelSwitch(device);
         if (switchTo === "unknown") {
-          return await failLive(t().status.liveError(t().error.unknownModel(device.model)));
+          return await failLive(
+            t().status.liveError(t().error.unknownModel(device.model)),
+            `unknown-model: ${device.model}`,
+          );
         }
         if (switchTo === "canceled") return await abort(t().status.canceled);
         // Not while a file flow runs, as for a fetch.
@@ -6679,10 +6692,11 @@ if (!DEMO) {
           console.warn("live readback issues:", merged.errors);
           return await failLive(
             t().status.liveError(linkFailureIn(merged.errors) ?? t().error.liveReadIncomplete(merged.errors.length)),
+            incompleteRead(merged.errors),
           );
         }
         if (switchTo && !applyModelSwitch(switchTo)) {
-          await releaseLive(device.epoch, "error");
+          await releaseLive(device.epoch, "error", "model-switch-refused");
           return;
         }
         // The undo history re-bases as the read lands, as a fetch's does: an edit made while
@@ -6754,7 +6768,7 @@ if (!DEMO) {
         // The watch says how the link ended — the unit lost, Device Center closed or stopped
         // answering, the socket failing — and the stop says the same: a deadline the broker
         // let pass is not a cable pulled out.
-        await vdWatchLink((reason) => stopLiveOnError(errorText(reason)));
+        await vdWatchLink((reason) => stopLiveOnError(reason));
         // The lock as it stands now that its notify is registered. A notify that lands while this
         // read is out is the newer of the two, and the read is not taken over it.
         const lockAt = lockSeq;
@@ -6769,12 +6783,12 @@ if (!DEMO) {
         // false. The lines below are what would declare the session up, so the check belongs
         // in front of them: otherwise the app says "Live sync on" over a follow that discards
         // every notify, and nothing restarts it.
-        if (follow && !follow.isActive()) throw new Error(t().error.liveFollowStopped);
+        if (follow && !follow.isActive()) throw new Error(t().error.liveFollowStopped, { cause: "follow-stopped" });
         // …and the live half is still sending: a read made in the same window that failed — a
         // reconcile a notify set off, or the read-back a lock asked for — recorded its cause and
         // ended it.
         if (liveStartFailure !== null || !live.isActive())
-          throw new Error(liveStartFailure ?? t().error.liveSyncStopped);
+          throw liveStartFailure ?? new Error(t().error.liveSyncStopped, { cause: "sync-stopped" });
         // Remember which generation the session holds, so deactivateLive releases
         // exactly this one even when its disconnect lands after a later connect.
         liveEpoch = device.epoch;
@@ -6785,8 +6799,8 @@ if (!DEMO) {
         // is consumed by whichever command is reading), and the shell latches without a link
         // event then, so a latched cause there ends the session the way any other does.
         paramWatch?.start(device.model, (err) => {
-          const cause = linkFailureIn([err instanceof Error ? err.message : String(err)]);
-          if (cause) stopLiveOnError(cause);
+          const message = linkFailureIn([errorMessage(err)]);
+          if (message) stopLiveOnError(err, message);
         });
         fxReseeds.clear();
         setLiveUi(true);
@@ -6814,7 +6828,7 @@ if (!DEMO) {
         const on = t().status.liveOn(device.model, merged.applied);
         setStatus(withSwitchNotes(supplied ? [supplied, on].join(" — ") : on, merged));
       } catch (err) {
-        await failLive(t().status.liveError(errorText(err)));
+        await failLive(t().status.liveError(errorText(err)), err);
       } finally {
         liveStarting = false;
         flow.deviceReadInFlight = false;
@@ -6998,7 +7012,7 @@ if (!DEMO) {
       if (!liveSessionUp) return;
       read = await readDeviceSetup(model);
     });
-    cueWrites = run.catch((err: unknown) => stopLiveOnError(t().error.deviceSetupRead(errorText(err))));
+    cueWrites = run.catch((err: unknown) => stopLiveOnError(err, t().error.deviceSetupRead(errorText(err))));
     await cueWrites;
     return liveSessionUp && getModel(modelId) === model ? read : null;
   }

@@ -45,6 +45,9 @@ export interface LinkLedger extends LinkStats {
  *  session whose last line carries no end reason is one that nothing closed. */
 export type LinkSessionEnd = "off" | "error";
 
+/** A session's end as the ledger is told it: one that ended in an error names its cause. */
+export type LinkSessionEnding<Cause = string> = [end: "off"] | [end: "error", cause: Cause];
+
 /** The rows the ledger panel prints, top to bottom. Exported as a union so a spec's
  *  expectation table is a `Record<LinkLedgerKey, …>` and a row added without a matching
  *  expectation fails to type-check rather than going untested. */
@@ -224,13 +227,16 @@ export class LinkLedgerTracker {
    * settles; the file write finishes on its own afterwards. Ordering, not politeness:
    * the counters belong to the connection and go to zero with it, so a final line
    * taken after the disconnect would record the session as having done nothing.
+   *
+   * `cause` is the failure an `error` ended on, as it was raised and not as a dialog words
+   * it, so a line reads the same whatever language the app was in.
    */
-  async end(reason: LinkSessionEnd): Promise<void> {
+  async end(...[reason, cause]: LinkSessionEnding): Promise<void> {
     if (this.startedAt === null) return;
     this.stopTimer();
     const l = await this.read();
     this.startedAt = null;
-    void this.append(l, reason);
+    void this.append(l, reason, cause);
   }
 
   /** One JSONL record for a session still running (no end reason — see LinkSessionEnd). */
@@ -250,7 +256,7 @@ export class LinkLedgerTracker {
    * session, so a failure is reported once and the session continues — the
    * failing-operation-aborts rule covers the device link, and this is not on it.
    */
-  private async append(l: LinkLedger, end: LinkSessionEnd | null): Promise<void> {
+  private async append(l: LinkLedger, end: LinkSessionEnd | null, cause?: string): Promise<void> {
     const line = JSON.stringify({
       at: new Date().toISOString(),
       // `tauri dev` and the installed app append to the SAME file, so a line that did
@@ -260,6 +266,8 @@ export class LinkLedgerTracker {
       version: this.appVersion,
       device: this.device,
       end,
+      // Undefined on every line but an error's last, and `JSON.stringify` leaves it out there.
+      cause,
       // Spread, so a counter added to LinkLedger reaches the log by existing rather
       // than by being listed here as well.
       ...l,

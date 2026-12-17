@@ -1,5 +1,6 @@
+import type { Page } from "@playwright/test";
 import { expect, test, textContrast } from "./fixtures";
-import { LIVE_COMMANDS, linkLogOf, stubTauriDevice } from "./tauri-stub";
+import { LIVE_COMMANDS, dropLink, linkLogOf, stubTauriDevice } from "./tauri-stub";
 import { LINK_BAR_KEYS, LINK_LEDGER_KEYS, type LinkBarKey, type LinkLedgerKey } from "../src/core/control/link-stats";
 
 // The link ledger's readout (status bar, experimental builds).
@@ -45,7 +46,7 @@ const ROWS: Record<LinkLedgerKey, RegExp> = {
   log: new RegExp(`Log\\s*${LOG_PATH}`),
 };
 
-async function liveWithLedger(page: import("@playwright/test").Page): Promise<void> {
+async function liveWithLedger(page: Page): Promise<void> {
   await stubTauriDevice(page, {
     experimental: true,
     commands: {
@@ -238,21 +239,35 @@ test("with experimental mode off the bar carries the message alone", async ({ pa
   await expect(page.locator("#link-stats")).toBeHidden();
 });
 
-test("the session is logged, and its last line says how it ended", async ({ page }) => {
-  await liveWithLedger(page);
-  await page.click("#btn-device");
-  await page.click("#btn-live");
-  await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "false");
-  // A running session appends lines with no end reason; the session's own last line carries one.
+/** The ledger's last line once the session has ended: a running session appends lines with no end
+ *  reason, and the session's own last line carries one. */
+async function endLine(page: Page): Promise<Record<string, unknown>> {
   const lastLine = async (): Promise<Record<string, unknown> | null> => {
     const lines = await linkLogOf(page);
     return lines.length > 0 ? (JSON.parse(lines[lines.length - 1]) as Record<string, unknown>) : null;
   };
   await expect.poll(async () => (await lastLine())?.end ?? null).not.toBeNull();
-  const last = (await lastLine())!;
+  return (await lastLine())!;
+}
+
+test("the last line of a session the link ended names what dropped it", async ({ page }) => {
+  await liveWithLedger(page);
+  await dropLink(page, "broker-io: notification overflow");
+  const last = await endLine(page);
+  expect(last.end).toBe("error");
+  expect(last.cause).toBe("broker-io: notification overflow");
+});
+
+test("the session is logged, and its last line says how it ended", async ({ page }) => {
+  await liveWithLedger(page);
+  await page.click("#btn-device");
+  await page.click("#btn-live");
+  await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "false");
+  const last = await endLine(page);
   // The counters this session ended with, and how it ended — the two halves the log
   // exists to pair. A line written after the disconnect would carry zeros instead.
   expect(last.end).toBe("off");
+  expect(last).not.toHaveProperty("cause");
   expect(last.device).toBe("URX44V");
   // Which build wrote it. `tauri dev` and the installed app append to one file, so a
   // line without this leaves a diagnostic run and ordinary use indistinguishable.

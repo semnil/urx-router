@@ -158,6 +158,12 @@ export function errorCode(err: unknown): string {
   return split(err).code;
 }
 
+/** What a log records of an error: its own text, in no language of the app's. One worded for a
+ *  dialog carries what it was raised as in `cause`, and that is the text. */
+export function errorMessage(err: unknown): string {
+  return err instanceof Error && err.cause !== undefined ? errorMessage(err.cause) : split(err).message;
+}
+
 /**
  * Localized text for an error raised outside the UI layer. The detail is the
  * technical part only an English source can supply (an OS message, a parameter

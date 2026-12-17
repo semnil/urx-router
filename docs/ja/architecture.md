@@ -3870,6 +3870,9 @@ Console Lock のガードを取ります (`watchConsoleLock`、`withDevice` の 
 リンクの問題は**アプリが終了した後**に読む必要が出ることがあるため、ステータスバーにしか存在しない値は、
 必要なまさにその瞬間に失われます。各セッションはアプリのログディレクトリ内 `link-ledger.jsonl` へ JSONL を追記します
 (`append_link_log`): 開始時に 1 行、実行中は毎分 1 行、終了時に `end: "off"` または `end: "error"` を持つ 1 行。
+`error` の行は、セッションを終わらせた失敗を `cause` にも持ちます。ダイアログの文ではなく、シェルのコードとその詳細
+(`broker-io: notification overflow`) なので、どちらの言語でも同じ文字列になります。接続の後で失敗した開始も、同じように
+`cause` を書きます。ほかの行にこの項目はありません。
 
 パスは**バンドル識別子**から決まり、ビルドプロファイルでは変わりません (macOS は
 `~/Library/Logs/com.semnil.urx-router/`、Windows は `%LOCALAPPDATA%\com.semnil.urx-router\logs\`)。つまり

@@ -102,7 +102,7 @@ export interface DeviceFollowHooks {
   /** A device-side change is being reflected — for an optional "← device" status. */
   onFollow: () => void;
   /** A reconcile failed; follow is already stopped — the caller drops the link. */
-  onError: (message: string) => void;
+  onError: (err: unknown) => void;
   /**
    * Whether a reconcile must wait. True while Live sync has a flush armed, running or
    * queued: a read taken then answers an address the flush has not written, or has not
@@ -216,7 +216,7 @@ export class DeviceFollow {
       // registered and working, and nothing restarts it.
       if (this.gen !== gen) return;
       this.active = false;
-      this.hooks.onError(e instanceof Error ? e.message : String(e));
+      this.hooks.onError(e);
     }
   }
 
@@ -482,7 +482,7 @@ export class DeviceFollow {
       // stops nothing in the one that followed.
       if (this.gen !== gen) return;
       this.active = false;
-      this.hooks.onError(e instanceof Error ? e.message : String(e));
+      this.hooks.onError(e);
       return;
     } finally {
       if (this.reconcilingGen === gen) this.reconcilingGen = null;
