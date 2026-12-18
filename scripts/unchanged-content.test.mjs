@@ -2,7 +2,7 @@
 // none for one whose content is what the page was served (unchangedContentPlugin in vite.config.ts).
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createServer, normalizePath } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import config, { unchangedContentPlugin } from "../vite.config.ts";
@@ -88,5 +88,25 @@ describe("a file event on the dev server", () => {
       config({ mode: "development", command, isSsrBuild: false, isPreview: false }).plugins.map((p) => p.name);
     expect(names("serve")).toContain("urx-unchanged-content");
     expect(names("build")).not.toContain("urx-unchanged-content");
+  });
+});
+
+describe("the dev server's file watcher", () => {
+  const ignored = config({ mode: "development", command: "serve", isSsrBuild: false, isPreview: false }).server.watch
+    .ignored;
+  const skips = (name) => ignored.some((rule) => rule(resolve(import.meta.dirname, "..", name)));
+
+  it("skips HTML that builds write into the tree", () => {
+    expect(skips("src-tauri/target/debug/THIRD_PARTY_LICENSES.html")).toBe(true);
+    expect(skips("src-tauri/THIRD_PARTY_LICENSES.html")).toBe(true);
+    expect(skips("dist-trace/index.html")).toBe(true);
+    expect(skips("vendor/urx-lcd-sim/index.html")).toBe(true);
+  });
+
+  it("watches the pages it serves and everything that is not HTML", () => {
+    expect(skips("index.html")).toBe(false);
+    expect(skips("midi.html")).toBe(false);
+    expect(skips("src/main.ts")).toBe(false);
+    expect(skips("src-tauri")).toBe(false);
   });
 });
