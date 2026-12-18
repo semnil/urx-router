@@ -2,6 +2,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { t } from "../i18n";
+import { APP_BODY, describedText } from "../main.test-util";
 import { showConsent } from "./consent";
 
 function installDom(): void {
@@ -43,5 +44,19 @@ describe("showConsent", () => {
     await expect(result).resolves.toBe(false);
     expect((document.getElementById("app") as HTMLElement).inert).toBe(false);
     expect((document.getElementById("consent") as HTMLElement).hidden).toBe(true);
+  });
+});
+
+// A screen reader announces a dialog by its name and its description, and focus opens on a
+// button, which says nothing of what the dialog is asking. The description is what carries that,
+// so the real markup has to point it at the text the operator is deciding on.
+describe("the consent gate as a screen reader meets it", () => {
+  it("is described by the disclaimer and the risk it asks the operator to accept", async () => {
+    document.body.innerHTML = APP_BODY;
+    const result = showConsent();
+    const m = t().consent;
+    expect(describedText(document.getElementById("consent")!)).toBe([...m.body, m.accept].join(" "));
+    (document.getElementById("consent-quit") as HTMLButtonElement).click();
+    await result;
   });
 });

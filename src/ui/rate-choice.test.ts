@@ -2,6 +2,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { t } from "../i18n";
+import { APP_BODY, describedText } from "../main.test-util";
 import { askRateChoice, type RateChoice } from "./rate-choice";
 
 function installDom(): void {
@@ -82,5 +83,33 @@ describe("askRateChoice", () => {
     expect(document.getElementById("rate-choice-intro")?.textContent).toBe(t().rateChoice.intro("44.1 kHz", "48 kHz"));
     expect(document.getElementById("rate-choice-adopt")?.textContent).toBe(t().rateChoice.adopt("48 kHz"));
     expect(document.getElementById("rate-choice-release")?.textContent).toBe(t().rateChoice.release("44.1 kHz"));
+  });
+});
+
+// A screen reader announces a dialog by its name and its description, and focus opens on a
+// button, which says nothing of what the dialog is asking. The description is what carries that,
+// so the real markup has to point it at the text the operator is deciding on.
+// The notes are named even when absent; a named element is read while hidden, so an absent note
+// must also be empty, which the first case holds.
+describe("the rate choice as a screen reader meets it", () => {
+  const dialog = (): HTMLElement => document.getElementById("rate-choice")!;
+  const cancel = (): void => (document.getElementById("rate-choice-cancel") as HTMLButtonElement).click();
+
+  it("is described by the disagreement alone when no note applies", async () => {
+    document.body.innerHTML = APP_BODY;
+    const result = askRateChoice("48 kHz", "96 kHz", null);
+    expect(describedText(dialog())).toBe(t().rateChoice.intro("48 kHz", "96 kHz"));
+    cancel();
+    await result;
+  });
+
+  it("is described by the disagreement and every note that applies, in reading order", async () => {
+    document.body.innerHTML = APP_BODY;
+    const result = askRateChoice("48 kHz", "192 kHz", "high-rate note", "release note", "adopt note");
+    expect(describedText(dialog())).toBe(
+      [t().rateChoice.intro("48 kHz", "192 kHz"), "high-rate note", "adopt note", "release note"].join(" "),
+    );
+    cancel();
+    await result;
   });
 });

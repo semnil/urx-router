@@ -205,6 +205,8 @@ test("a malformed compressed link reports a decode failure", async ({ page }) =>
   await page.goto("/?plan=z!!!not-deflate");
   await expect(report(page)).toBeVisible();
   await expect(page.locator("#load-report-body")).toContainText("malformed");
+  // Focus opens on Close, so the intro is what a screen reader is told; the report stays out of it.
+  await expect(report(page)).toHaveAccessibleDescription((await page.locator("#load-report-intro").textContent())!);
 });
 
 test("a browser without the deflate-raw codec reports unsupported, not malformed", async ({ page }) => {

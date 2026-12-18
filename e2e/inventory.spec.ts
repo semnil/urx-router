@@ -347,6 +347,10 @@ test("the consent gate shows its disclaimer, both actions and the acceptance lin
   await page.addInitScript(() => localStorage.removeItem("urx-disclaimer-accepted"));
   await page.goto("/");
   await expect(page.locator("#consent")).toBeVisible();
+  // Focus opens on Agree, so the description is what tells a screen reader what agreeing accepts.
+  await expect(page.locator("#consent")).toHaveAccessibleDescription(
+    /^URX Router can write settings .* By continuing, you accept this risk\.$/,
+  );
 
   const inv = inventoryOf("consent");
   await inv.take(page, "#consent");

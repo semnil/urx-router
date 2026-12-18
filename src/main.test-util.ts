@@ -29,6 +29,28 @@ import { recordListeners } from "./ui/listener-scope.test-util";
 
 /** The app's real markup, so every getElementById in main.ts resolves the element it
  *  does in the browser rather than one a test invented. */
+/** What a screen reader announces as a dialog's description: the text of each element its
+ *  `aria-describedby` names, in that order. A named element is read even while hidden, so a
+ *  hidden one has to be empty for the description to leave it out. */
+export function describedText(dialog: Element): string {
+  // Block children are read as separate phrases, so their texts are joined with a space.
+  const textOf = (el: Element): string =>
+    el.children.length > 0
+      ? [...el.children]
+          .map(textOf)
+          .filter((t) => t !== "")
+          .join(" ")
+      : (el.textContent?.trim() ?? "");
+  return (dialog.getAttribute("aria-describedby") ?? "")
+    .split(/\s+/)
+    .map((id) => {
+      const el = document.getElementById(id);
+      return el ? textOf(el) : "";
+    })
+    .filter((text) => text !== "")
+    .join(" ");
+}
+
 export const APP_BODY = readFileSync(resolve(process.cwd(), "index.html"), "utf8")
   .replace(/^[\s\S]*?<body[^>]*>/, "")
   .replace(/<\/body>[\s\S]*$/, "");
