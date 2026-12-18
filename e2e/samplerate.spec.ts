@@ -55,6 +55,9 @@ test("a rate the device is following prompts for a choice instead of writing", a
   await expect(modal).toBeVisible();
   await expect(page.locator("#rate-choice-intro")).toContainText("96 kHz");
   await expect(page.locator("#rate-choice-intro")).toContainText("48 kHz");
+  // Focus opens on Cancel, so the disagreement is what a screen reader is told — and only it, since
+  // no note applies here and a note that does not apply is emptied as well as hidden.
+  await expect(modal).toHaveAccessibleDescription((await page.locator("#rate-choice-intro").textContent())!);
 
   await page.click("#rate-choice-cancel");
   await expect(modal).toBeHidden();

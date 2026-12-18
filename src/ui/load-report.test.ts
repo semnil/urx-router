@@ -12,6 +12,7 @@ vi.mock("./dom", async (importOriginal) => ({
 }));
 
 import { t } from "../i18n";
+import { APP_BODY, describedText } from "../main.test-util";
 import { closeLoadReport, showLoadReport } from "./load-report";
 
 function installDom(): void {
@@ -136,3 +137,16 @@ describe("showLoadReport", () => {
 function copyTextLabel(): string | null {
   return document.getElementById("load-report-copy")?.textContent ?? null;
 }
+
+// A screen reader announces a dialog by its name and its description, and focus opens on a
+// button, which says nothing of what the dialog is asking. The description is what carries that,
+// so the real markup has to point it at the text that says what went wrong.
+// The report itself stays out: it is as long as the plan's problems, and it takes the focus by Tab.
+describe("the load report as a screen reader meets it", () => {
+  it("is described by its intro and not by the report", () => {
+    document.body.innerHTML = APP_BODY;
+    showLoadReport("connection CH 1 -> MIX 9: no such bus");
+    expect(describedText(document.getElementById("load-report")!)).toBe(t().loadReport.intro);
+    closeLoadReport();
+  });
+});
