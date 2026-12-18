@@ -106,7 +106,7 @@ describe("the line a write leaves", () => {
         // Confirms still answer; only the error modal fails, which is the shape a broken
         // dialog plugin takes — a stub that rejected both would stop the write at its confirm.
         "plugin:dialog|message": (a: Record<string, unknown>) => {
-          if (a.kind === "error") throw new Error("no dialog");
+          if (a.buttons === "Ok") throw new Error("no dialog");
           return "Ok";
         },
       },
@@ -148,7 +148,7 @@ describe("the line a write leaves", () => {
       {
         // Held open, so the case decides WHEN the rejection lands rather than racing it.
         "plugin:dialog|message": (a: Record<string, unknown>) =>
-          a.kind === "error" ? new Promise((_, reject) => (refuseDialog = () => reject(new Error("no dialog")))) : "Ok",
+          a.buttons === "Ok" ? new Promise((_, reject) => (refuseDialog = () => reject(new Error("no dialog")))) : "Ok",
       },
       seed,
     );

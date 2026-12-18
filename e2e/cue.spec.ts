@@ -15,6 +15,7 @@ import {
   stubTauriDevice,
   writesOf,
   dialogsOf,
+  errorBoxOf,
   untilAnswered,
 } from "./tauri-stub";
 import { chooseOption } from "./choose-option";
@@ -198,6 +199,10 @@ test("a session ending while a name is typed leaves the field as typed", async (
   await notifyParam(page, CUE_MONO, 1, 1);
   await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "false", { timeout: 10_000 });
   await expect(cueRow(page).getByRole("button", { name: "ON", exact: true })).toBeDisabled();
+  // The drop is reported in the in-page box, which takes the focus while it is up and gives it back to
+  // the field when it is closed.
+  await expect.poll(() => errorBoxOf(page)).toHaveLength(1);
+  await page.click("#error-box-close");
   await expect(nameInput(page)).toHaveValue("Vocal ");
   await expect(nameInput(page)).toBeFocused();
 });
@@ -243,7 +248,7 @@ test("a flag the unit holds at a value no switch has ends the session, and is no
   await notifyParam(page, CUE_MONO, 0, 2);
   await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "false", { timeout: 30_000 });
   await expect
-    .poll(async () => (await dialogsOf(page)).filter((d) => d.startsWith("Live sync stopped:")))
+    .poll(() => errorBoxOf(page))
     .toEqual([`Live sync stopped: Device Center sent an unexpected response (${CUE_MONO}:0:0)`]);
   await expect(chip(page, "ch1")).toHaveAttribute("aria-pressed", "false");
 });

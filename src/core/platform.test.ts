@@ -201,6 +201,13 @@ describe("invoke resolution and file/dialog primitives", () => {
 
     await expect(platform.confirmDialog("continue?")).resolves.toBe(true);
     await platform.errorDialog("failed");
+    // The warning kind: an error-kind message is a critical alert, which holds a restart or a
+    // log-out for as long as it stays open (errorDialog says how).
+    expect(harness.invoke).toHaveBeenCalledWith(
+      "plugin:dialog|message",
+      { message: "failed", kind: "warning", buttons: "Ok" },
+      undefined,
+    );
     await expect(platform.nativeSavePath("plan.json", { ext: "json", label: "Plan" })).resolves.toBe("/tmp/plan.json");
     await expect(platform.nativeOpenPath({ ext: "json", label: "Plan" })).resolves.toBe("/tmp/open.json");
     expect(harness.invoke).toHaveBeenCalledWith(

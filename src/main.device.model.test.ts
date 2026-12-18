@@ -26,6 +26,8 @@ import {
   selectNode,
   confirms,
   errors,
+  boxedErrors,
+  nativeErrors,
   byMessage,
   RETRY_ASK,
   countFor,
@@ -176,7 +178,10 @@ describe("the model the device turns out to be", () => {
     $("btn-live").click();
     await invoked(shell, "vd_disconnect");
 
-    expect(errors(shell)).toEqual([t().status.liveError(t().error.unknownModel("URX88"))]);
+    // A failed start answers the operator's own click, so it keeps the native dialog; only a
+    // running session's drop goes to the in-page box.
+    expect(nativeErrors(shell)).toEqual([t().status.liveError(t().error.unknownModel("URX88"))]);
+    expect(boxedErrors()).toEqual([]);
     expect(await ledgerEnd(shell)).toMatchObject({ end: "error", cause: "unknown-model: URX88" });
     expect(shell.count("vd_params_subscribe")).toBe(0);
     expect($("live-tally").hidden).toBe(true);

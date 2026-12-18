@@ -7,7 +7,7 @@ import { planParamZ } from "./plan-param";
 import {
   LIVE_COMMANDS,
   deviceValueOf,
-  dialogsOf,
+  errorBoxOf,
   notifyParam,
   setDeviceValue,
   setRefusedCommands,
@@ -149,7 +149,7 @@ test("a live A.Gain edit the unit refuses stops Live sync and says why", async (
   await page.keyboard.press("ArrowUp");
   await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "false", { timeout: 30_000 });
   await expect
-    .poll(() => dialogsOf(page))
+    .poll(() => errorBoxOf(page))
     .toContainEqual(expect.stringContaining("Live sync stopped: the device refused the write"));
   expect(await deviceValueOf(page, PARAMS.HA_GAIN.id, 0)).toBe(1000);
 });

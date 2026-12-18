@@ -97,3 +97,22 @@ describe("an error box raised over another modal", () => {
     expect(document.activeElement).toBe($("licenses-close"));
   });
 });
+
+// A Live sync drop is reported here rather than in a native alert, and a native alert speaks its
+// message; the box has to as well. A screen reader announces a dialog by its name and description,
+// and the failures are neither unless the box points its description at the list that holds them.
+describe("the error box as a screen reader meets it", () => {
+  afterEach(() => {
+    document.getElementById("error-box-close")?.click();
+    document.body.innerHTML = "";
+  });
+
+  it("is described by the failures it holds", () => {
+    document.body.innerHTML = APP_BODY;
+    setLang("en");
+    showErrorBox("Live sync stopped: boom");
+    const box = document.getElementById("error-box-modal")!;
+    const described = document.getElementById(box.getAttribute("aria-describedby") ?? "");
+    expect(described?.textContent).toBe("Live sync stopped: boom");
+  });
+});

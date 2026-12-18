@@ -142,14 +142,20 @@ export async function confirmDialog(message: string): Promise<boolean> {
  * Error alert that works in both environments — the modal surface for an action
  * that did not complete (routine/info messages go to the in-app status line
  * instead). In a Tauri webview, drive the dialog plugin's message command (a
- * single OK button, error kind); a plain browser / demo uses window.alert.
+ * single OK button); a plain browser / demo uses window.alert.
+ *
+ * The warning kind, not the error kind: the plugin draws an error-kind message as a
+ * critical alert, and while a critical alert's sheet is up macOS's quit request — the
+ * one a restart or a log-out sends — is answered "cancelled" and the app stays. A
+ * warning sheet is closed by the system and the quit goes through, so an alert left
+ * open does not hold a restart.
  */
 export async function errorDialog(message: string): Promise<void> {
   if (!isTauri()) {
     window.alert(message);
     return;
   }
-  await invoke("plugin:dialog|message", { message, kind: "error", buttons: "Ok" });
+  await invoke("plugin:dialog|message", { message, kind: "warning", buttons: "Ok" });
 }
 
 /** Native save dialog → chosen path, or null if canceled / not in Tauri. The shell opens

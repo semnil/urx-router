@@ -8,7 +8,7 @@ import { chooseOption } from "./choose-option";
 import { planParamZ } from "./plan-param";
 import {
   deviceValueOf,
-  dialogsOf,
+  errorBoxOf,
   heldReadsOf,
   LIVE_COMMANDS,
   notifyParam,
@@ -622,7 +622,7 @@ test("live, a GEQ band the unit's EQ Type refuses stops the session with the rea
   const before = (await writesOf(page)).length;
   await step(page, 0, 1);
   await expect
-    .poll(async () => (await dialogsOf(page)).filter((d) => d.startsWith("Live sync stopped:")))
+    .poll(() => errorBoxOf(page))
     .toEqual([en.status.liveError(en.error.shell.geqTypeMismatch(`${STEREO_BAND}:0:0`))]);
   await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "false");
   expect((await writesOf(page)).slice(before), "no band was sent").toEqual([]);

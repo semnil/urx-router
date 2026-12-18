@@ -445,7 +445,8 @@
            the current language, live-sync lock, and stored preference values. -->
       <div id="prefs-box" class="consent-box prefs-box"></div>
     </div>
-    <!-- Where an error goes when its dialog could not be raised at all (ui/error-box.ts).
+    <!-- Where an error goes when its dialog could not be raised at all, and where a Live sync
+         drop goes (ui/error-box.ts).
          The status line cannot hold it: it is one transient slot, and the next thing the app
          reports would take the failure with it. -->
     <div
@@ -454,6 +455,7 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="error-box-title"
+      aria-describedby="error-box-body"
       hidden
     >
       <div class="consent-box">

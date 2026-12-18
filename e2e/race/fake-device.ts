@@ -1643,6 +1643,9 @@ export const setDialogAnswer = (page: Page, answer: string): Promise<void> =>
 
 export const dialogsOf = (page: Page): Promise<string[]> => page.evaluate(() => window.__urxFake.dialogs);
 
+/** The in-page error box reads the same whichever stub drives the page. */
+export { errorBoxOf } from "../tauri-stub";
+
 /** What the native open dialog picks: it answers `path`, and `read_binary_file` answers
  *  `bytes` for that path. Until this is called the dialog answers as dismissed. */
 export const setOpenFile = (page: Page, path: string, bytes: Uint8Array): Promise<void> =>

@@ -642,6 +642,11 @@ export const invokesOf = (page: Page): Promise<string[]> =>
 export const dialogsOf = (page: Page): Promise<string[]> =>
   page.evaluate(() => (window as unknown as { __urxDialogs: string[] }).__urxDialogs);
 
+/** The failures the in-page error box (`ui/error-box.ts`) holds, in the order it took them. A Live sync
+ *  drop goes there rather than to a native dialog, so `dialogsOf` never sees one; closing the box
+ *  empties it. */
+export const errorBoxOf = (page: Page): Promise<string[]> => page.locator("#error-box-body > p").allTextContents();
+
 /** Every vd_set_str the stub received, as [paramId, y, value]. */
 export const strWritesOf = (page: Page): Promise<Array<[number, number, string]>> =>
   page.evaluate(() => (window as unknown as { __urxStrWrites: Array<[number, number, string]> }).__urxStrWrites);

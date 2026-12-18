@@ -3323,11 +3323,13 @@ let liveStarting = false;
 let liveStartFailure: Error | null = null;
 
 // A live/follow runtime error: stop sync, drop the connection, and surface the
-// cause as a dialog (a mirror that did not complete). Several errors can arrive in
-// one teardown (live + follow); deactivateLive clears liveSessionUp synchronously,
-// so the second and later calls return here before re-showing the dialog.
+// cause in the in-page error box (a mirror that did not complete). Several errors can
+// arrive in one teardown (live + follow); deactivateLive clears liveSessionUp
+// synchronously, so the second and later calls return here before showing it again.
 // `cause` is the failure as it was raised, which the link ledger records; `message` is
-// what the dialog says of it.
+// what the box says of it.
+//
+// The box and not a native alert: nothing the operator did is waiting on this answer.
 function stopLiveOnError(cause: unknown, message: string = errorText(cause)): void {
   if (!liveSessionUp) {
     // Inside a start's window: recorded for the start to report, and the live half ended
@@ -3345,7 +3347,8 @@ function stopLiveOnError(cause: unknown, message: string = errorText(cause)): vo
   // just went away, so it goes back to unknown rather than keeping a claim about
   // hardware that may no longer be attached.
   setFollowUsbBadge(null);
-  showError(t().status.liveError(message));
+  clearStatusForError();
+  showErrorBox(t().status.liveError(message));
 }
 
 // Whether the computer's idle sleep is currently held off, and the queue that
@@ -3941,16 +3944,20 @@ function statusPart(className: string, text: string): HTMLElement {
   return part;
 }
 
+// The status line under a failure report. Cleared by default so a stale "Connecting…" does not
+// sit behind the report. `keep` is for a caller reporting AFTER its action wrote an outcome: that
+// line is not stale, it says what the report does not, and the two are about different things. A
+// `keep` that is the line on screen is left as it is: written again, a sync status at its end would
+// become part of the lead (ledBy), and the next one would go behind it as a second count.
+function clearStatusForError(keep = ""): void {
+  if (keep !== statusbar.textContent) setStatus(keep);
+}
+
 // Surface an operation that did not complete as a modal, so it is not missed the
 // way a transient status line can be. Clears the status line first so a stale
 // progress message (e.g. "Connecting…") does not linger behind the dialog.
 function showError(message: string, keep = ""): void {
-  // Cleared by default so a stale "Connecting…" does not sit behind the dialog. `keep` is for
-  // a caller raising this AFTER its action wrote an outcome: that line is not stale, it says
-  // what the dialog does not, and the two are about different things. A `keep` that is the line
-  // on screen is left as it is: written again, a sync status at its end would become part of
-  // the lead (ledBy), and the next one would go behind it as a second count.
-  if (keep !== statusbar.textContent) setStatus(keep);
+  clearStatusForError(keep);
   // Not `void`: a dialog that cannot be raised would otherwise leave the failure it carries on
   // no surface at all. It goes to a box of its own rather than to the status line, which is
   // one transient slot — the line is holding what the run achieved, and whatever the app

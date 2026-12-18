@@ -4,6 +4,7 @@ import { chooseOption } from "./choose-option";
 import {
   deviceValueOf,
   dialogsOf,
+  errorBoxOf,
   LIVE_COMMANDS,
   notifyBurst,
   notifyParam,
@@ -359,6 +360,6 @@ for (const [scope, settings] of [
     await notifyBurst(page, burst);
 
     await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "false", { timeout: 20000 });
-    await expect.poll(async () => (await dialogsOf(page)).join(" | ")).toContain("could not be read");
+    await expect.poll(async () => (await errorBoxOf(page)).join(" | ")).toContain("could not be read");
   });
 }
