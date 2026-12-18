@@ -17,9 +17,9 @@
 // them — and a row that stops warning tomorrow lands in that count rather than passing as one
 // more green case.
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -186,6 +186,7 @@ describe("the version the two halves read", () => {
 describe.skipIf(!python)("plan_tool.py's output", () => {
   const validate = (plan) => {
     const dir = mkdtempSync(join(tmpdir(), "urx-plan-tool-enc-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const file = join(dir, "plan.json");
     writeFileSync(file, JSON.stringify(plan));
     return spawnSync(python, [TOOL, "validate", file], {
@@ -206,6 +207,7 @@ describe.skipIf(!python)("plan_tool.py's output", () => {
   it("reads a document behind a byte-order mark as the app does", async () => {
     const { deserializeDocument } = await import("../src/core/plan.ts");
     const dir = mkdtempSync(join(tmpdir(), "urx-plan-tool-bom-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const text = JSON.stringify(doc({ type: 0, params: { revxLpf: 40 } }));
     const run = (body) => {
       const file = join(dir, "plan.json");
@@ -234,6 +236,7 @@ describe.skipIf(!python)("plan_tool.py's output", () => {
 // the driver's own frames, so it is compared by its exception line rather than by its text.
 describe.skipIf(!python)("the pin's one-process driver", () => {
   const dir = mkdtempSync(join(tmpdir(), "urx-plan-tool-session-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const lf = (s) => s.replace(/\r\n/g, "\n");
   const both = (argv) => {
     const cli = spawnSync(python, [TOOL, ...argv], { encoding: "utf8" });
@@ -283,6 +286,7 @@ describe.skipIf(!python)("the pin's one-process driver", () => {
 // from, whose own spelling of every number it carries.
 describe.skipIf(!python)("plan_tool.py on a number the two JSON readers disagree about", () => {
   const dir = mkdtempSync(join(tmpdir(), "urx-plan-tool-json-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const head = `"format":"urx-router-plan","version":${PLAN_VERSION},"modelId":"URX44V"`;
   const send = (level) =>
     `{${head},"connections":[{"from":"ch1:out","to":"bus.mix1:in","kind":"send","params":{"level":${level}}}]}`;
@@ -343,6 +347,7 @@ describe.skipIf(!python)("plan_tool.py on a number the two JSON readers disagree
 
 describe.skipIf(!python)("plan_tool.py (CPython) agrees with the app's loader", () => {
   const dir = mkdtempSync(join(tmpdir(), "urx-plan-tool-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   for (const [name, fx, changes, warns] of CASES) {
     it(name, async () => {
@@ -3079,6 +3084,7 @@ describe.skipIf(!python)("plan_tool.py (CPython) agrees with the app's loader", 
 // tool reads the same refusal off the bundled model data, so the two have to answer every document alike.
 describe.skipIf(!python)("plan_tool.py agrees with the app about insert-FX layouts on one engine", () => {
   const dir = mkdtempSync(join(tmpdir(), "urx-plan-tool-layout-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
   it.each([
     ["two guitar amp variants on two inputs", "URX22", { ch1: { insertFx: 256 }, ch2: { insertFx: 257 } }, false],
     ["one guitar amp variant on two inputs", "URX22", { ch1: { insertFx: 258 }, ch2: { insertFx: 258 } }, true],

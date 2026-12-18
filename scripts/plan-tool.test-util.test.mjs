@@ -1,8 +1,8 @@
 // Pins the plan_tool.py session's own failure handling against stand-in tools, since the real
 // tool answers every document and never shows what a stopped interpreter does to the session.
 
-import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { atLeast, newestPython } from "./python.test-util.mjs";
@@ -15,6 +15,7 @@ const python = atLeast(found, 3, 7) ? found.exe : null;
  *  pid to `pid.txt` and then runs `body`. */
 const standIn = (body, prelude = "") => {
   const dir = mkdtempSync(join(tmpdir(), "urx-plan-tool-stand-in-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(
     join(dir, "plan_tool.py"),
     [

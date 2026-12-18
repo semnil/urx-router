@@ -893,7 +893,9 @@ describe("sync-merged, the running-process guard", () => {
     // A candidate that ENDED between the listing and the read — the ordinary case on a busy
     // machine, staged here by listing a pid that is already gone. The reader exits non-zero
     // for it and answers for the target, whose own answer is what decides.
-    const gone = await holder(mkdtempSync(join(tmpdir(), "sync-merged-gone-")), "vitest-stub.mjs");
+    const goneRoot = mkdtempSync(join(tmpdir(), "sync-merged-gone-"));
+    roots.push(goneRoot);
+    const gone = await holder(goneRoot, "vitest-stub.mjs");
     const gonePid = gone.pid;
     await gone.stop();
     const box = mkdtempSync(join(tmpdir(), "sync-merged-path-"));

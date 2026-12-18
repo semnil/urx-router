@@ -5,8 +5,8 @@
 // rest drives the GitHub half through a recording stand-in, each refusal beside the run it is a
 // mutation of, and the program to the exit code the workflow reads.
 
-import { describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -39,10 +39,18 @@ const V220_ASSETS = [
   { id: 874090431, name: "URX.Router_2.2.0_x64-setup.exe.sig", label: "URX Router_2.2.0_x64-setup.exe.sig" },
 ];
 
+// Every artifact tree this file makes, some of them while its describe blocks are collected,
+// removed once its tests are done.
+const made = [];
+afterAll(() => {
+  for (const root of made.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
 /** The two artifacts the build jobs leave for `version`, as the CLI names the files, under the
  *  folders an artifact keeps; `extra` adds files to a platform's folder. */
 function artifacts(version, { macSig = SAMPLE.platforms["darwin-aarch64"].signature, extra = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), "assemble-"));
+  made.push(root);
   const put = (path, text) => {
     mkdirSync(join(path, ".."), { recursive: true });
     writeFileSync(path, text);

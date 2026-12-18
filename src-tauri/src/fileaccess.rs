@@ -400,11 +400,12 @@ pub fn adopt_recent_plans(
 mod tests {
     use super::*;
 
-    /// A directory of its own for each test. The counter keeps two tests apart when
-    /// they start within one tick of the clock, which on macOS is a microsecond.
-    fn tmp() -> PathBuf {
+    /// A directory of its own for each test, removed when the test ends. The counter keeps
+    /// two tests apart when they start within one tick of the clock, which on macOS is a
+    /// microsecond.
+    fn tmp() -> crate::scratch::Scratch {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
+        let dir = crate::scratch::Scratch::at(std::env::temp_dir().join(format!(
             "urx-fileaccess-{}-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -412,7 +413,7 @@ mod tests {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
-        ));
+        )));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -633,7 +634,7 @@ mod tests {
         a.remember(&dir, "/p/z.json", "URX44V", 8).unwrap();
         let held = lock_list(&dir).unwrap();
         let reset = {
-            let dir = dir.clone();
+            let dir = dir.to_path_buf();
             std::thread::spawn(move || remove_list(&dir))
         };
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -649,7 +650,8 @@ mod tests {
 
     #[test]
     fn a_reset_with_no_data_directory_is_nothing_to_do() {
-        let dir = tmp().join("never-made");
+        let scratch = tmp();
+        let dir = scratch.join("never-made");
         assert_eq!(remove_list(&dir), Ok(()));
         assert!(!dir.exists());
     }
@@ -659,7 +661,7 @@ mod tests {
         let dir = tmp();
         let handles: Vec<_> = (0..8)
             .map(|i| {
-                let dir = dir.clone();
+                let dir = dir.to_path_buf();
                 std::thread::spawn(move || {
                     let a = FileAccess::default();
                     let path = format!("/p/{i}.json");

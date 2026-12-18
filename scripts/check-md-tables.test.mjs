@@ -1,9 +1,9 @@
 // Which files `pnpm check:md` reads: the Markdown git lists — tracked, and untracked but not
 // ignored — and nothing git ignores. A local report under an ignored folder made the check red for
 // a reason no pull request could carry, and read a set CI never checks out.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" 
 
 function repo() {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "check-md-")));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   git(dir, "init", "-q", "-b", "main");
   writeFileSync(join(dir, ".gitignore"), "local\n");
   mkdirSync(join(dir, "docs"));
@@ -43,6 +44,7 @@ describe("check-md-tables reads what git lists", () => {
 
   it("refuses a directory git cannot list rather than passing on no files", () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "check-md-nogit-")));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     writeFileSync(join(dir, "a.md"), BROKEN);
     const r = check(dir, dir);
     expect(r.status).toBe(2);

@@ -1678,6 +1678,42 @@ pub fn run() {
         });
 }
 
+/// A test's scratch directory, removed when the value is dropped: at the end of the test,
+/// or while a failing one unwinds, so a run leaves nothing in the temp directory.
+#[cfg(test)]
+mod scratch {
+    use std::path::{Path, PathBuf};
+
+    pub(crate) struct Scratch(PathBuf);
+
+    impl Scratch {
+        /// Takes `dir` over, first removing what a run killed before its cleanup left there.
+        pub(crate) fn at(dir: PathBuf) -> Self {
+            let _ = std::fs::remove_dir_all(&dir);
+            Scratch(dir)
+        }
+    }
+
+    impl std::ops::Deref for Scratch {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for Scratch {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     fn args(list: &[&str]) -> Vec<String> {
@@ -1819,19 +1855,15 @@ mod tests {
         );
     }
 
-    /// A scratch directory of this test's own, empty when it is handed over. Named by
-    /// pid AND thread id because the suite runs its tests in parallel threads of one
-    /// process, so the pid alone is shared; the leading `remove_dir_all` is what makes a
-    /// re-run start from the same state as a first run after a test failed before its
-    /// own cleanup.
-    fn scratch_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
+    /// A scratch directory of this test's own, absent when it is handed over and removed
+    /// when the test ends. Named by pid AND thread id because the suite runs its tests in
+    /// parallel threads of one process, so the pid alone is shared.
+    fn scratch_dir(tag: &str) -> crate::scratch::Scratch {
+        crate::scratch::Scratch::at(std::env::temp_dir().join(format!(
             "urx-{tag}-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
+        )))
     }
 
     // The ledger is appended to for the life of the install, so its size is bounded by
@@ -1870,7 +1902,6 @@ mod tests {
             1,
             "one live file and one generation, never a third"
         );
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -1949,7 +1980,6 @@ mod tests {
             .filter(|n| n != "plan.json" && n != "plan.json.tmp")
             .collect();
         assert!(strays.is_empty(), "left behind: {strays:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The names in `dir`, for asserting that a write left nothing of its own behind.
@@ -1993,7 +2023,6 @@ mod tests {
         );
         assert_eq!(names_in(&here), vec!["studio.json"]);
         assert_eq!(names_in(&there), vec!["studio.json"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // The extension allowlist is asked of the file the write lands on as well as of the
@@ -2014,7 +2043,6 @@ mod tests {
         assert!(e.starts_with("file-bad-extension"), "{e}");
         assert_eq!(std::fs::read(&real).unwrap(), b"keep");
         assert_eq!(names_in(&dir), vec!["notes.txt", "plan.json"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // A link that points at nothing yet is still the operator's choice of where the
@@ -2047,7 +2075,6 @@ mod tests {
         assert_eq!(std::fs::read(there.join("final.json")).unwrap(), b"new");
         assert_eq!(names_in(&here), vec!["studio.json"]);
         assert_eq!(names_in(&there), vec!["final.json", "studio.json"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // The allowlist is asked of the file a dangling link would create, as it is of one
@@ -2064,7 +2091,6 @@ mod tests {
 
         assert!(e.starts_with("file-bad-extension"), "{e}");
         assert_eq!(names_in(&dir), vec!["plan.json"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // A file other names share is replaced like any other: the name the save went to
@@ -2083,7 +2109,6 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
         assert_eq!(std::fs::read(&other).unwrap(), b"the old contents");
         assert_eq!(names_in(&dir), vec!["backup.json", "plan.json"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // A read asks the allowlist of the file it opens as well as of the name it was
@@ -2115,7 +2140,6 @@ mod tests {
             block_on(super::read_text(link("open.json", "real.json"))),
             Ok("{}".to_string())
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // Every temp name a write may use is taken: the save is refused with its own code,
@@ -2146,7 +2170,6 @@ mod tests {
             assert_eq!(std::fs::read(t).unwrap(), b"someone else's");
         }
         assert_eq!(names_in(&dir).len(), taken.len() + 1);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // The mode the operator gave the file survives the save, including one that does
@@ -2169,7 +2192,6 @@ mod tests {
             assert_eq!(std::fs::read(&target).unwrap(), b"new");
         }
         assert_eq!(names_in(&dir), vec!["plan.json"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // On macOS a Finder tag is an extended attribute and a sharing grant is an ACL entry;
@@ -2251,7 +2273,6 @@ mod tests {
             "the save carried the replaced file's modification time"
         );
         assert_eq!(names_in(&dir), vec!["plan.json"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // The ledger reads an ABSENT session-end record as "nothing closed this session",
@@ -2297,7 +2318,6 @@ mod tests {
             std::fs::read_to_string(dir.join("midi-trace.1.jsonl")).expect("generation"),
             "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // The app's ACL is three hand-kept lists — build.rs's command set, the handler in
