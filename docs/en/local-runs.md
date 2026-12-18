@@ -289,8 +289,16 @@ run writes to the unit are in `AGENTS.md` "Development".
   unrecoverable, not merely interrupted. Stop the app before editing. The dev server reloads the page
   only for a served module whose content changed (`unchangedContentPlugin` in `vite.config.ts`), so an
   extended attribute set on a file, or a `pnpm build:common` that writes the same output, leaves a run
-  alone. Two files are outside that comparison, and any write to them reloads the page: `index.html`
-  and `vite.config.ts`.
+  alone. Three files are outside that comparison, and any write to them reloads the page: `index.html`,
+  `midi.html` and `vite.config.ts`. The dev server would reload the page for a write to any other HTML
+  file in the tree as well, whether or not a page loads it, so its watcher leaves every other HTML file
+  out (`ignoresOtherHtml` in `vite.config.ts`): a build writing one — cargo's copy of the licence page
+  under `src-tauri/target`, `pnpm build:trace`'s `dist-trace` — leaves a run alone.
+- **A change under `src-tauri/` restarts the whole app** in `pnpm tauri dev`, which ends a run the
+  same way, Live sync included. A path `.gitignore` excludes can still restart it; what its watcher
+  leaves out is listed in `src-tauri/.taurignore` — the `.DS_Store` files Finder writes and the mobile
+  icon folders `tauri icon` writes beside the desktop ones, none of which the desktop build reads. A
+  path the build does not read and something other than an edit can write goes into that file.
 
 ## After a merge: `pnpm sync:merged`
 

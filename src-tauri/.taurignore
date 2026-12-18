@@ -1,0 +1,10 @@
+# Paths `tauri dev` does not watch. Its watcher restarts the app on a change under src-tauri,
+# a path the repository's .gitignore excludes included, and a restart ends a run in flight,
+# a Live session against the unit among them. Nothing the app builds from lives in these.
+
+# Finder writes these into a folder it shows.
+.DS_Store
+
+# The mobile icons `tauri icon` writes beside the desktop ones; the desktop build uses none.
+/icons/android/
+/icons/ios/
