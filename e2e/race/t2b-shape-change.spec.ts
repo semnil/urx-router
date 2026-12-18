@@ -15,7 +15,7 @@ import {
   divergeAt,
   ignoreWrites,
   refuseAt,
-  dialogsOf,
+  errorBoxOf,
   memOf,
   ledgerOf,
   snapshotOf,
@@ -764,13 +764,13 @@ test.describe("T2b shape-change", () => {
     const burstAt = markTime(trace, "burst")!;
     const burst = setsOf(trace).filter((s) => s.start > burstAt);
     const failedIdx = burst.findIndex((s) => s.detail === "code400");
-    const dialogs = await dialogsOf(page);
+    const reported = await errorBoxOf(page);
     const livePressed = await page.locator("#btn-live").getAttribute("aria-checked");
 
     console.log(timeline(trace, { from: burstAt - 50, limit: 40 }));
     console.log(
       `burst: ${armed} faders armed, ${burst.length} vd_set issued, the 400 landed at index ${failedIdx};` +
-        ` live=${livePressed}; dialogs: ${dialogs.map((d) => d.slice(0, 60)).join(" | ")}`,
+        ` live=${livePressed}; reported: ${reported.map((d) => d.slice(0, 60)).join(" | ")}`,
     );
 
     // The standing device-link rule, in the live path: the failure aborts the whole
@@ -780,7 +780,7 @@ test.describe("T2b shape-change", () => {
     expect(failedIdx).toBe(6);
     expect(burst).toHaveLength(7);
     expect(livePressed).toBe("false");
-    expect(dialogs.length).toBeGreaterThan(0);
+    expect(reported.length).toBeGreaterThan(0);
     // And the three never-emitted addresses stayed never-emitted for the whole run,
     // including through the burst and the two whole-device reconciles.
     for (const a of neverEmitted) expect(setsOf(trace).filter((s) => s.addr === a)).toHaveLength(0);

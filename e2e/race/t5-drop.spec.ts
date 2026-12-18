@@ -19,6 +19,7 @@ import {
   setDeviceLost,
   divergeAt,
   dialogsOf,
+  errorBoxOf,
   countersOf,
   refuseAt,
   setDialogAnswer,
@@ -207,9 +208,11 @@ test.describe("T5 drop", () => {
         expect(lateReads).toHaveLength(0);
         expect(counters.meterSubs).toBe(counters.meterUnsubs);
         expect(counters.unsubscribes).toBeGreaterThanOrEqual(1);
-        // One drop, one dialog: the teardown is idempotent (liveSessionUp gates it), so
-        // the escaping writes' own failures could not stack a second report on top.
-        expect(await dialogsOf(page)).toHaveLength(1);
+        // One drop, one report: the teardown is idempotent (liveSessionUp gates it), so
+        // the escaping writes' own failures could not stack a second report on top. The
+        // drop is reported in the in-page box, and no native dialog goes up for it.
+        expect(await errorBoxOf(page)).toHaveLength(1);
+        expect(await dialogsOf(page)).toHaveLength(0);
 
         // The three rungs side by side. Logged, not asserted: each rung already states
         // its own zero above, and `expect(armed).toBeGreaterThanOrEqual(nth + 2)` at the
@@ -355,7 +358,8 @@ test.describe("T5 drop", () => {
     // provenance either — no node is marked as unread on a plan the read never touched.
     expect(unread).toHaveLength(0);
     expect(findings.some((f) => f.inv === 16)).toBe(true);
-    expect(await dialogsOf(page)).toHaveLength(1);
+    expect(await errorBoxOf(page)).toHaveLength(1);
+    expect(await dialogsOf(page)).toHaveLength(0);
     // The operator's edit survives the cut: no push follows the teardown at all, and the
     // state standing from before the window is still the one on screen.
     expect(menuStates(trace, downAt)).toHaveLength(0);
@@ -388,6 +392,10 @@ test.describe("T5 drop", () => {
       await page.waitForTimeout(40);
     }
     await page.mouse.up();
+    // The drop's report is the in-page box, which holds the page until it is closed. Read, then
+    // closed the way the operator closes it, so the presses below reach the app rather than the box.
+    await expect.poll(() => errorBoxOf(page)).toEqual([expect.stringContaining("Live sync stopped")]);
+    await page.click("#error-box-close");
     // Three more edits at 400 ms, well past the point the session should have ended.
     for (let i = 0; i < 3; i++) {
       await page.waitForTimeout(400);
@@ -460,8 +468,9 @@ test.describe("T5 drop", () => {
     // be a property of the harness and could not fail.)
     expect(endedAt - latchAt).toBeLessThan(3000);
     // The edits made after the session ended reach nothing and raise nothing: no
-    // second dialog stacks on the first, because the teardown is already done.
-    expect(dialogs.filter((d) => d.includes("Live sync stopped"))).toHaveLength(1);
+    // second report stacks on the first, because the teardown is already done.
+    expect(await errorBoxOf(page), "nothing reported after the box was closed").toEqual([]);
+    expect(dialogs.filter((d) => d.includes("Live sync stopped"))).toEqual([]);
     // The meter stream was released with the session rather than left streaming into
     // a dead link (bars frozen at their last value would read as signal), and nothing
     // re-subscribed afterwards.

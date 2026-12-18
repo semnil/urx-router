@@ -31,6 +31,8 @@ import {
   confirms,
   chooseRate,
   errors,
+  boxedErrors,
+  nativeErrors,
   countFor,
   heldCountFor,
   syncCountFor,
@@ -274,6 +276,24 @@ describe("the live session", () => {
     expect(statusText()).not.toContain("file-denied");
     release();
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 20_000 });
+  });
+
+  // A running session's drop is reported in the in-page box, never by a native alert: nothing the
+  // operator did is waiting on that answer.
+  it("reports a running session's drop in the in-page box, not in a native dialog", SLOW, async () => {
+    const shell = await bootDevice();
+    live().click();
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+    const watch = shell.args[shell.invokes.indexOf("vd_watch_link")] as {
+      channel: { onmessage: (d: unknown) => void };
+    };
+    watch.channel.onmessage({ reason: "broker-closed" });
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 10_000 });
+    await invoked(shell, "vd_disconnect");
+
+    expect(boxedErrors()).toEqual([t().status.liveError(t().error.shell.brokerClosed)]);
+    expect($("error-box-modal").hidden).toBe(false);
+    expect(nativeErrors(shell)).toEqual([]);
   });
 
   // The link ledger's last line carries the failure the session ended on, as the shell raised it:

@@ -2,7 +2,8 @@ import { t } from "../i18n";
 import { el, holdAppInert, wireDismiss } from "./dom";
 
 // Where an error goes when the dialog it was routed to could not be raised — the shell's own
-// dialog command can reject, and `void`-ing that left the failure on no surface at all.
+// dialog command can reject, and `void`-ing that left the failure on no surface at all — and
+// where a Live sync drop goes in the first place (main.ts, stopLiveOnError, says why).
 //
 // A box rather than the status line, which is one transient slot: the line carries what the
 // run achieved and whatever the app reports next, and a failure written there is gone at the

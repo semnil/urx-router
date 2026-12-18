@@ -1,5 +1,13 @@
 import { test, expect, textContrast } from "./fixtures";
-import { LIVE_COMMANDS, dialogsOf, dropLink, failNotificationFetch, stubTauriDevice, writesOf } from "./tauri-stub";
+import {
+  LIVE_COMMANDS,
+  dialogsOf,
+  dropLink,
+  errorBoxOf,
+  failNotificationFetch,
+  stubTauriDevice,
+  writesOf,
+} from "./tauri-stub";
 import { chooseOption } from "./choose-option";
 import { PARAMS } from "../src/core/control/params";
 
@@ -94,9 +102,7 @@ for (const [reason, said] of [
     await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "true");
     await dropLink(page, reason);
     await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "false");
-    await expect
-      .poll(async () => (await dialogsOf(page)).filter((d) => d.startsWith("Live sync stopped:")))
-      .toEqual([`Live sync stopped: ${said}`]);
+    await expect.poll(() => errorBoxOf(page)).toEqual([`Live sync stopped: ${said}`]);
   });
 }
 
@@ -111,7 +117,7 @@ test("a live session whose notification fetch fails stops naming that cause", as
   await failNotificationFetch(page);
   await expect(page.locator("#btn-live")).toHaveAttribute("aria-checked", "false");
   await expect
-    .poll(async () => (await dialogsOf(page)).filter((d) => d.startsWith("Live sync stopped:")))
+    .poll(() => errorBoxOf(page))
     .toEqual([
       "Live sync stopped: the changes the device announced could not be fetched, so the app sends nothing more on this connection. Start it again.",
     ]);

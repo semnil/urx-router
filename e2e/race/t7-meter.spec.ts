@@ -14,6 +14,7 @@ import {
   divergeAt,
   refuseAt,
   dialogsOf,
+  errorBoxOf,
   waitQuiet,
   settleAfter,
   pushMeters,
@@ -709,9 +710,10 @@ test.describe("T7 meter", () => {
       console.log(report("refused meter registration", findings));
       console.log(`dialogs: ${dialogs.join(" | ")}`);
 
-      // The failure is reported once, as a live error, and the teardown drops the
-      // bars to "—" (not to a floor value they never measured).
-      expect(dialogs).toHaveLength(1);
+      // The failure is reported once, as a live error in the in-page box, and the teardown
+      // drops the bars to "—" (not to a floor value they never measured).
+      expect(await errorBoxOf(page)).toHaveLength(1);
+      expect(dialogs).toHaveLength(0);
       await expect(meterReadout(page, "CH 1")).toHaveText("—");
 
       // Teardown quiescence, measured as the refusal it is: the tear-down's
@@ -755,17 +757,19 @@ test.describe("T7 meter", () => {
       await page.locator("#btn-live").dispatchEvent("click");
       // Up, then straight back down. The "on" state is too short-lived to poll for,
       // so the session's return is read from the link (a second connect) and its
-      // collapse from the error dialog — which stopLiveOnError only raises for a
+      // collapse from the error box — which stopLiveOnError only fills for a
       // session that was actually up.
-      await expect.poll(() => dialogsOf(page)).toHaveLength(1);
+      await expect.poll(() => errorBoxOf(page)).toHaveLength(1);
       await expect(page.locator('#btn-live[aria-checked="false"]')).toBeAttached();
       await waitQuiet(page);
 
       const midTrace = await traceOf(page);
       console.log(timeline(midTrace, { from: markTime(midTrace, "live-off")! - 100 }));
-      console.log(`dialogs: ${(await dialogsOf(page)).join(" | ")}`);
+      console.log(`reported: ${(await errorBoxOf(page)).join(" | ")}`);
       expect((await countersOf(page)).connects).toBe(2);
 
+      // The drop's report holds the page until it is closed, as the operator would close it.
+      await page.click("#error-box-close");
       // Closing the screen hands the slot back even though there is no session to
       // stream on, and the next session must find the console able to register again
       // — a metersLent left latched would leave the whole rack dark for good.

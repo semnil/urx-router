@@ -404,7 +404,7 @@ export function captureWarnings(): { lines: string[]; restore: () => void } {
  * kind it was.
  *
  * `confirmDialog` and `errorDialog` share ONE command — `plugin:dialog|message` — and
- * differ only in their arguments (`buttons: "OkCancel"` against `kind: "error"`). So a
+ * differ only in their arguments (`buttons: "OkCancel"` against `buttons: "Ok"`). So a
  * case that counts invocations cannot tell "asked the operator" from "reported a
  * failure", which is exactly the pair a refusal case exists to keep apart: a flow that
  * threw before reaching its confirm raises one dialog too, writes nothing, and satisfies
@@ -421,7 +421,7 @@ export function dialogs(shell: TauriShell): Array<{ message?: string; kind?: str
   // falls out of BOTH, and `expect(errors(shell)).toEqual([])` would then read as "nothing
   // was raised" with the dialog sitting in the trace.
   for (const d of raised) {
-    if (d.buttons !== "OkCancel" && d.kind !== "error") {
+    if (d.buttons !== "OkCancel" && d.buttons !== "Ok") {
       throw new Error(`dialog is neither a confirm nor an error: ${JSON.stringify(d)}`);
     }
   }
@@ -478,11 +478,21 @@ export const FOLLOW_USB_TIMEOUT = "broker-timeout: 848:0:0";
 /** What a flow's failure frame says for `FOLLOW_USB_TIMEOUT`. */
 export const followUsbTimedOut = (): string => t().error.shell.brokerTimeout("848:0:0");
 
-/** The messages of the dialogs that REPORTED a failure, in order. */
-export const errors = (shell: TauriShell): string[] =>
+/** The messages of the native dialogs that REPORTED a failure, in order. */
+export const nativeErrors = (shell: TauriShell): string[] =>
   dialogs(shell)
-    .filter((d) => d.kind === "error")
+    .filter((d) => d.buttons === "Ok")
     .map((d) => d.message ?? "");
+
+/** The failures the in-page error box (`ui/error-box.ts`) holds, in the order it took them. A Live sync drop
+ *  goes there rather than to a native dialog; the box empties when it is closed. */
+export const boxedErrors = (): string[] =>
+  [...(document.getElementById("error-box-body")?.children ?? [])].map((p) => p.textContent ?? "");
+
+/** Every failure the operator was shown, on either surface: the native error dialogs, then the in-page box.
+ *  Both, so an assertion that nothing failed cannot pass with the failure sitting on the surface it did not
+ *  read; `nativeErrors` and `boxedErrors` are for a case that pins which surface a failure took. */
+export const errors = (shell: TauriShell): string[] => [...nativeErrors(shell), ...boxedErrors()];
 
 /** Every value written to Follow USB, in order. Read off the ledger by ADDRESS: the
  *  policy is one write among hundreds a plan write sends, so counting `vd_set` cannot

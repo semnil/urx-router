@@ -37,6 +37,8 @@ import {
   RETRY_ASK,
   byMessage,
   errors,
+  boxedErrors,
+  nativeErrors,
   followUsbWrites,
   countFor,
   SAVES,
@@ -265,11 +267,13 @@ describe("the Follow USB badge", () => {
     watch.channel.onmessage({ reason: "device-lost" });
     await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("false"), { timeout: 10_000 });
     await invoked(shell, "vd_disconnect");
-    const before = errors(shell).length;
+    // The drop is the in-page box's, and the write's failure a native dialog of its own.
+    expect(boxedErrors()).toEqual([t().status.liveError(t().error.shell.deviceLost)]);
+    const before = nativeErrors(shell).length;
 
     answer("Ok");
-    await vi.waitFor(() => expect(errors(shell).length).toBe(before + 1), { timeout: 10_000 });
-    expect(errors(shell).at(-1)).toBe(
+    await vi.waitFor(() => expect(nativeErrors(shell).length).toBe(before + 1), { timeout: 10_000 });
+    expect(nativeErrors(shell).at(-1)).toBe(
       t().status.writeError(t().error.followUsbWrite(t().error.shell.notConnected, true)),
     );
     expect(badge().dataset.state).not.toBe("on");

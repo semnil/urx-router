@@ -687,7 +687,8 @@ carries a one-line map of the same directories and points here.
   for the write path's sample-rate settle (write at the device's rate / turn Follow USB off and write the
   plan's / cancel) / `error-box.ts` where a failure goes when the dialog it was routed to could not be
   raised at all — the shell's own dialog command can reject, and the status line cannot hold it (one
-  transient slot, holding what the run achieved and taken by whatever the app reports next). Messages
+  transient slot, holding what the run achieved and taken by whatever the app reports next) — and where a
+  Live sync drop goes ("Aborting on failure" says why). Messages
   QUEUE, since a shell that cannot raise one dialog is unlikely to raise the next, and it sits on a rung
   of its own ABOVE the decision gates: the failure arrived while something else was open, so a shared rung
   would put it behind that (style.css, the overlay ladder) / `licenses.ts` third-party license modal (parses the bundled cargo-about page with
@@ -4244,7 +4245,13 @@ Errors are surfaced by meaning. An **operation that did not complete** (a failed
 fetch, write, self-test, connect, or live-sync start, plus a link drop during live sync) is shown as a
 **modal** so it cannot be missed
 (`errorDialog` → `showError`, which clears the status line first so a stale "Connecting…" does not linger behind
-it). **Routine progress, info, cancellation, and partial successes** stay on the status line at the bottom. What an
+it). The native alert is raised at the warning level, not the error level: the dialog plugin draws an error-level
+message as a critical alert, and while a critical alert's sheet is up macOS's own quit request — the one a restart or
+a log-out sends — is answered "cancelled" and the app stays, where a warning sheet is closed by the system and the
+quit goes through. A restart quits Device Center ahead of this app, which drops a live sync session, so a drop's
+alert was up whenever the restart reached the app. A link drop during live sync does not take the native alert at
+all: it goes to the in-page box (`ui/error-box.ts`, below), with the status line cleared the same way, because
+nothing the operator did is waiting on that answer. **Routine progress, info, cancellation, and partial successes** stay on the status line at the bottom. What an
 operation writes there leads the line until anything else takes it: during Live sync the session's own sync and
 follow status (`→ device (N)`, `← device…`, `← device (N)`) is printed behind it rather than over it (`ledBy` /
 `setSyncStatus`), and a line too long for the bar is cut with "…" in its lead and never in that status
@@ -4262,8 +4269,8 @@ the shell's own command can reject — puts its message in `ui/error-box.ts` ins
 above the decision gates: the status line is one transient slot, so a failure written there is taken by whatever
 the app reports next, and the two have to be readable at once. A live
 runtime error can arrive from several sources at once (live / follow / link watch), so they funnel through
-`stopLiveOnError`, which uses the `liveSessionUp` flag to drop the connection and show the dialog exactly once — the
-second and later calls return early because `deactivateLive` clears that flag synchronously.
+`stopLiveOnError`, which uses the `liveSessionUp` flag to drop the connection and show the error box exactly once —
+the second and later calls return early because `deactivateLive` clears that flag synchronously.
 
 ### Sample rate and Follow USB
 
