@@ -2,7 +2,7 @@ import { defineConfig, type Plugin } from "vite";
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { relative, resolve } from "node:path";
+import { resolve } from "node:path";
 
 /** The urx-lcd-sim checkout this build bundles: where the install's link resolves, which is this
  *  checkout's vendor/urx-lcd-sim, or the linked checkout's in a worktree whose node_modules is a link. */
@@ -104,19 +104,6 @@ export function unchangedContentPlugin(): Plugin {
   };
 }
 
-/** The pages the dev server serves: the app, and the MIDI control window. */
-const PAGES = ["index.html", "midi.html"];
-
-/**
- * Keeps every HTML file but the dev server's own pages out of its file watcher. The dev server answers a
- * change to any HTML file it watches with a full page reload, whether or not a page loaded it, and builds
- * write HTML into the tree — cargo's copy of the licence page under src-tauri/target, `pnpm build:trace`'s
- * dist-trace — so such a write would end a device run in flight.
- */
-export function ignoresOtherHtml(root: string): (path: string) => boolean {
-  return (path) => path.endsWith(".html") && !PAGES.includes(relative(root, path));
-}
-
 // Relative base so the built assets load inside the Tauri webview as well as a browser.
 export default defineConfig(({ command, mode }) => {
   const e2eCoverage = process.env.E2E_COVERAGE === "1";
@@ -133,7 +120,6 @@ export default defineConfig(({ command, mode }) => {
     server: {
       port: 5173,
       strictPort: true,
-      watch: { ignored: [ignoresOtherHtml(import.meta.dirname)] },
     },
     // The dev server serves urx-lcd-sim from its own source rather than pre-bundling it: the
     // simulator imports its LICENSE with `?raw`, which the dependency pre-bundle cannot load.

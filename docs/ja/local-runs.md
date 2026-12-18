@@ -274,11 +274,11 @@ dev アプリの localStorage (テーマ・機種・メーターポイント・�
   開発サーバーがページを読み込み直すのは、配ったモジュールの中身が変わったときだけである
   (`vite.config.ts` の `unchangedContentPlugin`)。ファイルに拡張属性が付いたときや、
   `pnpm build:common` が同じ出力を書いたときは、走っている実行に影響しない。この比較の外にあるファイルは
-  3 つで、`index.html`・`midi.html`・`vite.config.ts` は、書き込まれるだけでページが読み込み直される。
-  開発サーバーは、ほかの HTML ファイルへの書き込みでも、ページがそれを読んだかに関わらずページを
-  読み込み直すので、その見張りはほかの HTML ファイルをすべて外す (`vite.config.ts` の
-  `ignoresOtherHtml`): ビルドが HTML を書いても (cargo が `src-tauri/target` の下に写すライセンスのページ、
-  `pnpm build:trace` の `dist-trace`)、走っている実行に影響しない。
+  2 つで、`index.html` と `vite.config.ts` は、書き込まれるだけでページが読み込み直される。
+  ツリーのほかの HTML ファイル (`pnpm build:trace` の `dist-trace`、cargo が `src-tauri/target` の下に写す
+  ライセンスのページ) への書き込みでも、開発サーバーのログには `page reload <file>` が出るが、何も
+  読み込み直さない: ページがその知らせに従うのは、知らせがページ自身のパスか `/index.html` を指すときだけである。
+  ログの行は、サーバーが送ったものを示し、ページがしたことは示さない。
 - **`src-tauri/` の下の変更は、`pnpm tauri dev` のアプリ全体を起動し直させ**、同じように走っている
   実行を終わらせる (ライブ同期も含む)。`.gitignore` が外したパスでも起動し直させることがあり、
   その見張りが外すものは `src-tauri/.taurignore` に並べてある: Finder が書く `.DS_Store` と、`tauri icon` が
