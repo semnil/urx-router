@@ -116,6 +116,13 @@ function sandbox({
     ].join("\n"),
   );
   stub("gh", ['if [[ "$1 $2" == "run list" ]]; then', `  echo ${runs}`, "fi", "exit 0"].join("\n"));
+  // The block's `mktemp` makes its file in this folder, so the file goes with it. A template is
+  // what moves it: macOS's mktemp puts a bare call in the user's temp directory whatever TMPDIR says.
+  writeFileSync(
+    join(dir, "bin", "mktemp"),
+    `#!/bin/bash\nif (($# == 0)); then command -p mktemp ${q(`${dir.replaceAll("\\", "/")}/tmp.XXXXXXXXXX`)}; else command -p mktemp "$@"; fi\n`,
+    { mode: 0o755 },
+  );
   return {
     dir,
     calls: () =>
