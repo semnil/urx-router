@@ -291,6 +291,11 @@ run writes to the unit are in `AGENTS.md` "Development".
   extended attribute set on a file, or a `pnpm build:common` that writes the same output, leaves a run
   alone. Two files are outside that comparison, and any write to them reloads the page: `index.html`
   and `vite.config.ts`.
+- **A change under `src-tauri/` restarts the whole app** in `pnpm tauri dev`, which ends a run the
+  same way, Live sync included. A path `.gitignore` excludes can still restart it; what its watcher
+  leaves out is listed in `src-tauri/.taurignore` — the `.DS_Store` files Finder writes and the mobile
+  icon folders `tauri icon` writes beside the desktop ones, none of which the desktop build reads. A
+  path the build does not read and something other than an edit can write goes into that file.
 
 ## After a merge: `pnpm sync:merged`
 
