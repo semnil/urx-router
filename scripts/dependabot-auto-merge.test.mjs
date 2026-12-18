@@ -16,9 +16,9 @@
 // GitHub CLI fails on an error the API answers with, and a stub `sleep` records each wait the
 // block asks for instead of waiting.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -126,6 +126,7 @@ function run(
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "urx-dependabot-auto-merge-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "bin"));
   const calls = join(dir, "calls.log");
   writeFileSync(calls, "");

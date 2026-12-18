@@ -10,9 +10,9 @@
 // It also drives the command line, since the module's own function passing says nothing
 // about whether the program exits non-zero: the check runs in a workflow, and an exit code
 // is the whole of what that workflow reads.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,9 +36,16 @@ ${field}
 - [ ] E2E coverage added for new behavior
 `;
 
+/** A body file of the test's own, removed when the test finishes. */
+const bodyFile = () => {
+  const dir = mkdtempSync(join(tmpdir(), "pr-body-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, "body.md");
+};
+
 /** The same run, handed the body as a file — the way it is run by hand. */
 const runFile = (text) => {
-  const path = join(mkdtempSync(join(tmpdir(), "pr-body-")), "body.md");
+  const path = bodyFile();
   writeFileSync(path, text);
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "PR_BODY"));
   return spawnSync(process.execPath, [SCRIPT, "--file", path], { encoding: "utf8", env });
@@ -257,7 +264,7 @@ describe("bodies it is not about", () => {
   });
 
   it("reads the body out of a file, which is how it is run by hand", () => {
-    const path = join(mkdtempSync(join(tmpdir(), "pr-body-")), "body.md");
+    const path = bodyFile();
     writeFileSync(path, "- [x] Assumptions this PR rests on are listed here:\n  - a guess nobody measured.\n");
     const said = spawnSync(process.execPath, [SCRIPT, "--file", path], {
       encoding: "utf8",

@@ -10,9 +10,9 @@
 // held by scripts/rust-inputs.test.mjs; on a push it is `code`. `browser`, which skips the WebKit
 // and Windows E2E jobs, is decided the same way by scripts/browser-inputs.mjs, held by
 // scripts/browser-inputs.test.mjs.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,6 +45,7 @@ const stub = (asked, { answer, status = 0 }) =>
  *  same for scripts/browser-inputs.mjs, and `browserArgs` is what the block passed it. */
 function preflight(files, declared = files.length, push, rust, browser) {
   const dir = mkdtempSync(join(tmpdir(), "urx-ci-preflight-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "bin"));
   mkdirSync(join(dir, "scripts"));
   const q = JSON.stringify;

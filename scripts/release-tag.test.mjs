@@ -24,9 +24,9 @@
 // `-c` string has already been parsed, so the patterns are a syntax error there — which is
 // also why the decision is a file rather than a shell block pasted into both workflows.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { load } from "js-yaml";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -84,6 +84,7 @@ function sandbox({
   runs = 0,
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "urx-release-gate-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "scripts"));
   mkdirSync(join(dir, "bin"));
   if (script === null) copyFileSync(join(ROOT, SHAPE), join(dir, SHAPE));
@@ -115,6 +116,13 @@ function sandbox({
     ].join("\n"),
   );
   stub("gh", ['if [[ "$1 $2" == "run list" ]]; then', `  echo ${runs}`, "fi", "exit 0"].join("\n"));
+  // The block's `mktemp` makes its file in this folder, so the file goes with it. A template is
+  // what moves it: macOS's mktemp puts a bare call in the user's temp directory whatever TMPDIR says.
+  writeFileSync(
+    join(dir, "bin", "mktemp"),
+    `#!/bin/bash\nif (($# == 0)); then command -p mktemp ${q(`${dir.replaceAll("\\", "/")}/tmp.XXXXXXXXXX`)}; else command -p mktemp "$@"; fi\n`,
+    { mode: 0o755 },
+  );
   return {
     dir,
     calls: () =>

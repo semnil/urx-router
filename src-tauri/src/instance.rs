@@ -117,10 +117,12 @@ pub(crate) fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("urx-instance-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        dir
+    /// A directory of this test's own, absent when it is handed over and removed when the
+    /// test ends.
+    fn scratch(name: &str) -> crate::scratch::Scratch {
+        crate::scratch::Scratch::at(
+            std::env::temp_dir().join(format!("urx-instance-{}-{name}", std::process::id())),
+        )
     }
 
     #[test]
@@ -129,7 +131,6 @@ mod tests {
         let first = acquire(&dir).expect("the first take gets the lock");
         assert!(matches!(acquire(&dir), Err(Refused::Held)));
         drop(first);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -143,17 +144,16 @@ mod tests {
         lock.release();
         assert!(matches!(acquire(&dir), Err(Refused::Held)));
         drop(next);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_data_directory_is_made_when_it_is_missing() {
-        let dir = scratch("missing").join("nested");
+        let scratch = scratch("missing");
+        let dir = scratch.join("nested");
         assert!(!dir.exists());
         let lock = acquire(&dir).expect("the directory is made");
         assert!(dir.join(LOCK_FILE).is_file());
         drop(lock);
-        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -165,7 +165,6 @@ mod tests {
             Err(Refused::Io(e)) => assert!(e.contains(LOCK_FILE), "names the file: {e}"),
             other => panic!("expected an IO refusal, got {other:?}"),
         }
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

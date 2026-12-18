@@ -5,9 +5,9 @@
 // its own Ed25519 key, signs a manifest the way a release does, and mutates one thing at a
 // time: a parser that waved any of these through would wave through a broken release.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import crypto from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -75,6 +75,7 @@ const dropTrustedPrefix = (field) =>
 // package.json from its working directory as the job's checkout gives them.
 function runCli(latest, { tag = "v1.18.2", version = "1.18.2", platforms } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "vrd-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "src-tauri"));
   mkdirSync(join(dir, "draft"));
   writeFileSync(join(dir, "package.json"), JSON.stringify({ version }));

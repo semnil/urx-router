@@ -7,9 +7,9 @@
 // of the job that decides the run's scope, `job=answer` in the step's `SKIPS`, and the script
 // reads that answer out of every output of the deciding job, which the step hands it as
 // `SWITCHES`; ci.yml leaves out its Rust jobs on one answer and its other jobs on another.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,6 +60,7 @@ const SKIPPED = { result: "skipped", outputs: {} };
  *  object, or the text the step is handed in its place. */
 function verdict(gate, needs, answers) {
   const dir = mkdtempSync(join(tmpdir(), "urx-gate-verdict-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "block.sh");
   writeFileSync(path, gate.block);
   const proc = spawnSync("bash", ["-e", path], {
