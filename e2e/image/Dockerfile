@@ -5,4 +5,4 @@
 # request as the npm update of @playwright/test (the `playwright` group in dependabot.yml). It sits
 # outside `.github/`: while it was under `.github/`, Dependabot's docker update could not open its
 # pull request.
-FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
