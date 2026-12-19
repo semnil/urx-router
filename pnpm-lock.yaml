@@ -40,8 +40,8 @@ importers:
         specifier: ^31.3.0
         version: 31.3.0
       monocart-coverage-reports:
-        specifier: ^3.3.1
-        version: 3.3.1
+        specifier: ^3.3.2
+        version: 3.3.2
       prettier:
         specifier: ^3.10.3
         version: 3.10.3
@@ -611,8 +611,8 @@ packages:
     resolution: {integrity: sha512-HEHNfbars9v4pgpW6SO1KSPkfoS0xVOM/9UzkJltjlsHZmJasxg8aXkuZa7SMf8vKGIBhpUsPluQSqhJFCqebw==}
     engines: {node: '>=0.4.0'}
 
-  acorn@8.19.0:
-    resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
+  acorn@8.19.2:
+    resolution: {integrity: sha512-UlXz1bm+5jr58+6wbIbp2doUeFW8j+aQzLQjdP5o3jymYJ4GzQcYgqEKrMXG+4GSaQ3UB6pF6TmtxQwLmLq6gA==}
     engines: {node: '>=0.4.0'}
     hasBin: true
 
@@ -878,8 +878,8 @@ packages:
     resolution: {integrity: sha512-hXdUTZYIVOt1Ex//jAQi+wTZZpUpwBj/0QsOzqegb3rGMMeJiSEu5xLHnYfBrRV4RH2+OCSOO95Is/7x1WJ4bw==}
     engines: {node: '>=10'}
 
-  monocart-coverage-reports@3.3.1:
-    resolution: {integrity: sha512-olkC62pK7wWX/Ygd1Ls5pZiBo0DxObmdfkE1NWN83eeDbWjIryViG4C6wPFkWCXhjewbLoD2L72r0hrzLNJeCQ==}
+  monocart-coverage-reports@3.3.2:
+    resolution: {integrity: sha512-+D0tZeFzinqPWBArKfyJNUtpNvXfMw6EVn0Qb+zPG20MXM+yP+weeuXgK64Gb/tFtv8b8aDfOLbA4Rbmv53bHA==}
     engines: {node: '>=22.18.0'}
     hasBin: true
 
@@ -1168,8 +1168,8 @@ packages:
     engines: {node: '>=20.11'}
     hasBin: true
 
-  ws@8.23.1:
-    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -1515,13 +1515,13 @@ snapshots:
 
   acorn-loose@8.5.2:
     dependencies:
-      acorn: 8.19.0
+      acorn: 8.19.2
 
   acorn-walk@8.3.5:
     dependencies:
-      acorn: 8.19.0
+      acorn: 8.19.2
 
-  acorn@8.19.0: {}
+  acorn@8.19.2: {}
 
   argparse@3.0.4: {}
 
@@ -1788,10 +1788,10 @@ snapshots:
     dependencies:
       semver: 7.8.6
 
-  monocart-coverage-reports@3.3.1:
+  monocart-coverage-reports@3.3.2:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
-      acorn: 8.19.0
+      acorn: 8.19.2
       acorn-loose: 8.5.2
       acorn-walk: 8.3.5
       commander: 15.1.0
@@ -1805,7 +1805,7 @@ snapshots:
       lz-utils: 2.1.1
       monocart-locator: 2.0.0
       node-stream-zip: 1.17.0
-      ws: 8.23.1
+      ws: 8.23.4
       yazl: 3.3.1
     transitivePeerDependencies:
       - bufferutil
@@ -2027,7 +2027,7 @@ snapshots:
 
   why-is-node-running@3.2.1: {}
 
-  ws@8.23.1: {}
+  ws@8.23.4: {}
 
   xml-name-validator@5.0.0: {}
 
