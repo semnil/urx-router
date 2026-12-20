@@ -633,6 +633,128 @@ describe("notification fetch", () => {
     }
   });
 
+  describe("a native dialog during a fetch", () => {
+    const filter = { ext: "json", label: "Plan" };
+    const deadline = platform.NOTIFICATION_FETCH_DEADLINE_MS;
+
+    // The page's timers run while the shell cannot deliver replies, including the
+    // answer to a read of the link counters, which never needs the device.
+    async function stalled() {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const { harness, outbox } = await connected();
+      const seen: number[] = [];
+      const drops: string[] = [];
+      await platform.vdParamsSubscribe([[1, 0, 0]], (p) => seen.push(p.value));
+      await platform.vdWatchLink((reason) => drops.push(reason));
+      const [handler] = handlersOf(harness, "vd_params_subscribe");
+      let resume!: () => void;
+      harness.answers.vd_link_stats = new Promise((resolve) => (resume = () => resolve({})));
+      let dismiss!: () => void;
+      const dialog = new Promise<null>((resolve) => (dismiss = () => resolve(null)));
+      harness.answers.pick_save_path = dialog;
+      harness.answers.pick_open_path = dialog;
+      harness.answers["plugin:dialog|message"] = dialog.then(() => "Cancel");
+      return { harness, outbox, seen, drops, handler, resume, dismiss };
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      ["save", () => platform.nativeSavePath("plan.json", filter)],
+      ["open", () => platform.nativeOpenPath(filter)],
+      ["confirm", () => platform.confirmDialog("Discard?")],
+      ["alert", () => platform.errorDialog("Failed")],
+    ] as const)("delivers the delayed fetch once and keeps following during %s", async (_, show) => {
+      const { outbox, seen, drops, handler, resume, dismiss } = await stalled();
+      const dialog = show();
+      await vi.advanceTimersByTimeAsync(deadline + 1);
+      outbox.put(params(handler, 1));
+      await vi.advanceTimersByTimeAsync(0);
+      resume();
+      outbox.put(params(handler, 2));
+      await vi.advanceTimersByTimeAsync(0);
+      dismiss();
+      await dialog;
+      expect(drops).toEqual([]);
+      expect(seen).toEqual([1, 2]);
+      expect(outbox.fetches.map((args) => (args as { seq: number }).seq)).toEqual([0, 1, 2]);
+      expect(outbox.mostOutstanding).toBe(1);
+    });
+
+    it.each(["shell", "dialog"] as const)("bounds a missing answer once the %s responds", async (first) => {
+      const { outbox, drops, resume, dismiss } = await stalled();
+      const dialog = platform.nativeSavePath("plan.json", filter);
+      await vi.advanceTimersByTimeAsync(deadline + 1);
+      if (first === "shell") resume();
+      else dismiss();
+      await vi.advanceTimersByTimeAsync(2_000 - 1);
+      expect(drops).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(drops).toEqual([platform.NOTIFICATIONS_LOST]);
+      expect(outbox.fetches).toHaveLength(1);
+      await expect(platform.vdSet(1, 0, 0, 5)).rejects.toThrow(platform.NOTIFICATIONS_LOST);
+      dismiss();
+      resume();
+      await dialog;
+    });
+
+    it("lets the shell finish its one-second wait when it resumes just before the cutoff", async () => {
+      const { outbox, seen, drops, handler, resume, dismiss } = await stalled();
+      const dialog = platform.nativeSavePath("plan.json", filter);
+      await vi.advanceTimersByTimeAsync(deadline - 1);
+      resume();
+      await vi.advanceTimersByTimeAsync(1_000);
+      outbox.idle();
+      await vi.advanceTimersByTimeAsync(0);
+      outbox.put(params(handler, 3));
+      await vi.advanceTimersByTimeAsync(0);
+      dismiss();
+      await dialog;
+      expect(drops).toEqual([]);
+      expect(seen).toEqual([3]);
+    });
+
+    it("keeps the usual deadline while the dialog is up and the shell answers", async () => {
+      const { drops, resume, dismiss } = await stalled();
+      const dialog = platform.nativeOpenPath(filter);
+      resume();
+      await vi.advanceTimersByTimeAsync(deadline - 1);
+      expect(drops).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(drops).toEqual([platform.NOTIFICATIONS_LOST]);
+      dismiss();
+      await dialog;
+    });
+
+    it("forgets a failed picker before the next fetch checks the shell", async () => {
+      const { harness, outbox, drops, dismiss, resume } = await stalled();
+      harness.answers.pick_save_path = () => Promise.reject(new Error("picker failed"));
+      await expect(platform.nativeSavePath("plan.json", filter)).rejects.toThrow("picker failed");
+      outbox.idle();
+      await vi.advanceTimersByTimeAsync(deadline);
+      expect(drops).toEqual([platform.NOTIFICATIONS_LOST]);
+      expect(harness.invoke.mock.calls.map(([cmd]) => cmd)).not.toContain("vd_link_stats");
+      dismiss();
+      resume();
+    });
+
+    it("stops immediately on a rejected fetch even while the shell check is outstanding", async () => {
+      const { drops, outbox, resume, dismiss } = await stalled();
+      const dialog = platform.nativeOpenPath(filter);
+      await vi.advanceTimersByTimeAsync(deadline - 1);
+      outbox.fail();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(drops).toEqual([platform.NOTIFICATIONS_LOST]);
+      dismiss();
+      resume();
+      await dialog;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
   it("refuses every write on a connection whose notifications were lost, and writes on the next", async () => {
     const { harness, outbox } = await connected();
     await platform.vdParamsSubscribe([[1, 0, 0]], vi.fn());
