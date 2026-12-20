@@ -280,9 +280,8 @@ struct HeldWrite {
 const OUTBOX_UPDATES: usize = 8192;
 
 /// How long a write the unit's Console Lock holds waits for the announcement to be on its way
-/// to the page, so that the refusal can name the fetch that carries it: the page's own deadline
-/// for a fetch (`NOTIFICATION_FETCH_DEADLINE_MS`, src/core/platform.ts), past which it has lost
-/// the notifications and refuses its writes itself.
+/// to the page, so that the refusal can name the fetch that carries it. This wait stays bounded
+/// even when the page's fetch deadline pauses for a native dialog (src/core/platform.ts).
 const LOCK_HAND_ON_WAIT: Duration = Duration::from_secs(5);
 
 impl Outbox {

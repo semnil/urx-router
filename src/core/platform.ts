@@ -126,6 +126,20 @@ export interface FileFilter {
   label: string;
 }
 
+// A native panel can hold up the shell's replies while the page's timers still run.
+// Track the calls themselves: file IO after a pick does not hold a panel open.
+const nativeDialogs = new Set<Promise<unknown>>();
+
+async function nativeDialog<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  const reply = invoke<T>(command, args);
+  nativeDialogs.add(reply);
+  try {
+    return await reply;
+  } finally {
+    nativeDialogs.delete(reply);
+  }
+}
+
 /**
  * Confirm dialog that works in both environments. A Tauri webview blocks the
  * native window.confirm (and makes it async), so there we drive the dialog
@@ -134,7 +148,7 @@ export interface FileFilter {
  */
 export async function confirmDialog(message: string): Promise<boolean> {
   if (!isTauri()) return window.confirm(message);
-  const result = await invoke<string>("plugin:dialog|message", { message, buttons: "OkCancel" });
+  const result = await nativeDialog<string>("plugin:dialog|message", { message, buttons: "OkCancel" });
   return result === "Ok";
 }
 
@@ -155,7 +169,7 @@ export async function errorDialog(message: string): Promise<void> {
     window.alert(message);
     return;
   }
-  await invoke("plugin:dialog|message", { message, kind: "warning", buttons: "Ok" });
+  await nativeDialog("plugin:dialog|message", { message, kind: "warning", buttons: "Ok" });
 }
 
 /** Native save dialog → chosen path, or null if canceled / not in Tauri. The shell opens
@@ -163,7 +177,11 @@ export async function errorDialog(message: string): Promise<void> {
  *  `nativeWriteBinary` may write (src-tauri/src/fileaccess.rs). */
 export async function nativeSavePath(defaultName: string, filter: FileFilter): Promise<string | null> {
   if (!isTauri()) return null;
-  const path = await invoke<string | null>("pick_save_path", { defaultName, ext: filter.ext, label: filter.label });
+  const path = await nativeDialog<string | null>("pick_save_path", {
+    defaultName,
+    ext: filter.ext,
+    label: filter.label,
+  });
   return typeof path === "string" ? path : null;
 }
 
@@ -171,7 +189,7 @@ export async function nativeSavePath(defaultName: string, filter: FileFilter): P
  *  it and remembers the path, so the read that follows is allowed. */
 export async function nativeOpenPath(filter: FileFilter): Promise<string | null> {
   if (!isTauri()) return null;
-  const path = await invoke<string | null>("pick_open_path", { ext: filter.ext, label: filter.label });
+  const path = await nativeDialog<string | null>("pick_open_path", { ext: filter.ext, label: filter.label });
   return typeof path === "string" ? path : null;
 }
 
@@ -315,12 +333,12 @@ type RunKind = RawRun["kind"];
  *  them — may not have reached the app, so what follows it can no longer be followed. */
 export const NOTIFICATIONS_LOST = "notifications-lost";
 
-/** How long a fetch of the notifications may take before the connection counts them as lost: the
- *  shell answers within its one-second wait, so one this late is not coming. */
+/** A notification fetch's deadline while the shell can answer (`fetchDeadline`). */
 export const NOTIFICATION_FETCH_DEADLINE_MS = 5_000;
 
-/** The last stretch of that deadline, timed by a timer of its own (`fetchDeadline`). */
-const NOTIFICATION_FETCH_LAST_STRETCH_MS = 1_000;
+/** Leave the shell its one-second wait and the page a further second to take the answer
+ *  once a native dialog lets replies through again (`fetchDeadline`). */
+const NOTIFICATION_FETCH_LAST_STRETCH_MS = 2_000;
 
 // The connection whose notifications the page fetches, by its epoch; null while none is connected.
 let connectionEpoch: number | null = null;
@@ -459,20 +477,35 @@ function markUnsent<T>(write: Promise<T>): Promise<T> {
   });
 }
 
-/** Rejects with `NOTIFICATIONS_LOST` once `NOTIFICATION_FETCH_DEADLINE_MS` has passed, in two timers.
+/** Counts down `NOTIFICATION_FETCH_DEADLINE_MS` in two timers, then rejects with `NOTIFICATIONS_LOST`.
  *  A page that was not running across the deadline — its process starved of CPU, a long task — runs
  *  its overdue timers ahead of an answer that came in meanwhile, so one timer would count a fetch the
  *  shell answered in time as lost, and end the live session over a link that never failed. The first
  *  timer only starts the last stretch: the answer is then queued ahead of the second, and settles the
- *  fetch first. */
-function fetchDeadline(): { readonly passed: Promise<never>; clear(): void } {
+ *  fetch first.
+ *
+ *  A native dialog can stall the other end instead. Start the last stretch once the shell can
+ *  reply again. Reading its link counters takes no device round trip, and a dialog's own reply
+ *  also counts. The fetch itself can still settle either way throughout. */
+function fetchDeadline(epoch: number): { readonly passed: Promise<never>; clear(): void } {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const passed = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
+    const lastStretch = (): void => {
+      if (timer === undefined) return;
       timer = setTimeout(() => reject(new Error(NOTIFICATIONS_LOST)), NOTIFICATION_FETCH_LAST_STRETCH_MS);
+    };
+    timer = setTimeout(() => {
+      if (fetching !== epoch || !nativeDialogs.size) return lastStretch();
+      void Promise.race([vdLinkStats(), ...nativeDialogs]).then(lastStretch, lastStretch);
     }, NOTIFICATION_FETCH_DEADLINE_MS - NOTIFICATION_FETCH_LAST_STRETCH_MS);
   });
-  return { passed, clear: () => clearTimeout(timer) };
+  return {
+    passed,
+    clear() {
+      clearTimeout(timer);
+      timer = undefined;
+    },
+  };
 }
 
 /**
@@ -483,8 +516,8 @@ function fetchDeadline(): { readonly passed: Promise<never>; clear(): void } {
  * inside a channel held back every one after it unseen. The fetches are numbered from 0 on each
  * connection: asking for the next number acknowledges the last answer, and the shell answers a resend
  * of a number (Tauri's, when its custom protocol fails over to `postMessage`) with that number's answer.
- * A fetch that fails, or takes longer than `NOTIFICATION_FETCH_DEADLINE_MS`, loses the connection's
- * notifications (`notificationsLost`); the shell answering null means the connection is over.
+ * A fetch that fails or outlasts `fetchDeadline` loses the connection's notifications
+ * (`notificationsLost`). The shell answering null means the connection is over.
  */
 function startFetching(): void {
   const epoch = connectionEpoch;
@@ -495,7 +528,7 @@ function startFetching(): void {
     while (fetching === epoch) {
       fetchInFlight = seq;
       let runs: RawRun[] | null;
-      const deadline = fetchDeadline();
+      const deadline = fetchDeadline(epoch);
       try {
         runs = await Promise.race([invoke<RawRun[] | null>("vd_notifications", { epoch, seq }), deadline.passed]);
       } catch {

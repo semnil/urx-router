@@ -2389,10 +2389,16 @@ drag lands on the nearest.
   acknowledgement of the last answer: `vd.rs` keeps an answer until then, and answers a resend of its number with it
   again — Tauri resends a request whose response the page could not read, when its custom protocol fails over to
   `postMessage`, and that resend would otherwise take the runs after the ones lost. A number out of sequence is
-  refused. A fetch that fails, or takes longer than 5 s (`NOTIFICATION_FETCH_DEADLINE_MS`; the shell answers within
-  its one-second wait), loses the connection's notifications. The last second of the 5 s runs on a timer of its own,
-  so an answer that reached a page stalled across the deadline is taken ahead of it rather than counted lost. Losing
-  them means this: a change the unit announced may not have reached the
+  refused. A failed fetch loses the connection's notifications immediately. A missing answer normally counts as
+  lost after 5 s (`NOTIFICATION_FETCH_DEADLINE_MS`). Separate timers for the first 3 s and the last 2 s give a
+  stalled page a chance to take an answer already queued when it resumes.
+  A native save, open, confirmation or warning dialog can delay the shell's replies while the page's timers run.
+  If one is pending after 3 s, the page asks the shell for its link counters (`vd_link_stats`, a local read).
+  The last 2 s start when either that request or one of those dialogs returns, even on error. This leaves the
+  shell its one-second wait for notifications and the page another second to take the answer. The same fetch
+  can complete or fail throughout. Saving a plan or canceling Open keeps Live sync on. Replacing the plan ends
+  the session tied to the old plan.
+  When notifications are lost, a change the unit announced may not have reached the
   page, so every later write on that connection is refused before it is sent (`notifications-lost`), whichever
   operation sends it, and a live session ends with that code — through its link watch, at once if the watch is
   registered after the loss. An operation running on the connection stops with that cause at its next command, as
@@ -2412,7 +2418,7 @@ drag lands on the nearest.
   and the shell keeps that record, with the first fetch that handed the announcement on, until the refusal is worded
   from it: what the unit announces and the page fetches after the refusal changes neither the refusal nor the fetch
   it names. To name that number it
-  waits for the announcement to reach the outbox, up to the page's own 5 s deadline, past which the refusal names
+  waits up to 5 s for the announcement to reach the outbox, even during a native dialog. After that the refusal names
   none. So a write the page handed over before it knew of the lock does not reach the locked unit, however many
   updates wait; a batch that carries a lock announcement does not wait on the cap, so the next fetch hands it on.
   The page passes the refusal on only once it has handed that fetch on — or, when the refusal names none, a fetch

@@ -15,7 +15,7 @@ import { COMP_EQ_SSMCS, denormalizeInsertFx, INSERT_FX_NONE, PARAMS } from "./co
 import { nameControl } from "./core/control/translate";
 import { buildUrxf } from "./core/control/urxf.test-util";
 import { getModel } from "./models";
-import { EDIT_MENU_EVENT, EDIT_REDO_ID, EDIT_UNDO_ID } from "./core/platform";
+import { EDIT_MENU_EVENT, EDIT_REDO_ID, EDIT_UNDO_ID, NOTIFICATION_FETCH_DEADLINE_MS } from "./core/platform";
 import { t } from "./i18n";
 import { spoken } from "./ui/glyph";
 import { WATCHED } from "./ui/param-watch";
@@ -1358,6 +1358,52 @@ describe("the live session", () => {
     // The disconnect is issued from an un-awaited teardown, so it lands after the
     // toggle has already flipped — asserted immediately it reads as never sent.
     await invoked(shell, "vd_disconnect", disconnects + 1, 10_000);
+  });
+
+  it.each(["/plans/live.json", null])("keeps following through File > Save returning %s", SLOW, async (path) => {
+    const shell = await bootDevice({ pick_save_path: path, write_text_file: null });
+    live().click();
+    await vi.waitFor(() => expect(live().getAttribute("aria-checked")).toBe("true"), { timeout: 25_000 });
+
+    // Hold replies on the way back from the shell, including the answer to a fetch
+    // already in flight when the panel opens. The page's timers keep running.
+    const bridge = (
+      window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => Promise<unknown> } }
+    ).__TAURI_INTERNALS__;
+    const invoke = bridge.invoke;
+    let resume!: () => void;
+    const stalled = new Promise<void>((resolve) => (resume = resolve));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      bridge.invoke = async (cmd, args) => {
+        const answer = await invoke(cmd, args);
+        await stalled;
+        return answer;
+      };
+      // The next fetch runs on the test clock and through the held bridge.
+      notifyChannel(shell).onmessage([]);
+      await shell.delivered();
+      $("btn-save").click();
+      expect(shell.count("pick_save_path")).toBe(1);
+      await vi.advanceTimersByTimeAsync(NOTIFICATION_FETCH_DEADLINE_MS + 1);
+    } finally {
+      bridge.invoke = invoke;
+      vi.useRealTimers();
+      resume();
+    }
+    await vi.waitFor(() => expect(statusText()).toBe(path ? t().status.savedTo("live.json") : t().status.canceled));
+    expect(shell.count("write_text_file")).toBe(path ? 1 : 0);
+    expect(errors(shell)).toEqual([]);
+    expect(live().getAttribute("aria-checked")).toBe("true");
+    expect(shell.count("vd_connect")).toBe(1);
+    expect(shell.count("vd_disconnect")).toBe(0);
+    expect(deviceWrites(shell)).toBe(0);
+
+    const name = nameControl(getModel("URX44V"), "ch1")!;
+    notifyChannel(shell).onmessage([{ param_id: name.param, x: 0, y: 0, value: 0, value_str: "After" }]);
+    await shell.delivered();
+    selectNode("ch1");
+    expect($("inspector").querySelector<HTMLInputElement>('input[type="text"]')?.value).toBe("After");
   });
 
   // The session is one holder among several, and the model picker is locked for its
