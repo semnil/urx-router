@@ -329,7 +329,7 @@ jobs:
       # .app as it finds it.
       - run: chmod +x "src-tauri/target/aarch64-apple-darwin/release/urx-router"
       - id: tauri
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         timeout-minutes: 30 # hang detector, not a budget — see .github/actions/install-browsers
         env:
           # Updater signing (minisign). The Tauri CLI refuses to bundle the updater
@@ -422,7 +422,7 @@ jobs:
           name: app-binary-windows-latest
           path: src-tauri/target/release
       - id: tauri
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         timeout-minutes: 30 # hang detector, not a budget — see .github/actions/install-browsers
         env:
           # Updater signing (minisign). The Tauri CLI refuses to bundle the updater
@@ -539,7 +539,7 @@ jobs:
           name: app-binary-macos-26
           path: src-tauri/target/aarch64-apple-darwin/release
       - run: chmod +x "src-tauri/target/aarch64-apple-darwin/release/urx-router"
-      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         timeout-minutes: 30 # hang detector, not a budget — see .github/actions/install-browsers
         with:
           tauriScript: node scripts/tauri-bundle.mjs
@@ -584,7 +584,7 @@ jobs:
         with:
           name: app-binary-windows-latest
           path: src-tauri/target/release
-      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         timeout-minutes: 30 # hang detector, not a budget — see .github/actions/install-browsers
         with:
           tauriScript: node scripts/tauri-bundle.mjs
