@@ -41,7 +41,7 @@ jobs:
       # cargo-about gates its CLI binary behind the non-default `cli` feature, so a
       # prebuilt-less install (install-action's source-build fallback) yields no
       # `cargo-about` binary. Build from source with the feature, cached by version.
-      - uses: taiki-e/cache-cargo-install-action@9ee83daaa7b96a6fab930949ecf1122bba04a389 # v3.0.8
+      - uses: taiki-e/cache-cargo-install-action@ff732f58f8cb7e73ed886cac63425e7da167a519 # v3.0.9
         timeout-minutes: 10 # hang detector, not a budget — see .github/actions/install-browsers
         with:
           tool: cargo-about@0.9.1
