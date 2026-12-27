@@ -864,7 +864,7 @@ export const ja: Messages = {
     selfTestCancelled: "セルフテストを中止しました — デバイスは無音状態です。元に戻すには再度取得してください",
     selfTestCancelledUntouched: "セルフテストを書き込み前に中止しました — デバイスには触れていません",
     selfTestPass: (n: number): string =>
-      `セルフテスト合格: ${n} 件のパラメーターすべてで、デバイスから読み戻した値が書き込んだ値と一致しました`,
+      `セルフテスト合格: 書き込みコマンドを ${n} 件送信しました。最後にデバイスから読み戻した値はすべて期待値と一致しました。`,
     selfTestFail: (n: number): string => `セルフテスト失敗: 書き込み後に ${n} 件が一致しませんでした`,
     selfTestIncomplete: (n: number): string =>
       `セルフテスト中断: 停止した時点で ${n} 件が差分のままです — レポートを確認してください`,

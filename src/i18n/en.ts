@@ -1146,7 +1146,7 @@ export const en = {
     selfTestCancelled: tr("Self-test canceled — device left silent; fetch again to restore your state"),
     selfTestCancelledUntouched: tr("Self-test canceled before it wrote anything — the device was not touched"),
     selfTestPass: (n: number): string =>
-      `Self-test passed: the device returned the written value for each of the ${n} parameter${n === 1 ? "" : "s"}`,
+      `Self-test passed: sent ${n} write command${n === 1 ? "" : "s"}. The final values read back from the device matched the expected values.`,
     selfTestFail: (n: number): string =>
       `Self-test FAILED: ${n} parameter${n === 1 ? "" : "s"} did not match after write`,
     // "did not match after write" is a claim about the device, and a run that stopped
