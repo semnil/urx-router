@@ -14,7 +14,7 @@
 - control: vd/translate/readback/live/follow/fx/insert-fx/firmware など
 - models
 - ui: console/graph/inspector/dyn-*/midi/prefs/dom/fine/history/keys/licenses など
-- アプリの入口: ブラウザの中の main.boot と main.flows、
+- アプリの入口: ブラウザーの中の main.boot と main.flows、
   スタブにした Tauri のシェルに対する main.device (main.ts の半分は isTauri() が門になっているので、
   そのシェルが無いと、そこはテストされていないのではなく、届かない)
 - [reusable-assets.md](reusable-assets.md)「資産の索引」が挙げる、契約のテストとピン
@@ -383,7 +383,7 @@ import がそれを走らせたら、vitest の argv でツリーを読んでし
 そのジョブの自分の答えだけを読み、そのジョブはその答えを出力として宣言し、待つジョブはどれも `ran` を書く。別のステップに
 書いた変数は数えない。スクリプトに届かないからである。ランナーに取られる前に取り消されたジョブの結果は、
 `failure` でも `cancelled` でもない)。
-ゲート (どのワークフローでも、`always()` で走るジョブ) が待つジョブが、ランナーを matrix から取らないこと (ランナーに取られる前に取り消されたエントリは、
+ゲート (どのワークフローでも、`always()` で走るジョブ) が待つジョブが、ランナーを matrix から取らないこと (ランナーに取られる前に取り消されたエントリーは、
 ゲートの `needs` に出ない)。
 どのワークフローも、YAML のアンカー・別名・マージキーを使わないこと (検査器はどれも解決しないので、それを経た値は
 上の規則から外れてしまう)。
@@ -431,7 +431,7 @@ Markdown の表の行の間に貼った注記は、そこで表を終わらせ�
 
 `PreToolUse` のフック (`scripts/check-startup-wait.mjs`。`.claude/settings.json` の中に、Markdown の検査の横に、
 `scripts/startup-wait-hook.sh` を通して登録してある。どちらのフックの包みも、`scripts/hook-node.sh` を通して
-node を見つける) は、ログで待つ Bash のコマンドや、バイナリに `pgrep -f` を使う Bash のコマンドを、
+node を見つける) は、ログで待つ Bash のコマンドや、バイナリーに `pgrep -f` を使う Bash のコマンドを、
 コマンドをシェルとして読んで断る — 引用符で囲んだ検索のパターンはコマンドではなく、ヒアドキュメントの本体は文で、
 バックスラッシュがエスケープした置換も文であり、ループの `done` の後の grep はその中にない — そして、その
 `PostToolUse` の半分は、バックグラウンドの `tauri dev` の起動に、その確かめで答える。バックグラウンドの
@@ -489,7 +489,7 @@ node が見つからないとき、または検査が 0 と 2 以外で終わっ
   貼ったプランは「モニターの音源が無い」と読まれ — version
   5 以前の文書では「出力のパッチが無い」とも読まれる。
 - (2) **新しい `NodeParams` のキー**。例えば、出力のバスのマスターの `pan`。
-- (3) **パラメータの安定についての主張** — insert-FX / FX のセレクターへの書き込みは、**元に戻せない**。
+- (3) **パラメーターの安定についての主張** — insert-FX / FX のセレクターへの書き込みは、**元に戻せない**。
   エンジンの配列を、その種類の既定の値で埋め直す (`control/insert-fx-effect.ts` の頭書きが正である)。
 - (4) **`plan_tool.py` が写している、読み込みの門** — `deserializeDocument` の形式と version の確かめ、
   アプリの機種の確かめ、そして**黙って落とす**規則 (知らない kind、正しくない params、有限でない葉、
