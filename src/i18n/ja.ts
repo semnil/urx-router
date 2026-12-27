@@ -291,7 +291,7 @@ export const ja: Messages = {
     } as Record<string, string>,
   },
   inspector: {
-    title: "インスペクタ",
+    title: "インスペクター",
     close: "閉じる",
     hint:
       "ノードをドラッグして配置し、出力ポート (右) から入力ポート (左) へ" +
@@ -329,7 +329,7 @@ export const ja: Messages = {
     connection: "接続",
     from: "元",
     to: "先",
-    parameters: "パラメータ",
+    parameters: "パラメーター",
     inputSection: "入力",
     level: "Level",
     pan: "Pan",
@@ -525,7 +525,7 @@ export const ja: Messages = {
       `${others} と共有しています。${jack} に載るチャンネルはすべてこの値を使います。`,
     shareSource: (others: string, source: string) =>
       `${others} と共有しています。${source} に載るチャンネルはすべてこの値を使います。`,
-    selectionOnly: "選択のみ — Send パラメータはありません。",
+    selectionOnly: "選択のみ — Send パラメーターはありません。",
     directOutTap:
       "ダイレクト出力 — チャンネルの Rec Point でタップ (フェーダー・Ducker より前段)。含めるには STEREO / MIX Bus 経由で送ってください。",
     sdRecTap:
@@ -863,7 +863,8 @@ export const ja: Messages = {
       `セルフテストを開始しませんでした — 接続中のデバイスは ${device} で、${model} ではありません。デバイスには触れていません。`,
     selfTestCancelled: "セルフテストを中止しました — デバイスは無音状態です。元に戻すには再度取得してください",
     selfTestCancelledUntouched: "セルフテストを書き込み前に中止しました — デバイスには触れていません",
-    selfTestPass: (n: number): string => `セルフテスト合格: ${n} 件のパラメータを書き込み、同一に読み戻しました`,
+    selfTestPass: (n: number): string =>
+      `セルフテスト合格: 書き込みコマンドを ${n} 件送信しました。最後にデバイスから読み戻した値はすべて期待値と一致しました。`,
     selfTestFail: (n: number): string => `セルフテスト失敗: 書き込み後に ${n} 件が一致しませんでした`,
     selfTestIncomplete: (n: number): string =>
       `セルフテスト中断: 停止した時点で ${n} 件が差分のままです — レポートを確認してください`,
@@ -982,12 +983,13 @@ export const ja: Messages = {
     firmwareMismatch: (device: string, supported: string): string =>
       `接続中のデバイスのファームウェア (${device}) は、このアプリの動作確認バージョン (${supported}) と異なります。正しく動作しない可能性があります。続行しますか?`,
     selfTest:
-      "デバイスのセルフテストを実行しますか? 全パラメータを一時的に上書きして書き込みを検証し、元の状態に復元します。実行中は出力をミュート (フェーダー最小・発振器/ファンタム OFF) します。",
+      "デバイスのセルフテストを実行しますか? 全パラメーターを一時的に上書きして書き込みを検証し、元の状態に復元します。実行中は出力をミュート (フェーダー最小・発振器/ファンタム OFF) します。",
     selfTestExport:
-      "この機種には未確認のパラメータ対応があります。確認のため返送できるよう、セルフテストのレポートを保存しますか?",
+      "この機種での動作を確認できていないパラメーターがあります。確認用に送れるよう、セルフテストのレポートを保存しますか?",
     selfTestFailExport:
-      "セルフテストで問題が見つかりました。一致しなかったパラメータと、読み取り/書き込みに失敗した項目を記載したレポートを保存しますか?",
-    deviceErrorExport: "一部のパラメータを読み取り/書き込みできませんでした。各失敗を記載したレポートを保存しますか?",
+      "セルフテストで問題が見つかりました。一致しなかったパラメーターと、読み取り/書き込みに失敗した項目を記載したレポートを保存しますか?",
+    deviceErrorExport:
+      "一部のパラメーターの読み取りまたは書き込みに失敗しました。失敗した項目をまとめたレポートを保存しますか?",
     deviceUnappliedExport:
       "一部の実機の値は適用されませんでした (読み取り中にこちらで編集されたためです)。一覧を記載したレポートを保存しますか?",
     importSettings: (name: string, model: string): string =>
@@ -1017,7 +1019,7 @@ export const ja: Messages = {
     title: "ご利用の前に",
     body: [
       "URX Router は接続中の YAMAHA URX シリーズインターフェースに設定を書き込み、その時点のミキサー設定を上書きできます。制御プロトコルは公式ドキュメントではなく独立した解析で判明したものであり、ハードウェアへのデータ送信には常に一定のリスクが伴います。",
-      "パラメータの対応は URX44V と URX22 で実機検証済みです。URX44 は未検証です。",
+      "パラメーターの対応は URX44V と URX22 で実機検証済みです。URX44 は未検証です。",
       "本ソフトウェアは「現状のまま」提供され、いかなる保証も伴いません。作者は、その使用により生じたハードウェアの損傷・設定の喪失その他の損害について一切の責任を負いません。",
     ],
     accept: "続行することで、このリスクを受諾したものとします。",
@@ -1286,14 +1288,14 @@ export const ja: Messages = {
       notUrxf: "URX の設定ファイルではありません",
       truncated: "設定ファイルが途中で切れているか、想定外のレコードがあります",
       badBlock: "設定ファイルのブロック構造を読み取れません",
-      badDescriptor: "このビルドが解釈できないパラメータが設定ファイルに含まれています",
-      lengthMismatch: "設定ファイルのパラメータ表と値が一致しません (ファイルが破損しています)",
+      badDescriptor: "このビルドが解釈できないパラメーターが設定ファイルに含まれています",
+      lengthMismatch: "設定ファイルのパラメーター表と値が一致しません (ファイルが破損しています)",
       noCurrent: "設定ファイルに現在の設定が含まれていません (保存済みシーンのみ)",
     },
     missingModel: "計画ファイルに modelId がありません",
     badPlanUrl: "計画リンクが不正です (デコードできません)",
     planUrlUnsupported:
-      "このブラウザは圧縮された計画リンクに対応していません — 新しい Chrome / Edge / Firefox、または Safari 16.4 以降をご利用ください",
+      "このブラウザーは圧縮された計画リンクに対応していません — 新しい Chrome / Edge / Firefox、または Safari 16.4 以降をご利用ください",
     planVersionUnsupported:
       "この計画は新しいバージョンの URX Router で保存されています — アプリを更新してから開いてください",
   },
