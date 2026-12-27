@@ -7,7 +7,9 @@
 The editor lets you plan and view audio routes for the YAMAHA URX22, URX44 and URX44V.
 You can connect only the inputs and outputs that the selected model can route.
 You can save a plan as JSON and export an image of the routing diagram.
-In the desktop app, live sync can apply the plan to a connected device.
+In the desktop app, choose **Write to device** to send an open plan to the connected device.
+If you want to send subsequent edits as you make them, turn on **Live sync** after writing.
+Live sync starts by reading the device's settings into the plan.
 
 ## Tech stack and rationale
 
