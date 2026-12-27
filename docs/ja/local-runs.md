@@ -150,7 +150,7 @@ git worktree add --detach <dir> <sha>
 ビルドしたバンドルで確かめる。
 
 - **2 つのバンドルは `dist/` の外にビルドする。** E2E の実行は `dist/` を配信するので、そこへビルドすると、
-  走っている途中でそのサーバーの答えが変わる。確かめるためのビルドは、それぞれリポジトリの外の別のフォルダに
+  走っている途中でそのサーバーの答えが変わる。確かめるためのビルドは、それぞれリポジトリの外の別のフォルダーに
   出す: `pnpm exec vite build --outDir <dir>/plain --emptyOutDir` と
   `pnpm exec vite build --mode demo --outDir <dir>/demo --emptyOutDir` (`pnpm build` が先に走らせる
   `tsc --noEmit` は省かれる)。
@@ -158,11 +158,11 @@ git worktree add --detach <dir> <sha>
   `data-demo-hide` が無い。`<dir>/demo` の下では、`src/main.ts` の `if (DEMO)` のブロックが探すセレクター
   として、JavaScript に残る。探すのは JavaScript のファイルだけにする。`index.html` は、どちらのビルドでも
   この属性を持つ。
-- **デモが何を隠すか**は、ブラウザで読む。それぞれのフォルダを
+- **デモが何を隠すか**は、ブラウザーで読む。それぞれのフォルダーを
   `pnpm exec vite preview --outDir <dir>/<plain か demo> --port <n> --strictPort` で、E2E の実行が使う 2 つの
   ポート `E2E_PORT` と `E2E_TRACE_PORT` (設定しなければ 4173 と 4174) でないポートに配信し、File のメニュー `.menu[data-demo-hide]` を読む。普通のビルドでは表示され、
   デモのビルドでは計算後のスタイル (computed style) の `display` が `none` で、要素を囲む矩形が 0 × 0 になる。
-  最初の `[data-demo-hide]` の `#follow-usb` で判定しない。`data-control-hide` によって、どのブラウザのビルドでも
+  最初の `[data-demo-hide]` の `#follow-usb` で判定しない。`data-control-hide` によって、どのブラウザーのビルドでも
   隠れるので、デモの隠し方が壊れていても同じに読める。デモは `[data-demo-only]` の要素 (Share URL、
   Download JSON、デスクトップ版へのリンク) を表示する。終わったらサーバーを止める (上の「E2E のポートに残った
   サーバーを見つける」)。
@@ -173,13 +173,13 @@ git worktree add --detach <dir> <sha>
 実験的な機能 → 有効にする をオンにして、起動し直す)。
 
 - **ログインのプロファイルを読んでいないサブシェルの `PATH` には、Node も Cargo も無い。** Node の版を
-  切り替える道具の shims、Cargo のバイナリ、パッケージマネージャーのディレクトリを、前に足す。
+  切り替える道具の shims、Cargo のバイナリー、パッケージマネージャーのディレクトリを、前に足す。
 - **SIM ビューが、シミュレーターのフォントを名指す `Failed to resolve import` で読めないとき**は、シミュレーターが
   `node_modules` につながっていない。AGENTS.md「Development」の準備のコマンド (submodule、その後に
   インストール) を走らせる。追跡しているファイルは変わらない。
 - **アプリが上がったかどうか**は、ログではなく、プロセスで答える。下の「dev アプリが上がったかどうか」。
 - **アプリのほかのインスタンス (インストール版や、別のツリーの dev アプリ) が動いている間は起動しない。**
-  バイナリは `instance: URX Router is already running.` を出力して終了コード 1 で終わり、プロセスへの
+  バイナリーは `instance: URX Router is already running.` を出力して終了コード 1 で終わり、プロセスへの
   `--wait` は待ち続ける。先にもう一方を終了する ([architecture.md](architecture.md)
   「同時に起動できるのは 1 つ」)。ロックが入る前のインストール版は例外で、何も断らず、dev アプリはその横で
   起動する。2 つは本体とアプリのファイルを共有するので、起動の前に、その版を自分で終了する。
@@ -203,8 +203,8 @@ git worktree add --detach <dir> <sha>
 決まり — ログではなく、プロセスに尋ねる — は `AGENTS.md`「Development」の「The dev app being up is a
 process, not a log line」にある。ここに書くのは、なぜログと `pgrep -f` では答えられないかと、確かめが何を出すかである。
 
-`pnpm tauri dev` は cargo を色付きで走らせるので、その `Running` の行は、語とバイナリのパスの間に SGR の
-リセットを持ち、ログに対して書いたどのパターンもそれに合わない。バイナリは `src-tauri/` から、相対の argv
+`pnpm tauri dev` は cargo を色付きで走らせるので、その `Running` の行は、語とバイナリーのパスの間に SGR の
+リセットを持ち、ログに対して書いたどのパターンもそれに合わない。バイナリーは `src-tauri/` から、相対の argv
 `target/debug/urx-router` で走るので、絶対のパスへの `pgrep -f` もそれに合わず、素の名前では、それを包む
 シェルにも合ってしまう。プロセスの名前はアプリを見つけ、その作業ディレクトリは、どの木がそれを作ったかを言う。
 確かめには両方が要る。ほかのチェックアウトのアプリも、同じ名前で答えるからである:
@@ -216,7 +216,7 @@ process, not a log line」にある。ここに書くのは、なぜログと `p
 0 で終わり、分からないときは、すぐに 2 で終わる。自分では時間の上限を持たないので、アプリが上がる前に起動が
 終わったら、待ちは手で止める。Windows には `pgrep` も `lsof` も無く、ほかのプロセスの作業
 ディレクトリも見えないので、そこでは、実行ファイルが `<tree>/src-tauri/target` の下にある `urx-router.exe` を選ぶ
-(`powershell.exe` から `Get-CimInstance Win32_Process` で読む)。cargo はバイナリをそこへ書き、アプリはその
+(`powershell.exe` から `Get-CimInstance Win32_Process` で読む)。cargo はバイナリーをそこへ書き、アプリはその
 ファイルから走るので、そのパスが、どの木が作ったかを言う。実行ファイルのパスを Windows が返さないプロセスは、
 どの木のアプリとも見なさない。
 
@@ -227,7 +227,7 @@ process, not a log line」にある。ここに書くのは、なぜログと `p
 dev アプリの localStorage (テーマ・機種・メーターポイント・同意ゲート・インスペクターの開閉・
 ユーザーの設定) **と、`localStorage` ではなくファイルにある状態** — 覚えているウィンドウの配置
 (`.window-state.json` と、その横の `.window-scale.json`。仕組みは [architecture.md](architecture.md)「ウィンドウの配置」
-にある) と、デスクトップ版の最近使った計画の一覧 (`<app data dir>/recent-plans.json`)。どれもデスクトップの消去で消える — を消す方法: ブラウザでは
+にある) と、デスクトップ版の最近使った計画の一覧 (`<app data dir>/recent-plans.json`)。どれもデスクトップの消去で消える — を消す方法: ブラウザーでは
 `http://localhost:5173/?reset` (か `#reset`) を開く (`pnpm reset:storage` がこれを開く。
 起動のときに同期して消し、その後で URL から印を外す)。
 デスクトップでは `pnpm tauri dev -- -- --reset-storage` で起動する (Rust が `--reset-storage` を読み、
@@ -270,7 +270,7 @@ dev アプリの localStorage (テーマ・機種・メーターポイント・�
   走っている実行を終わらせる。`take_launch_action` のラッチは、1 回だけのフラグがそれをもう一度
   始めるのを止めるので、実行を拾い直すものは無い。そして、
   元に戻す所まで届く前に殺された掃引は、本体をかき乱したままにし、取り込んだ元の状態は、
-  死んだページのメモリの中にしか無い: 中断されただけではなく、取り戻せない。編集の前にアプリを止める。
+  死んだページのメモリーの中にしか無い: 中断されただけではなく、取り戻せない。編集の前にアプリを止める。
   開発サーバーがページを読み込み直すのは、配ったモジュールの中身が変わったときだけである
   (`vite.config.ts` の `unchangedContentPlugin`)。ファイルに拡張属性が付いたときや、
   `pnpm build:common` が同じ出力を書いたときは、走っている実行に影響しない。この比較の外にあるファイルは
@@ -282,7 +282,7 @@ dev アプリの localStorage (テーマ・機種・メーターポイント・�
 - **`src-tauri/` の下の変更は、`pnpm tauri dev` のアプリ全体を起動し直させ**、同じように走っている
   実行を終わらせる (ライブ同期も含む)。`.gitignore` が外したパスでも起動し直させることがあり、
   その見張りが外すものは `src-tauri/.taurignore` に並べてある: Finder が書く `.DS_Store` と、`tauri icon` が
-  デスクトップ用のアイコンの横に書くモバイル用のアイコンのフォルダで、どれもデスクトップのビルドは
+  デスクトップ用のアイコンの横に書くモバイル用のアイコンのフォルダーで、どれもデスクトップのビルドは
   読まない。ビルドが読まず、編集以外のものが書きうるパスは、このファイルに足す。
 
 ## マージの後: `pnpm sync:merged`

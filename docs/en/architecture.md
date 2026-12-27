@@ -4,10 +4,10 @@
 
 ## Purpose
 
-Create and visualize routing plans for the YAMAHA URX22 / URX44 / URX44V in a GUI, constraining
-the editor so that only paths the device physically allows can be wired. Plans persist as JSON and
-can be exported as images. The same plan data is also reflected onto real
-hardware over live sync in the desktop build.
+The editor lets you plan and view audio routes for the YAMAHA URX22, URX44 and URX44V.
+You can connect only the inputs and outputs that the selected model can route.
+You can save a plan as JSON and export an image of the routing diagram.
+In the desktop app, live sync can apply the plan to a connected device.
 
 ## Tech stack and rationale
 
@@ -16,7 +16,7 @@ hardware over live sync in the desktop build.
 | Desktop shell | Tauri 2 | Ship Windows 11 / Apple silicon macOS from one source. Small binary. Hardware control is implemented natively in Rust |
 | Frontend | TypeScript + Vite | The planning UI is pure frontend. It can be verified in a browser even without Rust |
 | Rendering | Plain SVG | Draws the node-graph wiring. Keeps the no-runtime-dependency policy |
-| Persistence | JSON | Human-readable. Also serves as the input for hardware reflection |
+| Persistence | JSON | People can read the saved plan. The desktop app uses it to configure the device |
 
 Hardware control is handled on the Tauri (Rust) side, and the UI and core (model / constraints /
 plan) are kept shell-independent.
