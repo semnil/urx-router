@@ -1088,7 +1088,8 @@ export const en = {
     writePartial: (n: number, failed: number): string => `Wrote ${n}, ${failed} failed`,
     writeStopped: (n: number, notSent: number): string =>
       `Write stopped after a failure: ${n} sent, ${notSent} not sent`,
-    writeResidual: (n: number): string => `Wrote, but ${n} param${n === 1 ? "" : "s"} did not take (see console)`,
+    writeResidual: (n: number): string =>
+      `${n} parameter${n === 1 ? "" : "s"} did not update after the write (see console)`,
     writeUnconfirmed: (n: number, unread: number): string =>
       `Wrote ${n} setting${n === 1 ? "" : "s"}, but ${unread} could not be read back — the device's state is not confirmed`,
     writeReadFailed: (n: number): string =>
@@ -1144,12 +1145,14 @@ export const en = {
       `Self-test did not start — the connected device is ${device}, not ${model}. The device was not touched.`,
     selfTestCancelled: tr("Self-test canceled — device left silent; fetch again to restore your state"),
     selfTestCancelledUntouched: tr("Self-test canceled before it wrote anything — the device was not touched"),
-    selfTestPass: (n: number): string => `Self-test passed: ${n} params written and read back identically`,
-    selfTestFail: (n: number): string => `Self-test FAILED: ${n} param${n === 1 ? "" : "s"} did not match after write`,
+    selfTestPass: (n: number): string =>
+      `Self-test passed: the device returned the written value for each of the ${n} parameter${n === 1 ? "" : "s"}`,
+    selfTestFail: (n: number): string =>
+      `Self-test FAILED: ${n} parameter${n === 1 ? "" : "s"} did not match after write`,
     // "did not match after write" is a claim about the device, and a run that stopped
     // partway has none to make: the loop never finished converging them.
     selfTestIncomplete: (n: number): string =>
-      `Self-test did not complete: ${n} param${n === 1 ? "" : "s"} still differed when the run stopped — see the report`,
+      `Self-test did not complete: ${n} parameter${n === 1 ? "" : "s"} still differed when the run stopped — see the report`,
     selfTestRestoreFail: tr("Self-test: device may not be restored — fetch again to check"),
     selfTestRefusedLock: tr("Self-test did not start — the unit is under Console Lock. The device was not touched."),
     selfTestLockedUntouched: tr(
