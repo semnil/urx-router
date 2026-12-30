@@ -86,7 +86,9 @@ carries a one-line map of the same directories and points here.
 - `src/models/` — device definitions. `build.ts` generates a `DeviceModel` (nodes + connection rules) from device
   parameters. `index.ts` registers URX22/44/44V. `defaultPlan` in `initial-state.ts` produces the initial values for
   a new plan (models captured from real hardware are seeded with factory defaults; data in `initial-urx44v.ts` /
-  `initial-urx22.ts`) — see "Data model"
+  `initial-urx22.ts`) — see "Data model". `skill-export.ts` generates the data bundled with the
+  `urx-routing-planner` skill ([repository-checks.md](repository-checks.md) "What no check covers: the skill's
+  hand-written half")
 - `src/core/` — `plan-history.ts` the reversible plan patch behind undo / redo (a **diff, not a snapshot**,
   keyed per top-level `NodeParams` key / per wire / per record entry: while Live sync is up a whole-plan
   restore would rewind a channel the operator just moved on the hardware and the next flush would write that
@@ -208,9 +210,9 @@ carries a one-line map of the same directories and points here.
   100, and a JSON / `?plan=` / `.urxf` load only checks that it is finite, so the plan says what the unit or
   the file actually holds rather than the nearest name this grid has for it) / `storage.ts` save/load/image
   export (PNG/PDF; PDF via home-grown FlateDecode) / `platform.ts` runtime bridge between Tauri IPC and the
-  browser / `package-transport.ts` the control package's `Transport` (urx-device's `packages/control`, linked
-  from `vendor/urx-device` and built into its `dist/` by `pnpm build:common`, which every build, dev and test
-  script runs first): each request goes to the shell's `vd_package_request` and resolves with the K34 record
+  browser / `package-transport.ts` the control package's `Transport` (urx-device's `packages/control`,
+  imported as `@urx/device-control`, linked from `vendor/urx-device` and built into its `dist/` by
+  `pnpm build:common`, which every build, dev and test script runs first): each request goes to the shell's `vd_package_request` and resolves with the K34 record
   the shell built, which urx-device's operation context validates and then adopts (`vd_package_adopt`); a
   result it cannot adopt ends the connection (`vd_package_fail_delivery`, `vd_package_terminate`). Writes pass
   the page's own holds first, as `vdSet` does, and a write the shell held for Console Lock resolves once the
@@ -539,7 +541,12 @@ carries a one-line map of the same directories and points here.
       many times it is registered, so a registration accumulating at the broker is invisible in
       the inbound stream and that figure cannot measure what it appears to. `LINK_BAR_KEYS` /
       `LINK_LEDGER_KEYS` are exported as unions so `linkstats.spec.ts`'s expectation tables are `Record<…>`
-      over them and a field added without an assertion fails `pnpm typecheck:e2e`. See "The link ledger"
+      over them and a field added without an assertion fails `pnpm typecheck:e2e`. The app version on each
+      line is handed to `LinkLedgerTracker` by `src/main.ts`, since no file under `src/core/` imports
+      `package.json`: Vite resolves that import, but an E2E spec that imports the core module loads it through
+      Node's ESM loader, which fails with `needs an import attribute of "type: json"` while the spec file is
+      loading, so the run ends before its cases start. The import lives in `src/main.ts` and
+      `src/ui/prefs.ts`. See "The link ledger"
     - `client.ts` write sequence + dry-run + `readClockState`/`setFollowUsb` (the pre-write Follow USB
       + rate check; Follow USB is deliberately outside the plan, and the rate written after it waits for its
       announcement, `FollowUsbHold`) + `diffPlan`/`diffNames` (device vs plan
@@ -6147,7 +6154,9 @@ draft actually holds. A
 draft whose two versions disagree is one every installed client refuses, so this is the
 check a person once did by hand before publishing, now a red run
 (`scripts/verify-release-draft.mjs`, pinned by `scripts/verify-release-draft.test.mjs`
-against the genuine v1.18.2 manifest beside it). The job holds `contents: write` only
+against the genuine v1.18.2 manifest beside it). The same check by hand is
+`pnpm verify:release-draft --tag <vX.Y.Z> --latest <path to latest.json> [--platforms <name,name,…>]`,
+run in a checkout whose `package.json` holds the tag's version. The job holds `contents: write` only
 because GitHub hides a draft from a read-only token; it holds no signing secret and runs no
 build code. A release pull request therefore carries no manual draft-verification assumption.
 
@@ -6495,11 +6504,15 @@ which fetch a comparable number of files, concurrently — run on the runner as 
 ### How a release fires
 
 The version lives in `package.json` alone, and a version bump touches that one file in a pull request
-that carries nothing else; merging that pull request is the release, and nothing else is (the rules are
-in `AGENTS.md` "Development"). The isolation is therefore not tidiness: it is what makes the released
-commit the one the checks ran on, and it is why `race.yml`'s trigger carries a version clause at all.
+that carries nothing else; merging that pull request is the release, and nothing else is (the rules a
+bump follows are in `AGENTS.md` "Development"). The isolation is therefore not tidiness: it is what
+makes the released commit the one the checks ran on, and it is why `race.yml`'s trigger carries a version clause at all.
 What that clause decides on a version bump, and why it is kept, is in
 [live-race-harness.md](live-race-harness.md) "Where each tier runs".
+
+**When the bump's own checks go red on something already on main, the fix does not ride on the bump.** It
+merges first as its own pull request, the bump is rebased onto it, and what was verified before the
+rebase — the checks, and anything read for the pull request body — is taken again on the rebased tree.
 
 `tag-release.yml` watches `ci.yml` finish on main; when that push moved `package.json`'s `version`, it
 tags the tested commit `vX.Y.Z` and starts the installer build. Two things about it are load-bearing and
