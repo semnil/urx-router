@@ -247,20 +247,59 @@ describe("the document hook and the private ledgers", () => {
 });
 
 // hook-node.sh looks in fixed directories before PATH, so a machine's own node in /opt/homebrew
-// or /usr/local is found there whatever PATH says. The copy here keeps only the first of them,
-// under a HOME that has none, and PATH holds nothing but a stand-in for dirname, which each
-// wrapper calls before it sources hook-node.sh. POSIX only: the stand-in is a shell script run
-// from a PATH of its own, and the shell is /bin/sh.
-describe.skipIf(process.platform === "win32")("a hook wrapper with no node to run", () => {
-  const SEARCH = '"$HOME/.anyenv/envs/nodenv/shims" /opt/homebrew/bin /usr/local/bin';
-  const STARTUP_WAIT = fileURLToPath(new URL("./startup-wait-hook.sh", import.meta.url));
+// or /usr/local is found there whatever PATH says. The copies below keep only the nodenv ones,
+// under a HOME of their own. POSIX only: the stand-ins are shell scripts run from a PATH of their
+// own, and the shell is /bin/sh.
+const NODENV_SEARCH = '"$nodenv/shims" "$nodenv/versions/$version/bin"';
+const STARTUP_WAIT = fileURLToPath(new URL("./startup-wait-hook.sh", import.meta.url));
 
+function nodenvOnly(main) {
+  const search = `${NODENV_SEARCH} /opt/homebrew/bin /usr/local/bin`;
+  const source = readFileSync(HOOK_NODE, "utf8");
+  expect(source).toContain(search);
+  writeFileSync(join(main, "scripts", "hook-node.sh"), source.replace(search, NODENV_SEARCH));
+  copyFileSync(STARTUP_WAIT, join(main, "scripts", "startup-wait-hook.sh"));
+}
+
+describe.skipIf(process.platform === "win32")("the node a hook wrapper runs", () => {
+  // The rows: no version file, the selected version, one without a final newline, and two that
+  // name no installed version.
+  it.each([
+    [null, "shim"],
+    ["1.2.3\n", "direct"],
+    ["1.2.3", "direct"],
+    ["9.9.9\n", "shim"],
+    ["system\n", "shim"],
+  ])("with the nodenv version file %j, is the %s one", (version, expected) => {
+    const { main } = checkout({ reference: false });
+    nodenvOnly(main);
+    const home = scratch("md-hook-home-");
+    const nodenv = join(home, ".anyenv", "envs", "nodenv");
+    for (const [dir, name] of [
+      ["shims", "shim"],
+      ["versions/1.2.3/bin", "direct"],
+    ]) {
+      mkdirSync(join(nodenv, dir), { recursive: true });
+      writeFileSync(join(nodenv, dir, "node"), `#!/bin/sh\necho ${name} "$@"\n`, { mode: 0o755 });
+    }
+    if (version !== null) writeFileSync(join(nodenv, "version"), version);
+    const res = spawnSync("/bin/sh", [join(main, "scripts", "startup-wait-hook.sh")], {
+      input: "{}",
+      encoding: "utf8",
+      env: { PATH: "/usr/bin:/bin", HOME: home },
+    });
+    expect(res.stderr).toBe("");
+    expect(res.stdout).toBe(`${expected} ${join(main, "scripts", "check-startup-wait.mjs")} --hook\n`);
+    expect(res.status).toBe(0);
+  });
+});
+
+// PATH holds nothing but a stand-in for dirname, which each wrapper calls before it sources
+// hook-node.sh, and HOME has no nodenv.
+describe.skipIf(process.platform === "win32")("a hook wrapper with no node to run", () => {
   function noNode() {
     const { main } = checkout({ reference: false });
-    const source = readFileSync(HOOK_NODE, "utf8");
-    expect(source).toContain(SEARCH);
-    writeFileSync(join(main, "scripts", "hook-node.sh"), source.replace(SEARCH, '"$HOME/.anyenv/envs/nodenv/shims"'));
-    copyFileSync(STARTUP_WAIT, join(main, "scripts", "startup-wait-hook.sh"));
+    nodenvOnly(main);
     const bin = scratch("md-hook-bin-");
     writeFileSync(join(bin, "dirname"), "#!/bin/sh\ncase $1 in */*) printf '%s\\n' \"${1%/*}\" ;; *) echo . ;; esac\n");
     chmodSync(join(bin, "dirname"), 0o755);
