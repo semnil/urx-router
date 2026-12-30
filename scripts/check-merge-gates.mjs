@@ -1545,15 +1545,13 @@ function gh(args) {
 // GitHub additionally documents two things as unsupported, and both are refused rather
 // than guessed at: `\` is not a quoting character (a backslash is a literal backslash),
 // and `[^…]` complements are not supported (`[!…]` is the negation fnmatch defines).
+// A class that opens with `]` is refused as well: Ruby 2.6 closes the class there and
+// Ruby 4.1 reads a literal `]`, so the answer depends on the Ruby that is asked.
 export class PatternError extends Error {}
 
 const literally = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// The first `]` closes the class, even immediately: Ruby does NOT read POSIX's
-// leading-`]`-is-literal form here, and measuring it is the only way to know — `[]]x`
-// matches neither `]x` nor `x`, because `[]` matches nothing and `]x` is then literal.
-// `[!]` is the one degenerate form that matches something: a negated empty class, which
-// is any single character the separator rule still excludes.
+// The first `]` closes the class. One right after the `[` or the `!` never gets here.
 function classEnd(pattern, start) {
   let i = start + 1;
   if (pattern[i] === "!" || pattern[i] === "^") i++;
@@ -1578,6 +1576,9 @@ export function refMatches(pattern, ref) {
     } else if (ch === "?") {
       out += "[^/]";
     } else if (ch === "[") {
+      if (/^!?\]/.test(pattern.slice(i + 1))) {
+        throw new PatternError("Ruby versions disagree on a class that opens with `]`");
+      }
       const end = classEnd(pattern, i);
       // An unterminated `[` is not a literal bracket: Ruby matches nothing at all with it,
       // `"a["` included. Reading it as a literal is the natural guess, and it is wrong.
@@ -1590,8 +1591,8 @@ export function refMatches(pattern, ref) {
       if (negated) body = body.slice(1);
       // Guarded rather than rewritten: the separator has to be impossible for both a
       // plain class and a negated one, and a lookahead says that once.
-      // A backslash is literal here too, and POSIX lets the body lead with `]`.
-      out += `(?!/)[${negated ? "^" : ""}${body.replace(/[\\\]]/g, "\\$&")}]`;
+      // A backslash is literal here too.
+      out += `(?!/)[${negated ? "^" : ""}${body.replace(/\\/g, "\\$&")}]`;
       i = end;
     } else {
       out += literally(ch);
