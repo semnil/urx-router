@@ -930,11 +930,7 @@ const PATTERNS = [
   ["refs/heads/[a-z]ain", "refs/heads/main", true],
   ["refs/heads/main[/]extra", "refs/heads/main/extra", false],
   ["refs/heads/m[!/]in", "refs/heads/m/in", false],
-  // degenerate classes, and an unterminated bracket that is NOT a literal bracket
-  ["refs/heads/[]]x", "refs/heads/]x", false],
-  ["refs/heads/[]x", "refs/heads/x", false],
-  ["refs/heads/[!]x", "refs/heads/ax", true],
-  ["refs/heads/[!]x", "refs/heads//x", false],
+  // an unterminated bracket is NOT a literal bracket
   ["refs/heads/[unterminated", "refs/heads/[unterminated", false],
   // one character, not one UTF-16 unit
   ["release-?", "release-\u{1F680}", true],
@@ -955,6 +951,10 @@ describe("ref patterns, as GitHub matches them", () => {
 
   it("refuses a `[^…]` complement, which GitHub documents as unsupported", () => {
     expect(() => refMatches("refs/heads/m[^x]in", "refs/heads/main")).toThrow(PatternError);
+  });
+
+  it.each(["[]]x", "[]x", "[]a]x", "[!]x", "[!]]x"])("refuses %s, a class that opens with a bracket", (pattern) => {
+    expect(() => refMatches(`refs/heads/${pattern}`, "refs/heads/main")).toThrow(PatternError);
   });
 });
 
