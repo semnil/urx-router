@@ -86,7 +86,8 @@ flowchart TD
 - `src/models/` — 機種の定義。`build.ts` は機種のパラメーターから `DeviceModel` (ノード + 接続規則) を生成する。
   `index.ts` は URX22 / 44 / 44V を登録する。`initial-state.ts` の `defaultPlan` は新しいプランの初期値を作る
   (実機から取り込んだ機種には工場出荷時の値を入れる。データは `initial-urx44v.ts` / `initial-urx22.ts`) —
-  「データモデル」を参照
+  「データモデル」を参照。`skill-export.ts` は `urx-routing-planner` スキルに同梱するデータを生成する
+  ([repository-checks.md](repository-checks.md)「どの検査も見ていないもの: スキルの手書きの半分」)
 - `src/core/` — `plan-history.ts` アンドゥ / リドゥの背後にある可逆なプランパッチ (**スナップショットではなく
   差分**で、トップレベルの `NodeParams` キー単位 / ワイヤー単位 / レコードエントリー単位にキー付けする: ライブ同期中に
   プラン全体を復元すると、操作者が実機で今まさに動かしたチャンネルまで巻き戻り、次のフラッシュがその古い値を
@@ -193,7 +194,8 @@ flowchart TD
   プランは「このグリッドで呼べる最も近い値」ではなく実機やファイルが実際に持つ値を述べる) /
   `storage.ts` 保存 / 読み込み / 画像書き出し (PNG・PDF。PDF は自前の FlateDecode) /
   `platform.ts` Tauri IPC とブラウザーの実行時ブリッジ / `package-transport.ts` control パッケージの `Transport`
-  (urx-device の `packages/control`。`vendor/urx-device` から link でつなぎ、`pnpm build:common` がその `dist/` へ
+  (urx-device の `packages/control`。`@urx/device-control` の名前で import する。
+  `vendor/urx-device` から link でつなぎ、`pnpm build:common` がその `dist/` へ
   組み立てる。ビルド・dev・テストの各スクリプトが最初にこれを走らせる): 要求はシェルの `vd_package_request` へ送り、
   シェルが作った K34 の記録で解決する。urx-device の操作のコンテキストがそれを検査してから受け取る
   (`vd_package_adopt`)。受け取れない結果は接続を終える (`vd_package_fail_delivery`・`vd_package_terminate`)。
@@ -489,7 +491,11 @@ flowchart TD
       溜まっていく登録は受信ストリームからは見えず、その数字は見かけ上測っているものを測れない。
       `LINK_BAR_KEYS` / `LINK_LEDGER_KEYS` はユニオンとして export しているので、`linkstats.spec.ts` の期待値表は
       それらの上の `Record<…>` になり、アサーション無しに足されたフィールドは `pnpm typecheck:e2e` で落ちる。
-      「リンク台帳」を参照
+      各行に刻むアプリの版は、`src/main.ts` が `LinkLedgerTracker` に渡す。`src/core/` の下のどのファイルも
+      `package.json` を import しないからである: この import は Vite なら解決するが、そのコアのモジュールを import
+      する E2E の spec は、それを Node の ESM ローダーで読み込み、spec のファイルを読み込む途中で
+      `needs an import attribute of "type: json"` で失敗する。そのため、ケースが始まる前に走行が終わる。この
+      import があるのは `src/main.ts` と `src/ui/prefs.ts` である。「リンク台帳」を参照
     - `client.ts` 書込シーケンス + ドライラン + `readClockState` / `setFollowUsb` (書込前の Follow USB +
       レート検査。Follow USB は意図的にプランの外で、その後に書くレートは Follow USB の知らせを待つ。
       `FollowUsbHold`) + `diffPlan` / `diffNames` (書込のためのデバイス対プラン差分) +
@@ -5330,7 +5336,10 @@ trusted comment の接頭辞 — は拒否し、クライアントと同じ地�
 持っているものを読み直す。2 つの
 version が食い違う draft は installed client が一様に拒否するので、これは公開前に人が手で行っていた
 確認であり、いまは赤い run になる (`scripts/verify-release-draft.mjs`、傍らの本物の v1.18.2 manifest に
-対して `scripts/verify-release-draft.test.mjs` が固定)。このジョブが `contents: write` を持つのは
+対して `scripts/verify-release-draft.test.mjs` が固定)。手で走らせるときは、`package.json` がそのタグの版を
+持つチェックアウトで
+`pnpm verify:release-draft --tag <vX.Y.Z> --latest <latest.json のパス> [--platforms <名前,名前,…>]`。
+このジョブが `contents: write` を持つのは
 GitHub が draft を read-only トークンに見せないからだけで、署名秘密は持たずビルドコードも走らせない。
 したがってリリースの pull request は手動のドラフト検証の前提を 1 つも持たない。
 
@@ -5673,11 +5682,15 @@ Dependabot は、この `FROM` の行と `@playwright/test` を 1 つのプル�
 ### リリースが始まる仕組み
 
 版は `package.json` だけにあり、版上げはそのファイル 1 つだけを、ほかに何も含まないプルリクエストで
-変える。そのプルリクエストのマージがリリースであり、ほかの何もリリースではない (規則は
-`AGENTS.md`「Development」にある)。だから、この切り離しは見た目を整えるためのものではない:
+変える。そのプルリクエストのマージがリリースであり、ほかの何もリリースではない (版上げが
+守る規則は `AGENTS.md`「Development」にある)。だから、この切り離しは見た目を整えるためのものではない:
 リリースされるコミットを、チェックが走ったコミットそのものにするためのもので、`race.yml` の
 トリガーがそもそも版についての節を持つ理由でもある。版上げのときにその節が何を決めるか、なぜそれを
 残すかは、[live-race-harness.md](live-race-harness.md)「どのティアがどこで走るか」にある。
+
+**版上げ自身のチェックが、すでに main にあるもののせいで赤くなったとき、その修正は版上げに載せない。** 修正を
+自分のプルリクエストとして先にマージし、版上げをその上に rebase し、rebase の前に確かめたもの — チェックと、
+プルリクエストの本文のために読んだもの — を、rebase した後のツリーで取り直す。
 
 `tag-release.yml` は、main で `ci.yml` が終わるのを見張る。その push が `package.json` の `version` を
 動かしていたら、テスト済みのコミットに `vX.Y.Z` のタグを打ち、インストーラーのビルドを始める。ここには、

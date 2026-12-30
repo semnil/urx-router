@@ -90,6 +90,8 @@ sequencer の切り方に合わせて保ち、コミットした表を vitest �
 
 ## E2E のティア
 
+- `pnpm test:e2e` は、Playwright のすべてのプロジェクトを一度に走らせる。CI のジョブはこれを走らせない:
+  下の各ティアは、それぞれ別に走る。
 - `pnpm typecheck:e2e` (`tsc -p tsconfig.e2e.json`) は、`e2e/` と、
   ルートにある設定の `.ts` (playwright/vite/vitest) の型を確かめる。
   src のビルドの tsconfig は `"src"` しか含まないからである。
@@ -356,8 +358,8 @@ import がそれを走らせたら、vitest の argv でツリーを読んでし
 そのワークフローは、このために edited のイベントを購読する。本文は、後ろにコミットの無いまま変わるからである。
 
 **プルリクエストの本文は `.github/PULL_REQUEST_TEMPLATE.md` に従う。** テンプレートは、
-自分の規則を HTML のコメントに書いている。テンプレートが自分について言えず、
-`AGENTS.md`「Conventions」が代わりに言うことは、次のとおり: `gh pr create --body` と `--body-file` は、
+自分の規則を HTML のコメントに書いている。テンプレートが自分について言えないことは、
+次のとおり: `gh pr create --body` と `--body-file` は、
 テンプレートを下書きとして入れるのではなく、**置き換える**。だから、その形でプルリクエストを開くときは、
 節を自分で書き直す。チェックは実際に走ったものにだけ付け、付けないものは、横に短い理由を添えて残す。そして、
 実機の検証の行には、機種と System のファームウェアを書く。
@@ -468,7 +470,19 @@ node が見つからないとき、または検査が 0 と 2 以外で終わっ
 ## どの検査も見ていないもの: スキルの手書きの半分
 
 スキルは `.claude/skills/urx-routing-planner/` にある。下の `SKILL.md`・`references/`・`scripts/` は、
-その中のものである。スキルをアプリとそろえておく規則は `AGENTS.md`「Conventions」にある。
+その中のものである。スキルをアプリとそろえておくために変更が守る規則は `AGENTS.md`「Conventions」にあり、
+それぞれが何を覆うかはここにある。
+
+**もう半分は生成する。** `src/models/` の下を変えたら、`UPDATE_SKILL=1 pnpm test skill-export` が
+`.claude/skills/urx-routing-planner/scripts/models.json` と
+`.claude/skills/urx-routing-planner/references/model-*.md` を作り直し (生成器は `src/models/skill-export.ts`)、
+その結果を同じ変更でコミットする。ずれは、CI で `skill-export.test.ts` が落とす。**ツールがアプリと同じ答えを
+出すために要る規則は、カタログからそのデータへ生成し、`plan_tool.py` には書き写さない** — `channelPairs`・
+`insertFxParamSpace`・`fxChannels` が `models.json` にあるのはそのためで、書き写したものはずれていく。
+
+**`?plan=` のリンクの形式を変えるときは、同じ変更の中で両端を変える**: `src/core/plan.ts` の
+`decodePlanParam` と、`plan_tool.py` の `encode_plan_param` (2 つの形式は [architecture.md](architecture.md)
+「ブラウザーデモ (GitHub Pages)」)。
 
 **スキルの手書きの半分は、黙って古くなる。そして 4 つのファイルのうち
 1 つは守られている。** `SKILL.md`・`references/plan-schema.md`・`references/device-apply.md` には、

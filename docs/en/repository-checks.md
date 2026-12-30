@@ -89,6 +89,8 @@ deleted test file moves or drops its entry in the same change.
 
 ## E2E tiers
 
+- `pnpm test:e2e` runs every Playwright project at once. No CI job runs it: each tier below is run on its
+  own.
 - `pnpm typecheck:e2e` (`tsc -p tsconfig.e2e.json`) type-checks `e2e/` + the root config `.ts`
   (playwright/vite/vitest); the src build's tsconfig only includes `"src"`.
 - `pnpm test:e2e:app` (`--project=chromium`) runs `e2e/*.spec.ts` only
@@ -353,9 +355,8 @@ It runs in `docs.yml` on pull requests only, where a push has no body to read â€
 subscribes to the edited event for it, since a body changes with no commit behind it.
 
 **A pull request body follows `.github/PULL_REQUEST_TEMPLATE.md`.** The template states its own
-rules in HTML comments; what it cannot say about itself, and what `AGENTS.md` "Conventions" says
-instead, is: `gh pr create --body` and `--body-file` **replace** the template rather than prefill
-it, so reproduce the sections yourself when opening a PR that way; tick a box only for something
+rules in HTML comments; what it cannot say about itself is: `gh pr create --body` and `--body-file`
+**replace** the template rather than prefill it, so reproduce the sections yourself when opening a PR that way; tick a box only for something
 that actually ran, and keep the unticked ones with a short reason beside them; and name the model
 and System firmware on the hardware-verification line.
 
@@ -463,7 +464,21 @@ passes, and that question belongs to `ui-capture`.
 ## What no check covers: the skill's hand-written half
 
 The skill is `.claude/skills/urx-routing-planner/`; `SKILL.md`, `references/` and `scripts/` below
-are its own. The rules for keeping it in step with the app are in `AGENTS.md` "Conventions".
+are its own. The rules a change follows to keep it in step with the app are in `AGENTS.md` "Conventions";
+what each of them covers is here.
+
+**The other half is generated.** After a change under `src/models/`,
+`UPDATE_SKILL=1 pnpm test skill-export` regenerates
+`.claude/skills/urx-routing-planner/scripts/models.json` and
+`.claude/skills/urx-routing-planner/references/model-*.md` (generator: `src/models/skill-export.ts`), and
+the result is committed with the change; `skill-export.test.ts` fails in CI on a drift. **A rule the tool
+needs in order to give the app's answer is generated from the catalog into that data, not transcribed into
+`plan_tool.py`** â€” `channelPairs`, `insertFxParamSpace` and `fxChannels` are in `models.json` for that
+reason, and a transcribed copy drifts.
+
+**When the `?plan=` link format changes, both ends change in the same change**: `decodePlanParam` in
+`src/core/plan.ts` and `encode_plan_param` in `plan_tool.py` (the two forms:
+[architecture.md](architecture.md) "Browser demo (GitHub Pages)").
 
 **The skill's hand-written half goes stale in silence, and one of its four files is held.**
 `SKILL.md`, `references/plan-schema.md` and `references/device-apply.md` have no test and no lint

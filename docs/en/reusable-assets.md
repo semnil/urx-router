@@ -3,8 +3,9 @@
 > 日本語版: [../ja/reusable-assets.md](../ja/reusable-assets.md)
 
 Everything the repository already carries — harnesses, probes, generators, fixtures and pin tests —
-and when to reach for each. The rules a change has to follow when it uses or extends one are in
-`AGENTS.md` "Reusable assets". `pnpm check:assets` holds the asset index below to the tree in both
+and when to reach for each. The rules a change has to follow when it uses or extends one are in its
+row, or in a paragraph beside its table; `AGENTS.md` "Reusable assets" says when this document is
+read. `pnpm check:assets` holds the asset index below to the tree in both
 directions, and the English table is the one it reads: the Japanese translation is held only to the
 file-reference rules every document is, so a row changed here is changed there in the same change.
 What the check holds is in [repository-checks.md](repository-checks.md) "`pnpm check:assets`".

@@ -187,7 +187,9 @@ git worktree add --detach <dir> <sha>
   マージされていない変更は、アプリに入っていない。見たことを報告するときに、そう書く。
 - **`pnpm tauri dev` が古い版や UI を出し続けるとき**は、`pnpm clean` でビルドのキャッシュを捨てて、
   起動し直す (版はビルドのときに `tauri.conf.json`→`../package.json` で埋め込まれるので、
-  Vite のキャッシュに残りやすい)。webview が持ち続けるデータ (`localStorage` の同意ゲートなど)
+  Vite のキャッシュに残りやすい)。
+  `pnpm clean` が消すのは、Vite のキャッシュ (`node_modules/.vite`)、`dist/`、`dist-trace/`、Cargo の
+  target である。webview が持ち続けるデータ (`localStorage` の同意ゲートなど)
   はアプリの外にあり、`pnpm clean` の対象ではない。
   macOS では `~/Library/WebKit/<productName or identifier>/` を手で消す。
 - **ウィンドウを閉じると、コマンドは終了コード 0 で終わる。**
@@ -237,7 +239,8 @@ dev アプリの localStorage (テーマ・機種・メーターポイント・�
 ## 実機に向けた起動フラグ: 端末に届くもの
 
 フラグそのもの — `--self-test`・`--prepare-modified`・`--reset-storage` — と、
-実行が本体に書いている間の編集の決まりは、`AGENTS.md`「Development」にある。
+実行が本体に書いている間の編集の決まりは、`AGENTS.md`「Development」にある。パッケージ版には、macOS では
+`open -a 'URX Router' --args --self-test`、Windows では `urx-router.exe --self-test` の形で渡す。
 
 - **`--self-test` と `--prepare-modified` は、実験モードが有効な起動でだけ走る。** 実験モードは、その起動が
   使うプロファイルに保存された環境設定の行 (環境設定 → 実験的な機能 → 有効にする) である。オフの起動では、
@@ -270,7 +273,7 @@ dev アプリの localStorage (テーマ・機種・メーターポイント・�
   走っている実行を終わらせる。`take_launch_action` のラッチは、1 回だけのフラグがそれをもう一度
   始めるのを止めるので、実行を拾い直すものは無い。そして、
   元に戻す所まで届く前に殺された掃引は、本体をかき乱したままにし、取り込んだ元の状態は、
-  死んだページのメモリーの中にしか無い: 中断されただけではなく、取り戻せない。編集の前にアプリを止める。
+  死んだページのメモリーの中にしか無い: 中断されただけではなく、取り戻せない。実行が終わるのを待ち、アプリを止めてから編集する。
   開発サーバーがページを読み込み直すのは、配ったモジュールの中身が変わったときだけである
   (`vite.config.ts` の `unchangedContentPlugin`)。ファイルに拡張属性が付いたときや、
   `pnpm build:common` が同じ出力を書いたときは、走っている実行に影響しない。この比較の外にあるファイルは

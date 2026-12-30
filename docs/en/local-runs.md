@@ -198,7 +198,9 @@ Preferences → Experimental features → Enable and start it again).
   in the simulator's repository is not in the app; say so when reporting what was seen.
 - **If `pnpm tauri dev` keeps showing a stale version or UI**, discard the build caches with
   `pnpm clean` and restart (the version is embedded at build time via
-  `tauri.conf.json`→`../package.json`, so it easily sticks in the Vite cache). The webview's
+  `tauri.conf.json`→`../package.json`, so it easily sticks in the Vite cache).
+  `pnpm clean` removes the Vite cache (`node_modules/.vite`), `dist/`, `dist-trace/` and the Cargo
+  target. The webview's
   persistent data (the consent gate in `localStorage`, etc.) lives outside the app and is not
   covered by `pnpm clean`; on macOS delete `~/Library/WebKit/<productName or identifier>/` manually.
 - **Closing the window ends the command with exit code 0.**
@@ -252,7 +254,8 @@ reloads; `reset_storage_requested` command). Both entry points funnel into the r
 ## Launch flags against the unit: what reaches the terminal
 
 The flags themselves — `--self-test`, `--prepare-modified`, `--reset-storage` — and the rule for editing while a
-run writes to the unit are in `AGENTS.md` "Development".
+run writes to the unit are in `AGENTS.md` "Development". A packaged build takes them as
+`open -a 'URX Router' --args --self-test` on macOS and `urx-router.exe --self-test` on Windows.
 
 - **`--self-test` and `--prepare-modified` run only at a start with experimental mode on**, which is the
   Preferences row (Preferences → Experimental features → Enable) stored in the profile the launch starts with. At a
@@ -286,7 +289,7 @@ run writes to the unit are in `AGENTS.md` "Development".
   in flight. The `take_launch_action` latch keeps the one-shot flag from starting it again, so
   nothing picks the run back up, and a sweep killed before it reaches its restore leaves the unit
   perturbed with the original state it captured living only in the dead page's memory:
-  unrecoverable, not merely interrupted. Stop the app before editing. The dev server reloads the page
+  unrecoverable, not merely interrupted. Let the run end, then stop the app before editing. The dev server reloads the page
   only for a served module whose content changed (`unchangedContentPlugin` in `vite.config.ts`), so an
   extended attribute set on a file, or a `pnpm build:common` that writes the same output, leaves a run
   alone. Two files are outside that comparison, and any write to them reloads the page: `index.html`
